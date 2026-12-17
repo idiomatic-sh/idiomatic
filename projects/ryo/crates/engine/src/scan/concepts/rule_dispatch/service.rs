@@ -1,10 +1,9 @@
 // ignore: idiomatic.arch/file-length - Cohesive per-rule dispatch service combining fast-path screening, certified publication, bounded split-rule carry, and file-local rule dispatch for one resolved binding.
 //! Constructed [`RuleDispatchService`] owning fast-path screening, certified publication,
 //! cut-rule carry, and file-local rule dispatch.
-use super::interface::RuleDispatchServicePort;
+use super::interface::{RuleDispatchServicePort, RuleTurnServicePort};
 use super::types::{
-    GroupLayoutKey, QueuedFrontier, QueuedFrontierKind, ResolvedRuleGroup, RuleDispatchState,
-    RuleLoopContext, RuleOutputs, RuleTarget,
+    GroupLayoutKey, ResolvedRuleGroup, RuleDispatchState, RuleLoopContext, RuleOutputs, RuleTarget,
 };
 use crate::answers::interface::{AnswersServicePort, LocationsServicePort};
 use crate::answers::types::AnswerPlace;
@@ -19,8 +18,9 @@ use crate::scan::concepts::crossing_origins::types::{
     NodeColumnRole, NodeKeyFilter, StageCarry,
 };
 use crate::scan::concepts::file_relations::types::ExtentBounds;
-use crate::scan::concepts::outcomes::service as outcomes;
-use crate::scan::concepts::outcomes::service::FrontierPublisher;
+use crate::scan::concepts::outcomes::interface::OutcomesServicePort;
+use crate::scan::concepts::outcomes::types::CutCarry;
+use crate::scan::concepts::outcomes::types::{QueuedFrontier, QueuedFrontierKind};
 use crate::scan::concepts::rule_eval::interface::NodeWorkerServicePort as _;
 use crate::scan::concepts::rule_eval::interface::{NodeFactoryServicePort, RuleEvalServicePort};
 use crate::scan::concepts::rule_eval::types::{
@@ -155,31 +155,31 @@ enum ResolvedBound {
 }
 
 /// Constructed sub-service owning per-rule dispatch and an injected node factory.
-pub(crate) struct RuleDispatchService<Nodes, I> {
+pub(super) struct RuleDispatchService<Nodes, Publication, I> {
     /// Split frontier publication and accounting.
-    frontiers: FrontierPublisher<I>,
+    frontiers: Publication,
     /// Per-rule operator evaluation sub-service.
     eval: Nodes,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<Nodes, I> Debug for RuleDispatchService<Nodes, I> {
+impl<Nodes, Publication, I> Debug for RuleDispatchService<Nodes, Publication, I> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(RuleDispatchService))
             .finish_non_exhaustive()
     }
 }
 
-impl<Nodes, I> RuleDispatchService<Nodes, I>
+impl<Nodes, Publication, I> RuleDispatchService<Nodes, Publication, I>
 where
     I: Instruments,
 {
-    /// Constructs a [`RuleDispatchService`] owning `nodes`, and `instruments`.
+    /// Constructs a [`RuleDispatchService`] owning the selected nodes, publication and instruments.
     #[must_use = "Store RuleDispatchService inside EvaluationService."]
-    pub(crate) fn new(nodes: Nodes, instruments: I) -> Self {
+    pub(super) fn new(nodes: Nodes, frontiers: Publication, instruments: I) -> Self {
         Self {
-            frontiers: FrontierPublisher::new(instruments.clone()),
+            frontiers,
             eval: nodes,
             instruments,
         }
@@ -197,7 +197,7 @@ where
     ) where
         S: Tables,
     {
-        outcomes::inc_rule(&mut counters.refused);
+        counters.refused.increment();
         self.instruments
             .outcome(ScanPoint::RuleEvaluate.into(), ScanOutcome::Refused.into());
         if is_cut == Presence::Present {
@@ -215,14 +215,86 @@ where
     }
 }
 
-/// A file worker loan scoped to one turn of the dispatch loop.
-pub(super) struct FileRuleService<
+impl<
+    S: Tables,
+    Nodes: NodeFactoryServicePort<S, I>,
+    Publication: OutcomesServicePort,
+    I: Instruments,
+> RuleDispatchServicePort<S> for RuleDispatchService<Nodes, Publication, I>
+{
+    fn verdict(&self, verdicts: &[Verdict], index: Count) -> Verdict {
+        verdicts
+            .get(usize::from(index))
+            .copied()
+            .unwrap_or(Verdict::Run)
+    }
+    type Turn<'a, 'data, 'f, 'state, 'scan, F, H, Loc, Exec>
+        = RuleTurnSession<'a, 'data, 'f, 'state, 'scan, Nodes, Publication, S, F, H, Loc, I, Exec>
+    where
+        Self: 'a,
+        'data: 'a,
+        'state: 'a,
+        'scan: 'state,
+        'f: 'a,
+        S: 'data + 'scan,
+        F: FactAccess + 'f,
+        H: 'scan,
+        Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace + 'a,
+        Exec: RunServicePort<S> + 'state;
+}
+
+impl<
     'a,
     'data,
     'f,
     'state,
     'scan,
     Nodes,
+    Publication,
+    S: Tables,
+    F: FactAccess,
+    H,
+    Loc,
+    I,
+    Exec: RunServicePort<S>,
+>
+    From<(
+        &'a RuleDispatchService<Nodes, Publication, I>,
+        &'a RuleLoopContext<'data, S>,
+        &'a mut Option<LentFile<'f, F>>,
+        &'a mut RuleDispatchState<'state, 'scan, S, H, Exec>,
+        &'a mut Loc,
+    )>
+    for RuleTurnSession<'a, 'data, 'f, 'state, 'scan, Nodes, Publication, S, F, H, Loc, I, Exec>
+{
+    fn from(
+        (dispatch, loop_ctx, lent, state, locate): (
+            &'a RuleDispatchService<Nodes, Publication, I>,
+            &'a RuleLoopContext<'data, S>,
+            &'a mut Option<LentFile<'f, F>>,
+            &'a mut RuleDispatchState<'state, 'scan, S, H, Exec>,
+            &'a mut Loc,
+        ),
+    ) -> Self {
+        Self {
+            dispatch,
+            loop_ctx,
+            lent,
+            state,
+            locate,
+        }
+    }
+}
+
+/// A file worker loan scoped to one turn of the dispatch loop.
+pub(super) struct RuleTurnSession<
+    'a,
+    'data,
+    'f,
+    'state,
+    'scan,
+    Nodes,
+    Publication,
     S: Tables,
     F: FactAccess,
     H,
@@ -231,7 +303,7 @@ pub(super) struct FileRuleService<
     Exec: RunServicePort<S>,
 > {
     /// Shared dispatch collaborators.
-    pub(super) dispatch: &'a RuleDispatchService<Nodes, I>,
+    pub(super) dispatch: &'a RuleDispatchService<Nodes, Publication, I>,
     /// File inputs and screening verdicts.
     pub(super) loop_ctx: &'a RuleLoopContext<'data, S>,
     /// Optional provider for lazy fills.
@@ -242,8 +314,9 @@ pub(super) struct FileRuleService<
     pub(super) locate: &'a mut Loc,
 }
 
-impl<Nodes, S, F, H, Loc, I, Exec: RunServicePort<S>> RuleDispatchServicePort
-    for FileRuleService<'_, '_, '_, '_, '_, Nodes, S, F, H, Loc, I, Exec>
+impl<Nodes, Publication: OutcomesServicePort, S, F, H, Loc, I, Exec: RunServicePort<S>>
+    RuleTurnServicePort
+    for RuleTurnSession<'_, '_, '_, '_, '_, Nodes, Publication, S, F, H, Loc, I, Exec>
 where
     S: Tables,
     Nodes: NodeFactoryServicePort<S, I>,
@@ -316,11 +389,7 @@ where
             layout_partials,
             named,
         );
-        let verdict = loop_ctx
-            .verdicts
-            .get(usize::from(rule_idx))
-            .copied()
-            .unwrap_or(Verdict::Run);
+        let verdict = dispatch.verdict(loop_ctx.verdicts, rule_idx);
         let tree_ref = lent
             .as_ref()
             .map_or(state.empty_tree, |lent_file| lent_file.tree);
@@ -352,7 +421,7 @@ where
             queued_frontiers: state.queued_frontiers,
             counters: state.counters,
         };
-        let answer = ResolvedRuleService {
+        let answer = ResolvedRule {
             dispatch,
             target: &target,
             lent,
@@ -370,10 +439,19 @@ where
 }
 
 /// A resolved binding borrows the worker only until this rule returns.
-struct ResolvedRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess, Loc, I, Exec: RunServicePort<S>>
-{
+struct ResolvedRule<
+    'a,
+    'f,
+    Nodes,
+    Publication,
+    S: Tables,
+    F: FactAccess,
+    Loc,
+    I,
+    Exec: RunServicePort<S>,
+> {
     /// Shared dispatch collaborators.
-    dispatch: &'a RuleDispatchService<Nodes, I>,
+    dispatch: &'a RuleDispatchService<Nodes, Publication, I>,
     /// Prepared group and binding identity.
     target: &'a RuleTarget<'a, S>,
     /// Optional provider loan for lazy reads.
@@ -387,17 +465,27 @@ struct ResolvedRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess, Loc, I, Exec
 }
 
 /// Only a rule that survives screening needs the resolved input tables.
-struct ActiveRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess, Loc, I, Exec: RunServicePort<S>> {
+struct ActiveRule<
+    'a,
+    'f,
+    Nodes,
+    Publication,
+    S: Tables,
+    F: FactAccess,
+    Loc,
+    I,
+    Exec: RunServicePort<S>,
+> {
     /// Resolved rule and its borrowed worker.
-    rule: ResolvedRuleService<'a, 'f, Nodes, S, F, Loc, I, Exec>,
+    rule: ResolvedRule<'a, 'f, Nodes, Publication, S, F, Loc, I, Exec>,
     /// Immutable file view shared across recursive demands.
     eval_ctx: NodeEvalContext<'a, S>,
     /// Merged plan of this binding.
     plan: &'a PreparedProgram,
 }
 
-impl<Nodes, S, F, Loc, I, Exec: RunServicePort<S>>
-    ResolvedRuleService<'_, '_, Nodes, S, F, Loc, I, Exec>
+impl<Nodes, Publication: OutcomesServicePort, S, F, Loc, I, Exec: RunServicePort<S>>
+    ResolvedRule<'_, '_, Nodes, Publication, S, F, Loc, I, Exec>
 where
     S: Tables,
     Nodes: NodeFactoryServicePort<S, I>,
@@ -411,7 +499,7 @@ where
             Ok(answer) => return answer,
             Err(remaining) => remaining,
         };
-        outcomes::inc_rule(&mut self.outputs.counters.evaluated);
+        self.outputs.counters.evaluated.increment();
         let target = self.target;
         let project_map: &[_] = match target.layout {
             BindingLayout::Selected(layout) => target
@@ -455,7 +543,7 @@ where
             paths: target.paths,
             file_language: target.key.language,
         };
-        let mut active = ActiveRuleService {
+        let mut active = ActiveRule {
             eval_ctx,
             rule: self,
             plan: ryo_programs::bind::types::BoundPlanView::from(&target.group.bound).0,
@@ -471,7 +559,7 @@ where
             Ok(RuleCut::Split(split_cut)) => active.evaluate_cut_rule(split_cut, partials),
             Ok(RuleCut::FileLocal) => active.evaluate_local_rule(partials),
             Ok(RuleCut::ProjectOnly) => {
-                outcomes::inc_rule(&mut active.rule.outputs.counters.empty);
+                active.rule.outputs.counters.empty.increment();
                 RuleAnswer::Empty {
                     partial: Vec::new(),
                 }
@@ -489,7 +577,7 @@ where
         if target.enabled.syntax == SyntaxGate::AcceptedOnly
             && target.loop_ctx.syntax_rejected == Presence::Present
         {
-            outcomes::inc_rule(&mut outputs.counters.skipped);
+            outputs.counters.skipped.increment();
             self.dispatch
                 .instruments
                 .outcome(ScanPoint::ScanChecks.into(), ScanOutcome::Skipped.into());
@@ -506,16 +594,15 @@ where
         if target.verdict == Verdict::Skip
             || (target.verdict == Verdict::DeferredEmpty && partials.is_empty())
         {
-            outcomes::inc_rule(&mut outputs.counters.skipped);
+            outputs.counters.skipped.increment();
             self.dispatch
                 .instruments
                 .outcome(ScanPoint::ScanChecks.into(), ScanOutcome::Skipped.into());
             if target.is_cut == Presence::Present {
                 if partials.is_empty() {
-                    outcomes::maybe_push_empty_request_witness(
-                        target.enabled,
-                        outputs.queued_frontiers,
-                    );
+                    self.dispatch
+                        .frontiers
+                        .witness_empty_request(target.enabled, outputs.queued_frontiers);
                 } else {
                     outputs.queued_frontiers.push(QueuedFrontier {
                         binding: target.enabled.binding,
@@ -574,8 +661,8 @@ where
             );
             return Ok(match res {
                 Ok(rows) if usize::from(rows.rows()) > 0_usize => {
-                    outcomes::inc_rule(&mut counters.certified);
-                    outcomes::inc_rule(&mut counters.productive);
+                    counters.certified.increment();
+                    counters.productive.increment();
                     RuleAnswer::Rows {
                         rows,
                         words: answer_words.clone(),
@@ -583,14 +670,14 @@ where
                     }
                 }
                 Ok(_) => {
-                    outcomes::inc_rule(&mut counters.certified);
-                    outcomes::inc_rule(&mut counters.empty);
+                    counters.certified.increment();
+                    counters.empty.increment();
                     RuleAnswer::Empty {
                         partial: Vec::new(),
                     }
                 }
                 Err(refusal) => {
-                    outcomes::inc_rule(&mut counters.refused);
+                    counters.refused.increment();
                     RuleAnswer::Refused(refusal)
                 }
             });
@@ -599,8 +686,8 @@ where
     }
 }
 
-impl<Nodes, S, F, Loc, I, Exec: RunServicePort<S>>
-    ActiveRuleService<'_, '_, Nodes, S, F, Loc, I, Exec>
+impl<Nodes, Publication: OutcomesServicePort, S, F, Loc, I, Exec: RunServicePort<S>>
+    ActiveRule<'_, '_, Nodes, Publication, S, F, Loc, I, Exec>
 where
     S: Tables,
     Nodes: NodeFactoryServicePort<S, I>,
@@ -612,7 +699,7 @@ where
     fn refuse_binding(&mut self, reason: BindingRefusal) -> RuleAnswer<S> {
         let refusal = FileRefusal::Unbound(reason);
         let target = self.rule.target;
-        outcomes::inc_rule(&mut self.rule.outputs.counters.refused);
+        self.rule.outputs.counters.refused.increment();
         self.rule
             .dispatch
             .instruments
@@ -835,14 +922,22 @@ where
         );
         instruments.leave(carry_start, &[]);
 
-        self.rule.dispatch.frontiers.finish_cut_rule_frontier(
+        let carry = match (carry_error, inputs_carried) {
+            (Some(error), _) => CutCarry::Refused(error),
+            (None, Some(inputs)) => CutCarry::Rows(inputs),
+            (None, None) => CutCarry::Empty,
+        };
+        match self.rule.dispatch.frontiers.finish_cut_rule_frontier(
             target.enabled,
             target.key,
-            carry_error,
-            inputs_carried,
+            carry,
             partials,
-            &mut self.rule.outputs,
-        )
+            self.rule.outputs.queued_frontiers,
+            self.rule.outputs.counters,
+        ) {
+            Ok(partial) => RuleAnswer::Empty { partial },
+            Err(refusal) => RuleAnswer::Refused(refusal),
+        }
     }
 
     /// Evaluates one crossing step, enforcing its [`CrossingBound`] and [`BoundKey`] filters
@@ -1143,7 +1238,7 @@ where
                 flush_buffer_counts(&self.rule.worker_group.buffers, self.rule.outputs.counters);
                 self.rule.worker_group.buffers.ended();
                 self.rule.worker_group.buffers.request_ended();
-                outcomes::inc_rule(&mut self.rule.outputs.counters.refused);
+                self.rule.outputs.counters.refused.increment();
                 instruments.outcome(ScanPoint::RuleEvaluate.into(), ScanOutcome::Refused.into());
                 RuleAnswer::Refused(refusal)
             }
@@ -1161,7 +1256,7 @@ where
                         ScanOutcome::Refused,
                     ),
                 };
-                outcomes::inc_rule(bucket);
+                bucket.increment();
                 instruments.outcome(ScanPoint::RuleEvaluate.into(), label.into());
                 local_ans
             }

@@ -7,7 +7,7 @@ pub mod fact_access;
 pub mod file_inputs;
 pub mod file_relations;
 pub mod outcomes;
-pub(crate) mod rule_dispatch;
+pub mod rule_dispatch;
 pub mod rule_eval;
 pub mod screening_pass;
 pub mod upfront_fill;

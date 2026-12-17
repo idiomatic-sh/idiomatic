@@ -27,14 +27,14 @@ use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, GroupTableCopy, LanguageWalkSnapshot, NamedEntry,
     NamedReadBuffers, NamedReadContext, NamedReadResult,
 };
-use crate::scan::concepts::rule_dispatch::interface::RuleDispatchServicePort as _;
-use crate::scan::concepts::rule_dispatch::service as rule_dispatch;
-use crate::scan::concepts::rule_dispatch::service::RuleDispatchService;
-use crate::scan::concepts::rule_dispatch::types::{
-    GroupLayoutKey, PopulatedLayouts, QueuedFrontier, QueuedFrontierKind, RuleDispatchState,
-    RuleLoopContext,
+use crate::scan::concepts::outcomes::types::{QueuedFrontier, QueuedFrontierKind};
+use crate::scan::concepts::rule_dispatch::interface::{
+    RuleDispatchServicePort, RuleTurnServicePort as _,
 };
-use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
+use crate::scan::concepts::rule_dispatch::service as rule_dispatch;
+use crate::scan::concepts::rule_dispatch::types::{
+    GroupLayoutKey, PopulatedLayouts, RuleDispatchState, RuleLoopContext,
+};
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::concepts::screening_pass::interface::ScreenedFileServicePort as _;
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
@@ -474,25 +474,27 @@ fn emit_requested_notes<S, F, I>(
 }
 
 /// Constructed sub-service owning per-file screening, evaluation, and rule dispatch.
-pub(crate) struct EvaluationService<Pass, Nodes, I, U> {
+pub(super) struct EvaluationService<Pass, Dispatch, I, U> {
     /// Resolve and propagate file relations.
     upfront: U,
     /// Two-pass per-file screening collaborator.
     pass: Pass,
     /// Per-rule dispatch child service.
-    dispatch: RuleDispatchService<Nodes, I>,
+    dispatch: Dispatch,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<Pass, Nodes, I, U: UpfrontFillServicePort> Debug for EvaluationService<Pass, Nodes, I, U> {
+impl<Pass, Dispatch, I, U: UpfrontFillServicePort> Debug
+    for EvaluationService<Pass, Dispatch, I, U>
+{
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(EvaluationService))
             .finish_non_exhaustive()
     }
 }
 
-impl<Pass, Nodes, I, U: UpfrontFillServicePort> EvaluationService<Pass, Nodes, I, U>
+impl<Pass, Dispatch, I, U: UpfrontFillServicePort> EvaluationService<Pass, Dispatch, I, U>
 where
     I: Instruments,
     Pass: ScreeningPassServicePort<I>,
@@ -729,10 +731,9 @@ where
         }
         failed_by_group
     }
-    /// Constructs an [`EvaluationService`] owning `pass`, `nodes`, and `instruments`.
+    /// Constructs an [`EvaluationService`] owning the injected pass, dispatcher, fill and recorder.
     #[must_use = "Store EvaluationService inside FileLendService."]
-    pub(crate) fn new(pass: Pass, nodes: Nodes, upfront: U, instruments: I) -> Self {
-        let dispatch = RuleDispatchService::new(nodes, instruments.clone());
+    pub(super) fn new(pass: Pass, dispatch: Dispatch, upfront: U, instruments: I) -> Self {
         Self {
             pass,
             upfront,
@@ -750,7 +751,7 @@ where
     ) where
         S: Tables,
         F: FactAccess,
-        Nodes: NodeFactoryServicePort<S, I>,
+        Dispatch: RuleDispatchServicePort<S>,
     {
         if loop_ctx.syntax_rejected == Presence::Present {
             return;
@@ -820,7 +821,7 @@ where
         state: &mut RuleDispatchState<'_, '_, S, H, Exec>,
     ) where
         S: Tables,
-        Nodes: NodeFactoryServicePort<S, I>,
+        Dispatch: RuleDispatchServicePort<S>,
     {
         let shared = state.shared.state();
         for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
@@ -830,11 +831,9 @@ where
             {
                 continue;
             }
-            let verdict = loop_ctx
-                .verdicts
-                .get(rule_idx)
-                .copied()
-                .unwrap_or(Verdict::Run);
+            let verdict = self
+                .dispatch
+                .verdict(loop_ctx.verdicts, Count::from(rule_idx));
             if verdict == Verdict::Skip {
                 continue;
             }
@@ -931,7 +930,7 @@ where
         S: Tables,
         P: ProjectTablesServicePort<I>,
         O: FileProject,
-        Nodes: NodeFactoryServicePort<S, I>,
+        Dispatch: RuleDispatchServicePort<S>,
         F: FactAccess,
     {
         let syntax_rejected = if lent
@@ -1034,7 +1033,7 @@ where
     where
         L: Locate,
         S: Tables,
-        Nodes: NodeFactoryServicePort<S, I>,
+        Dispatch: RuleDispatchServicePort<S>,
         F: FactAccess,
     {
         let (mut group_batches, mut queued_frontiers, mut certified_rules) =
@@ -1094,7 +1093,10 @@ where
                 ))
                 .sync_group_fact_cache(key);
             }
-            let is_skipped = loop_ctx.verdicts.get(rule_idx).copied() == Some(Verdict::Skip);
+            let is_skipped = self
+                .dispatch
+                .verdict(loop_ctx.verdicts, Count::from(rule_idx))
+                == Verdict::Skip;
             if canonical_order == BindingOrder::Canonical && !is_skipped {
                 advance_group_release(
                     state.shared,
@@ -1106,14 +1108,8 @@ where
                 );
             }
             let before_certified = state.counters.certified;
-            crate::scan::concepts::rule_dispatch::factory::new(
-                &self.dispatch,
-                loop_ctx,
-                lent,
-                &mut state,
-                &mut locate,
-            )
-            .evaluate_enabled_rule(Count::from(rule_idx), enabled);
+            Dispatch::Turn::from((&self.dispatch, loop_ctx, lent, &mut state, &mut locate))
+                .evaluate_enabled_rule(Count::from(rule_idx), enabled);
             if state.counters.certified != before_certified {
                 let _inserted = certified_rules.insert(Count::from(rule_idx));
             }
@@ -1393,9 +1389,9 @@ impl<
     S: Tables,
     I: Instruments,
     Pass: ScreeningPassServicePort<I>,
-    Nodes: NodeFactoryServicePort<S, I> + Send + Sync,
+    Dispatch: RuleDispatchServicePort<S> + Send + Sync,
     U: UpfrontFillServicePort + Send + Sync,
-> EvaluationServicePort<S, I> for EvaluationService<Pass, Nodes, I, U>
+> EvaluationServicePort<S, I> for EvaluationService<Pass, Dispatch, I, U>
 {
     type Session<'a, 's, L, H, X, Exec, P, O>
         = EvaluationSession<
@@ -1423,7 +1419,7 @@ impl<
     S: Tables,
     I: Instruments,
     Pass: ScreeningPassServicePort<I>,
-    Nodes: NodeFactoryServicePort<S, I>,
+    Dispatch: RuleDispatchServicePort<S>,
     U: UpfrontFillServicePort,
     L: Locate,
     H,
@@ -1433,7 +1429,7 @@ impl<
     O: FileProject,
 > EvaluationSessionServicePort<S, I>
     for EvaluationSession<
-        &EvaluationService<Pass, Nodes, I, U>,
+        &EvaluationService<Pass, Dispatch, I, U>,
         (
             &mut ScanScratch<'_, S, L, H, (), I, Exec>,
             &mut X,

@@ -1,10 +1,42 @@
 //! Dispatch rules against the selected file and worker.
+use super::types::{RuleDispatchState, RuleLoopContext};
+use crate::answers::types::AnswerPlace;
+use crate::scan::concepts::rule_eval::types::LentFile;
+use crate::scan::types::{EnabledRule, FileBytes};
+use crate::screen::types::Verdict;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
+use ryo_operators::run::interface::RunServicePort;
+use ryo_table::table::types::{ByteSpan, Count};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-use crate::scan::types::EnabledRule;
-use ryo_table::table::types::Count;
+/// Resolve screening consistently for prefix activation, frame release and dispatch.
+pub trait RuleDispatchServicePort<S: Tables> {
+    /// A missing verdict requires full evaluation.
+    fn verdict(&self, verdicts: &[Verdict], index: Count) -> Verdict;
+    /// Lend the worker exclusively to one enabled rule.
+    type Turn<'a, 'data, 'f, 'state, 'scan, F, H, Loc, Exec>: RuleTurnServicePort
+        + From<(
+            &'a Self,
+            &'a RuleLoopContext<'data, S>,
+            &'a mut Option<LentFile<'f, F>>,
+            &'a mut RuleDispatchState<'state, 'scan, S, H, Exec>,
+            &'a mut Loc,
+        )>
+    where
+        Self: 'a,
+        'data: 'a,
+        'state: 'a,
+        'scan: 'state,
+        'f: 'a,
+        S: 'data + 'scan,
+        F: FactAccess + 'f,
+        H: 'scan,
+        Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace + 'a,
+        Exec: RunServicePort<S> + 'state;
+}
 
 /// Dispatch one binding while the file worker is exclusively borrowed.
-pub(crate) trait RuleDispatchServicePort {
+pub trait RuleTurnServicePort {
     /// Resolve, screen and publish the outcome for this enabled rule.
     fn evaluate_enabled_rule(self, rule_idx: Count, enabled: &EnabledRule);
 }

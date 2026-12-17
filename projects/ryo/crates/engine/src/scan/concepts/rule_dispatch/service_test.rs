@@ -1,9 +1,10 @@
 //! Unit tests for `RuleDispatchService` and `flush_buffer_counts`.
-use super::interface::RuleDispatchServicePort as _;
+use super::interface::{RuleDispatchServicePort, RuleTurnServicePort as _};
 use super::service;
 use crate::answers::interface::AnswersServicePort;
 use crate::completeness::interface::CompletenessServicePort;
 use crate::file_visit::{interface::FilePreparationServicePort as _, types::GroupPreparation};
+use crate::scan::concepts::outcomes;
 use crate::scan::concepts::{
     catalog_snapshot, crossing_origins, file_inputs, file_relations, rule_eval, upfront_fill,
 };
@@ -23,10 +24,8 @@ use ryo_operators::stops::types::StopAnswer;
 use ryo_symbols::lookup::types::TextCount;
 use std::sync::Arc;
 
-use super::service::{RuleDispatchService, carry_outcome};
-use super::types::{
-    PopulatedLayouts, QueuedFrontier, QueuedFrontierKind, RuleDispatchState, RuleLoopContext,
-};
+use super::service::carry_outcome;
+use super::types::{PopulatedLayouts, RuleDispatchState, RuleLoopContext};
 use crate::answers::types::AnswerPlace;
 use crate::file_visit::interface::FileVisitServicePort;
 use crate::file_visit::types::{
@@ -39,6 +38,7 @@ use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::fact_access::service_test::RefusingFile as NoFactSource;
 use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::file_relations::types::LanguageWalkSnapshot;
+use crate::scan::concepts::outcomes::types::{QueuedFrontier, QueuedFrontierKind};
 use crate::scan::concepts::rule_eval::interface::{
     NodeFactoryServicePort, NodeWorkerServicePort, RuleEvalServicePort,
 };
@@ -391,7 +391,11 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         group_named: &group_named,
     };
     let nodes = real_nodes();
-    let (findings, counters, frontiers) = run_turns(nodes, &loop_ctx, &mut core);
+    let (findings, counters, frontiers) = run_turns(
+        super::factory::new(nodes, outcomes::factory::new(Off), Off),
+        &loop_ctx,
+        &mut core,
+    );
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     assert_eq!(findings.rules.len(), 3_usize);
     assert_eq!(findings.rules[0].binding, init_place);
@@ -707,11 +711,15 @@ fn dispatch_turns(
         },
         group_named: &BTreeMap::new(),
     };
-    run_turns(nodes, &loop_ctx, &mut core)
+    run_turns(
+        super::factory::new(nodes, outcomes::factory::new(Off), Off),
+        &loop_ctx,
+        &mut core,
+    )
 }
 
-fn run_turns(
-    nodes: impl NodeFactoryServicePort<TestStore, Off>,
+fn run_turns<D: RuleDispatchServicePort<TestStore>>(
+    dispatch: D,
     loop_ctx: &RuleLoopContext<'_, TestStore>,
     core: &mut ScanScratchCore<
         '_,
@@ -721,7 +729,6 @@ fn run_turns(
         impl RunServicePort<Store>,
     >,
 ) -> (FileAnswers<TestStore>, ScanCounters, Vec<QueuedFrontier>) {
-    let dispatch = RuleDispatchService::new(nodes, Off);
     let mut lent: Option<LentFile<'_, NoFactSource>> = None;
     let mut frontiers = Vec::new();
     let mut findings = FileAnswers::default();
@@ -741,7 +748,7 @@ fn run_turns(
     };
     let mut locate = |span, source: FileBytes<'_>| core.locator.place_span(span, source);
     for (idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
-        super::factory::new(&dispatch, loop_ctx, &mut lent, &mut state, &mut locate)
+        D::Turn::from((&dispatch, loop_ctx, &mut lent, &mut state, &mut locate))
             .evaluate_enabled_rule(Count::from(idx), enabled);
     }
     (findings, counters, frontiers)

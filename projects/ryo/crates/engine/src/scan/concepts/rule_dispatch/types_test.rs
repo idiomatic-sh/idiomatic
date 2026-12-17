@@ -1,6 +1,7 @@
 //! Unit tests for `rule_dispatch::types` (`RuleLoopContext` and `QueuedFrontier`).
 
-use super::types::{PopulatedLayouts, QueuedFrontier, QueuedFrontierKind, RuleLoopContext};
+use super::types::{PopulatedLayouts, RuleLoopContext};
+use crate::scan::concepts::outcomes::types::{QueuedFrontier, QueuedFrontierKind};
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::{

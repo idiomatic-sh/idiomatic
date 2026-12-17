@@ -8,7 +8,7 @@ use ryo_engine::host_tables::interface::HostTablesServicePort;
 use ryo_engine::project_tables::interface::ProjectTablesServicePort;
 use ryo_engine::scan::concepts::{
     catalog_snapshot, crossing_origins, evaluation, fact_access, file_inputs, file_relations,
-    rule_eval, screening_pass, upfront_fill, word_projection,
+    outcomes, rule_dispatch, rule_eval, screening_pass, upfront_fill, word_projection,
 };
 use ryo_engine::scan::interface::ScanServicePort;
 use ryo_engine::scan_family::interface::ScanFamilyServicePort;
@@ -137,7 +137,9 @@ where
         inputs.clone(),
         kit.clone(),
     );
-    let eval = evaluation::factory::new(pass, nodes, upfront(), kit.clone());
+    let frontiers = outcomes::factory::new(kit.clone());
+    let dispatch = rule_dispatch::factory::new(nodes, frontiers, kit.clone());
+    let eval = evaluation::factory::new(pass, dispatch, upfront(), kit.clone());
     let lend = file_lend::factory::new(
         eval,
         fact_access::factory::new(kit.clone()),

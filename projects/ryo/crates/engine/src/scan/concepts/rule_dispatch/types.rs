@@ -3,16 +3,15 @@
 use crate::file_visit::types::{FrozenScan, GroupKey, GroupWorkerState, PreparedGroup};
 use crate::scan::concepts::crossing_origins::types::CarryBatch;
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, NamedEntry, NamedReadResult};
+use crate::scan::concepts::outcomes::types::QueuedFrontier;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::BindingPlace;
+use crate::scan::types::CarriedBlock;
 use crate::scan::types::FileAnswers;
 use crate::scan::types::PartialRead;
 use crate::scan::types::ScanCounters;
-use crate::scan::types::{
-    BindingLayout, EnabledRule, FileBytes, HostSource, RequestPlace, ScanFile,
-};
-use crate::scan::types::{CarriedBlock, CarriedInput};
+use crate::scan::types::{BindingLayout, EnabledRule, FileBytes, HostSource, ScanFile};
 use crate::screen::types::Verdict;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::SourcePath;
 use ryo_operators::run::interface::RunServicePort;
@@ -21,38 +20,6 @@ use ryo_relations::description::types::LanguageName;
 use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 use ryo_tree::{tree_read::types::FileColumns, tree_read::types::Presence};
 use std::collections::BTreeMap;
-
-/// Pending frontier queued during evaluation and emitted immediately after `Carry`.
-pub(crate) struct QueuedFrontier {
-    /// Canonical binding place.
-    pub binding: BindingPlace,
-    /// Request ordinal.
-    pub request: RequestPlace,
-    /// Owning prepared group, used to scope carry failures to only the failed group.
-    pub group: Option<GroupKey>,
-    /// Stored frontier status.
-    pub kind: QueuedFrontierKind,
-}
-
-/// Owned payload of a queued frontier.
-pub(crate) enum QueuedFrontierKind {
-    /// Carried crossing inputs plus partial reads.
-    Rows {
-        /// Crossing inputs in cut order.
-        inputs: Vec<CarriedInput>,
-        /// Dependent partial reads.
-        partial: Vec<PartialRead>,
-    },
-    /// Proved empty with partial reads.
-    Empty {
-        /// Dependent partial reads.
-        partial: Vec<PartialRead>,
-    },
-    /// Syntax rejected.
-    SyntaxRejected,
-    /// Rule refused.
-    Refused(FileRefusal),
-}
 
 /// Map key scoping one populated project layout to its owning prepared group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -91,26 +58,26 @@ where
 }
 
 /// Shared read-only per-file inputs for evaluating individual enabled rules.
-pub(crate) struct RuleLoopContext<'a, S>
+pub struct RuleLoopContext<'a, S>
 where
     S: Tables,
 {
     /// File request being evaluated.
-    pub file: &'a ScanFile<'a>,
+    pub(crate) file: &'a ScanFile<'a>,
     /// File raw bytes.
-    pub source_bytes: FileBytes<'a>,
+    pub(crate) source_bytes: FileBytes<'a>,
     /// Whether syntax recovery left the file incomplete.
-    pub syntax_rejected: Presence,
+    pub(crate) syntax_rejected: Presence,
     /// Producing language name.
-    pub language_name: &'a LanguageName,
+    pub(crate) language_name: &'a LanguageName,
     /// Initial binding refusals keyed by enabled rule index.
-    pub initial_refusals: &'a FxHashMap<Count, FileRefusal>,
+    pub(crate) initial_refusals: &'a FxHashMap<Count, FileRefusal>,
     /// Screening verdicts in enabled-rule order.
-    pub verdicts: &'a [Verdict],
+    pub(crate) verdicts: &'a [Verdict],
     /// Populated project layouts for this file.
-    pub populated: &'a PopulatedLayouts<S::Table>,
+    pub(crate) populated: &'a PopulatedLayouts<S::Table>,
     /// Named relation reads keyed by prepared group.
-    pub group_named: &'a BTreeMap<GroupKey, NamedReadResult<S::Table>>,
+    pub(crate) group_named: &'a BTreeMap<GroupKey, NamedReadResult<S::Table>>,
 }
 
 /// Bundled immutable rule identity and context passed to fast-path and body dispatch helpers.
@@ -164,31 +131,47 @@ where
 }
 
 /// Mutable per-file dispatch outputs updated across enabled rule evaluations.
-pub(crate) struct RuleDispatchState<'a, 's, S, H, Exec: RunServicePort<S>>
+pub struct RuleDispatchState<'a, 's, S, H, Exec: RunServicePort<S>>
 where
     S: Tables,
 {
     /// Immutable shared scan preparation.
-    pub shared: &'s FrozenScan<'s, H>,
+    pub(crate) shared: &'s FrozenScan<'s, H>,
     /// Per-group worker state map.
-    pub groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S, Exec>>,
+    pub(crate) groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S, Exec>>,
     /// Empty fallback tree for files without a language lend.
-    pub empty_tree: &'a FileColumns,
+    pub(crate) empty_tree: &'a FileColumns,
     /// Lightweight store handle.
-    pub reader_store: &'a S,
+    pub(crate) reader_store: &'a S,
     /// Per-group host tables populated at worker open.
-    pub group_host_tables:
+    pub(crate) group_host_tables:
         &'a BTreeMap<GroupKey, BTreeMap<HostSource, Result<S::Table, FileRefusal>>>,
     /// Empty fallback host map when a group has no host tables.
-    pub empty_hosts: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
+    pub(crate) empty_hosts: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
     /// Staged carry batches keyed by group.
-    pub group_batches: &'a mut BTreeMap<GroupKey, CarryBatch<S>>,
+    pub(crate) group_batches: &'a mut BTreeMap<GroupKey, CarryBatch<S>>,
     /// Monotonic block counter across all carry batches for this file.
-    pub next_block: &'a mut CarriedBlock,
+    pub(crate) next_block: &'a mut CarriedBlock,
     /// Frontiers queued during rule evaluation for flushing after carry.
-    pub queued_frontiers: &'a mut Vec<QueuedFrontier>,
+    pub(crate) queued_frontiers: &'a mut Vec<QueuedFrontier>,
     /// Destination per-file rule answers.
-    pub findings: &'a mut FileAnswers<S>,
+    pub(crate) findings: &'a mut FileAnswers<S>,
     /// Per-file scan counters.
-    pub counters: &'a mut ScanCounters,
+    pub(crate) counters: &'a mut ScanCounters,
+}
+
+impl<S: Tables> Debug for RuleLoopContext<'_, S> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(RuleLoopContext))
+            .field("verdict_count", &self.verdicts.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S: Tables, H, Exec: RunServicePort<S>> Debug for RuleDispatchState<'_, '_, S, H, Exec> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(RuleDispatchState))
+            .field("group_count", &self.groups.len())
+            .finish_non_exhaustive()
+    }
 }

@@ -1,5 +1,7 @@
 //! Unit tests for `PartialRelation`, `PartialRead`, and `FileAnswers::clear`.
-use super::service;
+use super::interface::OutcomesServicePort as _;
+use super::types::{CutCarry, QueuedFrontierKind};
+use crate::file_visit::types::GroupKey;
 use crate::scan::errors::PartialCause;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::BindingPlace;
@@ -9,6 +11,10 @@ use crate::scan::types::PartialRelation;
 use crate::scan::types::RuleAnswer;
 use crate::scan::types::RuleCount;
 use crate::scan::types::RuleOutcome;
+use crate::scan::types::{
+    EnabledRule, FileLanguage, RequestPlace, RowKeeping, ScanCounters, SyntaxGate,
+};
+use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::RelationName;
 use ryo_relations::row_writer::types::Missing;
@@ -63,7 +69,60 @@ fn file_answers_clear_empties_rules_preserving_capacity() {
 #[test]
 fn inc_rule_increments_monotonically() {
     let mut count = RuleCount::from(0_u64);
-    service::inc_rule(&mut count);
-    service::inc_rule(&mut count);
+    count.increment();
+    count.increment();
     assert_eq!(count, RuleCount::from(2_u64));
+}
+
+#[test]
+fn publish_empty_witness_once_and_preserve_partial_evidence() {
+    let service = super::factory::new(Off);
+    let enabled = EnabledRule {
+        binding: BindingPlace(Count::from(1_usize)),
+        syntax: SyntaxGate::AnySyntax,
+        rows: RowKeeping::OnePerKey,
+        request: RequestPlace::from(4_u32),
+    };
+    let group = GroupKey {
+        load: Count::from(2_usize),
+        language: FileLanguage::Unclaimed,
+    };
+    let mut queued = Vec::new();
+    let mut counters = ScanCounters::default();
+    for _ in 0..2 {
+        assert_eq!(
+            service.finish_cut_rule_frontier(
+                &enabled,
+                group,
+                CutCarry::Empty,
+                Vec::new(),
+                &mut queued,
+                &mut counters
+            ),
+            Ok(Vec::new())
+        );
+    }
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].group, None);
+    assert_eq!(queued[0].request, enabled.request);
+    let evidence = vec![PartialRead::catalog(
+        Relation::FilesystemLine,
+        PartialCause::from("missing".to_owned()),
+        Missing::Any,
+    )];
+    assert_eq!(
+        service.finish_cut_rule_frontier(
+            &enabled,
+            group,
+            CutCarry::Empty,
+            evidence.clone(),
+            &mut queued,
+            &mut counters
+        ),
+        Ok(evidence.clone())
+    );
+    assert_eq!(queued.len(), 2);
+    assert_eq!(queued[1].group, Some(group));
+    assert!(matches!(&queued[1].kind,QueuedFrontierKind::Empty {partial} if partial == &evidence));
+    assert_eq!(u64::from(counters.empty), 3);
 }

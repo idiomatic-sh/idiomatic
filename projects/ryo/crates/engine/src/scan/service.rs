@@ -17,7 +17,6 @@ use super::constants::{
 };
 use crate::scan::interface::ScanServicePort;
 
-use super::concepts::outcomes::service as outcomes;
 use super::interface::{
     CrossFileSinkServicePort, ScanPreparationServicePort, ScanSessionServicePort,
     ScanWorkersServicePort, WorkerStateServicePort,
@@ -346,7 +345,7 @@ where
         if demand.has_plan == Presence::Absent && file.project == ProjectNotes::Unwanted {
             let mut counters = ScanCounters::default();
             for item in &demand.initial_refusals {
-                outcomes::inc_rule(&mut counters.refused);
+                counters.refused.increment();
                 self.instruments
                     .outcome(ScanPoint::RuleEvaluate.into(), ScanOutcome::Refused.into());
                 if item.is_cut == Presence::Present

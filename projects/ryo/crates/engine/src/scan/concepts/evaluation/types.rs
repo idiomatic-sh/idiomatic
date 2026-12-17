@@ -2,7 +2,7 @@
 
 use crate::file_visit::types::{FileDemand, GroupKey};
 use crate::scan::concepts::crossing_origins::types::CarryBatch;
-use crate::scan::concepts::rule_dispatch::types::QueuedFrontier;
+use crate::scan::concepts::outcomes::types::QueuedFrontier;
 use crate::scan::types::{FileBytes, ScanFile};
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashSet;

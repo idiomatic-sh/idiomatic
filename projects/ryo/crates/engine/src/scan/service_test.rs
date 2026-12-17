@@ -5,8 +5,8 @@ use super::interface::{
 };
 use crate::project_tables::interface::{FileTablesServicePort, WitnessServicePort};
 use crate::scan::concepts::{
-    evaluation, file_inputs, file_relations, rule_eval, screening_pass, upfront_fill,
-    word_projection,
+    evaluation, file_inputs, file_relations, outcomes, rule_dispatch, rule_eval, screening_pass,
+    upfront_fill, word_projection,
 };
 use crate::screen::interface::{ScreenCleanupServicePort, ScreenSessionServicePort};
 use ryo_language::connection::concepts::typed_reader::interface::VisitServicePort;
@@ -712,5 +712,7 @@ pub(crate) fn evaluation_with<I: Instruments>(
         inputs.clone(),
         kit.clone(),
     );
-    evaluation::factory::new(pass, nodes, upfront(), kit)
+    let frontiers = outcomes::factory::new(kit.clone());
+    let dispatch = rule_dispatch::factory::new(nodes, frontiers, kit.clone());
+    evaluation::factory::new(pass, dispatch, upfront(), kit)
 }

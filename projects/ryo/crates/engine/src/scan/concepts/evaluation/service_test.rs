@@ -44,9 +44,8 @@ use crate::scan::concepts::crossing_origins::types::StageCarry;
 use crate::scan::concepts::fact_access::service_test::RefusingFile as NoFactSource;
 use crate::scan::concepts::file_inputs::types::{RelationSlot, WordSlice};
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, LanguageWalkSnapshot};
-use crate::scan::concepts::rule_dispatch::types::{
-    GroupLayoutKey, QueuedFrontier, QueuedFrontierKind,
-};
+use crate::scan::concepts::outcomes::types::{QueuedFrontier, QueuedFrontierKind};
+use crate::scan::concepts::rule_dispatch::types::GroupLayoutKey;
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::concepts::screening_pass::types::FileLend;
