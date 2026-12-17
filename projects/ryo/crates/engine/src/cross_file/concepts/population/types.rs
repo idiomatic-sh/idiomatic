@@ -1,5 +1,6 @@
 //! Owned project population types (`ProjectPopulation`, `ClosedPopulations`) and internal keys.
 use crate::cross_file::concepts::project_collect::types::ProjectRowCollector;
+use crate::cross_file::types::ClosedPopulations;
 use crate::cross_file::types::{
     PartialPlace, ProjectAuthority, ProjectRoot, RequestDependencies, RequestUnread,
 };
@@ -7,11 +8,19 @@ use crate::scan::errors::{FileRefusal, PartialCause};
 use crate::scan::types::FileLanguage;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use rustc_hash::FxHashMap;
-use ryo_language::{
-    Bytes, EntryObservation, FilePath, GivenProjectInventory, LanguageConnection,
-    ProjectDependency, ProjectSearchScope, Refused, Repository, RootPath, SourcePath, Symbols,
-};
-use ryo_operators::RuleOrdinal;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::EntryObservation;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ProjectDependency;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::manifest::types::Refused;
+
+use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_relations::catalog::types::{NameRef, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::Missing;
@@ -151,16 +160,6 @@ pub(crate) enum PartSource {
     InVisit,
 }
 
-/// Retained closed project populations kept by the caller across calls and matched by full
-/// authority, scope, inventory, and wanted relation set.
-pub struct ClosedPopulations<K>
-where
-    K: Send + Sync + 'static,
-{
-    /// Retained collection entries matched by [`ClosedPopulationKey`].
-    pub(crate) entries: Vec<CachedPopulation<K>>,
-}
-
 impl<K> Debug for ClosedPopulations<K>
 where
     K: Send + Sync + 'static,
@@ -185,7 +184,7 @@ where
 
 /// Shared request inputs and linked language connections retained for per-file `in_visit` reads.
 #[derive(Clone, Debug)]
-pub(crate) struct VisitContext {
+pub(crate) struct VisitContext<Link> {
     /// Repository root path.
     pub root: RootPath,
     /// Repository authority kind (`Given` or `Disk`).
@@ -198,8 +197,8 @@ pub(crate) struct VisitContext {
     pub files: Vec<FilePath>,
     /// Distinct in-visit project relations requested during file visits.
     pub wanted: Vec<Relation>,
-    /// Cloned linked language connections indexed by [`ryo_language::LanguageNumber`].
-    pub connections: Vec<LanguageConnection>,
+    /// Cloned linked language connections indexed by [`ryo_language::connection::concepts::language_port::types::LanguageNumber`].
+    pub connections: Vec<Arc<Link>>,
 }
 
 /// Per-file in-visit project read parameters passed to [`super::service::ProjectPopulation::read_visit_tables`].
@@ -301,4 +300,32 @@ where
     pub dependencies: Vec<RequestDependencies>,
     /// Per-request unread files encountered during closed population collection.
     pub unread: Vec<RequestUnread>,
+}
+
+/// Collaborators shared between project population and cross-file collection.
+#[derive(Debug)]
+pub struct ProjectSourceParts<L, F, Cat, Sym, I, D> {
+    /// Language provider for project facts.
+    pub language: Arc<L>,
+    /// Worker table factory.
+    pub stores: Arc<F>,
+    /// Relation catalog for this request.
+    pub catalog: Arc<Cat>,
+    /// Language symbol decoder.
+    pub symbols: Arc<Sym>,
+    /// Measurement adapter for the run.
+    pub instruments: I,
+    /// Factory for worker dictionaries.
+    pub dictionaries: D,
+}
+
+/// Dependencies for building per-file project tables.
+#[derive(Debug)]
+pub struct PopulationParts<L, F, Cat, Desc, Sym, I, P, D> {
+    /// Shared handles for this run.
+    pub sources: ProjectSourceParts<L, F, Cat, Sym, I, D>,
+    /// Description metadata for project notes.
+    pub description: Desc,
+    /// Typed row projector.
+    pub projector: P,
 }

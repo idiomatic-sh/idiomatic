@@ -1,5 +1,3 @@
-// ignore: idiomatic.arch/file-length - Cohesive closed project collection service combining DigestState, ProjectRowCollector Rows impls, symbol decoding, observation batching, packed slice writing, and ProjectCollectService after schema-shape and types-shape consolidation.
-
 //! Closed project population key construction, caching, provider collection, row staging,
 //! symbol decoding, observation batching, and packed slice writing.
 use super::interface::ProjectCollectServicePort;
@@ -9,34 +7,50 @@ use super::types::{
     StagedRowSpan, ValidatedProject,
 };
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
-use crate::cross_file::concepts::missing::interface::MissingContribution;
 use crate::cross_file::concepts::population::types::{
-    ClosedPopulationKey, ClosedPopulations, CollectedPartial, CollectedPopulation,
-    InventoryInputsDigest, OwnedAuthority, VisitDrainTarget,
+    ClosedPopulationKey, CollectedPartial, CollectedPopulation, InventoryInputsDigest,
+    OwnedAuthority, VisitDrainTarget,
 };
 use crate::cross_file::constants::{
     MSG_RECEIPT_DIFFERS, MSG_UNBOUND_PARTIAL_FILE, MSG_UNBOUND_PROJECT_FILE_PREFIX,
     MSG_UNREQUESTED_RELATION_PREFIX, NULL_WORD,
 };
+use crate::cross_file::types::ClosedPopulations;
 use crate::cross_file::types::{
     CrossFileCount, CrossFilePoint, PartialPlace, ProjectAuthority, ProjectInputs, ProjectRoot,
     RequestFile,
 };
-use crate::scan::concepts::outcomes::types::PartialRead;
+use crate::missing::interface::MissingServicePort;
+use crate::scan::types::PartialRead;
+
 use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
-use ryo_language::{
-    ByteSlice, EntryObservation, FileNote, FilePath, FileProject, LanguageError, LanguagePort,
-    ManifestFile, ObservedEntries, ProjectAnswer, ProjectEntries, ProjectFileRows, ProjectToRead,
-    Refused, Repository, SymbolTable, SymbolText, Symbols,
-};
-use ryo_relations::catalog::interface::{Catalog, RelationsItem as _};
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::EntryObservation;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ProjectEntries;
+use ryo_language::author::types::Repository;
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
+use ryo_language::connection::concepts::language_port::types::FileNote;
+use ryo_language::connection::concepts::language_port::types::ProjectAnswer;
+use ryo_language::connection::concepts::language_port::types::ProjectToRead;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::Refused;
+use ryo_language::connection::concepts::project_rows::types::Delivery;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::interface::RelationsItem as _;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::form::interface::EncodedRows;
-use ryo_relations::row_writer::interface::Rows;
 use ryo_relations::row_writer::types::{Missing, ReportScope, ReportText};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -93,8 +107,8 @@ impl DigestState {
     }
 
     /// Computes a deterministic 128-bit digest over inventory read state, notes, and manifests.
-    pub(crate) fn digest_inventory<S, O>(
-        inputs: &ProjectInputs<'_, O>,
+    pub(crate) fn digest_inventory<S>(
+        inputs: &ProjectInputs<'_>,
         inventory_files: &[RequestFile<'_>],
         joined: &JoinedHandovers<S>,
     ) -> InventoryInputsDigest
@@ -113,7 +127,7 @@ impl DigestState {
                     if let Some(entry) = joined.notes.get(file) {
                         let lang_bytes = u32::from(entry.language).to_le_bytes();
                         state.mix(DigestTag::NoteLanguage, ByteSlice::from(&lang_bytes[..]));
-                        state.mix(DigestTag::NoteBytes, entry.bytes.as_slice());
+                        state.mix(DigestTag::NoteBytes, ByteSlice::from(&entry.bytes));
                     } else {
                         state.mix(DigestTag::NoteAbsent, ByteSlice::default());
                     }
@@ -154,12 +168,12 @@ impl DigestState {
 impl From<ProjectFileRows> for ProjectRowCollector {
     fn from(mut rows: ProjectFileRows) -> Self {
         let mut collector = Self::default();
-        rows.drain_into(&mut collector);
+        let _delivery = Delivery::from((&mut rows, &mut collector));
         collector
     }
 }
 
-impl EncodedRows for ProjectRowCollector {
+impl ProjectRowCollector {
     #[inline]
     fn words(&mut self, relation: Relation, words: &[CellWord]) {
         self.words
@@ -193,9 +207,9 @@ impl EncodedRows for ProjectRowCollector {
 macro_rules! impl_collector_rows {
     ( $( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $(
-            impl Rows<::ryo_relations::catalog::types::$row> for ProjectRowCollector {
-                fn write(&mut self, row: ::ryo_relations::catalog::types::$row) {
-                    let words = ::ryo_relations::catalog::types::$item::words(row);
+            impl Rows<::ryo_relations::catalog::schema::$row> for ProjectRowCollector {
+                fn write(&mut self, row: ::ryo_relations::catalog::schema::$row) {
+                    let words = ::ryo_relations::catalog::schema::$item::words(row);
                     self.words(Relation::$item, words.as_ref());
                 }
 
@@ -441,7 +455,7 @@ pub(crate) fn receipt_matches(
     observed: &ObservedEntries,
     receipt: &[EntryObservation],
 ) -> ReceiptCheck {
-    if observed.as_slice() == receipt {
+    if observed.as_ref() == receipt {
         ReceiptCheck::Matches
     } else {
         ReceiptCheck::Mismatched
@@ -450,7 +464,7 @@ pub(crate) fn receipt_matches(
 
 /// Converts [`ProjectAuthority`] into [`Repository`].
 #[must_use = "Pass the repository kind to ProjectRequest or ProjectToRead."]
-pub(crate) const fn repository_kind<O>(inputs: &ProjectInputs<'_, O>) -> Repository {
+pub(crate) const fn repository_kind(inputs: &ProjectInputs<'_>) -> Repository {
     match inputs.authority {
         ProjectAuthority::Given => Repository::Given,
         ProjectAuthority::Disk(_) => Repository::Disk,
@@ -655,7 +669,7 @@ where
         return ObservationFreshness::Fresh;
     }
     let paths: Vec<FilePath> = observed.iter().map(|item| item.path.clone()).collect();
-    if observe.entries(&paths).as_slice() == observed {
+    if observe.entries(&paths).as_ref() == observed {
         ObservationFreshness::Fresh
     } else {
         ObservationFreshness::Stale
@@ -664,8 +678,8 @@ where
 
 /// Builds the full cache key for closed project collection including root check and input digest.
 #[must_use = "Pass ClosedPopulationKey to ClosedPopulations::find or ProjectCollectService::ensure_closed_population."]
-fn closed_population_key<S, O>(
-    inputs: &ProjectInputs<'_, O>,
+fn closed_population_key<S>(
+    inputs: &ProjectInputs<'_>,
     inventory_files: &[RequestFile<'_>],
     joined: &JoinedHandovers<S>,
     wanted: &[Relation],
@@ -737,7 +751,7 @@ where
     L: LanguagePort<Instruments = I>,
     Cat: Catalog,
     Sym: SymbolTable,
-    M: MissingContribution,
+    M: MissingServicePort,
     D: InternServicePort<Instruments = I>,
     I: Instruments,
 {
@@ -858,7 +872,7 @@ where
         let observe_start = self
             .instruments
             .enter(CrossFilePoint::PopulationObserve.into());
-        let observed = observe_sorted_entries(req.inputs.observe, &mut entries);
+        let observed = observe_sorted_entries(req.observe, &mut entries);
         self.instruments.leave(observe_start, &[]);
         observed
     }
@@ -934,7 +948,7 @@ where
             wanted,
         };
         let mut symbols = Symbols::default();
-        let mut rows = ProjectFileRows::new();
+        let mut rows = ProjectFileRows::default();
         let answer_res = self.language.project(&read_req, &mut symbols, &mut rows);
         // Drop cloned notes and manifests immediately after provider resolution finishes so
         // they never coexist with writer draining and table packing.
@@ -989,7 +1003,7 @@ where
             partials,
             refused,
             consulted: answer.consulted,
-            observed: observed.as_slice().to_vec(),
+            observed: observed.as_ref().to_vec(),
         })
     }
 }
@@ -999,7 +1013,7 @@ where
     L: LanguagePort<Instruments = I>,
     Cat: Catalog + Send + Sync,
     Sym: SymbolTable + Send + Sync,
-    M: MissingContribution,
+    M: MissingServicePort,
     D: InternServicePort<Instruments = I>,
     I: Instruments,
 {
@@ -1015,7 +1029,7 @@ where
     {
         let key = closed_population_key(req.inputs, req.inventory_files, req.joined, req.wanted);
         if let Some(cached) = retained.find(&key) {
-            if check_observation_freshness(req.inputs.observe, &cached.observed)
+            if check_observation_freshness(req.observe, &cached.observed)
                 == ObservationFreshness::Fresh
             {
                 if let Some(promoted) = retained.find_and_promote(&key) {

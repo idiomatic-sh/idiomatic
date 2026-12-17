@@ -8,27 +8,41 @@ use crate::cross_file::concepts::{joined, last_reader, readiness};
 use crate::cross_file::types::{
     ClosedRule, CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot,
 };
-use crate::scan::concepts::answers::types::RowKeeping;
-use crate::scan::concepts::file_relations::interface::HostTables;
-use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::types::RowKeeping;
+
+use crate::host_tables::interface::HostTablesServicePort as HostTables;
+use crate::scan::types::BindingPlace;
+
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{BindingLayout, HostSource, RequestPlace, ScanBinding};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_language::{
-    FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
-    ProjectSearchScope, RootPath,
-};
-use ryo_operators::{
-    FileBuffers, HostedNumber, PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal, StepNumber,
-};
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ObservedEntryState;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::RootPath;
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::run::types::FileBuffers;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
 use ryo_plan::lower::types::{BindingSlice, EmitSubject, Plan, PlanEmit, PlannedRule, RuleEmit};
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
-use ryo_programs::{
-    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
-    ProgramBase, Programs,
-};
+use ryo_programs::load::types::Admission;
+use ryo_programs::load::types::AdmittedRule;
+use ryo_programs::load::types::HostFiles;
+use ryo_programs::load::types::HostSlicing;
+use ryo_programs::load::types::InventoryNeed;
+use ryo_programs::load::types::LayoutUse;
+use ryo_programs::load::types::LoadEntry;
+use ryo_programs::load::types::ProgramBase;
+use ryo_programs::load::types::Programs;
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
@@ -98,7 +112,8 @@ fn check(svc: &impl FramingServicePort<Off>) {
 
     let factory = Store::default();
     let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words =
+        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("n".to_owned()),
         kind: CellKind::Number,
@@ -178,7 +193,8 @@ fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
     let svc = framing();
     let factory = Store::default();
     let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words =
+        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("path".to_owned()),
@@ -288,7 +304,8 @@ impl FileProject for StubObs {
 
 fn empty_joined() -> JoinedHandovers<TestStore> {
     JoinedHandovers {
-        words: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        words: crate::cross_file::service_test::dictionaries(Off)
+            .layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
@@ -515,7 +532,8 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
     let missing_ids = BTreeSet::new();
     let base_ids = FxHashMap::default();
     let mut shard_paths = ShardPaths::borrowing(&[], &base_ids);
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words =
+        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let factory = TestStore::default();
     let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut table_cache = ShardTableCache::default();
@@ -550,7 +568,7 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
 
 fn framing() -> impl FramingServicePort<Off> {
     let catalog = Arc::new(CatalogService);
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::cross_file::service_test::dictionaries(Off);
     super::factory::new(
         Arc::clone(&catalog),
         joined::factory::new(Arc::clone(&catalog), dictionaries.clone(), Off),

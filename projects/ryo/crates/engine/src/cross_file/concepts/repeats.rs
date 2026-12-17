@@ -1,9 +1,9 @@
 //! Cross-request repeat answer memoization (`EvaluatedMemo`) with cell-budget accounting and
 //! intermediate node result seeding (`NodeReuseMemo`).
 
-pub(crate) mod factory;
-pub(crate) mod interface;
-pub(crate) mod service;
+pub mod factory;
+pub mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

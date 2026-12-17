@@ -2,7 +2,8 @@
 use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use crate::cross_file::types::RequestFile;
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
-use ryo_language::{FilePath, SourcePath};
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::SourcePath;
 use ryo_relations::CatalogService;
 use ryo_relations::cells::types::FileId;
 use std::sync::Arc;

@@ -8,12 +8,17 @@ use crate::cross_file::constants::NULL_WORD;
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_language::FilePath;
+use ryo_language::author::types::FilePath;
+use ryo_operators::PlanInputs as _;
+use ryo_operators::RenderRows as _;
+use ryo_operators::Resources as _;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::errors::RenderContext;
+use ryo_operators::render_rows::types::RenderOutcome;
+use ryo_operators::render_rows::types::RenderRequest;
+use ryo_operators::run::types::FileBuffers;
+use ryo_operators::run::types::RunPhase;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{
-    FileBuffers, OperatorFault, PlanInputs as _, RenderContext, RenderOutcome, RenderRequest,
-    RenderRows as _, Resources as _, RunPhase,
-};
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
@@ -57,13 +62,14 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
         matches!(inputs.phase(), RunPhase::AfterLastFile(subjects) if subjects.0.len() == 1_usize)
     );
 
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict =
+        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let paths = [
         FilePath::from(String::new()),
         FilePath::from("a.txt".to_owned()),
     ];
     let mut resources = PhaseResources {
-        dictionaries: &ryo_symbols::factory::new(Off),
+        dictionaries: &crate::cross_file::service_test::dictionaries(Off),
         symbols: &mut dict,
         base_paths: &paths,
         extra_paths: &[],
@@ -194,7 +200,7 @@ fn out_of_range_cells_map_to_null_and_file_count_overflow_is_refused() {
 fn materialization_maps_inventory_paths_to_the_workers_file_numbers() {
     let service = super::factory::new(
         Arc::new(CatalogService),
-        ryo_symbols::factory::new(Off),
+        crate::cross_file::service_test::dictionaries(Off),
         Off,
     );
     check(&service);
@@ -232,7 +238,8 @@ fn check(service: &impl JoinedServicePort) {
     let _previous = inverse.insert(existing.clone(), FileId::from(0_u32));
     let base = [existing];
     let mut paths = ShardPaths::borrowing(&base, &inverse);
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words =
+        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let result = service
         .materialize_project_table(
             Relation::FilesystemFile,

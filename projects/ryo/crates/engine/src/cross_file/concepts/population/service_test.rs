@@ -1,11 +1,12 @@
 //! Unit tests for `PopulationService`, `ProjectTables`, and `read_visit_tables`.
 use super::interface::PopulationServicePort;
-use super::service::{PopulationParts, ProjectPopulation};
+use super::service::ProjectPopulation;
+use super::types::PopulationParts;
 use super::types::{PopulationCatalog, VisitContext, VisitReadRequest};
 use crate::ProjectSourceParts;
 use crate::cross_file::concepts::project_collect::service::SymbolInterner;
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot};
-use crate::scan::concepts::crossing_origins::interface::ProjectTables;
+use crate::project_tables::interface::ProjectTablesServicePort as ProjectTables;
 use crate::scan::concepts::crossing_origins::types::{ProjectFileRead, WitnessAvailability};
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
@@ -13,20 +14,61 @@ use crate::scan::types::FileLanguage;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use rustc_hash::FxHashMap;
-use ryo_language::{
-    AbsenceCause, Bytes, Coverage, FieldNames, FilePath, FileProject, FileRelation, FixedNames,
-    GivenProjectInventory, KindBits, LanguageBuild, LanguageConnection, LanguageError,
-    LanguageName, LanguageNumber, LanguagePort, LinkedNames, ManifestName, ManifestReading,
-    NoteRequest, NumberedReader, ObservedEntries, ObservedEntryState, ParseConfigurationIdentity,
-    PerFileSupport, PrimaryFileRole, ProjectAnswer, ProjectEngine, ProjectEntries, ProjectError,
-    ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectToRead, ProjectUse, Recognition,
-    RenderSupport, Repository, Resolved, RootPath, SkippedDirectory, SourcePath, SourceWords,
-    SymbolTableService, Symbols, ToolMessage, UnknownReasons, WalkEngine, WalkKinds,
-    WalkVocabulary,
-};
+use ryo_language::AbsenceCause;
+use ryo_language::KindBits;
+use ryo_language::LanguageName;
+use ryo_language::SymbolTableService;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::FixedNames;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ManifestName;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ObservedEntryState;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::ProjectEntries;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::language_port::types::ManifestReading;
+use ryo_language::connection::concepts::language_port::types::ProjectAnswer;
+use ryo_language::connection::concepts::language_port::types::ProjectToRead;
+use ryo_language::connection::concepts::manifest::types::PerFileSupport;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::manifest::types::Resolved;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::connection::concepts::vocabulary::types::LinkedNames;
+use ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
+use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
+use ryo_language::connection::concepts::vocabulary::types::UnknownReasons;
+use ryo_language::connection::concepts::vocabulary::types::WalkKinds;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as WalkEngine;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::LanguageBuild;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::ProjectUse;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::RenderSupport;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::run::types::FileBuffers;
+use ryo_operators::run::types::TextCarriage;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{FileBuffers, RuleOrdinal, TextCarriage};
-use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 use ryo_relations::catalog::types::{
     Column, ColumnKeyness, ColumnLookup, Expansions, FactForm, NameRef, NodeExtent,
     OptionalCapability, ProjectNamespaceMembershipRow, Relation, RelationLookup, RowScope,
@@ -165,7 +207,7 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
         stores: Arc::clone(&factory),
         catalog: Arc::new(CatalogService),
         instruments: Off,
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::cross_file::service_test::dictionaries(Off),
     };
     let svc = super::factory::new(PopulationParts {
         sources: selected.clone(),
@@ -186,7 +228,8 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     let shape = catalog_shape(&CatalogService, Relation::PackageDependency);
     let prep = buffers.writes().prepare(&shape);
     let mut fill = buffers.writes().write_filled(&prep);
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words =
+        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     assert_eq!(
         pop.witness(
             Relation::PackageDependency,
@@ -235,7 +278,7 @@ where
         catalog,
         interner: SymbolInterner::new(
             Arc::new(SymbolTableService),
-            ryo_symbols::factory::new(kit.clone()),
+            crate::cross_file::service_test::dictionaries(kit.clone()),
         ),
         projector: ryo_relations::factory::new(kit.clone()),
         instruments: kit,
@@ -250,7 +293,8 @@ fn missing_inventory_path_returns_exact_inventory_refusal() {
     let prep = buffers.writes().prepare(&shape);
     let visit = sample_visit(vec![FilePath::from("a.txt".to_owned())]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words =
+        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let mut fills = [buffers.writes().write_filled(&prep)];
     let mut res = ProjectFileRead::default();
     let pop = empty_population(Off, PopulationCatalog::from_catalog(&CatalogService));
@@ -285,7 +329,8 @@ fn unclaimed_file_counts_one_successful_in_visit_read() {
         FilePath::from("b.txt".to_owned()),
     ]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words =
+        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let mut fills = [buffers.writes().write_filled(&prep)];
     let mut res = ProjectFileRead::default();
     let pop = empty_population(Off, PopulationCatalog::from_catalog(&CatalogService));
@@ -383,7 +428,8 @@ fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
     let pop = empty_population(Off, PopulationCatalog::from_catalog(&SingleColCatalog));
     let visit = sample_visit(vec![FilePath::from("a.txt".to_owned())]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words =
+        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let mut fills = [buffers.writes().write_filled(&prep)];
     let mut res = ProjectFileRead::default();
     let notes = Bytes::default();
@@ -560,7 +606,8 @@ fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counti
     let mut visit = sample_visit(vec![FilePath::from("a.ts".to_owned())]);
     visit.connections.push(conn);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words =
+        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let mut fills = [buffers.writes().write_filled(&prep)];
     let mut res = ProjectFileRead::default();
     let pop = empty_population(Off, PopulationCatalog::from_catalog(&CatalogService));
@@ -714,7 +761,7 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
             stores: factory,
             catalog: Arc::new(CatalogService),
             instruments: Off,
-            dictionaries: ryo_symbols::factory::new(Off),
+            dictionaries: crate::cross_file::service_test::dictionaries(Off),
         },
         description: DescriptionService,
         projector: ryo_relations::factory::new(Off),
@@ -774,7 +821,8 @@ fn visit_delivers_partial_through_the_selected_projector_and_writer() {
         .prepare(&catalog_shape(&CatalogService, relation));
     let mut fills = [buffers.writes().write_filled(&prep)];
     let mut result = ProjectFileRead::default();
-    let mut words = ryo_symbols::factory::new(kit.clone()).layer(&FrozenDictionary::default());
+    let mut words = crate::cross_file::service_test::dictionaries(kit.clone())
+        .layer(&FrozenDictionary::default());
     let request = VisitReadRequest {
         file: FileId::from(7_u32),
         path: SourcePath::from("a.py"),

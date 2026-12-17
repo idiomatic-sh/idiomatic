@@ -2,7 +2,7 @@
 use super::{interface::LastReaderServicePort, service::LastReaderService};
 use instrumentation::Instruments;
 /// Bind the selected collaborators for cross-file evaluation.
-pub(crate) fn new<I>(instruments: I) -> impl LastReaderServicePort
+pub fn new<I>(instruments: I) -> impl LastReaderServicePort
 where
     I: Instruments,
 {

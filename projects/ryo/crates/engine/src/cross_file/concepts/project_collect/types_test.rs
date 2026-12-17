@@ -1,11 +1,11 @@
 //! Unit tests for `ProjectRowCollector` staging rows and partials.
 use super::types::{ProjectRowCollector, RawWord, RowWidth};
 use instrumentation::recording::Recorder;
-use ryo_language::ProjectFileRows;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_relations::catalog::types::{FilesystemFileRow, Relation, SourceDependencyRow};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::form::interface::FormServicePort as _;
-use ryo_relations::form::interface::FormSessionsServicePort as _;
+use ryo_relations::form::interface::FormServicePort as _;
 use ryo_relations::row_writer::interface::Rows;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_table::table::types::ByteSpan;
@@ -41,7 +41,7 @@ fn project_row_collector_stages_rows_and_partials() {
 fn draining_typed_project_rows_preserves_words_and_partial_scope() {
     let kit = Recorder::default();
     let projector = ryo_relations::factory::new(kit.clone());
-    let mut staged = ProjectFileRows::new();
+    let mut staged = ProjectFileRows::default();
     staged.write(SourceDependencyRow {
         source: 3_u32.into(),
         target: 7_u32.into(),

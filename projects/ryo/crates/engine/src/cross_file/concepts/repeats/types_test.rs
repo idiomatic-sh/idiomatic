@@ -8,9 +8,9 @@ type TestStore = Store;
 
 #[test]
 fn node_reuse_memo_enables_only_for_multiple_requests() {
-    let single = NodeReuseMemo::<TestStore>::new(Count::from(1_usize));
+    let single = NodeReuseMemo::<TestStore>::from(Count::from(1_usize));
     assert_eq!(single.toggle, ReuseToggle::Disabled);
-    let multi = NodeReuseMemo::<TestStore>::new(Count::from(2_usize));
+    let multi = NodeReuseMemo::<TestStore>::from(Count::from(2_usize));
     assert_eq!(multi.toggle, ReuseToggle::Enabled);
 
     let evaluated = EvaluatedMemo::<TestStore>::default();

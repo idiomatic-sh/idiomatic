@@ -1,46 +1,51 @@
-//! Concrete `CrossFileService<E>` implementation and its `CrossFileEnv` collaborator environment.
-use super::concepts::carry::types::{Handover, TransferVocabulary};
+//! Cross-file coordination, project reuse and worker dispatch.
+use super::concepts::carry::interface::JoinServicePort;
+use super::concepts::carry::types::SeedPrefix;
+use super::concepts::population::interface::PopulationReadServicePort as _;
+use super::interface::{CrossFileSessionServicePort, ProjectSessionServicePort};
+use crate::cross_file::types::{ClosedPopulations, Handover, TransferVocabulary};
+use core::ops::Deref;
+
 use super::concepts::framing::types::{RequestIndex, ShardData};
 use super::concepts::joined::types::JoinedHandovers;
-use super::concepts::missing::interface::MissingContribution;
 use super::concepts::population::interface::PopulationServicePort;
-use super::concepts::population::service::ProjectPopulation;
 use super::concepts::population::types::{
-    ClosedPopulations, CollectedPopulation, CollectedRequests, InventoryInputsDigest,
-    ProjectPopulationSlot,
+    CollectedPopulation, CollectedRequests, InventoryInputsDigest, ProjectPopulationSlot,
 };
 use super::concepts::project_collect::service as project_collect;
 use super::concepts::project_collect::types::{
     ClosedCollectRequest, DigestState, ObservationFreshness,
 };
-use super::concepts::source_read::interface::CrossFileSource;
-use super::concepts::spread::interface::CrossFileSpread;
-use super::concepts::spread::types::CrossFileJobs;
 use super::errors::CrossFileError;
-use super::interface::{CrossFileServicePort, RuleBudgetServicePort};
+use super::interface::CrossFileServicePort;
+use super::types::CrossFileParts;
 use super::types::{
     CrossFileAnswers, CrossFileCount, CrossFilePoint, CrossFileRun, CrossFileWorkers, Handovers,
     ProjectAuthority, ProjectInputs, RequestDependencies, RequestUnread,
 };
-use crate::completeness::types::CompletenessParts;
 use crate::cross_file::concepts::carry::interface::CarryServicePort;
 use crate::cross_file::concepts::evaluate::interface::EvaluateServicePort;
 use crate::cross_file::concepts::framing::interface::FramingServicePort;
 use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
 use crate::cross_file::concepts::project_collect::interface::ProjectCollectServicePort;
-use crate::scan::concepts::answers::types::AbsentWord;
-use crate::scan::concepts::file_relations::interface::HostTables;
-use crate::scan::concepts::outcomes::types::RuleAnswer;
-use crate::scan::interface::CrossFileSink;
+use crate::scan::types::AbsentWord;
+use crate::source_read::interface::SourceReadServicePort;
+use crate::spread::interface::DispatchServicePort as _;
+use crate::spread::interface::SpreadServicePort;
+use crate::spread::types::CrossFileJobs;
+
+use crate::host_tables::interface::HostTablesServicePort as HostTables;
+use crate::scan::types::RuleAnswer;
+
+use crate::scan::interface::CrossFileSinkServicePort;
 use crate::scan::types::RequestPlace;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
-use ryo_language::{FileProject, LanguagePort, SymbolTable};
-use ryo_operators::{OperatorCatalog, RuleOrdinal, Run};
-use ryo_programs::Programs;
-use ryo_relations::catalog::interface::Catalog;
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_programs::load::types::ProgramSymbolsView;
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::form::interface::FormSessionsServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
@@ -49,138 +54,9 @@ use ryo_table::table::types::Count;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use ryo_tree::locate::interface::LocateServicePort as Locate;
-use ryo_tree::trees::interface::TreesServicePort;
 use std::sync::Arc;
 
-/// Collaborator environment injected into [`CrossFileService`].
-pub trait CrossFileEnv: Send + Sync {
-    /// Static linked-language port used for pre-file and closed project reads.
-    type Language: LanguagePort<Instruments = Self::Instruments>;
-    /// Creates the dictionaries used by workers and the coordinator.
-    type Dictionaries: InternServicePort<Instruments = Self::Instruments>;
-    /// Creates the empty semantic tree required by cross-file evaluation.
-    type Trees: TreesServicePort;
-    /// Table store factory creating one worker store per shard.
-    type Stores: StoreFactory + Send + Sync;
-    /// Host table supplier fixed by the composing edge.
-    type Host: HostTables;
-    /// Static catalog metadata.
-    type Catalog: Catalog + Send + Sync;
-    /// Static operator catalog metadata.
-    type Operators: OperatorCatalog + Send + Sync;
-    /// Language symbol table reader for decoding language symbols during project reads.
-    type Symbols: SymbolTable + Send + Sync;
-    /// Selected projector for live typed project batches.
-    type Projector: FormSessionsServicePort + Send + Sync + Clone;
-    /// Operator graph evaluator.
-    type Run: Run<<Self::Stores as StoreFactory>::Store> + Send + Sync;
-    /// Template line/column locator cloned per file on each shard.
-    type Locate: Locate + Clone + Send + Sync;
-    /// Shard spreading policy (`SerialSpread` or a scheduler-backed implementation).
-    type Spread: CrossFileSpread<<Self::Stores as StoreFactory>::Store>;
-    /// Per-rule budget guard (unbounded or resident-memory guard).
-    type Budget: RuleBudgetServicePort;
-    /// Late open error lookup for inventory slots missing a contribution.
-    type Missing: MissingContribution;
-    /// Measuring adapter for `cross_file.*` points and outcomes.
-    type Instruments: Instruments + Clone;
-}
-
-/// Collaborators supplied to the cross-file selection.
-pub struct CrossFileParts<E, Population, Policy>
-where
-    E: CrossFileEnv,
-{
-    /// Prepared per-file population builder, sharing the selected catalog and stores.
-    pub population: Population,
-    /// Worker file tree factory.
-    pub trees: E::Trees,
-    /// Execution and classification share operator lookup with readiness.
-    pub completeness: CompletenessParts<E::Run, Policy, E::Operators>,
-    /// Template line/column locator cloned per file on each shard.
-    pub locate: E::Locate,
-    /// Shard spreading policy.
-    pub spread: E::Spread,
-    /// Per-rule budget guard.
-    pub budget: E::Budget,
-    /// Late open error lookup for inventory slots missing a contribution.
-    pub missing: E::Missing,
-}
-
-impl<E, Population, Policy> Debug for CrossFileParts<E, Population, Policy>
-where
-    E: CrossFileEnv,
-{
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(CrossFileParts))
-            .finish_non_exhaustive()
-    }
-}
-
-/// Per-file tables returned by this environment's builder.
-type PopulationFor<E> = ProjectPopulation<
-    <E as CrossFileEnv>::Stores,
-    <E as CrossFileEnv>::Instruments,
-    <E as CrossFileEnv>::Symbols,
-    <E as CrossFileEnv>::Projector,
-    <E as CrossFileEnv>::Dictionaries,
->;
-
-/// Concrete [`CrossFileServicePort`] service owning its constructed sub-services and collaborators.
-pub(super) struct CrossFileService<E, Population, Transfer, Collect, Frame, Shard, Readers>
-where
-    E: CrossFileEnv,
-    Population: PopulationServicePort<Instruments = E::Instruments, Population = PopulationFor<E>>
-        + Send
-        + Sync,
-    Transfer: CarryServicePort<E::Dictionaries>,
-    Collect: ProjectCollectServicePort,
-    Frame: FramingServicePort<E::Instruments>,
-    Shard: EvaluateServicePort<E::Stores, E::Locate, E::Instruments>,
-    Readers: LastReaderServicePort,
-{
-    /// Shared worker store factory.
-    stores: Arc<E::Stores>,
-    /// Handover suffix finalization and coordinator join sub-service.
-    carry: Transfer,
-    /// Opens worker handovers and replaces the shared coordinator dictionary.
-    dictionaries: E::Dictionaries,
-    /// Pre-scan per-file project population sub-service.
-    population: Population,
-    /// Closed project population collection and caching sub-service.
-    project_collect: Collect,
-    /// Work-group planning and framing sub-service.
-    framing: Frame,
-    /// Interleaved shard evaluation sub-service.
-    evaluate: Shard,
-    /// Last-reader release sub-service.
-    last_reader: Readers,
-    /// Shard spread policy.
-    spread: E::Spread,
-    /// Measuring adapter.
-    instruments: E::Instruments,
-}
-
-impl<E, Population, Transfer, Collect, Frame, Shard, Readers> Debug
-    for CrossFileService<E, Population, Transfer, Collect, Frame, Shard, Readers>
-where
-    E: CrossFileEnv,
-    Population: PopulationServicePort<Instruments = E::Instruments, Population = PopulationFor<E>>
-        + Send
-        + Sync,
-    Transfer: CarryServicePort<E::Dictionaries>,
-    Collect: ProjectCollectServicePort,
-    Frame: FramingServicePort<E::Instruments>,
-    Shard: EvaluateServicePort<E::Stores, E::Locate, E::Instruments>,
-    Readers: LastReaderServicePort,
-{
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(CrossFileService))
-            .finish_non_exhaustive()
-    }
-}
-
+use super::types::CollectedRequestSlots;
 /// Whether two [`ProjectAuthority`] values denote the same repository authority.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AuthorityMatch {
@@ -219,10 +95,10 @@ fn same_project_authority(
 }
 
 /// Reports whether two requests share identical closed-project collection inputs.
-fn same_collection_inputs<O>(
-    left: &ProjectInputs<'_, O>,
+fn same_collection_inputs(
+    left: &ProjectInputs<'_>,
     left_digest: InventoryInputsDigest,
-    right: &ProjectInputs<'_, O>,
+    right: &ProjectInputs<'_>,
     right_digest: InventoryInputsDigest,
 ) -> InputMatch {
     if left_digest == right_digest
@@ -250,21 +126,6 @@ struct CoalescedCollectionGroup {
     members: Vec<RequestIndex>,
     /// Sorted deduplicated union of wanted project relations across [`Self::members`].
     union_wanted: Vec<Relation>,
-}
-
-/// Mutable accumulators populated while resolving coalesced closed-project populations.
-struct CollectedRequestSlots<P>
-where
-    P: Send + Sync + 'static,
-{
-    /// Deduplicated active closed populations indexed by [`ProjectPopulationSlot::Active`].
-    active_populations: Vec<Arc<CollectedPopulation<P>>>,
-    /// Per-request population slot assignments.
-    pop_slots: Vec<ProjectPopulationSlot>,
-    /// Per-request consulted/observed dependency metadata in original request order.
-    dependencies_by_req: Vec<Option<RequestDependencies>>,
-    /// Per-request unread file lists in original request order.
-    unread_by_req: Vec<Option<RequestUnread>>,
 }
 
 impl<P> CollectedRequestSlots<P>
@@ -312,10 +173,12 @@ where
 }
 
 /// Mutable coordinator context passed when resolving coalesced closed-project population groups.
-struct PopulationCollectContext<'a, S, H, O>
+struct PopulationCollectContext<'a, S, H, O, C>
 where
     S: Tables,
 {
+    /// Collection bound to this coordinator.
+    project_collect: &'a C,
     /// Active cross-file run holding requests.
     run: &'a CrossFileRun<'a, H, O>,
     /// Per-request sorted wanted relation lists.
@@ -330,64 +193,19 @@ where
     slots: CollectedRequestSlots<S::Packed>,
 }
 
-impl<E, Population, Transfer, Collect, Frame, Shard, Readers>
-    CrossFileService<E, Population, Transfer, Collect, Frame, Shard, Readers>
-where
-    E: CrossFileEnv,
-    Population: PopulationServicePort<Instruments = E::Instruments, Population = PopulationFor<E>>
-        + Send
-        + Sync,
-    Transfer: CarryServicePort<E::Dictionaries>,
-    Collect: ProjectCollectServicePort,
-    Frame: FramingServicePort<E::Instruments>,
-    Shard: EvaluateServicePort<E::Stores, E::Locate, E::Instruments>,
-    Readers: LastReaderServicePort,
+impl<S: Tables, H, O: FileProject, C: ProjectCollectServicePort>
+    PopulationCollectContext<'_, S, H, O, C>
 {
-    /// Bind the worker roles chosen by the cross-file factory.
-    pub(super) fn new(
-        stores: Arc<E::Stores>,
-        population: Population,
-        CrossFileWorkers {
-            carry,
-            project_collect,
-            framing,
-            evaluate,
-            last_reader,
-        }: CrossFileWorkers<Transfer, Collect, Frame, Shard, Readers>,
-        dictionaries: E::Dictionaries,
-        spread: E::Spread,
-        instruments: E::Instruments,
-    ) -> Self {
-        Self {
-            stores,
-            carry,
-            dictionaries,
-            population,
-            project_collect,
-            framing,
-            evaluate,
-            last_reader,
-            spread,
-            instruments,
-        }
-    }
-
     /// Collects one coalesced request group using its union `wanted` set, falling back to exact
     /// per-member collection if distinct subsets hit a refusal or unread file.
-    fn resolve_coalesced_group<O>(
-        &self,
-        mut group: CoalescedCollectionGroup,
-        ctx: &mut PopulationCollectContext<'_, <E::Stores as StoreFactory>::Store, E::Host, O>,
-    ) where
-        O: FileProject,
-    {
+    fn resolve_coalesced_group(&mut self, mut group: CoalescedCollectionGroup) {
         group.union_wanted.sort_unstable();
         group.union_wanted.dedup();
-        let Some(rep_req) = ctx.run.requests.get(group.representative.0) else {
+        let Some(rep_req) = self.run.requests.get(group.representative.0) else {
             return;
         };
         let has_distinct_subsets = group.members.iter().any(|&idx| {
-            ctx.per_req_wanted
+            self.per_req_wanted
                 .get(idx.0)
                 .is_some_and(|member_wanted| member_wanted != &group.union_wanted)
         });
@@ -404,14 +222,15 @@ where
         } else {
             let union_collect = ClosedCollectRequest {
                 inputs: &rep_req.inputs,
+                observe: rep_req.observe,
                 inventory_files: rep_req.inventory_files,
-                joined: ctx.joined,
+                joined: self.joined,
                 wanted: &group.union_wanted,
             };
             Some(self.project_collect.ensure_closed_population(
-                ctx.coord_store,
+                self.coord_store,
                 &union_collect,
-                ctx.retained,
+                self.retained,
             ))
         };
         match union_outcome {
@@ -419,102 +238,291 @@ where
                 if (!has_distinct_subsets || pop.refused.is_empty())
                     && group.members.iter().all(|&member_idx| {
                         member_idx == group.representative
-                            || ctx
+                            || self
                                 .run
                                 .requests
                                 .get(member_idx.0)
                                 .is_some_and(|member_req| {
                                     project_collect::check_observation_freshness(
-                                        member_req.inputs.observe,
+                                        member_req.observe,
                                         &pop.observed,
                                     ) == ObservationFreshness::Fresh
                                 })
                     }) =>
             {
-                let slot = Count::from(ctx.slots.active_populations.len());
+                let slot = Count::from(self.slots.active_populations.len());
                 for &member_idx in &group.members {
-                    if let Some(member_req) = ctx.run.requests.get(member_idx.0) {
-                        ctx.slots
-                            .record_member(member_idx, member_req.request, slot, pop.as_ref());
+                    if let Some(member_req) = self.run.requests.get(member_idx.0) {
+                        self.slots.record_member(
+                            member_idx,
+                            member_req.request,
+                            slot,
+                            pop.as_ref(),
+                        );
                     }
                 }
-                ctx.slots.active_populations.push(pop);
+                self.slots.active_populations.push(pop);
             }
             Some(Err(refusal)) if !has_distinct_subsets => {
                 for &member_idx in &group.members {
-                    if let Some(target) = ctx.slots.pop_slots.get_mut(member_idx.0) {
+                    if let Some(target) = self.slots.pop_slots.get_mut(member_idx.0) {
                         *target = ProjectPopulationSlot::Refused(refusal.clone());
                     }
                 }
             }
             None | Some(Ok(_) | Err(_)) => {
-                self.collect_group_members_individually(&group.members, ctx);
+                self.collect_group_members_individually(&group.members);
             }
         }
     }
 
     /// Collects each member request in `members` with its own exact `wanted` relation subset.
-    fn collect_group_members_individually<O>(
-        &self,
-        members: &[RequestIndex],
-        ctx: &mut PopulationCollectContext<'_, <E::Stores as StoreFactory>::Store, E::Host, O>,
-    ) where
-        O: FileProject,
-    {
+    fn collect_group_members_individually(&mut self, members: &[RequestIndex]) {
         for &member_idx in members {
             let (Some(member_req), Some(member_wanted)) = (
-                ctx.run.requests.get(member_idx.0),
-                ctx.per_req_wanted.get(member_idx.0),
+                self.run.requests.get(member_idx.0),
+                self.per_req_wanted.get(member_idx.0),
             ) else {
                 continue;
             };
             let collect_req = ClosedCollectRequest {
                 inputs: &member_req.inputs,
+                observe: member_req.observe,
                 inventory_files: member_req.inventory_files,
-                joined: ctx.joined,
+                joined: self.joined,
                 wanted: member_wanted,
             };
             match self.project_collect.ensure_closed_population(
-                ctx.coord_store,
+                self.coord_store,
                 &collect_req,
-                ctx.retained,
+                self.retained,
             ) {
                 Ok(pop) => {
-                    let slot = Count::from(ctx.slots.active_populations.len());
-                    ctx.slots
+                    let slot = Count::from(self.slots.active_populations.len());
+                    self.slots
                         .record_member(member_idx, member_req.request, slot, pop.as_ref());
-                    ctx.slots.active_populations.push(pop);
+                    self.slots.active_populations.push(pop);
                 }
                 Err(refusal) => {
-                    if let Some(target) = ctx.slots.pop_slots.get_mut(member_idx.0) {
+                    if let Some(target) = self.slots.pop_slots.get_mut(member_idx.0) {
                         *target = ProjectPopulationSlot::Refused(refusal);
                     }
                 }
             }
         }
     }
+}
+/// An edge-selected policy and recorder, or a scoped loan on the selected policy.
+pub(super) struct CrossFileService<P, I> {
+    /// Constant for the life of the service or loan.
+    selected: P,
+    /// The selected recorder, or invocation-specific binding on a loan.
+    binding: I,
+}
+impl<P, I> From<(P, I)> for CrossFileService<P, I> {
+    fn from((selected, binding): (P, I)) -> Self {
+        Self { selected, binding }
+    }
+}
+impl<A, F, Population, Transfer, Collect, Frame, Shard, Readers, D, Spread, I>
+    CrossFileService<
+        CrossFileParts<
+            CrossFileWorkers<A, Transfer, Collect, Frame, Shard, Readers>,
+            Population,
+            D,
+            Spread,
+        >,
+        I,
+    >
+where
+    A: Deref<Target = F> + Send + Sync,
+    F: StoreFactory + Send + Sync,
+    Population: PopulationServicePort<Instruments = I> + Send + Sync,
+    Transfer: CarryServicePort<D>,
+    Collect: ProjectCollectServicePort,
+    Frame: FramingServicePort<I>,
+    Shard: EvaluateServicePort<F>,
+    Readers: LastReaderServicePort,
+    D: InternServicePort<Instruments = I>,
+    Spread: SpreadServicePort<F::Store>,
+    I: Instruments,
+{
+    /// Install each worker and the selected recorder exactly once.
+    pub(super) fn new(
+        population: Population,
+        workers: CrossFileWorkers<A, Transfer, Collect, Frame, Shard, Readers>,
+        dictionaries: D,
+        spread: Spread,
+        instruments: I,
+    ) -> Self {
+        Self {
+            selected: CrossFileParts {
+                workers,
+                population,
+                dictionaries,
+                spread,
+            },
+            binding: instruments,
+        }
+    }
+}
+impl<A, F, Population, Transfer, Collect, Frame, Shard, Readers, D, Spread, I> CrossFileServicePort
+    for CrossFileService<
+        CrossFileParts<
+            CrossFileWorkers<A, Transfer, Collect, Frame, Shard, Readers>,
+            Population,
+            D,
+            Spread,
+        >,
+        I,
+    >
+where
+    A: Deref<Target = F> + Send + Sync,
+    F: StoreFactory + Send + Sync,
+    Population: PopulationServicePort<Instruments = I> + Send + Sync,
+    Transfer: CarryServicePort<D>,
+    Collect: ProjectCollectServicePort,
+    Frame: FramingServicePort<I>,
+    Shard: EvaluateServicePort<F>,
+    Readers: LastReaderServicePort,
+    D: InternServicePort<Instruments = I>,
+    Spread: SpreadServicePort<F::Store>,
+    I: Instruments,
+{
+    type Population = Population::Population;
+    type Store = F::Store;
+    type Stores = F;
+    type Instruments = I;
+    type Dictionaries = D;
+    type Project<'a, O>
+        = CrossFileService<&'a Self, &'a O>
+    where
+        Self: 'a,
+        O: FileProject + 'a;
+    type Session<'a, H, O>
+        = CrossFileService<&'a Self, CrossFileRun<'a, H, O>>
+    where
+        Self: 'a,
+        H: HostTables + 'a,
+        O: FileProject + SourceReadServicePort + 'a;
+    fn handover(
+        &self,
+        prefix: &FrozenDictionary,
+        absent: AbsentWord,
+        vocabularies: &[TransferVocabulary<'_>],
+    ) -> Handover<Self::Store> {
+        Handover::from((prefix, absent, vocabularies, &self.selected.dictionaries))
+    }
 
+    /// Open the worker's per-file intake and borrow its handover until the sink drops.
+    fn file<'a>(
+        &'a self,
+        handover: &'a mut Handover<Self::Store>,
+    ) -> impl CrossFileSinkServicePort<Self::Store, Self::Instruments> + 'a {
+        self.selected.workers.carry.file(handover)
+    }
+
+    fn receive(&self, handover: &mut Handover<Self::Store>) {
+        self.selected.workers.carry.finalize_handover(handover);
+    }
+}
+impl<A, F, Population, Transfer, Collect, Frame, Shard, Readers, D, Spread, I, O: FileProject>
+    ProjectSessionServicePort<Population::Population>
+    for CrossFileService<
+        &CrossFileService<
+            CrossFileParts<
+                CrossFileWorkers<A, Transfer, Collect, Frame, Shard, Readers>,
+                Population,
+                D,
+                Spread,
+            >,
+            I,
+        >,
+        &O,
+    >
+where
+    A: Deref<Target = F> + Send + Sync,
+    F: StoreFactory + Send + Sync,
+    Population: PopulationServicePort<Instruments = I> + Send + Sync,
+    Transfer: CarryServicePort<D>,
+    Collect: ProjectCollectServicePort,
+    Frame: FramingServicePort<I>,
+    Shard: EvaluateServicePort<F>,
+    Readers: LastReaderServicePort,
+    D: InternServicePort<Instruments = I>,
+    Spread: SpreadServicePort<F::Store>,
+    I: Instruments,
+{
+    fn project_population(
+        self,
+        programs: &Programs,
+        selected: &[RuleOrdinal],
+        inputs: ProjectInputs<'_>,
+    ) -> Population::Population {
+        Population::Session::from((&self.selected.selected.population, self.binding))
+            .build_project_population(programs, selected, &inputs)
+    }
+}
+impl<
+    A,
+    F,
+    Population,
+    Transfer,
+    Collect,
+    Frame,
+    Shard,
+    Readers,
+    D,
+    Spread,
+    I,
+    H: HostTables,
+    O: FileProject + SourceReadServicePort,
+>
+    CrossFileService<
+        &CrossFileService<
+            CrossFileParts<
+                CrossFileWorkers<A, Transfer, Collect, Frame, Shard, Readers>,
+                Population,
+                D,
+                Spread,
+            >,
+            I,
+        >,
+        CrossFileRun<'_, H, O>,
+    >
+where
+    A: Deref<Target = F> + Send + Sync,
+    F: StoreFactory + Send + Sync,
+    Population: PopulationServicePort<Instruments = I> + Send + Sync,
+    Transfer: CarryServicePort<D>,
+    Collect: ProjectCollectServicePort,
+    Frame: FramingServicePort<I>,
+    Shard: EvaluateServicePort<F>,
+    Readers: LastReaderServicePort,
+    D: InternServicePort<Instruments = I>,
+    Spread: SpreadServicePort<F::Store>,
+    I: Instruments,
+{
     /// Collects or reuses closed project populations, coalescing requests that share identical
     /// inventory inputs into one union collection pass (falling back to per-request exact `wanted`
     /// collection if the union returns an error or refused files).
-    fn collect_request_populations<O>(
+    fn collect_request_populations(
         &self,
-        run: &CrossFileRun<'_, E::Host, O>,
-        coord_store: &mut <E::Stores as StoreFactory>::Store,
-        joined: &JoinedHandovers<<E::Stores as StoreFactory>::Store>,
-        retained: &mut ClosedPopulations<
-            <<E::Stores as StoreFactory>::Store as PackTables>::Packed,
-        >,
-    ) -> CollectedRequests<<<E::Stores as StoreFactory>::Store as PackTables>::Packed>
+        coord_store: &mut F::Store,
+        joined: &JoinedHandovers<F::Store>,
+        retained: &mut ClosedPopulations<<F::Store as PackTables>::Packed>,
+    ) -> CollectedRequests<<F::Store as PackTables>::Packed>
     where
         O: FileProject,
     {
+        let run = &self.binding;
+        let workers = &self.selected.selected.workers;
         let mut per_req_wanted: Vec<Vec<Relation>> = Vec::new();
         let mut groups: Vec<CoalescedCollectionGroup> = Vec::new();
         for (req_idx, req) in run.requests.iter().enumerate() {
             let mut wanted = Vec::new();
             for closed_rule in req.rules {
-                for rel in self
+                for rel in workers
                     .framing
                     .project_relations_for_rule(req.programs, closed_rule.rule)
                 {
@@ -565,6 +573,7 @@ where
         }
 
         let mut ctx = PopulationCollectContext {
+            project_collect: &workers.project_collect,
             run,
             per_req_wanted: &per_req_wanted,
             coord_store,
@@ -573,7 +582,7 @@ where
             slots: CollectedRequestSlots::empty(Count::from(run.requests.len())),
         };
         for group in groups {
-            self.resolve_coalesced_group(group, &mut ctx);
+            ctx.resolve_coalesced_group(group);
         }
 
         CollectedRequests {
@@ -590,121 +599,103 @@ where
     }
 }
 
-impl<E, Population, Transfer, Collect, Frame, Shard, Readers> CrossFileServicePort
-    for CrossFileService<E, Population, Transfer, Collect, Frame, Shard, Readers>
+impl<
+    A,
+    F,
+    Population,
+    Transfer,
+    Collect,
+    Frame,
+    Shard,
+    Readers,
+    D,
+    Spread,
+    I,
+    H: HostTables,
+    O: FileProject + SourceReadServicePort,
+> CrossFileSessionServicePort<F::Store>
+    for CrossFileService<
+        &CrossFileService<
+            CrossFileParts<
+                CrossFileWorkers<A, Transfer, Collect, Frame, Shard, Readers>,
+                Population,
+                D,
+                Spread,
+            >,
+            I,
+        >,
+        CrossFileRun<'_, H, O>,
+    >
 where
-    E: CrossFileEnv,
-    Population: PopulationServicePort<Instruments = E::Instruments, Population = PopulationFor<E>>
-        + Send
-        + Sync,
-    Transfer: CarryServicePort<E::Dictionaries>,
+    A: Deref<Target = F> + Send + Sync,
+    F: StoreFactory + Send + Sync,
+    Population: PopulationServicePort<Instruments = I> + Send + Sync,
+    Transfer: CarryServicePort<D>,
     Collect: ProjectCollectServicePort,
-    Frame: FramingServicePort<E::Instruments>,
-    Shard: EvaluateServicePort<E::Stores, E::Locate, E::Instruments>,
+    Frame: FramingServicePort<I>,
+    Shard: EvaluateServicePort<F>,
     Readers: LastReaderServicePort,
+    D: InternServicePort<Instruments = I>,
+    Spread: SpreadServicePort<F::Store>,
+    I: Instruments,
 {
-    type Store = <E::Stores as StoreFactory>::Store;
-    type Stores = E::Stores;
-    type Host = E::Host;
-    type Instruments = E::Instruments;
-    type Symbols = E::Symbols;
-    type Projector = E::Projector;
-    type Dictionaries = E::Dictionaries;
-
-    fn project_population<O>(
-        &self,
-        programs: &Programs,
-        selected: &[RuleOrdinal],
-        inputs: ProjectInputs<'_, O>,
-    ) -> PopulationFor<E>
-    where
-        O: FileProject,
-    {
-        self.population
-            .build_project_population(programs, selected, &inputs)
-    }
-
-    fn handover(
-        &self,
-        prefix: &FrozenDictionary,
-        absent: AbsentWord,
-        vocabularies: &[TransferVocabulary<'_>],
-    ) -> Handover<Self::Store> {
-        Handover::new(prefix, absent, vocabularies, &self.dictionaries)
-    }
-
-    /// Open the worker's per-file intake and borrow its handover until the sink drops.
-    fn file<'a>(
-        &'a self,
-        handover: &'a mut Handover<Self::Store>,
-    ) -> impl CrossFileSink<Self::Store, Self::Instruments> + 'a {
-        self.carry.file(handover)
-    }
-
-    fn receive(&self, handover: &mut Handover<Self::Store>) {
-        self.carry.finalize_handover(handover);
-    }
-
-    fn cross_file<O>(
-        &self,
-        run: CrossFileRun<'_, Self::Host, O>,
-        handed: Handovers<Self::Store>,
-        retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
-    ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
-    where
-        O: FileProject + CrossFileSource,
-    {
-        let phase_start = self.instruments.enter(CrossFilePoint::CrossFile.into());
-        let mut coord_store = self.stores.worker(WorkerShare(Count::from(1_usize)));
-        let base_prefix = run
-            .requests
-            .first()
-            .map(|req| ryo_programs::symbols(req.programs));
-        let mut joined = match self
-            .carry
-            .join_handovers(handed, base_prefix, &mut coord_store)
+    fn cross_file(
+        self,
+        handed: Handovers<F::Store>,
+        retained: &mut ClosedPopulations<<F::Store as PackTables>::Packed>,
+    ) -> Result<CrossFileAnswers<F::Store>, CrossFileError> {
+        let selected = &self.selected.selected;
+        let workers = &selected.workers;
+        let kit = &self.selected.binding;
+        let run = &self.binding;
+        let phase_start = kit.enter(CrossFilePoint::CrossFile.into());
+        let mut coord_store = workers.stores.worker(WorkerShare(Count::from(1_usize)));
+        let base_prefix = run.requests.first().map_or(SeedPrefix::Empty, |req| {
+            SeedPrefix::Program(ProgramSymbolsView::from(req.programs).0)
+        });
+        let mut joined = match Transfer::Join::from((&workers.carry, &mut coord_store))
+            .join_handovers(handed, base_prefix)
         {
             Ok(joined) => joined,
             Err(_err) => {
-                self.instruments.leave(phase_start, &[]);
+                kit.leave(phase_start, &[]);
                 return Err(CrossFileError::WorkersFailed);
             }
         };
 
-        let collected = self.collect_request_populations(&run, &mut coord_store, &joined, retained);
+        let collected = self.collect_request_populations(&mut coord_store, &joined, retained);
         // Release the coordinator store, LanguageNotes, and ManifestText before shard evaluation.
         drop(coord_store);
         joined.clear_collection_inputs();
-        let work_plan = self
+        let work_plan = workers
             .framing
-            .plan_work_groups(&run, &collected.pop_slots, &joined);
+            .plan_work_groups(run, &collected.pop_slots, &joined);
 
-        let share_start = self.instruments.enter(CrossFilePoint::Share.into());
-        let shared_words = self.dictionaries.freeze(std::mem::replace(
+        let share_start = kit.enter(CrossFilePoint::Share.into());
+        let shared_words = selected.dictionaries.freeze(std::mem::replace(
             &mut joined.words,
-            self.dictionaries.layer(&FrozenDictionary::default()),
+            selected.dictionaries.layer(&FrozenDictionary::default()),
         ));
-        self.instruments.leave(share_start, &[]);
+        kit.leave(share_start, &[]);
 
         let spread_result = {
             let data = ShardData {
-                run: &run,
+                run: run,
                 joined: &joined,
                 shared_words: &shared_words,
                 active_populations: &collected.active_populations,
                 tracker: &work_plan.tracker,
                 groups: &work_plan.groups,
             };
-            let runner = |ordinal, width| self.evaluate.run_shard(&data, ordinal, width);
-            let jobs = CrossFileJobs::new(
-                Count::from(work_plan.groups.len()),
-                run.registered_work,
-                runner,
-            );
-            self.spread.spread(jobs)
+            let runner = |ordinal, width| workers.evaluate.run_shard(&data, ordinal, width);
+            let jobs = CrossFileJobs {
+                group_count: Count::from(work_plan.groups.len()),
+                registered_work: run.registered_work,
+            };
+            Spread::Session::from((&selected.spread, runner)).spread(jobs)
         };
 
-        self.last_reader.release_all(&work_plan.tracker, &joined);
+        workers.last_reader.release_all(&work_plan.tracker, &joined);
         drop(work_plan);
         drop(shared_words);
         drop(joined);
@@ -717,7 +708,7 @@ where
         drop(active_populations);
         drop(pop_slots);
 
-        let rules = spread_result?.into_ordered();
+        let rules = Vec::from(spread_result?);
         let total_rows: u64 = rules
             .iter()
             .map(|entry| match &entry.answer {
@@ -729,7 +720,7 @@ where
                 }
             })
             .sum();
-        self.instruments.leave(
+        kit.leave(
             phase_start,
             &[MeasurementCount {
                 name: CrossFileCount::RowsOut.into(),

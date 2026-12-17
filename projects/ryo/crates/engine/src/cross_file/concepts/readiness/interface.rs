@@ -6,14 +6,14 @@ use crate::completeness::types::IncompleteRead;
 use crate::cross_file::types::RequestFile;
 use crate::scan::errors::FileRefusal;
 use rustc_hash::FxHashSet;
-use ryo_language::FilePath;
-use ryo_operators::PlanNodeId;
-use ryo_operators::PreparedProgram;
+use ryo_language::author::types::FilePath;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::steps::types::PlanNodeId;
 use ryo_relations::cells::types::FileId;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Operations available to the cross-file coordinator.
-pub(crate) trait ReadinessServicePort: Send + Sync {
+pub trait ReadinessServicePort: Send + Sync {
     /// Validates admitted request paths in order against the sorted project inventory, rejecting
     /// unknown paths (`undeclared path {p}`) and duplicates (`duplicate admitted path`).
     ///

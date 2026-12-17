@@ -3,8 +3,13 @@ use super::types::{PhaseInputs, PhaseRender, PhaseResources};
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_language::FilePath;
-use ryo_operators::{FrontierPlace, HeldRows, InputNumber, PlanInputs as _, RuleOrdinal, RunPhase};
+use ryo_language::author::types::FilePath;
+use ryo_operators::PlanInputs as _;
+use ryo_operators::prepare::types::FrontierPlace;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::run::types::HeldRows;
+use ryo_operators::run::types::RunPhase;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::table::types::CellWord;
@@ -36,10 +41,11 @@ fn phase_inputs_and_resources_expose_admitted_and_empty_render() {
         }),
         HeldRows::Withheld(_)
     ));
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict =
+        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let paths = [FilePath::from("a.txt".to_owned())];
     let res = PhaseResources {
-        dictionaries: &ryo_symbols::factory::new(Off),
+        dictionaries: &crate::cross_file::service_test::dictionaries(Off),
         symbols: &mut dict,
         base_paths: &paths,
         extra_paths: &[],

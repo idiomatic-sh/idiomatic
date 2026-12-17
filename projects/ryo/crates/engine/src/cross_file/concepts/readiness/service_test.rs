@@ -6,26 +6,40 @@ use crate::cross_file::concepts::framing::types::FileSource;
 use crate::cross_file::concepts::joined::types::{
     FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
-use crate::cross_file::concepts::source_read::interface::CrossFileSource;
-use crate::cross_file::concepts::source_read::types::ProjectSource;
 use crate::cross_file::constants::{MSG_ABSENT_FILE, MSG_WITHHELD_SKIPPED};
 use crate::cross_file::types::{CrossFileCount, CrossFilePoint, PartialPlace, RequestFile};
-use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::types::BindingPlace;
+use crate::source_read::interface::SourceReadServicePort;
+use crate::source_read::types::ProjectSource;
+
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{FileBytes, RequestPlace};
 use instrumentation::{CountAmount, Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{Bytes, FilePath, SourcePath};
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::SourcePath;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::run::types::FileBuffers;
+use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{FileBuffers, PlanNodeId, PreparedProgram, RuleOrdinal, StepScope};
-use ryo_programs::{
-    Admission, AdmittedRule, BoundEmit, HostFiles, HostSlicing, InventoryNeed, LayoutUse,
-    LoadEntry, Programs, RuleCoverage,
-};
+use ryo_programs::bind::types::BoundEmit;
+use ryo_programs::load::types::Admission;
+use ryo_programs::load::types::AdmittedRule;
+use ryo_programs::load::types::HostFiles;
+use ryo_programs::load::types::HostSlicing;
+use ryo_programs::load::types::InventoryNeed;
+use ryo_programs::load::types::LayoutUse;
+use ryo_programs::load::types::LoadEntry;
+use ryo_programs::load::types::Programs;
+use ryo_programs::load::types::RuleCoverage;
 use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::{Catalog as _, RelationsItem as _};
-use ryo_relations::catalog::types::FilesystemFile;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::schema::FilesystemFile;
+use ryo_relations::cells::interface::RelationsItem as _;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::RelationName;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -86,7 +100,7 @@ impl LazyReadObserver {
     }
 }
 
-impl CrossFileSource for LazyReadObserver {
+impl SourceReadServicePort for LazyReadObserver {
     fn read_bytes(&self, path: SourcePath<'_>) -> ProjectSource {
         let _prev = self.reads.fetch_add(1_usize, Ordering::SeqCst);
         if path.as_ref() == "lazy.py" {
@@ -235,7 +249,8 @@ fn dummy_programs(rule: RuleOrdinal) -> Programs {
 
 fn empty_joined() -> JoinedHandovers<TestStore> {
     JoinedHandovers {
-        words: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        words: crate::cross_file::service_test::dictionaries(Off)
+            .layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),

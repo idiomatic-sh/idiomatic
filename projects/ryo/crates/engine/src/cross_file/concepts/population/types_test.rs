@@ -1,19 +1,22 @@
 //! Unit tests for `ClosedPopulations` and `ProjectPopulation` reachability lookups.
 use super::service::ProjectPopulation;
 use super::types::{
-    ClosedPopulationKey, ClosedPopulations, CollectedPopulation, InventoryInputsDigest,
-    OwnedAuthority, PopulationCatalog,
+    ClosedPopulationKey, CollectedPopulation, InventoryInputsDigest, OwnedAuthority,
+    PopulationCatalog,
 };
 use crate::cross_file::concepts::project_collect::service::SymbolInterner;
 use crate::cross_file::constants::CLOSED_POPULATION_LIMIT;
+use crate::cross_file::types::ClosedPopulations;
 use crate::cross_file::types::{ProjectAuthority, ProjectReach, ProjectRoot};
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_language::{
-    FilePath, GivenProjectInventory, ProjectSearchScope, RootPath, SymbolTableService,
-};
-use ryo_operators::RuleOrdinal;
+use ryo_language::SymbolTableService;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::RootPath;
+use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
@@ -121,7 +124,10 @@ fn project_population_defaults_unknown_rules_to_whole_project() {
         words: FrozenDictionary::default(),
         visit: None,
         catalog: PopulationCatalog::default(),
-        interner: SymbolInterner::new(Arc::new(SymbolTableService), ryo_symbols::factory::new(Off)),
+        interner: SymbolInterner::new(
+            Arc::new(SymbolTableService),
+            crate::cross_file::service_test::dictionaries(Off),
+        ),
         instruments: Off,
     };
     assert_eq!(

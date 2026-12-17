@@ -1,26 +1,37 @@
-//! Unit tests for `WorkerTransfer`, `CrossFileSink` on `FileHandover`, and `CarryService`.
-use super::interface::{CarryNumbers, CarryServicePort};
-use super::types::{
-    CarryBlock, FinalizeState, Handover, IntakeState, TransferVocabulary, WorkerTransfer,
-};
+//! Unit tests for `WorkerTransfer`, `CrossFileSinkServicePort` on `FileHandover`, and `CarryService`.
+use super::interface::CarryServicePort;
+use super::interface::JoinServicePort;
+use super::types::SeedPrefix;
+use super::types::{FinalizeState, IntakeState};
+use crate::cross_file::concepts::carry_writer::interface::CarryWriterServicePort;
 use crate::cross_file::concepts::joined::service as joined;
 use crate::cross_file::concepts::joined::types::{
     BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
 use crate::cross_file::types::Handovers;
-use crate::scan::concepts::answers::types::AbsentWord;
+use crate::cross_file::types::{Handover, TransferVocabulary};
+use crate::scan::types::AbsentWord;
+
 use crate::scan::concepts::crossing_origins::types::{
     CarriedBlock, CarriedInput, CarrySource, CarryTable, CutFrontier,
 };
-use crate::scan::concepts::outcomes::types::{BindingPlace, PartialRead};
+use crate::scan::types::{BindingPlace, PartialRead};
+
 use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
-use crate::scan::interface::CrossFileSink as _;
+use crate::scan::interface::CrossFileSinkServicePort;
+use crate::scan::interface::CrossFileSinkServicePort as _;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{FileLanguage, RequestPlace};
 use instrumentation::Off;
-use ryo_language::{Bytes, LanguageNumber, ManifestText, SourcePath};
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::run::types::FileBuffers;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{FileBuffers, InputNumber, StepScope};
 use ryo_plan::partition::types::{Crossing, CrossingBound, Cut};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::RelationName;
@@ -40,174 +51,6 @@ use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 type TestStore = Store;
-
-struct MapNumbers {
-    files: Vec<(u64, u64)>,
-    words: Vec<(u64, u64)>,
-    fail_word: Option<TableError>,
-}
-
-impl CarryNumbers for MapNumbers {
-    fn file(&mut self, file: CellWord) -> Result<CellWord, TableError> {
-        self.files
-            .iter()
-            .find(|(src, _)| *src == u64::from(file))
-            .map(|(_, dst)| CellWord::from(*dst))
-            .ok_or(TableError::UnboundFile { file })
-    }
-
-    fn word(&mut self, word: CellWord) -> Result<CellWord, TableError> {
-        if let Some(err) = &self.fail_word {
-            return Err(err.clone());
-        }
-        self.words
-            .iter()
-            .find(|(src, _)| *src == u64::from(word))
-            .map(|(_, dst)| CellWord::from(*dst))
-            .ok_or(TableError::UnboundWord { word })
-    }
-}
-
-fn sample_shape() -> Shape {
-    Shape::from(vec![
-        ShapeColumn {
-            name: ColumnName::from("file".to_owned()),
-            kind: CellKind::File,
-        },
-        ShapeColumn {
-            name: ColumnName::from("node".to_owned()),
-            kind: CellKind::Node,
-        },
-        ShapeColumn {
-            name: ColumnName::from("sym".to_owned()),
-            kind: CellKind::Symbol,
-        },
-        ShapeColumn {
-            name: ColumnName::from("num".to_owned()),
-            kind: CellKind::Number,
-        },
-    ])
-}
-
-#[test]
-fn worker_translates_only_the_retained_cells_and_validates_empty_home() {
-    let mut store: TestStore = Store::default().worker(WorkerShare(Count::from(1_usize)));
-    let prepared = store.prepare(&sample_shape());
-
-    // Empty table still validates home.
-    let empty_table = store.write(&prepared, RowCount::from(0_usize)).finish();
-    let mut missing_home = MapNumbers {
-        files: Vec::new(),
-        words: Vec::new(),
-        fail_word: None,
-    };
-    let err = WorkerTransfer::new(&mut store, &mut missing_home)
-        .pack(&empty_table, CellWord::from(9_u64), &[])
-        .err();
-    assert_eq!(
-        err,
-        Some(TableError::UnboundFile {
-            file: CellWord::from(9_u64)
-        })
-    );
-
-    // Non-empty table translates retained columns and replaces omitted columns with NULL.
-    let mut writer = store.write(&prepared, RowCount::from(1_usize));
-    writer.row(&[
-        CellWord::from(2_u64),
-        CellWord::from(7_u64),
-        CellWord::from(3_u64),
-        CellWord::from(99_u64),
-    ]);
-    let table = writer.finish();
-
-    let mut nums = MapNumbers {
-        files: vec![(2, 11)],
-        words: vec![(3, 44)],
-        fail_word: None,
-    };
-    let retained = [
-        ColumnNumber::from(0_u32),
-        ColumnNumber::from(1_u32),
-        ColumnNumber::from(2_u32),
-        ColumnNumber::from(2_u32),  // duplicate ignored
-        ColumnNumber::from(99_u32), // out of range ignored
-    ];
-    let packed = WorkerTransfer::new(&mut store, &mut nums)
-        .pack(&table, CellWord::from(2_u64), &retained)
-        .expect("pack succeeds");
-    assert_eq!(
-        packed.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32)),
-        CellWord::from(11_u64)
-    );
-    assert_eq!(
-        packed.cell(RowNumber::from(0_u32), ColumnNumber::from(1_u32)),
-        CellWord::from((11_u64 << 32_u32) | 7_u64)
-    );
-    assert_eq!(
-        packed.cell(RowNumber::from(0_u32), ColumnNumber::from(2_u32)),
-        CellWord::from(44_u64)
-    );
-    assert_eq!(
-        packed.cell(RowNumber::from(0_u32), ColumnNumber::from(3_u32)),
-        CellWord::from(u64::MAX)
-    );
-}
-
-#[test]
-fn a_source_publishes_each_block_before_polling_the_next_and_stops_on_refusal() {
-    let mut store: TestStore = Store::default().worker(WorkerShare(Count::from(1_usize)));
-    let prepared = store.prepare(&sample_shape());
-    let mut w1 = store.write(&prepared, RowCount::from(1_usize));
-    w1.row(&[
-        CellWord::from(0_u64),
-        CellWord::from(1_u64),
-        CellWord::from(1_u64),
-        CellWord::from(5_u64),
-    ]);
-    let good = w1.finish();
-
-    let mut w2 = store.write(&prepared, RowCount::from(1_usize));
-    w2.row(&[
-        CellWord::from(0_u64),
-        CellWord::from(1_u64),
-        CellWord::from(999_u64), // unbound word triggers error
-        CellWord::from(6_u64),
-    ]);
-    let bad = w2.finish();
-
-    let retained = [ColumnNumber::from(2_u32)];
-    let mut polled = 0_usize;
-    let items = [(0_u32, &good), (1_u32, &bad), (2_u32, &good)];
-    let stream = items.into_iter().map(|(block, table)| {
-        polled += 1_usize;
-        CarryBlock {
-            block,
-            table,
-            retained: &retained[..],
-        }
-    });
-
-    let mut nums = MapNumbers {
-        files: vec![(0, 0)],
-        words: vec![(1, 10)],
-        fail_word: None,
-    };
-    let mut published = Vec::new();
-    let result = WorkerTransfer::new(&mut store, &mut nums).carry(
-        CellWord::from(0_u64),
-        stream,
-        |id, _packed| published.push(id),
-    );
-    assert_eq!(
-        result.err(),
-        Some(TableError::UnboundWord {
-            word: CellWord::from(999_u64)
-        })
-    );
-    assert_eq!(published, vec![0_u32]);
-    assert_eq!(polled, 2_usize);
-}
 
 fn carry_shape() -> Shape {
     Shape::from(vec![
@@ -237,7 +80,7 @@ fn send_worker_file(
     handover: &mut Handover<TestStore>,
     input: &WorkerFileInput<'_>,
 ) {
-    let dict_service = ryo_symbols::factory::new(Off);
+    let dict_service = crate::cross_file::service_test::dictionaries(Off);
     let mut dict = dict_service.layer(frozen);
     let reserved_id = dict_service.reserve(&mut dict, TextBytes::from(&b"unresolved"[..]));
     let sym = dict_service.intern(&mut dict, TextBytes::from(input.word));
@@ -249,7 +92,11 @@ fn send_worker_file(
     ]);
     let table = wr.finish();
 
-    let carry_svc = super::factory::new(Off, dict_service);
+    let carry_svc = super::factory::new(
+        Off,
+        dict_service,
+        crate::cross_file::concepts::packing::factory::new(Off),
+    );
     let mut sink = carry_svc.file(handover);
     let retained = [ColumnNumber::from(0_u32), ColumnNumber::from(1_u32)];
     let reserved = [reserved_id];
@@ -260,17 +107,17 @@ fn send_worker_file(
         absent: AbsentWord::Known(absent_id),
         language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
     };
-    sink.carry(
-        source,
-        buf,
-        FileId::from(input.file_raw),
-        [CarryTable {
-            block: CarriedBlock::from(0_u32),
-            table: &table,
-            retained: &retained,
-        }],
-    )
-    .expect("carry succeeds");
+    super::service_test::writer(&mut sink, buf.writes())
+        .carry(
+            source,
+            FileId::from(input.file_raw),
+            [CarryTable {
+                block: CarriedBlock::from(0_u32),
+                table: &table,
+                retained: &retained,
+            }],
+        )
+        .expect("carry succeeds");
     sink.frontier(
         FileId::from(input.file_raw),
         BindingPlace(Count::from(0_usize)),
@@ -300,9 +147,13 @@ fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() 
     let factory = Store::default();
     let mut buf_a = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut buf_b = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let carry_svc = super::factory::new(Off, ryo_symbols::factory::new(Off));
+    let carry_svc = super::factory::new(
+        Off,
+        crate::cross_file::service_test::dictionaries(Off),
+        crate::cross_file::concepts::packing::factory::new(Off),
+    );
 
-    let base_dict_service = ryo_symbols::factory::new(Off);
+    let base_dict_service = crate::cross_file::service_test::dictionaries(Off);
     let mut base_dict = base_dict_service.layer(&FrozenDictionary::default());
     let absent_id = base_dict_service.reserve(&mut base_dict, TextBytes::from(&b""[..]));
     let frozen = base_dict_service.freeze(base_dict);
@@ -351,8 +202,8 @@ fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() 
 
     // Join in reverse worker order; lexical path order ("a.txt" before "b.txt") still wins!
     let mut coord_store = factory.worker(WorkerShare(Count::from(1_usize)));
-    let joined = carry_svc
-        .join_handovers(Handovers(vec![h1, h2]), None, &mut coord_store)
+    let joined = join(&carry_svc, &mut coord_store)
+        .join_handovers(Handovers(vec![h1, h2]), SeedPrefix::Empty)
         .expect("join ok");
     assert_eq!(joined.paths.len(), 2_usize);
     assert_eq!(joined.paths[0].as_ref(), "a.txt");
@@ -405,8 +256,12 @@ fn file_handover_keeps_packed_rows_notes_manifest_and_joins_deterministically() 
 #[test]
 fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped() {
     let factory = Store::default();
-    let carry_svc = super::factory::new(Off, ryo_symbols::factory::new(Off));
-    let base_dict_service = ryo_symbols::factory::new(Off);
+    let carry_svc = super::factory::new(
+        Off,
+        crate::cross_file::service_test::dictionaries(Off),
+        crate::cross_file::concepts::packing::factory::new(Off),
+    );
+    let base_dict_service = crate::cross_file::service_test::dictionaries(Off);
     let mut base_dict = base_dict_service.layer(&FrozenDictionary::default());
     let absent_id = base_dict_service.reserve(&mut base_dict, TextBytes::from(&b""[..]));
     let frozen = base_dict_service.freeze(base_dict);
@@ -418,7 +273,7 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
 
     let write_file = |handover: &mut Handover<TestStore>, file_raw: u32, words: &[&[u8]]| {
         let mut buf = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-        let dict_service = ryo_symbols::factory::new(Off);
+        let dict_service = crate::cross_file::service_test::dictionaries(Off);
         let mut dict = dict_service.layer(&frozen);
         let prep = buf.writes().prepare(&carry_shape());
         let mut wr = buf.writes().write(&prep, RowCount::from(words.len()));
@@ -440,17 +295,17 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
             language: FileLanguage::Unclaimed,
         };
         let mut sink = carry_svc.file(handover);
-        sink.carry(
-            source,
-            &mut buf,
-            FileId::from(file_raw),
-            [CarryTable {
-                block: CarriedBlock::from(0_u32),
-                table: &table,
-                retained: &retained,
-            }],
-        )
-        .expect("carry ok");
+        super::service_test::writer(&mut sink, buf.writes())
+            .carry(
+                source,
+                FileId::from(file_raw),
+                [CarryTable {
+                    block: CarriedBlock::from(0_u32),
+                    table: &table,
+                    retained: &retained,
+                }],
+            )
+            .expect("carry ok");
     };
 
     // Schedule 1: worker 0 gets a.rs then b.rs.
@@ -469,11 +324,11 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
     carry_svc.finalize_handover(&mut s2_w1);
 
     let mut coord = factory.worker(WorkerShare(Count::from(1_usize)));
-    let j1 = carry_svc
-        .join_handovers(Handovers(vec![s1_w0]), None, &mut coord)
+    let j1 = join(&carry_svc, &mut coord)
+        .join_handovers(Handovers(vec![s1_w0]), SeedPrefix::Empty)
         .expect("join 1");
-    let j2 = carry_svc
-        .join_handovers(Handovers(vec![s2_w0, s2_w1]), None, &mut coord)
+    let j2 = join(&carry_svc, &mut coord)
+        .join_handovers(Handovers(vec![s2_w0, s2_w1]), SeedPrefix::Empty)
         .expect("join 2");
 
     assert_eq!(j1.paths, j2.paths);
@@ -507,18 +362,18 @@ fn join_handovers_is_bit_for_bit_identical_when_worker_assignments_are_swapped()
 fn missing_destination_absent_returns_missing_public_null() {
     let factory = Store::default();
     let mut buf = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let base_dict_service = ryo_symbols::factory::new(Off);
+    let base_dict_service = crate::cross_file::service_test::dictionaries(Off);
     let mut base_dict = base_dict_service.layer(&FrozenDictionary::default());
     let src_absent = base_dict_service.reserve(&mut base_dict, TextBytes::from(&b""[..]));
     let frozen = base_dict_service.freeze(base_dict);
 
-    let mut handover = Handover::<TestStore>::new(
+    let mut handover = super::service_test::handover(
         &frozen,
         AbsentWord::Missing,
         &[],
-        &ryo_symbols::factory::new(Off),
+        &crate::cross_file::service_test::dictionaries(Off),
     );
-    let dict = ryo_symbols::factory::new(Off).layer(&frozen);
+    let dict = crate::cross_file::service_test::dictionaries(Off).layer(&frozen);
     let prep = buf.writes().prepare(&carry_shape());
     let mut wr = buf.writes().write(&prep, RowCount::from(1_usize));
     wr.row(&[
@@ -536,11 +391,14 @@ fn missing_destination_absent_returns_missing_public_null() {
         absent: AbsentWord::Known(src_absent),
         language: FileLanguage::Unclaimed,
     };
-    let carry_svc = super::factory::new(Off, base_dict_service);
+    let carry_svc = super::factory::new(
+        Off,
+        base_dict_service,
+        crate::cross_file::concepts::packing::factory::new(Off),
+    );
     let mut sink = carry_svc.file(&mut handover);
-    let res = sink.carry(
+    let res = super::service_test::writer(&mut sink, buf.writes()).carry(
         source,
-        &mut buf,
         FileId::from(0_u32),
         [CarryTable {
             block: CarriedBlock::from(0_u32),
@@ -604,8 +462,12 @@ fn assert_joined_equivalent(
 #[test]
 fn consuming_handover_join_is_identical_across_worker_counts_and_drops_transfer_maps() {
     let factory = Store::default();
-    let carry_svc = super::factory::new(Off, ryo_symbols::factory::new(Off));
-    let base_dict_service = ryo_symbols::factory::new(Off);
+    let carry_svc = super::factory::new(
+        Off,
+        crate::cross_file::service_test::dictionaries(Off),
+        crate::cross_file::concepts::packing::factory::new(Off),
+    );
+    let base_dict_service = crate::cross_file::service_test::dictionaries(Off);
     let mut base_dict = base_dict_service.layer(&FrozenDictionary::default());
     let absent_id = base_dict_service.reserve(&mut base_dict, TextBytes::from(&b""[..]));
     let frozen = base_dict_service.freeze(base_dict);
@@ -633,11 +495,11 @@ fn consuming_handover_join_is_identical_across_worker_counts_and_drops_transfer_
 
     let build_joined = |worker_count: usize, reverse_workers: bool| {
         let mut workers: Vec<Handover<TestStore>> = std::iter::repeat_with(|| {
-            Handover::<TestStore>::new(
+            super::service_test::handover(
                 &frozen,
                 AbsentWord::Known(absent_id),
                 &vocabs,
-                &ryo_symbols::factory::new(Off),
+                &crate::cross_file::service_test::dictionaries(Off),
             )
         })
         .take(worker_count)
@@ -675,8 +537,8 @@ fn consuming_handover_join_is_identical_across_worker_counts_and_drops_transfer_
             workers.reverse();
         }
         let mut coord = factory.worker(WorkerShare(Count::from(1_usize)));
-        carry_svc
-            .join_handovers(Handovers(workers), Some(&frozen), &mut coord)
+        join(&carry_svc, &mut coord)
+            .join_handovers(Handovers(workers), SeedPrefix::Program(&frozen))
             .expect("consuming join succeeds")
     };
 
@@ -688,13 +550,17 @@ fn consuming_handover_join_is_identical_across_worker_counts_and_drops_transfer_
 }
 
 fn build_mixed_frontier_handover(b0: BindingPlace, req0: RequestPlace) -> Handover<TestStore> {
-    let carry_svc = super::factory::new(Off, ryo_symbols::factory::new(Off));
+    let carry_svc = super::factory::new(
+        Off,
+        crate::cross_file::service_test::dictionaries(Off),
+        crate::cross_file::concepts::packing::factory::new(Off),
+    );
 
-    let mut handover = Handover::<TestStore>::new(
+    let mut handover = super::service_test::handover(
         &FrozenDictionary::default(),
         AbsentWord::Missing,
         &[],
-        &ryo_symbols::factory::new(Off),
+        &crate::cross_file::service_test::dictionaries(Off),
     );
     // File 0: partial-free empty frontier must be completely omitted (silent intake).
     {
@@ -751,14 +617,18 @@ fn build_mixed_frontier_handover(b0: BindingPlace, req0: RequestPlace) -> Handov
 fn partial_free_empty_cut_frontiers_are_implicit_while_partials_rejected_and_refused_are_retained()
 {
     let factory = Store::default();
-    let carry_svc = super::factory::new(Off, ryo_symbols::factory::new(Off));
+    let carry_svc = super::factory::new(
+        Off,
+        crate::cross_file::service_test::dictionaries(Off),
+        crate::cross_file::concepts::packing::factory::new(Off),
+    );
     let b0 = BindingPlace(Count::from(0_usize));
     let req0 = RequestPlace::from(0_u32);
     let handover = build_mixed_frontier_handover(b0, req0);
 
     let mut coord = factory.worker(WorkerShare(Count::from(1_usize)));
-    let joined = carry_svc
-        .join_handovers(Handovers(vec![handover]), None, &mut coord)
+    let joined = join(&carry_svc, &mut coord)
+        .join_handovers(Handovers(vec![handover]), SeedPrefix::Empty)
         .expect("join succeeds");
     assert_eq!(usize::from(joined.live_frontier_count()), 3_usize);
     let slot_for = |file: u32| FrontierSlotKey {
@@ -783,11 +653,13 @@ fn partial_free_empty_cut_frontiers_are_implicit_while_partials_rejected_and_ref
     let cut = Cut {
         steps: Vec::new(),
         crossing: vec![Crossing {
-            step: ryo_operators::StepNumber::from(0_usize),
-            columns: ryo_operators::ColumnSet(Box::new([ColumnNumber::from(0_u32)])),
+            step: ryo_operators::steps::types::StepNumber::from(0_usize),
+            columns: ryo_operators::prepare::types::ColumnSet(Box::new([ColumnNumber::from(
+                0_u32,
+            )])),
             keys: Vec::new(),
             bound: CrossingBound::All,
-            subject: ryo_operators::SubjectScope::AllRows,
+            subject: ryo_operators::prepare::types::SubjectScope::AllRows,
             shape: carry_shape(),
         }],
         emit: StepScope::CrossFile,
@@ -845,33 +717,37 @@ fn worker_handover(
     absent_id: TextId,
     vocabulary: &[TransferVocabulary<'_>],
 ) -> Handover<TestStore> {
-    Handover::new(
+    super::service_test::handover(
         frozen,
         AbsentWord::Known(absent_id),
         vocabulary,
-        &ryo_symbols::factory::new(Off),
+        &crate::cross_file::service_test::dictionaries(Off),
     )
 }
 
 #[test]
 fn finalization_seals_the_file_intake_and_preserves_the_open_file() {
-    let service = super::factory::new(Off, ryo_symbols::factory::new(Off));
+    let service = super::factory::new(
+        Off,
+        crate::cross_file::service_test::dictionaries(Off),
+        crate::cross_file::concepts::packing::factory::new(Off),
+    );
     check(&service);
 }
 fn check<D>(service: &impl CarryServicePort<D>)
 where
     D: InternServicePort,
 {
-    let mut worker = Handover::<TestStore>::new(
+    let mut worker = super::service_test::handover(
         &FrozenDictionary::default(),
         AbsentWord::Missing,
         &[],
-        &ryo_symbols::factory::new(Off),
+        &crate::cross_file::service_test::dictionaries(Off),
     );
     let binding = BindingPlace(Count::from(0_usize));
     let request = RequestPlace::from(0_u32);
     let first = FileId::from(0_u32);
-    assert_eq!(service.file(&mut worker).intake, IntakeState::Open);
+    assert_eq!(*service.file(&mut worker).as_ref(), IntakeState::Open);
     service
         .file(&mut worker)
         .frontier(first, binding, request, CutFrontier::SyntaxRejected);
@@ -879,7 +755,7 @@ where
     assert_eq!(worker.finalized, FinalizeState::Open);
     service.finalize_handover(&mut worker);
     assert_eq!(worker.finalized, FinalizeState::Finalized);
-    assert_eq!(service.file(&mut worker).intake, IntakeState::Finalized);
+    assert_eq!(*service.file(&mut worker).as_ref(), IntakeState::Finalized);
     service.file(&mut worker).frontier(
         FileId::from(1_u32),
         binding,
@@ -888,8 +764,8 @@ where
     );
     assert_eq!(worker.record_count(), Count::from(1_usize));
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
-    let joined = service
-        .join_handovers(Handovers(vec![worker]), None, &mut store)
+    let joined = join(&service, &mut store)
+        .join_handovers(Handovers(vec![worker]), SeedPrefix::Empty)
         .expect("sealed worker");
     assert_eq!(joined.live_frontier_count(), Count::from(1_usize));
     assert!(matches!(
@@ -905,4 +781,29 @@ where
             .map(std::sync::Arc::as_ref),
         Some(OwnedCutFrontier::SyntaxRejected)
     ));
+}
+
+pub(super) fn handover(
+    prefix: &FrozenDictionary,
+    absent: AbsentWord,
+    vocab: &[TransferVocabulary<'_>],
+    dict: &impl InternServicePort,
+) -> Handover<TestStore> {
+    Handover::from((prefix, absent, vocab, dict))
+}
+pub(super) fn writer<
+    'a,
+    W: WorkerWriteServicePort<Store = TestStore> + 'a,
+    S: CrossFileSinkServicePort<TestStore, Off>,
+>(
+    sink: &'a mut S,
+    w: W,
+) -> S::Writer<'a, W> {
+    S::Writer::from((sink, w))
+}
+fn join<'a, D: InternServicePort, C: CarryServicePort<D>>(
+    carry: &'a C,
+    store: &'a mut Store,
+) -> C::Join<'a, Store> {
+    C::Join::from((carry, store))
 }

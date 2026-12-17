@@ -10,8 +10,6 @@ use crate::cross_file::concepts::joined::types::{
     FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
 use crate::cross_file::concepts::population::types::CollectedPopulation;
-use crate::cross_file::concepts::source_read::interface::CrossFileSource;
-use crate::cross_file::concepts::source_read::types::ProjectSource;
 use crate::cross_file::constants::{
     LOCATE_DISK_BYTE_BUDGET, MSG_ABSENT_FILE, MSG_DUPLICATE_ADMITTED_PATH, MSG_REVERSED_SPAN,
     MSG_UNDECLARED_PATH_PREFIX, MSG_UNVERIFIED_SCOPE_PREFIX, MSG_WITHHELD_SKIPPED, NULL_WORD,
@@ -20,19 +18,34 @@ use crate::cross_file::types::{
     CrossFileCount, CrossFilePartial, CrossFilePoint, PartialPlace, RequestFile,
 };
 use crate::scan::concepts::answers::types::AnswerPlace;
-use crate::scan::concepts::outcomes::types::{BindingPlace, PartialRead};
+use crate::scan::types::{BindingPlace, PartialRead};
+use crate::source_read::interface::SourceReadServicePort;
+use crate::source_read::types::ProjectSource;
+
 use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
 use crate::scan::types::{FileBytes, RequestPlace};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{Bytes, FilePath, SourcePath, ToolMessage};
-use ryo_operators::OperatorCatalog;
-use ryo_operators::{
-    FileBuffers, OperatorCall, OperatorName, OperatorWord, PlanNodeId, PreparedProgram,
-};
-use ryo_programs::{BoundEmit, RuleCoverage};
-use ryo_relations::catalog::interface::{Catalog, RelationsItem as _};
-use ryo_relations::catalog::types::{FilesystemFile, NameRef};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::operator_catalog::types::OperatorWord;
+use ryo_operators::prepare::types::PreparedNode;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::run::types::FileBuffers;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_programs::bind::types::BoundEmit;
+use ryo_programs::load::types::ProgramBasesView;
+use ryo_programs::load::types::RuleCoverage;
+use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
+use ryo_relations::catalog::schema::FilesystemFile;
+use ryo_relations::catalog::types::NameRef;
+use ryo_relations::cells::interface::RelationsItem as _;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::RelationName;
 use ryo_relations::row_writer::types::Missing;
@@ -101,7 +114,7 @@ where
     /// Ensures `file_id` has an entry in `on_disk_bytes`, reading once via `observe` if uncached.
     fn ensure_disk_source<O>(&mut self, file_id: FileId, path: SourcePath<'_>, observe: &O)
     where
-        O: CrossFileSource,
+        O: SourceReadServicePort,
     {
         if self.on_disk_bytes.contains_key(&file_id) {
             return;
@@ -119,7 +132,7 @@ where
     /// Evicts oldest resident `CachedDiskSource::Bytes` entries until adding `incoming_len`
     /// fits within `on_disk_byte_budget` (or no prior entries remain), then records `loaded`.
     fn cache_disk_bytes(&mut self, file_id: FileId, loaded: Bytes) {
-        let incoming_len = <&[u8]>::from(loaded.as_slice()).len();
+        let incoming_len = <&[u8]>::from(ByteSlice::from(&loaded)).len();
         let budget = usize::from(self.on_disk_byte_budget);
         let mut total = usize::from(self.on_disk_bytes_total);
         while total.saturating_add(incoming_len) > budget {
@@ -127,7 +140,7 @@ where
                 break;
             };
             if let Some(CachedDiskSource::Bytes(old)) = self.on_disk_bytes.remove(&evict_id) {
-                total = total.saturating_sub(<&[u8]>::from(old.as_slice()).len());
+                total = total.saturating_sub(<&[u8]>::from(ByteSlice::from(&old)).len());
             }
         }
         let _prev = self
@@ -166,7 +179,7 @@ where
     ) -> Result<Vec<AnswerPlace>, FileRefusal>
     where
         S: Tables,
-        O: CrossFileSource,
+        O: SourceReadServicePort,
     {
         let loc_start = self
             .locators
@@ -196,7 +209,7 @@ where
     ) -> Result<Vec<AnswerPlace>, FileRefusal>
     where
         S: Tables,
-        O: CrossFileSource,
+        O: SourceReadServicePort,
     {
         let columns = Shape::as_ref(shape);
         let absent_span = (u64::from(u32::from(ByteSpan::NO_SPAN.start)) << 32_u32)
@@ -253,7 +266,7 @@ where
                     FileSource::Resident(bytes) => Some(bytes),
                     FileSource::OnDisk(_) => match self.on_disk_bytes.get(&file_id) {
                         Some(CachedDiskSource::Bytes(loaded)) => {
-                            Some(FileBytes::from(<&[u8]>::from(loaded.as_slice())))
+                            Some(FileBytes::from(<&[u8]>::from(ByteSlice::from(&loaded))))
                         }
                         Some(CachedDiskSource::Unavailable) | None => None,
                     },
@@ -611,7 +624,7 @@ where
             if carried_nodes.contains(&node) {
                 continue;
             }
-            for &src in ryo_operators::prepare::service::inputs(plan, node) {
+            for &src in PreparedNode::from((plan, node)).inputs {
                 if !visited.contains(&src) {
                     stack.push((src, false));
                 }
@@ -621,14 +634,14 @@ where
         let mut uncertain: FxHashSet<PlanNodeId> =
             incomplete.iter().map(|item| item.input).collect();
         for node in demanded {
-            let node_inputs = ryo_operators::prepare::service::inputs(plan, node);
+            let node_inputs = PreparedNode::from((plan, node)).inputs;
             if node_inputs.iter().any(|src| uncertain.contains(src)) {
                 let _ins = uncertain.insert(node);
             }
             if carried_nodes.contains(&node) {
                 continue;
             }
-            let call = ryo_operators::prepare::service::call(plan, node);
+            let call = PreparedNode::from((plan, node)).call;
             let certainty = if uncertain.contains(&node) {
                 InputCertainty::Uncertain
             } else {
@@ -729,7 +742,7 @@ where
             }
         }
 
-        let bases = ryo_programs::bases(req.programs, req.rule);
+        let bases = ProgramBasesView::from((req.programs, req.rule)).0;
         let mut incomplete = Vec::new();
         for item in incomplete_names {
             for base in bases {

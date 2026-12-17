@@ -1,61 +1,48 @@
 //! Primary cross-file evaluation contract (`CrossFileServicePort`).
-use super::concepts::carry::types::{Handover, TransferVocabulary};
-use super::concepts::population::service::ProjectPopulation;
-use super::concepts::population::types::ClosedPopulations;
-use super::concepts::source_read::interface::CrossFileSource;
+
+use crate::cross_file::types::{ClosedPopulations, Handover, TransferVocabulary};
+
 use super::errors::CrossFileError;
-use super::types::{BudgetCheck, CrossFileAnswers, CrossFileRun, Handovers, ProjectInputs};
-use crate::scan::concepts::answers::types::AbsentWord;
-use crate::scan::concepts::file_relations::interface::HostTables;
-use crate::scan::interface::CrossFileSink;
+use super::types::{CrossFileAnswers, CrossFileRun, Handovers, ProjectInputs};
+use crate::scan::types::AbsentWord;
+use crate::source_read::interface::SourceReadServicePort;
+
+use crate::host_tables::interface::HostTablesServicePort as HostTables;
+use crate::project_tables::interface::ProjectTablesServicePort as ProjectTables;
+use crate::scan::interface::CrossFileSinkServicePort;
 use instrumentation::Instruments;
-use ryo_language::{FileProject, SymbolTable, ToolMessage};
-use ryo_operators::RuleOrdinal;
-use ryo_programs::Programs;
-use ryo_relations::form::interface::FormSessionsServicePort;
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_programs::load::types::Programs;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
-use ryo_table::tables::interface::TablesServicePort;
+use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// Per-file population bound to the services selected for one cross-file coordinator.
-type PopulationFor<C> = ProjectPopulation<
-    <C as CrossFileServicePort>::Stores,
-    <C as CrossFileServicePort>::Instruments,
-    <C as CrossFileServicePort>::Symbols,
-    <C as CrossFileServicePort>::Projector,
-    <C as CrossFileServicePort>::Dictionaries,
->;
-
-/// Owns the cross-file phase of a call: pre-scan per-file project population, shard handover
-/// suffix finalization, and coordinator cross-file evaluation.
+/// Owns the cross-file phase and the transfer to it from each worker.
 pub trait CrossFileServicePort: Send + Sync {
-    /// Worker table store fixed by the injected factory.
+    /// Project population owned for the duration of a scan.
+    type Population: ProjectTables<Self::Instruments>;
+    /// One worker's table implementation.
     type Store: Tables;
-    /// Shared factory for borrowing packed populations on any worker.
-    type Stores: TablesServicePort<Store = Self::Store> + Send + Sync;
-    /// Host table provider fixed by the composing edge.
-    type Host: HostTables;
-    /// Measuring adapter retained by owned per-file project populations.
+    /// Source of the worker's table storage.
+    type Stores: StoreFactory<Store = Self::Store> + Send + Sync;
+    /// Recorder chosen by the edge.
     type Instruments: Instruments;
-    /// Project population word operations.
+    /// Worker symbol policy.
     type Dictionaries: InternServicePort<Instruments = Self::Instruments>;
-    /// Language symbol table reader retained by owned per-file project populations.
-    type Symbols: SymbolTable + Send + Sync;
-    /// Selected projector for live typed project batches.
-    type Projector: FormSessionsServicePort + Send + Sync + Clone;
-
-    /// Builds an owned per-file project population for `selected` rules before files are scanned.
-    fn project_population<O>(
-        &self,
-        programs: &Programs,
-        selected: &[RuleOrdinal],
-        inputs: ProjectInputs<'_, O>,
-    ) -> PopulationFor<Self>
+    /// Bind live entry observation before building the population.
+    type Project<'a, O>: From<(&'a Self, &'a O)> + ProjectSessionServicePort<Self::Population>
     where
-        O: FileProject;
-
+        Self: 'a,
+        O: FileProject + 'a;
+    /// Bind each request's observer and host suppliers in request order.
+    type Session<'a, H, O>: From<(&'a Self, CrossFileRun<'a, H, O>)>
+        + CrossFileSessionServicePort<Self::Store>
+    where
+        Self: 'a,
+        H: HostTables + 'a,
+        O: FileProject + SourceReadServicePort + 'a;
     /// Opens one worker handover with the injected dictionary factory.
     fn handover(
         &self,
@@ -68,11 +55,23 @@ pub trait CrossFileServicePort: Send + Sync {
     fn file<'a>(
         &'a self,
         handover: &'a mut Handover<Self::Store>,
-    ) -> impl CrossFileSink<Self::Store, Self::Instruments> + 'a;
+    ) -> impl CrossFileSinkServicePort<Self::Store, Self::Instruments> + 'a;
 
     /// Finalizes one shard's transfer dictionary suffix after all file sink borrows have ended.
     fn receive(&self, handover: &mut Handover<Self::Store>);
-
+}
+/// Project layout preparation with the live entry observer bound.
+pub trait ProjectSessionServicePort<P> {
+    /// Resolve the selected rule layouts over this inventory.
+    fn project_population(
+        self,
+        programs: &Programs,
+        selected: &[RuleOrdinal],
+        inputs: ProjectInputs<'_>,
+    ) -> P;
+}
+/// One call’s cross-file evaluation.
+pub trait CrossFileSessionServicePort<S: Tables> {
     /// Joins worker handovers in file order, collects or reuses closed project populations,
     /// spreads cross-file evaluation across shards, and releases carried tables inside the call.
     ///
@@ -80,23 +79,9 @@ pub trait CrossFileServicePort: Send + Sync {
     ///
     /// Returns [`CrossFileError::WorkersFailed`] when workers fail or [`CrossFileError::MemoryRead`]
     /// when a budget measurement read fails.
-    fn cross_file<O>(
-        &self,
-        run: CrossFileRun<'_, Self::Host, O>,
-        handed: Handovers<Self::Store>,
-        retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
-    ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
-    where
-        O: FileProject + CrossFileSource;
-}
-
-/// The per-rule budget asked before each cross-file rule so pressure refuses a rule rather than
-/// aborting the whole call.
-pub trait RuleBudgetServicePort: Send + Sync {
-    /// Answers whether `rule` fits the budget now; asked once per cross-file rule.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ToolMessage`] when reading the underlying budget measurement fails.
-    fn check(&self, rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage>;
+    fn cross_file(
+        self,
+        handed: Handovers<S>,
+        retained: &mut ClosedPopulations<S::Packed>,
+    ) -> Result<CrossFileAnswers<S>, CrossFileError>;
 }

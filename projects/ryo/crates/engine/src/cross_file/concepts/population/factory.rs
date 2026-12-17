@@ -1,22 +1,21 @@
 //! Construct the component behind its contract.
 use super::interface::PopulationServicePort;
-use super::service::{PopulationParts, PopulationService, ProjectPopulation, ProjectSourceParts};
+use super::service::PopulationService;
+use super::types::{PopulationParts, ProjectSourceParts};
 use instrumentation::Instruments;
-use ryo_language::{LanguagePort, SymbolTable};
-use ryo_relations::catalog::interface::Catalog;
-use ryo_relations::description::interface::Description;
-use ryo_relations::form::interface::FormSessionsServicePort;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
+use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
+use ryo_relations::description::interface::DescriptionServicePort as Description;
+use ryo_relations::form::interface::FormServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 
 /// Bind the shared catalog, writer and selected project reader.
-pub(crate) fn new<L, F, Cat, Desc, Sym, I, P, D>(
+pub fn new<L, F, Cat, Desc, Sym, I, P, D>(
     inputs: PopulationParts<L, F, Cat, Desc, Sym, I, P, D>,
-) -> impl PopulationServicePort<
-    Instruments = I,
-    Sources = ProjectSourceParts<L, F, Cat, Sym, I, D>,
-    Population = ProjectPopulation<F, I, Sym, P, D>,
-> + Send
+) -> impl PopulationServicePort<Instruments = I, Sources = ProjectSourceParts<L, F, Cat, Sym, I, D>>
++ Send
 + Sync
 where
     L: LanguagePort<Instruments = I>,
@@ -24,9 +23,9 @@ where
     Cat: Catalog + Send + Sync,
     Desc: Description + Send + Sync,
     Sym: SymbolTable + Send + Sync,
-    P: FormSessionsServicePort + Send + Sync + Clone,
+    P: FormServicePort + Send + Sync + Clone,
     D: InternServicePort<Instruments = I>,
     I: Instruments + Clone,
 {
-    PopulationService::new(inputs.sources, inputs.description, inputs.projector)
+    PopulationService::new(inputs)
 }

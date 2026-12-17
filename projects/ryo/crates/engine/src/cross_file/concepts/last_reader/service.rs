@@ -8,7 +8,7 @@ use crate::cross_file::types::{CrossFileCount, CrossFilePoint};
 use crate::scan::concepts::crossing_origins::types::CarriedInput;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
-use ryo_language::FilePath;
+use ryo_language::author::types::FilePath;
 use ryo_relations::cells::types::FileId;
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -16,21 +16,20 @@ use std::hash::Hash;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError};
 
-impl ReaderTracker {
-    /// Reports whether more than one distinct work item shares `scope`.
-    #[must_use = "Consult may_repeat before inserting or probing repeat memos."]
-    pub(crate) fn may_repeat(&self, scope: WorkScope) -> RepeatEligibility {
-        if self
+impl From<(&ReaderTracker, WorkScope)> for RepeatEligibility {
+    fn from((tracker, scope): (&ReaderTracker, WorkScope)) -> Self {
+        if tracker
             .scope_repeats
             .get(&scope)
             .is_some_and(|&count| usize::from(count) > 1_usize)
         {
-            RepeatEligibility::Repeated
+            Self::Repeated
         } else {
-            RepeatEligibility::Single
+            Self::Single
         }
     }
-
+}
+impl ReaderTracker {
     /// Returns the number of carried blocks still alive (not yet released).
     #[cfg(test)]
     pub(crate) fn live_block_count(&self) -> Count {

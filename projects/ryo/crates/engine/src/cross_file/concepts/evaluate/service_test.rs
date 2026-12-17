@@ -16,37 +16,57 @@ use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use crate::cross_file::concepts::readiness::types::LocateCache;
 use crate::cross_file::concepts::repeats::interface::RepeatsServicePort;
 use crate::cross_file::concepts::repeats::types::EvaluatedMemo;
-use crate::cross_file::concepts::source_read::interface::CrossFileSource;
-use crate::cross_file::concepts::source_read::types::ProjectSource;
 use crate::cross_file::concepts::{framing, joined, last_reader, readiness, repeats};
 use crate::cross_file::errors::CrossFileError;
-use crate::cross_file::interface::RuleBudgetServicePort;
 use crate::cross_file::types::{
-    BudgetCheck, CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot,
-    ShardCount, ShardOrdinal,
+    CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot, ShardCount,
+    ShardOrdinal,
 };
-use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords, RowKeeping};
+use crate::host_tables::interface::HostTablesServicePort as HostTables;
+use crate::rule_budget::interface::RuleBudgetServicePort;
+use crate::rule_budget::types::BudgetCheck;
+use crate::scan::concepts::answers::types::AnswerWords;
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
-use crate::scan::concepts::file_relations::interface::HostTables;
-use crate::scan::concepts::outcomes::types::{BindingPlace, RuleAnswer};
+use crate::scan::types::{AbsentWord, RowKeeping};
+use crate::scan::types::{BindingPlace, RuleAnswer};
+use crate::source_read::interface::SourceReadServicePort;
+use crate::source_read::types::ProjectSource;
+
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::RequestPlace;
 use crate::{CompletenessParts, HostValue};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_language::{
-    FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
-    ProjectSearchScope, RootPath, SourcePath, ToolMessage,
-};
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ObservedEntryState;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_operators::Prepare as _;
+use ryo_operators::Run;
+use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::ProjectArguments;
+use ryo_operators::plan_inputs::interface::PlanInputsServicePort as PlanInputs;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::run::types::FileBuffers;
+use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::worker::interface::WorkerServicePort as _;
-use ryo_operators::{
-    FileBuffers, HostedNumber, InputNumber, LogicalNode, OperatorCall, OperatorFault, PlanInput,
-    PlanInputList, PlanInputs, PlanNodeId, Prepare as _, PreparedProgram, ProjectArguments,
-    Resources, RuleOrdinal, Run, StepScope,
-};
-use ryo_programs::BoundEmit;
+use ryo_programs::bind::types::BoundEmit;
 use ryo_relations::CatalogService;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -123,15 +143,15 @@ impl FileProject for StubObs {
     }
 }
 
-impl CrossFileSource for StubObs {
+impl SourceReadServicePort for StubObs {
     fn read_bytes(&self, _path: SourcePath<'_>) -> ProjectSource {
         ProjectSource::Unavailable
     }
 }
 
-struct ConstBudget(Result<BudgetCheck, ToolMessage>);
+struct ConstBudget(Result<ToolMessage>);
 impl RuleBudgetServicePort for ConstBudget {
-    fn check(&self, _: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
+    fn check(&self, _: RuleOrdinal) -> Result<ToolMessage> {
         self.0.clone()
     }
 }
@@ -150,7 +170,7 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         trees.locate(),
         ConstBudget(Ok(BudgetCheck::Fits)),
         Off,
-        ryo_symbols::factory::new(Off),
+        crate::cross_file::service_test::dictionaries(Off),
         trees,
     );
     let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
@@ -175,7 +195,8 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         },
     );
     let prepare = crate::scan::service_test::test_prepare();
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words =
+        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut words).expect("prepare");
     let emit = BoundEmit {
         node: PlanNodeId::from(0_u32),
@@ -271,7 +292,8 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         registered_work: Count::from(1_usize),
     };
     let joined = JoinedHandovers::<TestStore> {
-        words: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        words: crate::cross_file::service_test::dictionaries(Off)
+            .layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
@@ -305,7 +327,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         trees.locate(),
         ConstBudget(Ok(BudgetCheck::Exceeds)),
         Off,
-        ryo_symbols::factory::new(Off),
+        crate::cross_file::service_test::dictionaries(Off),
         trees.clone(),
     );
     check(&svc_exceeds, &data, ExpectedFailure::OverBudget);
@@ -320,7 +342,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         trees.locate(),
         ConstBudget(Err(ToolMessage::from("procfs unreadable".to_owned()))),
         Off,
-        ryo_symbols::factory::new(Off),
+        crate::cross_file::service_test::dictionaries(Off),
         trees,
     );
     check(
@@ -341,10 +363,11 @@ fn check<L>(
 ) {
     match budget {
         ExpectedFailure::OverBudget => {
-            let ans = service
-                .run_shard(data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
-                .expect("exceeds is rule refusal")
-                .into_ordered();
+            let ans = Vec::from(
+                service
+                    .run_shard(data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
+                    .expect("exceeds is rule refusal"),
+            );
             assert_eq!(ans.len(), 1_usize);
             assert_eq!(ans[0].rule, RuleOrdinal::from(0_u32));
             assert!(matches!(
@@ -369,7 +392,7 @@ struct ObserveReleaseBudget<'a> {
 }
 
 impl RuleBudgetServicePort for ObserveReleaseBudget<'_> {
-    fn check(&self, rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
+    fn check(&self, rule: RuleOrdinal) -> Result<ToolMessage> {
         let mut guard = self.snapshots.lock().expect("lock snapshots");
         guard.push((
             rule,
@@ -395,7 +418,8 @@ fn build_one_block_joined(stores: &Store) -> JoinedHandovers<TestStore> {
         .expect("pack");
 
     let mut joined = JoinedHandovers::<TestStore> {
-        words: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        words: crate::cross_file::service_test::dictionaries(Off)
+            .layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
@@ -510,7 +534,7 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
         trees.locate(),
         budget,
         Off,
-        ryo_symbols::factory::new(Off),
+        crate::cross_file::service_test::dictionaries(Off),
         trees,
     );
     let data = ShardData {
@@ -521,10 +545,10 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
         tracker: &tracker,
         groups: &groups,
     };
-    let answers = svc
-        .run_shard(&data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
-        .expect("shard succeeds")
-        .into_ordered();
+    let answers = Vec::from(
+        svc.run_shard(&data, ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
+            .expect("shard succeeds"),
+    );
     assert_eq!(answers.len(), 2_usize);
 
     let snaps = snapshots.lock().expect("lock snapshots");
@@ -554,7 +578,7 @@ fn services(
     impl RepeatsServicePort,
 > {
     let catalog = Arc::new(CatalogService);
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::cross_file::service_test::dictionaries(Off);
     let operators = Arc::new(crate::scan::service_test::test_catalog());
     let framing = framing::factory::new(
         Arc::clone(&catalog),

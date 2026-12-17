@@ -2,7 +2,7 @@
 use super::interface::JoinedServicePort;
 use super::service::JoinedService;
 use instrumentation::Instruments;
-use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 use ryo_symbols::intern::interface::InternServicePort;
 use std::sync::Arc;
 

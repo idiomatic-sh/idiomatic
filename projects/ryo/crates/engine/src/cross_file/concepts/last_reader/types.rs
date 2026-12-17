@@ -1,10 +1,11 @@
 //! Last-reader bookkeeping types (`WorkScope`, `ReaderItem`, `ReaderUsage`, `ReaderTracker`).
 
 use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey};
-use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::types::BindingPlace;
+
 use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
-use ryo_language::FilePath;
+use ryo_language::author::types::FilePath;
 use ryo_relations::cells::types::FileId;
 use ryo_table::table::types::Count;
 use std::sync::atomic::{AtomicBool, AtomicUsize};

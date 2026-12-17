@@ -1,5 +1,6 @@
 //! `PlanInputs`, `Resources`, `RenderRows` implementations and joined population construction.
 use super::interface::JoinedServicePort;
+use super::types::PhaseFillWriter;
 use super::types::{
     BlockKey, DispatchPresence, DispatchedRequest, FrontierSlotKey, InventoryPresence,
     JoinedHandovers, OwnedCutFrontier, PhaseInputs, PhaseRender, PhaseResources, ShardPaths,
@@ -10,22 +11,45 @@ use crate::cross_file::constants::{
     MSG_SOURCE_FRONTIER_OPEN, NULL_WORD,
 };
 use crate::scan::concepts::crossing_origins::types::CarriedInput;
-use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::types::BindingPlace;
+
 use crate::scan::constants::FILE_COLUMN_NAME;
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::types::RequestPlace;
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
-use ryo_language::{FilePath, SourcePath};
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
+use ryo_operators::file_resources::types::CapturePath;
+use ryo_operators::file_resources::types::OpenFileBytes;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::errors::RenderReason;
+use ryo_operators::plan_inputs::interface::PlanInputsServicePort as PlanInputs;
+use ryo_operators::prepare::types::BoundObservationPlace;
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::prepare::types::FrontierPlace;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::relation_fill::interface::RelationFillServicePort;
+use ryo_operators::render_rows::interface::RenderRowsServicePort as RenderRows;
+use ryo_operators::render_rows::types::RenderOutcome;
+use ryo_operators::render_rows::types::RenderRequest;
+use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::types::AdmittedSubjects;
+use ryo_operators::run::types::FactRows;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
+
+use ryo_operators::run::types::HeldRows;
+use ryo_operators::run::types::NativeExtent;
+use ryo_operators::run::types::RunPhase;
+use ryo_operators::run::types::TextCarriage;
+use ryo_operators::run::types::TraversalFieldWords as FieldWords;
+use ryo_operators::steps::types::RelationInput;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{
-    AdmittedSubjects, BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords,
-    FileBuffers, FrontierPlace, HeldRows, HostedNumber, InputNumber, NativeExtent, OpenFileBytes,
-    OperatorFault, PlanInputs, RelationInput, RenderOutcome, RenderReason, RenderRequest,
-    RenderRows, Resources, RunPhase, TextCarriage,
-};
 use ryo_plan::partition::types::Cut;
-use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -315,16 +339,11 @@ where
         }
     }
 
-    fn fill(
-        &mut self,
-        _relation: RelationInput,
-        _demand: &Demand,
-        _buffers: &mut FileBuffers<S>,
-        _symbols: &mut Dictionary,
-    ) -> Result<(), OperatorFault> {
-        Ok(())
-    }
-
+    type Fill<'a, W>
+        = PhaseFillWriter<&'a mut Self, W, &'a mut Dictionary>
+    where
+        Self: 'a,
+        W: WorkerWriteServicePort<Store = S> + 'a;
     fn frontier(&self, place: FrontierPlace) -> HeldRows<S::Table> {
         match self.frontiers.get(&place.input) {
             Some(table) => HeldRows::Held(table.clone()),
@@ -380,21 +399,28 @@ where
     }
 }
 
+impl<P, W, D> From<(P, W, D)> for PhaseFillWriter<P, W, D> {
+    fn from((inputs, writer, words): (P, W, D)) -> Self {
+        Self(inputs, writer, words)
+    }
+}
+impl<P, W, D> RelationFillServicePort for PhaseFillWriter<P, W, D> {
+    fn fill(self, _relation: RelationInput, _demand: &Demand) -> Result<(), OperatorFault> {
+        Ok(())
+    }
+}
 impl RenderRows for PhaseRender {
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
-        mut each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault> {
-        for _request in requests {
-            each(RenderOutcome::Unsupported(RenderReason::from(
-                ryo_language::UNRENDERED_LANGUAGE_REASON,
-            )))?;
-        }
-        Ok(())
+    ) -> impl Iterator<Item = Result<RenderOutcome, OperatorFault>> {
+        requests.map(|_| {
+            Ok(RenderOutcome::Unsupported(RenderReason::from(
+                NoSyntaxRenderer,
+            )))
+        })
     }
 }
-
 impl<I> PhaseResources<'_, I> {
     /// Resolves a dense file ordinal across shared base paths and shard-local overlay paths.
     fn resolve_path(&self, file: CellWord) -> Option<&FilePath> {
@@ -425,7 +451,7 @@ impl<I: InternServicePort> Resources for PhaseResources<'_, I> {
             return Err(OperatorFault::UnboundCaptureFile);
         };
         let owned: Arc<Path> = Arc::from(Path::new(path.as_ref()));
-        Ok(ryo_operators::capture_path(owned))
+        Ok(CapturePath::from(owned))
     }
 
     fn absent_word(&self) -> TextId {
@@ -467,7 +493,7 @@ pub(crate) fn build_joined_frontiers<S>(
     binding: BindingPlace,
     request: RequestPlace,
     joined: &JoinedHandovers<S>,
-    buffers: &mut FileBuffers<S>,
+    buffers: &mut impl RunServicePort<S>,
 ) -> Result<FxHashMap<InputNumber, S::Table>, FileRefusal>
 where
     S: Tables,
@@ -565,7 +591,7 @@ pub(crate) fn build_inventory_table<S>(
     admitted: &[FileId],
     missing: &BTreeSet<FileId>,
     inventory_state: InventoryPresence,
-    buffers: &mut FileBuffers<S>,
+    buffers: &mut impl RunServicePort<S>,
 ) -> Result<S::Table, FileRefusal>
 where
     S: Tables,
@@ -627,7 +653,7 @@ where
         packed: &S::Packed,
         shard_paths: &mut ShardPaths<'_>,
         words: &mut Dictionary,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut impl RunServicePort<S>,
     ) -> Result<S::Table, FileRefusal>
     where
         S: Tables,
@@ -735,7 +761,7 @@ where
         packed: &S::Packed,
         shard_paths: &mut ShardPaths<'_>,
         words: &mut Dictionary,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut impl RunServicePort<S>,
     ) -> Result<S::Table, FileRefusal>
     where
         S: Tables,

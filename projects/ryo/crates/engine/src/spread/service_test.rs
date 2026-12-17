@@ -1,14 +1,14 @@
 //! Unit tests for `SerialSpread` instrumentation and error propagation.
-use super::interface::CrossFileSpread as _;
-use super::service::SerialSpread;
-use super::types::{CrossFileJobs, JobAnswers};
+use super::interface::{DispatchServicePort as _, SpreadServicePort};
+use super::types::{CrossFileJobs, JobAnswers, TaggedAnswer};
 use crate::cross_file::errors::CrossFileError;
 use crate::cross_file::types::{CrossFileAnswer, CrossFilePoint, ShardCount, ShardOrdinal};
-use crate::scan::concepts::outcomes::types::RuleAnswer;
+use crate::scan::types::RuleAnswer;
+
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::RequestPlace;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_operators::RuleOrdinal;
+use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_table::table::types::Count;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -41,29 +41,8 @@ impl Instruments for PointTracker {
 #[test]
 fn serial_spread_runs_single_shard_and_balances_points() {
     let kit = PointTracker::default();
-    let spread = SerialSpread::new(kit.clone());
-    let runner = |ordinal: ShardOrdinal, width: ShardCount| {
-        assert_eq!(ordinal, ShardOrdinal::from(0_u32));
-        assert_eq!(width, ShardCount::from(1_u32));
-        let mut out = JobAnswers::<TestStore>::new();
-        out.push_tagged(
-            Count::from(0_usize),
-            CrossFileAnswer {
-                request: RequestPlace::from(0_u32),
-                rule: RuleOrdinal::from(1_u32),
-                answer: RuleAnswer::Empty {
-                    partial: Vec::new(),
-                },
-                skipped: Box::new([]),
-                partial: Box::new([]),
-            },
-        );
-        Ok(out)
-    };
-    let jobs = CrossFileJobs::new(Count::from(2_usize), Count::from(128_usize), runner);
-    let answers = spread.spread(jobs).expect("serial spread succeeds");
-    assert_eq!(answers.into_ordered().len(), 1_usize);
-
+    let spread = super::factory::new::<TestStore>(kit.clone());
+    check(&spread);
     let entered = kit
         .points
         .lock()
@@ -82,17 +61,51 @@ fn serial_spread_runs_single_shard_and_balances_points() {
     );
 }
 
+fn check<Policy: SpreadServicePort<TestStore>>(spread: &Policy) {
+    let runner = |ordinal: ShardOrdinal, width: ShardCount| {
+        assert_eq!(ordinal, ShardOrdinal::from(0_u32));
+        assert_eq!(width, ShardCount::from(1_u32));
+        let mut out = JobAnswers::<TestStore>::default();
+        out.entries.push(TaggedAnswer {
+            order: Count::from(0_usize),
+            answer: CrossFileAnswer {
+                request: RequestPlace::from(0_u32),
+                rule: RuleOrdinal::from(1_u32),
+                answer: RuleAnswer::Empty {
+                    partial: Vec::new(),
+                },
+                skipped: Box::new([]),
+                partial: Box::new([]),
+            },
+        });
+        Ok(out)
+    };
+    let jobs = CrossFileJobs {
+        group_count: Count::from(2_usize),
+        registered_work: Count::from(128_usize),
+    };
+    let answers = Policy::Session::from((spread, runner))
+        .spread(jobs)
+        .expect("serial spread succeeds");
+    assert_eq!(Vec::from(answers).len(), 1_usize);
+}
 #[test]
 fn serial_spread_propagates_worker_failure() {
-    let spread = SerialSpread::new(Off);
+    let spread = super::factory::new::<TestStore>(Off);
+    check_failure(&spread);
+}
+fn check_failure<Policy: SpreadServicePort<TestStore>>(spread: &Policy) {
     let runner = |_ordinal: ShardOrdinal,
                   _width: ShardCount|
      -> Result<JobAnswers<TestStore>, CrossFileError> {
         Err(CrossFileError::WorkersFailed)
     };
-    let jobs = CrossFileJobs::new(Count::from(1_usize), Count::from(1_usize), runner);
+    let jobs = CrossFileJobs {
+        group_count: Count::from(1_usize),
+        registered_work: Count::from(1_usize),
+    };
     assert_eq!(
-        spread.spread(jobs).err(),
+        Policy::Session::from((spread, runner)).spread(jobs).err(),
         Some(CrossFileError::WorkersFailed)
     );
 }

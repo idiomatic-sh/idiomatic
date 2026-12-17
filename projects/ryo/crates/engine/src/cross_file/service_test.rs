@@ -1,56 +1,103 @@
 //! Integration unit tests for `CrossFileService` across `project_population`, `receive`, and
 //! `cross_file`.
 use super::concepts::carry::types::FinalizeState;
-use super::concepts::missing::interface::MissingContribution;
-use super::concepts::population::types::ClosedPopulations;
-use super::concepts::source_read::interface::CrossFileSource;
-use super::concepts::source_read::types::ProjectSource;
-use super::concepts::spread::interface::CrossFileSpread;
-use super::concepts::spread::service::SerialSpread;
-use super::concepts::spread::types::{CrossFileJobs, JobAnswers};
+use crate::cross_file::types::ClosedPopulations;
+use crate::missing::interface::MissingServicePort;
+
 use super::errors::CrossFileError;
-use super::interface::{CrossFileServicePort, RuleBudgetServicePort};
-use super::service::{CrossFileEnv, CrossFileParts};
+use super::interface::CrossFileFamily;
+use super::interface::CrossFileServicePort;
+use super::types::CrossFileParts;
 use super::types::{
-    BudgetCheck, ClosedRule, CrossFileRequest, CrossFileRun, Handovers, ProjectAuthority,
-    ProjectInputs, ProjectReach, ProjectRoot, RequestFile, ShardCount, ShardOrdinal,
+    ClosedRule, CrossFileRequest, CrossFileRun, Handovers, ProjectAuthority, ProjectInputs,
+    ProjectReach, ProjectRoot, RequestFile, ShardCount, ShardOrdinal,
 };
 use crate::completeness::types::CompletenessInputs;
-use crate::scan::concepts::answers::types::{AbsentWord, RowKeeping};
+use crate::rule_budget::interface::RuleBudgetServicePort;
+use crate::rule_budget::types::BudgetCheck;
+use crate::scan::types::{AbsentWord, RowKeeping};
+use crate::source_read::interface::SourceReadServicePort;
+use crate::source_read::types::ProjectSource;
+use crate::spread::interface::{DispatchServicePort, SpreadServicePort};
+use crate::spread::types::{CrossFileJobs, JobAnswers};
+
+use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::scan::concepts::crossing_origins::types::{CarriedInput, CutFrontier};
-use crate::scan::concepts::file_relations::interface::HostTables;
-use crate::scan::concepts::outcomes::types::{BindingPlace, RuleAnswer};
+use crate::scan::types::{BindingPlace, RuleAnswer};
+
 use crate::scan::errors::FileRefusal;
-use crate::scan::interface::CrossFileSink as _;
+use crate::scan::interface::CrossFileSinkServicePort as _;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{BindingLayout, FileBytes, RequestPlace, ScanBinding};
 use crate::selection::interface::SelectionServicePort as _;
 use crate::{
     CompletenessParts, HostValue, PopulationParts, PopulationServicePort, ProjectSourceParts,
 };
+use instrumentation::Instruments;
 use instrumentation::Off;
-use ryo_language::{
-    DependencyFingerprint, EntryObservation, FilePath, FileProject, GivenProjectInventory,
-    LanguageConnection, LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntries,
-    ObservedEntryState, ProjectAnswer, ProjectDependency, ProjectDependencyState, ProjectEntries,
-    ProjectFileRows, ProjectSearchScope, ProjectToRead, RefusedManifest, RootPath, SourcePath,
-    SymbolTableService, Symbols, ToolMessage, UnknownReasons,
-};
+use ryo_language::SymbolTableService;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::DependencyFingerprint;
+use ryo_language::author::types::EntryObservation;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ObservedEntryState;
+use ryo_language::author::types::ProjectDependency;
+use ryo_language::author::types::ProjectDependencyState;
+use ryo_language::author::types::ProjectEntries;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
+use ryo_language::connection::concepts::language_port::types::ManifestReading;
+use ryo_language::connection::concepts::language_port::types::ProjectAnswer;
+use ryo_language::connection::concepts::language_port::types::ProjectToRead;
+use ryo_language::connection::concepts::language_port::types::RefusedManifest;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::vocabulary::types::LinkedNames;
+use ryo_language::connection::concepts::vocabulary::types::UnknownReasons;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_operators::CompareService;
+use ryo_operators::FunctionItems;
+use ryo_operators::KernelsService;
+use ryo_operators::OperatorCatalogService;
+use ryo_operators::Prepare as _;
+use ryo_operators::RunService;
+use ryo_operators::StopsService;
+use ryo_operators::operands::types::OrderComparison;
+use ryo_operators::operands::types::OrderKind;
+use ryo_operators::operands::types::SortDirection;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OrderArguments;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::prepare::service as preparing;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
 use ryo_operators::worker::interface::WorkerServicePort as _;
-use ryo_operators::{
-    CompareService, FunctionItems, HostedNumber, KernelsService, LogicalNode, OperatorCall,
-    OperatorCatalogService, OrderArguments, OrderComparison, OrderKind, PlanInput, PlanInputList,
-    PlanNodeId, Prepare as _, PreparedProgram, RelationInput, RuleOrdinal, RunService,
-    SortDirection, StepNumber, StepScope, StopsService,
-};
 use ryo_plan::lower::types::{BindingSlice, EmitSubject, Plan, PlanEmit, PlannedRule, RuleEmit};
 use ryo_plan::partition::types::{Cut, RuleCut, RuleSlice};
-use ryo_programs::{
-    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
-    ProgramBase, Programs, RuleCoverage,
-};
+use ryo_programs::load::types::Admission;
+use ryo_programs::load::types::AdmittedRule;
+use ryo_programs::load::types::HostFiles;
+use ryo_programs::load::types::HostSlicing;
+use ryo_programs::load::types::InventoryNeed;
+use ryo_programs::load::types::LayoutUse;
+use ryo_programs::load::types::LoadEntry;
+use ryo_programs::load::types::ProgramBase;
+use ryo_programs::load::types::Programs;
+use ryo_programs::load::types::RuleCoverage;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{KindVocabularies, LanguageName, RelationName};
@@ -129,7 +176,7 @@ impl LanguagePort for TestLang {
 }
 
 struct TestMissing;
-impl MissingContribution for TestMissing {
+impl MissingServicePort for TestMissing {
     fn missing_contribution(&self, _: &RootPath, path: &FilePath) -> ToolMessage {
         ToolMessage::from(format!("missing {}", path.as_ref()))
     }
@@ -139,23 +186,39 @@ type TestRunService<Prefix, D> =
     RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off, Prefix>, Off>;
 
 struct TwoShardSpread;
-impl CrossFileSpread<TestStore> for TwoShardSpread {
-    fn spread(
-        &self,
-        jobs: CrossFileJobs<
-            impl Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<TestStore>, CrossFileError> + Sync,
-        >,
-    ) -> Result<JobAnswers<TestStore>, CrossFileError> {
-        let mut all = JobAnswers::new();
-        all.append(jobs.run_shard(ShardOrdinal::from(1_u32), ShardCount::from(2_u32))?);
-        all.append(jobs.run_shard(ShardOrdinal::from(0_u32), ShardCount::from(2_u32))?);
+struct Pair<'a, R>(&'a TwoShardSpread, R);
+impl<'a, R> From<(&'a TwoShardSpread, R)> for Pair<'a, R> {
+    fn from((spread, runner): (&'a TwoShardSpread, R)) -> Self {
+        Self(spread, runner)
+    }
+}
+impl SpreadServicePort<TestStore> for TwoShardSpread {
+    type Session<'a, R>
+        = Pair<'a, R>
+    where
+        R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<TestStore>, CrossFileError>
+            + Sync
+            + 'a;
+    fn width(&self) -> ShardCount {
+        ShardCount::from(2_u32)
+    }
+}
+impl<R> DispatchServicePort<TestStore> for Pair<'_, R>
+where
+    R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<TestStore>, CrossFileError> + Sync,
+{
+    fn spread(self, jobs: CrossFileJobs) -> Result<JobAnswers<TestStore>, CrossFileError> {
+        assert_eq!(jobs.registered_work, Count::from(128_usize));
+        let width = self.0.width();
+        let mut all = (self.1)(ShardOrdinal::from(1_u32), width)?;
+        all += (self.1)(ShardOrdinal::from(0_u32), width)?;
         Ok(all)
     }
 }
 
 struct RefusingBudget;
 impl RuleBudgetServicePort for RefusingBudget {
-    fn check(&self, rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
+    fn check(&self, rule: RuleOrdinal) -> Result<ToolMessage> {
         if rule == RuleOrdinal::from(0_u32) {
             Ok(BudgetCheck::Exceeds)
         } else {
@@ -181,7 +244,7 @@ impl<T: PopulationServicePort> PopulationServicePort for RecordingBuilder<T> {
         &self,
         programs: &Programs,
         selected: &[RuleOrdinal],
-        inputs: &ProjectInputs<'_, O>,
+        inputs: &ProjectInputs<'_>,
     ) -> Self::Population
     where
         O: FileProject,
@@ -198,9 +261,9 @@ impl<T: PopulationServicePort> PopulationServicePort for RecordingBuilder<T> {
 
 struct TestEnv<Prefix, Sp, B, D, T>(PhantomData<(Prefix, Sp, B, D, T)>);
 impl<Sp, B, D: InternServicePort<Instruments = Off>, T: TreesServicePort, Prefix: PrefixServicePort>
-    CrossFileEnv for TestEnv<Prefix, Sp, B, D, T>
+    CrossFileFamily for TestEnv<Prefix, Sp, B, D, T>
 where
-    Sp: CrossFileSpread<TestStore>,
+    Sp: SpreadServicePort<TestStore>,
     B: RuleBudgetServicePort,
 {
     type Language = TestLang;
@@ -241,7 +304,7 @@ impl FileProject for TestObs {
     }
 }
 
-impl CrossFileSource for TestObs {
+impl SourceReadServicePort for TestObs {
     fn read_bytes(&self, _path: SourcePath<'_>) -> ProjectSource {
         ProjectSource::Unavailable
     }
@@ -272,7 +335,7 @@ fn make_service<Sp, B>(
     populations: Arc<AtomicUsize>,
 ) -> impl CrossFileServicePort<Store = TestStore, Stores = TestStores, Host = TestHost, Instruments = Off>
 where
-    Sp: CrossFileSpread<TestStore>,
+    Sp: SpreadServicePort<TestStore>,
     B: RuleBudgetServicePort,
 {
     let trees = crate::scan::service_test::fake_store::trees(Off);
@@ -282,14 +345,16 @@ where
             stores: Arc::new(Store::default()),
             catalog: Arc::new(CatalogService),
             symbols: Arc::new(SymbolTableService),
-            dictionaries: ryo_symbols::factory::new(Off),
+            dictionaries: crate::cross_file::service_test::dictionaries(Off),
             instruments: Off,
         };
         CrossFileParts::<TestEnv<_, Sp, B, _, _>, _, _> {
             trees: trees.clone(),
             completeness: CompletenessParts {
                 runner: RunService::new(
-                    crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
+                    crate::scan::service_test::kernels_with(
+                        crate::cross_file::service_test::dictionaries(Off),
+                    ),
                     StopsService::new(
                         FunctionItems::all(),
                         ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
@@ -390,7 +455,7 @@ fn make_programs(rule_count: u32) -> Programs {
 fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budget() {
     let populations = Arc::new(AtomicUsize::default());
     let svc = make_service(
-        SerialSpread::new(Off),
+        crate::spread::factory::new::<TestStore>(Off),
         crate::factory::new(Off).budget(),
         Arc::clone(&populations),
     );
@@ -553,13 +618,14 @@ impl LanguagePort for CountingLang {
     }
 }
 
-struct CountingEnv<Prefix, D, T, B>(PhantomData<(Prefix, D, T, B)>);
+struct CountingEnv<Prefix, D, T, B, Sp>(PhantomData<(Prefix, D, T, B, Sp)>);
 impl<
     D: InternServicePort<Instruments = Off>,
     T: TreesServicePort,
     Prefix: PrefixServicePort,
     B: RuleBudgetServicePort,
-> CrossFileEnv for CountingEnv<Prefix, D, T, B>
+    Sp: SpreadServicePort<TestStore>,
+> CrossFileFamily for CountingEnv<Prefix, D, T, B, Sp>
 {
     type Language = CountingLang;
     type Stores = TestStores;
@@ -570,7 +636,7 @@ impl<
     type Projector = ryo_relations::factory::Relations<Self::Instruments>;
     type Run = TestRunService<Prefix, D>;
     type Locate = T::Locate;
-    type Spread = SerialSpread<Off>;
+    type Spread = Sp;
     type Budget = B;
     type Missing = TestMissing;
     type Instruments = Off;
@@ -667,14 +733,16 @@ fn make_counting_service(
             stores: Arc::new(Store::default()),
             catalog: Arc::new(CatalogService),
             symbols: Arc::new(SymbolTableService),
-            dictionaries: ryo_symbols::factory::new(Off),
+            dictionaries: crate::cross_file::service_test::dictionaries(Off),
             instruments: Off,
         };
-        CrossFileParts::<CountingEnv<_, _, _, _>, _, _> {
+        CrossFileParts::<CountingEnv<_, _, _, _, _>, _, _> {
             trees: trees.clone(),
             completeness: CompletenessParts {
                 runner: RunService::new(
-                    crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
+                    crate::scan::service_test::kernels_with(
+                        crate::cross_file::service_test::dictionaries(Off),
+                    ),
                     StopsService::new(
                         FunctionItems::all(),
                         ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
@@ -687,7 +755,7 @@ fn make_counting_service(
                     .completeness(),
             },
             locate: trees.locate(),
-            spread: SerialSpread::new(Off),
+            spread: crate::spread::factory::new::<TestStore>(Off),
             budget: crate::factory::new(Off).budget(),
             missing: TestMissing,
             population: crate::factory::new(PopulationParts {
@@ -821,7 +889,8 @@ pub(super) fn ordered_plan() -> (PreparedProgram, PlanNodeId, PlanNodeId) {
             scope: StepScope::CrossFile,
         },
     );
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words =
+        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let plan = crate::scan::service_test::test_prepare()
         .prepare(&logical, &[], &mut words)
         .expect("valid ordered plan");
@@ -845,4 +914,13 @@ fn test_inputs<'a>(
         given_inventory,
         observe,
     }
+}
+
+/// Install one observed history for the dictionary and its lookup service.
+pub(crate) fn dictionaries<I: Instruments + Clone>(
+    kit: I,
+) -> impl InternServicePort<Instruments = I> {
+    let history = ryo_symbols::history::factory::new(kit.clone());
+    let lookup = ryo_symbols::lookup::factory::new(kit.clone(), history);
+    ryo_symbols::factory::new(kit, lookup)
 }

@@ -12,20 +12,21 @@ use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::joined::types::ShardPaths;
 use crate::cross_file::concepts::population::types::ProjectPopulationSlot;
 use crate::cross_file::types::CrossFileRun;
-use crate::scan::concepts::file_relations::interface::HostTables;
+use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::scan::errors::FileRefusal;
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
-use ryo_operators::FileBuffers;
-use ryo_operators::HostedNumber;
-use ryo_operators::RuleOrdinal;
-use ryo_programs::Programs;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::run::interface::RunServicePort;
+
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Operations available to the cross-file coordinator.
-pub(crate) trait FramingServicePort<I: Instruments>: Send + Sync {
+pub trait FramingServicePort<I: Instruments>: Send + Sync {
     /// Collects project-scope catalog relations read by `rule` in `programs`.
     fn project_relations_for_rule(&self, programs: &Programs, rule: RuleOrdinal) -> Vec<Relation>;
     /// Gathers flat work entries, counts frontier/block readers, and groups deterministically by
@@ -47,7 +48,7 @@ pub(crate) trait FramingServicePort<I: Instruments>: Send + Sync {
     fn bind_request_hosts_cached<S, H>(
         &self,
         req: &HostBindRequest<'_, H>,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut impl RunServicePort<S>,
         words: &mut Dictionary,
         table_cache: &mut ShardTableCache<S>,
     ) -> Result<FxHashMap<HostedNumber, S::Table>, FileRefusal>
@@ -64,7 +65,7 @@ pub(crate) trait FramingServicePort<I: Instruments>: Send + Sync {
         input: &FactBindInput<'_, S>,
         shard_paths: &mut ShardPaths<'_>,
         words: &mut Dictionary,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut impl RunServicePort<S>,
         table_cache: &mut ShardTableCache<S>,
     ) -> Result<BoundRequestFacts<S::Table>, FileRefusal>
     where
@@ -77,7 +78,7 @@ pub(crate) trait FramingServicePort<I: Instruments>: Send + Sync {
     fn frame_ready_entry<'a, S, H, O, L>(
         &self,
         input: &FrameEntryInput<'a, S, H, O>,
-        scratch: &mut ShardScratch<'_, S, L, I>,
+        scratch: &mut ShardScratch<'_, S, L, I, impl RunServicePort<S>>,
     ) -> Result<FramedEval<'a, S>, FileRefusal>
     where
         S: Tables,

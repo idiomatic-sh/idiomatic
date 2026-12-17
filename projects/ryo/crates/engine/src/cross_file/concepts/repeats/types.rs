@@ -2,7 +2,10 @@
 
 use crate::cross_file::concepts::last_reader::types::WorkScope;
 use rustc_hash::FxHashMap;
-use ryo_operators::{HostedNumber, InputNumber, PlanNodeId, RelationInput};
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
 use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
 
 /// Reuse scope classification derived from a [`ReuseDeps`] bitmask.
@@ -124,19 +127,6 @@ where
     pub hits: Count,
 }
 
-impl<S> Default for EvaluatedMemo<S>
-where
-    S: Tables,
-{
-    fn default() -> Self {
-        Self {
-            entries: FxHashMap::default(),
-            cells: Count::from(0_usize),
-            hits: Count::from(0_usize),
-        }
-    }
-}
-
 /// Key for one reusable intermediate node result within a prepared program group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ReuseKey {
@@ -170,4 +160,15 @@ where
     pub rows: FxHashMap<ReuseKey, Vec<RememberedNode<S>>>,
     /// Total entries stored across all buckets in `rows`.
     pub entry_count: Count,
+}
+
+/// No matching materialization is retained for the requested scope.
+#[derive(Clone, Copy, Debug)]
+pub enum MemoMiss {
+    /// Reuse is disabled for these dependencies.
+    Ineligible,
+    /// No entries were admitted for this key.
+    UnknownScope,
+    /// Retained tables differ from the requested inputs.
+    DifferentInputs,
 }

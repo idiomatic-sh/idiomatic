@@ -11,16 +11,24 @@ use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, EvaluatedMemo, HostedMemoTable, NodeReuseMemo, ProjectMemoTable,
 };
 use crate::cross_file::types::{CrossFileRequest, CrossFileRun};
-use crate::scan::concepts::answers::types::{AnswerWords, RowKeeping};
-use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::concepts::answers::types::AnswerWords;
+use crate::scan::types::BindingPlace;
+use crate::scan::types::RowKeeping;
+
 use crate::scan::types::{FileBytes, RequestPlace, ScanBinding};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{FilePath, SourcePath};
-use ryo_operators::{
-    FileBuffers, HostedNumber, InputNumber, PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal,
-};
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::SourcePath;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
 use ryo_plan::partition::types::RuleCut;
-use ryo_programs::{BoundEmit, Programs};
+use ryo_programs::bind::types::BoundEmit;
+use ryo_programs::load::types::Programs;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
 use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
@@ -78,7 +86,7 @@ pub(crate) struct WorkPlan {
     pub groups: Vec<Vec<WorkEntry>>,
 }
 
-/// Shared immutable run data borrowed by every interleaved shard during `CrossFileSpread::spread`.
+/// Shared immutable run data borrowed by every interleaved shard during `SpreadServicePort::spread`.
 pub(crate) struct ShardData<'r, S, H, O>
 where
     S: Tables,
@@ -170,12 +178,12 @@ where
 
 /// Mutable per-shard scratch buffers, dictionary, path tables, and locator cache reused across
 /// all groups executed on one worker shard.
-pub(crate) struct ShardScratch<'a, S, L, I>
+pub(crate) struct ShardScratch<'a, S, L, I, W>
 where
     S: Tables,
 {
     /// Operator execution buffers reused across entries via `request_ended` / `ended`.
-    pub buffers: FileBuffers<S>,
+    pub buffers: W,
     /// Worker-local symbol dictionary seeded from the coordinator's shared dictionary.
     pub words: Dictionary,
     /// Shard path table borrowing the coordinator's read-only joined paths with a small overlay.
@@ -256,7 +264,7 @@ where
 pub(crate) enum FileSource<'a> {
     /// Immutable file bytes held in memory by the caller.
     Resident(FileBytes<'a>),
-    /// Disk file path read lazily through `ryo_language::FileProject::read_bytes` on demand.
+    /// Disk file path read lazily through `ryo_language::connection::concepts::file_project::interface::FileProjectServicePort::read_bytes` on demand.
     OnDisk(SourcePath<'a>),
 }
 

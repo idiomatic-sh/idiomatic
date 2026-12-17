@@ -7,7 +7,7 @@ use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Operations available to the cross-file coordinator.
-pub(crate) trait LastReaderServicePort: Send + Sync {
+pub trait LastReaderServicePort: Send + Sync {
     /// Counts readers per frontier slot and per carried block across all work items of the call.
     fn count_readers<S>(
         &self,

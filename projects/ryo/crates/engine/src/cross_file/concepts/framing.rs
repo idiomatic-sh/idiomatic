@@ -1,7 +1,7 @@
 //! Request work-group planning, host/fact binding, and per-entry input framing.
 
-pub(crate) mod factory;
-pub(crate) mod interface;
+pub mod factory;
+pub mod interface;
 mod service;
 pub mod types;
 

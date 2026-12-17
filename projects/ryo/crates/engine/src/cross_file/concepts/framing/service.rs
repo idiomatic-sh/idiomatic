@@ -11,6 +11,7 @@ use crate::cross_file::concepts::joined::service as joined;
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
 use crate::cross_file::concepts::last_reader::types::ReaderItem;
+use crate::cross_file::concepts::last_reader::types::RepeatEligibility;
 use crate::cross_file::concepts::population::types::ProjectPopulationSlot;
 use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use crate::cross_file::concepts::repeats::types::{
@@ -18,21 +19,35 @@ use crate::cross_file::concepts::repeats::types::{
 };
 use crate::cross_file::constants::{MAX_SHARD_CACHED_CELLS, MAX_SHARD_CACHED_TABLES};
 use crate::cross_file::types::{CrossFileCount, CrossFilePoint, CrossFileRun, RequestFile};
-use crate::scan::concepts::file_relations::interface::HostTables;
+use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::scan::concepts::file_relations::service::HostWords;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::ScanBinding;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{FilePath, SourcePath};
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::SourcePath;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::PreparedNode;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::run::interface::RunServicePort;
+
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{
-    FileBuffers, HostedNumber, InputNumber, OperatorFault, PlanNodeId, RelationInput, RuleOrdinal,
-};
 use ryo_plan::partition::types::RuleCut;
-use ryo_programs::{BoundEmit, Programs};
-use ryo_relations::catalog::interface::{Catalog, RelationsItem as _};
-use ryo_relations::catalog::types::{FilesystemFile, NameRef, Relation, RelationLookup, RowScope};
+use ryo_programs::bind::types::BoundEmit;
+use ryo_programs::load::types::ProgramBasesView;
+use ryo_programs::load::types::ProgramCutView;
+use ryo_programs::load::types::ProgramEmitView;
+use ryo_programs::load::types::ProgramPlanView;
+use ryo_programs::load::types::Programs;
+use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
+use ryo_relations::catalog::schema::FilesystemFile;
+use ryo_relations::catalog::types::{NameRef, Relation, RelationLookup, RowScope};
+use ryo_relations::cells::interface::RelationsItem as _;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -53,7 +68,7 @@ where
     S: Tables,
 {
     /// Releases every cached host and project table back through `buffers` before shard drop.
-    pub(crate) fn release_all(&mut self, buffers: &mut FileBuffers<S>) {
+    pub(crate) fn release_all(&mut self, buffers: &mut impl RunServicePort<S>) {
         let host_tables = std::mem::take(&mut self.host_tables);
         for (_key, table) in host_tables {
             buffers.writes().release(table);
@@ -91,10 +106,10 @@ enum LoadSourceKey {
 /// Resolves a rule's `PlanEmit` into a [`BoundEmit`] over its own prepared plan.
 #[must_use = "Pass BoundEmit to locate_emit_candidates and AnswerTable::publish."]
 fn bound_emit_for_rule(programs: &Programs, rule: RuleOrdinal) -> BoundEmit {
-    let plan = ryo_programs::program_plan(programs, rule);
-    let emit = ryo_programs::program_emit(programs, rule);
+    let plan = ProgramPlanView::from((programs, rule)).0;
+    let emit = ProgramEmitView::from((programs, rule)).0;
     let node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(u32::MAX));
-    let shape = ryo_operators::prepare::service::shape(plan, node);
+    let shape = PreparedNode::from((plan, node)).shape;
     let cols = Shape::as_ref(shape);
     let mut keys = Vec::with_capacity(emit.key.len());
     for key_name in &emit.key {
@@ -155,7 +170,7 @@ fn remap_host_file_columns<S>(
     prepared: &S::Prepared,
     raw_table: S::Table,
     inv_numbers: &[FileId],
-    buffers: &mut FileBuffers<S>,
+    buffers: &mut impl RunServicePort<S>,
 ) -> Result<S::Table, FileRefusal>
 where
     S: Tables,
@@ -269,7 +284,7 @@ where
 fn seed_carried_frontiers<S>(
     cut: &RuleCut,
     frontiers: &FxHashMap<InputNumber, S::Table>,
-    buffers: &mut FileBuffers<S>,
+    buffers: &mut impl RunServicePort<S>,
 ) -> FxHashSet<PlanNodeId>
 where
     S: Tables,
@@ -281,12 +296,12 @@ where
                 PlanNodeId::from(u32::try_from(usize::from(crossing.step)).unwrap_or(u32::MAX));
             let _ins = carried_nodes.insert(node);
             if let Some(table) = frontiers.get(&InputNumber::from(cross_idx)) {
-                ryo_operators::run::service::seed(buffers, node, table.clone());
+                buffers.seed(node, table.clone());
             }
         }
     }
     let carried_vec: Vec<PlanNodeId> = carried_nodes.iter().copied().collect();
-    ryo_operators::run::service::protect(buffers, &carried_vec);
+    buffers.protect(&carried_vec);
     carried_nodes
 }
 
@@ -342,7 +357,7 @@ where
         &self,
         inventory_scope: Count,
         inventory: &[FilePath],
-        scratch: &mut ShardScratch<'_, S, L, I>,
+        scratch: &mut ShardScratch<'_, S, L, I, impl RunServicePort<S>>,
     ) -> Result<Arc<[FileId]>, FileRefusal>
     where
         S: Tables,
@@ -387,7 +402,7 @@ where
 {
     fn project_relations_for_rule(&self, programs: &Programs, rule: RuleOrdinal) -> Vec<Relation> {
         let mut rels = Vec::new();
-        for base in ryo_programs::bases(programs, rule) {
+        for base in ProgramBasesView::from((programs, rule)).0 {
             if let RelationLookup::Found(rel) = self
                 .catalog
                 .relation_named(NameRef::from(base.name.as_ref()))
@@ -436,7 +451,7 @@ where
                 });
                 let order = Count::from(raw_entries.len());
                 let reads_frontiers = matches!(
-                    ryo_programs::program_cut(req.programs, closed_rule.rule),
+                    ProgramCutView::from((req.programs, closed_rule.rule)).0,
                     RuleCut::Split(_)
                 );
                 let pop_slot = if self
@@ -501,7 +516,7 @@ where
                     rule: closed_rule.rule,
                     rows: closed_rule.rows,
                     scope,
-                    repeat: tracker.may_repeat(scope),
+                    repeat: RepeatEligibility::from((&tracker, scope)),
                     project_slot,
                 });
             }
@@ -514,7 +529,7 @@ where
     fn bind_request_hosts_cached<S, H>(
         &self,
         req: &HostBindRequest<'_, H>,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut impl RunServicePort<S>,
         words: &mut Dictionary,
         table_cache: &mut ShardTableCache<S>,
     ) -> Result<FxHashMap<HostedNumber, S::Table>, FileRefusal>
@@ -601,7 +616,7 @@ where
         input: &FactBindInput<'_, S>,
         shard_paths: &mut ShardPaths<'_>,
         words: &mut Dictionary,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut impl RunServicePort<S>,
         table_cache: &mut ShardTableCache<S>,
     ) -> Result<BoundRequestFacts<S::Table>, FileRefusal>
     where
@@ -610,7 +625,7 @@ where
         let mut facts: FxHashMap<RelationInput, S::Table> = FxHashMap::default();
         let mut project_for_memo: Vec<ProjectMemoTable<S::Table>> = Vec::new();
         let fs_name: &str = self.catalog.name(FilesystemFile::relation()).into();
-        for base in ryo_programs::bases(input.programs, input.rule) {
+        for base in ProgramBasesView::from((input.programs, input.rule)).0 {
             let rel_input = base.input;
             if facts.contains_key(&rel_input) {
                 continue;
@@ -679,7 +694,7 @@ where
     fn frame_ready_entry<'a, S, H, O, L>(
         &self,
         input: &FrameEntryInput<'a, S, H, O>,
-        scratch: &mut ShardScratch<'_, S, L, I>,
+        scratch: &mut ShardScratch<'_, S, L, I, impl RunServicePort<S>>,
     ) -> Result<FramedEval<'a, S>, FileRefusal>
     where
         S: Tables,
@@ -730,7 +745,7 @@ where
         };
 
         let setup_start = self.instruments.enter(CrossFilePoint::EvaluateSetup.into());
-        let plan = ryo_programs::program_plan(input.req.programs, input.entry.rule);
+        let plan = ProgramPlanView::from((input.req.programs, input.entry.rule)).0;
         let emit = bound_emit_for_rule(input.req.programs, input.entry.rule);
         let carried_nodes = seed_carried_frontiers(input.cut, &frontiers, &mut scratch.buffers);
         self.readiness

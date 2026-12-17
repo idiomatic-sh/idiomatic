@@ -5,7 +5,8 @@ use super::types::{
     EvaluationServices, LocatedEmit, MemoAdmissionGate, PartialPresence, PublishRequest,
     ReadyEntryInput, RepeatSeeded,
 };
-use crate::completeness::service::RestrictedFrame;
+use crate::completeness::interface::CompletenessServicePort;
+use crate::completeness::interface::RestrictionServicePort as _;
 use crate::completeness::types::CompletenessParts;
 use crate::cross_file::concepts::framing::interface::FramingServicePort;
 use crate::cross_file::concepts::framing::types::{
@@ -19,34 +20,42 @@ use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use crate::cross_file::concepts::readiness::types::{
     CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict,
 };
+use crate::cross_file::concepts::repeats::interface::RepeatMemoServicePort as _;
 use crate::cross_file::concepts::repeats::interface::RepeatsServicePort;
-use crate::cross_file::concepts::repeats::service as repeats;
 use crate::cross_file::concepts::repeats::types::{
     EvaluatedMemo, MemoCandidate, NodeReuseCandidate, NodeReuseMemo, ReuseToggle,
 };
-use crate::cross_file::concepts::source_read::interface::CrossFileSource;
-use crate::cross_file::concepts::spread::types::JobAnswers;
 use crate::cross_file::constants::{MSG_MISSING_POPULATION_PREFIX, PROJECT_RELATION_LABEL};
 use crate::cross_file::errors::CrossFileError;
-use crate::cross_file::interface::RuleBudgetServicePort;
 use crate::cross_file::types::{
-    BudgetCheck, CrossFileAnswer, CrossFileCount, CrossFilePoint, ShardCount, ShardOrdinal,
+    CrossFileAnswer, CrossFileCount, CrossFilePoint, ShardCount, ShardOrdinal,
 };
+use crate::host_tables::interface::HostTablesServicePort as HostTables;
+use crate::rule_budget::interface::RuleBudgetServicePort;
+use crate::rule_budget::types::BudgetCheck;
 use crate::scan::concepts::answers::types::{
-    AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerWords, NodeOrigin,
-    PublishAnswers,
+    AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerWords, NodeOrigin, PublishAnswers,
 };
-use crate::scan::concepts::file_relations::interface::HostTables;
-use crate::scan::concepts::outcomes::types::RuleAnswer;
+use crate::scan::types::AbsentWord;
+use crate::scan::types::RuleAnswer;
+use crate::source_read::interface::SourceReadServicePort;
+use crate::spread::types::{JobAnswers, TaggedAnswer};
+
 use crate::scan::constants::MSG_BINDING_OUT_OF_RANGE;
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
-use ryo_language::SourcePath;
-use ryo_operators::OperatorCatalog;
-use ryo_operators::completeness::interface::CompletenessServicePort;
-use ryo_operators::{FileBuffers, NodeTable, Run};
+use ryo_language::author::types::SourcePath;
+use ryo_operators::file_run::interface::FileRunServicePort as _;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
+use ryo_operators::prepare::types::PreparedNode;
+use ryo_operators::run::interface::RunServicePort;
+
+use ryo_operators::run::types::NodeTable;
 use ryo_plan::partition::types::RuleCut;
+use ryo_programs::load::types::ProgramAbsentWordView;
+use ryo_programs::load::types::ProgramCoverageView;
+use ryo_programs::load::types::ProgramCutView;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -144,7 +153,7 @@ impl<F, Frame, Readers, Validation, Reuse, R, Policy, Op, L, B, I, T, D> Debug
     }
 }
 
-impl<F, Frame, Readers, Validation, Reuse, R, Policy, Op, L, B, I, T, D>
+impl<F, Frame, Readers, Validation, Reuse, R, W, Policy, Op, L, B, I, T, D>
     EvaluateService<F, Frame, Readers, Validation, Reuse, R, Policy, Op, L, B, I, T, D>
 where
     F: StoreFactory + Send + Sync,
@@ -154,7 +163,8 @@ where
     Reuse: RepeatsServicePort,
     Policy: CompletenessServicePort + Send + Sync,
     Op: OperatorCatalog + Send + Sync,
-    R: Run<F::Store> + Send + Sync,
+    R: Fn(F::Store) -> W + Send + Sync,
+    W: RunServicePort<F::Store>,
     L: Locate + Clone + Send + Sync,
     B: RuleBudgetServicePort,
     D: InternServicePort<Instruments = I>,
@@ -197,12 +207,12 @@ where
         &self,
         data: &ShardData<'_, F::Store, H, O>,
         entry: &WorkEntry,
-        scratch: &mut ShardScratch<'_, F::Store, L, I>,
+        scratch: &mut ShardScratch<'_, F::Store, L, I, W>,
         memos: &mut GroupMemos<F::Store>,
     ) -> Result<CrossFileAnswer<F::Store>, CrossFileError>
     where
         H: HostTables,
-        O: CrossFileSource,
+        O: SourceReadServicePort,
     {
         match self.budget.check(entry.rule) {
             Ok(BudgetCheck::Fits) => {}
@@ -225,8 +235,8 @@ where
             Err(refusal) => return Ok(refused_answer(entry, refusal)),
         };
 
-        let cut = ryo_programs::program_cut(req.programs, entry.rule);
-        let coverage = ryo_programs::coverage(req.programs, entry.rule, binding.slice);
+        let cut = ProgramCutView::from((req.programs, entry.rule)).0;
+        let coverage = ProgramCoverageView::from((req.programs, entry.rule, binding.slice)).0;
         let cut_presence = if matches!(cut, RuleCut::Split(_)) {
             CutPresence::Split
         } else {
@@ -284,8 +294,8 @@ where
             partial_presence,
         };
         let eval_result = self.evaluate_ready_entry(&ready_input, scratch, memos);
-        ryo_operators::run::service::request_ended(&mut scratch.buffers);
-        ryo_operators::run::service::ended(&mut scratch.buffers);
+        scratch.buffers.request_ended();
+        scratch.buffers.ended();
 
         let answer = match eval_result {
             Ok(rule_answer) => rule_answer,
@@ -304,12 +314,12 @@ where
     fn evaluate_ready_entry<H, O>(
         &self,
         input: &ReadyEntryInput<'_, F::Store, H, O>,
-        scratch: &mut ShardScratch<'_, F::Store, L, I>,
+        scratch: &mut ShardScratch<'_, F::Store, L, I, W>,
         memos: &mut GroupMemos<F::Store>,
     ) -> Result<RuleAnswer<F::Store>, FileRefusal>
     where
         H: HostTables,
-        O: CrossFileSource,
+        O: SourceReadServicePort,
     {
         let prog_start = self
             .instruments
@@ -346,7 +356,7 @@ where
             emit: &framed.emit,
             rows: input.entry.rows,
             admitted_files: &framed.admitted_files,
-            absent_word: AbsentWord::Known(ryo_programs::absent_word(input.req.programs)),
+            absent_word: AbsentWord::Known(ProgramAbsentWordView::from(input.req.programs).0),
             admit_memo,
             scope: input.entry.scope,
             carried_for_memo: &framed.carried_for_memo,
@@ -360,7 +370,7 @@ where
         let answer = self.publish_emit_answer(
             &mut scratch.buffers,
             &publish_req,
-            input.req.inputs.observe,
+            input.req.observe,
             &mut scratch.locate_cache,
             &mut memos.evaluated,
         )?;
@@ -388,7 +398,7 @@ where
         input: &ReadyEntryInput<'_, F::Store, H, O>,
         framed: &FramedEval<'_, F::Store>,
         reusable: MemoAdmissionGate,
-        scratch: &mut ShardScratch<'_, F::Store, L, I>,
+        scratch: &mut ShardScratch<'_, F::Store, L, I, W>,
         memos: &GroupMemos<F::Store>,
     ) -> Vec<NodeReuseCandidate>
     where
@@ -406,18 +416,19 @@ where
         );
         let mut missed_nodes = Vec::new();
         for &candidate in &reuse_candidates {
-            if let Some(cached) = repeats::reuse_get(
-                &memos.reuse,
-                &scratch.buffers,
-                candidate.node,
-                candidate.deps,
-                input.entry.scope,
-                &framed.hosted_for_memo,
-            ) {
+            if let Ok(cached) =
+                Reuse::Session::<F::Store, _>::from((&self.repeats, &scratch.buffers)).reuse_get(
+                    &memos.reuse,
+                    candidate.node,
+                    candidate.deps,
+                    input.entry.scope,
+                    &framed.hosted_for_memo,
+                )
+            {
                 let hit_tok = self
                     .instruments
                     .enter(CrossFilePoint::EvaluateMemoHit.into());
-                ryo_operators::run::service::seed(&mut scratch.buffers, candidate.node, cached);
+                scratch.buffers.seed(candidate.node, cached);
                 self.instruments.leave(hit_tok, &[]);
             } else {
                 let miss_tok = self
@@ -436,7 +447,7 @@ where
         input: &ReadyEntryInput<'_, F::Store, H, O>,
         framed: &FramedEval<'_, F::Store>,
         reusable: MemoAdmissionGate,
-        scratch: &mut ShardScratch<'_, F::Store, L, I>,
+        scratch: &mut ShardScratch<'_, F::Store, L, I, W>,
         memos: &mut GroupMemos<F::Store>,
     ) -> Result<RepeatSeeded, FileRefusal>
     where
@@ -444,27 +455,23 @@ where
     {
         if reusable == MemoAdmissionGate::Offer {
             let prior_start = self.instruments.enter(CrossFilePoint::RepeatsPrior.into());
-            let hit = repeats::find_evaluated(
-                &mut memos.evaluated,
-                &scratch.buffers,
-                input.entry.scope,
-                &framed.carried_for_memo,
-                &framed.project_for_memo,
-                &framed.hosted_for_memo,
-            );
+            let hit = Reuse::Session::<F::Store, _>::from((&self.repeats, &scratch.buffers))
+                .find_evaluated(
+                    &mut memos.evaluated,
+                    input.entry.scope,
+                    &framed.carried_for_memo,
+                    &framed.project_for_memo,
+                    &framed.hosted_for_memo,
+                );
             self.instruments.leave(
                 prior_start,
                 &[MeasurementCount {
                     name: CrossFileCount::RowsOut.into(),
-                    value: CountAmount::from(u64::from(hit.is_some())),
+                    value: CountAmount::from(u64::from(hit.is_ok())),
                 }],
             );
-            if let Some(cached_table) = hit {
-                ryo_operators::run::service::seed(
-                    &mut scratch.buffers,
-                    framed.emit.node,
-                    cached_table,
-                );
+            if let Ok(cached_table) = hit {
+                scratch.buffers.seed(framed.emit.node, cached_table);
                 return Ok(RepeatSeeded::Reused);
             }
         }
@@ -490,33 +497,25 @@ where
             symbols: &mut scratch.words,
             base_paths: scratch.paths.base_paths,
             extra_paths: &scratch.paths.extra_paths,
-            absent: ryo_programs::absent_word(input.req.programs),
+            absent: ProgramAbsentWordView::from(input.req.programs).0,
         };
-        RestrictedFrame {
-            runner: &self.completeness.runner,
-            classifier: &self.completeness.classifier,
-            operators: self.completeness.operators.as_ref(),
-            buffers: &mut scratch.buffers,
-            inputs: &mut phase_inputs,
-            resources: &mut phase_resources,
-        }
+        Policy::Restriction::<F::Store, _, _, _, _>::from((
+            &self.completeness.classifier,
+            &mut scratch.buffers,
+            self.completeness.operators.as_ref(),
+            &mut phase_inputs,
+            &mut phase_resources,
+        ))
         .restrict_uncertain(framed.plan, framed.emit.node, input.incomplete)
         .map_err(FileRefusal::Operator)?;
         self.instruments.leave(frame_start, &[]);
-        self.completeness
-            .runner
-            .run(
-                framed.plan,
-                framed.emit.node,
-                &mut scratch.buffers,
-                &mut phase_inputs,
-                &mut phase_resources,
-            )
+        scratch.buffers.file()(&mut phase_inputs, &mut phase_resources)
+            .session()
+            .run(framed.plan, framed.emit.node)
             .map_err(FileRefusal::Operator)?;
 
-        repeats::reuse_remember(
+        Reuse::Session::<F::Store, _>::from((&self.repeats, &scratch.buffers)).reuse_remember(
             &mut memos.reuse,
-            &mut scratch.buffers,
             &missed_nodes,
             input.entry.scope,
             &framed.hosted_for_memo,
@@ -526,18 +525,16 @@ where
 
     /// Locates candidate emit rows when the emit node materialized a table.
     fn locate_emit_table<O>(
-        buffers: &mut FileBuffers<F::Store>,
+        buffers: &mut impl RunServicePort<F::Store>,
         req: &PublishRequest<'_, F::Store>,
         observe: &O,
         locate_cache: &mut LocateCache<L, I>,
     ) -> Result<Option<LocatedEmit<<F::Store as PackTables>::Table>>, FileRefusal>
     where
-        O: CrossFileSource,
+        O: SourceReadServicePort,
     {
-        let shape = ryo_operators::prepare::service::shape(req.plan, req.emit.node);
-        let NodeTable::Materialized(table) =
-            ryo_operators::run::service::table(buffers, req.emit.node)
-        else {
+        let shape = PreparedNode::from((req.plan, req.emit.node)).shape;
+        let NodeTable::Materialized(table) = buffers.table(req.emit.node) else {
             return Ok(None);
         };
         let located = locate_cache.locate_emit_candidates(
@@ -555,8 +552,7 @@ where
     }
 }
 
-impl<F, Frame, Readers, Validation, Reuse, R, Policy, Op, L, B, I, T, D>
-    EvaluateServicePort<F, L, I>
+impl<F, Frame, Readers, Validation, Reuse, R, W, Policy, Op, L, B, I, T, D> EvaluateServicePort<F>
     for EvaluateService<F, Frame, Readers, Validation, Reuse, R, Policy, Op, L, B, I, T, D>
 where
     F: StoreFactory + Send + Sync,
@@ -566,13 +562,16 @@ where
     Reuse: RepeatsServicePort,
     Policy: CompletenessServicePort + Send + Sync,
     Op: OperatorCatalog + Send + Sync,
-    R: Run<F::Store> + Send + Sync,
+    R: Fn(F::Store) -> W + Send + Sync,
+    W: RunServicePort<F::Store>,
     L: Locate + Clone + Send + Sync,
     B: RuleBudgetServicePort,
     D: InternServicePort<Instruments = I>,
     T: TreesServicePort,
     I: Instruments + Clone,
 {
+    type Locate = L;
+    type Kit = I;
     fn run_shard<H, O>(
         &self,
         data: &ShardData<'_, F::Store, H, O>,
@@ -581,16 +580,16 @@ where
     ) -> Result<JobAnswers<F::Store>, CrossFileError>
     where
         H: HostTables,
-        O: CrossFileSource,
+        O: SourceReadServicePort,
     {
         let shard_idx = usize::try_from(u32::from(ordinal)).unwrap_or(0_usize);
         let step = usize::try_from(u32::from(width))
             .unwrap_or(1_usize)
             .max(1_usize);
 
-        let mut answers = JobAnswers::new();
+        let mut answers = JobAnswers::default();
         let mut scratch = ShardScratch {
-            buffers: FileBuffers::from(self.stores.worker(WorkerShare(Count::from(step)))),
+            buffers: (self.completeness.runner)(self.stores.worker(WorkerShare(Count::from(step)))),
             words: self.dictionaries.seeded(data.shared_words),
             paths: ShardPaths::borrowing(&data.joined.paths, &data.joined.path_ids),
             answer_words: AnswerWords::new(),
@@ -602,14 +601,17 @@ where
             for group in data.groups.iter().skip(shard_idx).step_by(step) {
                 let mut memos = GroupMemos {
                     evaluated: EvaluatedMemo::default(),
-                    reuse: NodeReuseMemo::new(Count::from(group.len())),
+                    reuse: NodeReuseMemo::from(Count::from(group.len())),
                 };
                 for entry in group {
                     let result = self.evaluate_work_entry(data, entry, &mut scratch, &mut memos);
                     self.last_reader
                         .release_after_reader(data.tracker, entry.order, data.joined);
                     let answer = result?;
-                    answers.push_tagged(entry.order, answer);
+                    answers.entries.push(TaggedAnswer {
+                        order: entry.order,
+                        answer,
+                    });
                 }
             }
             Ok(answers)
@@ -619,14 +621,14 @@ where
     }
     fn publish_emit_answer<O>(
         &self,
-        buffers: &mut FileBuffers<F::Store>,
+        buffers: &mut impl RunServicePort<F::Store>,
         req: &PublishRequest<'_, F::Store>,
         observe: &O,
         locate_cache: &mut LocateCache<L, I>,
         evaluated_memo: &mut EvaluatedMemo<F::Store>,
     ) -> Result<RuleAnswer<F::Store>, FileRefusal>
     where
-        O: CrossFileSource,
+        O: SourceReadServicePort,
     {
         let publish_start = self
             .instruments
@@ -647,18 +649,18 @@ where
         };
 
         if req.admit_memo == MemoAdmissionGate::Offer {
-            let _admitted = self.repeats.admit_evaluation(
-                evaluated_memo,
-                buffers,
-                &MemoCandidate {
-                    scope: req.scope,
-                    inputs: req.carried_for_memo,
-                    project: req.project_for_memo,
-                    hosted: req.hosted_for_memo,
-                    output: &table,
-                    answer_rows: Count::from(places.len()),
-                },
-            );
+            let _admitted = Reuse::Session::<F::Store, _>::from((&self.repeats, &*buffers))
+                .admit_evaluation(
+                    evaluated_memo,
+                    &MemoCandidate {
+                        scope: req.scope,
+                        inputs: req.carried_for_memo,
+                        project: req.project_for_memo,
+                        hosted: req.hosted_for_memo,
+                        output: &table,
+                        answer_rows: Count::from(places.len()),
+                    },
+                );
         }
 
         let mut source_paths: Vec<SourcePath<'_>> =

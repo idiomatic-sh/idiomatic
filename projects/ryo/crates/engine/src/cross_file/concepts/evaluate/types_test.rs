@@ -2,16 +2,23 @@
 use super::types::{MemoAdmissionGate, PublishRequest};
 use crate::cross_file::concepts::joined::types::ShardPaths;
 use crate::cross_file::concepts::last_reader::types::WorkScope;
-use crate::scan::concepts::answers::types::{AbsentWord, AnswerWords, RowKeeping};
-use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::concepts::answers::types::AnswerWords;
+use crate::scan::types::BindingPlace;
+use crate::scan::types::{AbsentWord, RowKeeping};
+
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_operators::{
-    InputNumber, LogicalNode, OperatorCall, PlanInput, PlanInputList, PlanNodeId, Prepare as _,
-    ProjectArguments, StepScope,
-};
-use ryo_programs::BoundEmit;
+use ryo_operators::Prepare as _;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::ProjectArguments;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_programs::bind::types::BoundEmit;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -42,7 +49,8 @@ fn publish_request_holds_bound_emit_and_scope() {
         },
     );
     let prepare = crate::scan::service_test::test_prepare();
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict =
+        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     let emit = BoundEmit {
         node: PlanNodeId::from(0_u32),

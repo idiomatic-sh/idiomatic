@@ -5,22 +5,41 @@ use super::service;
 use super::service::{SymbolInterner, receipt_matches};
 use super::types::{ClosedCollectRequest, ReceiptCheck};
 use crate::cross_file::concepts::joined::types::{JoinedHandovers, LanguageNotes};
-use crate::cross_file::concepts::missing::interface::MissingContribution;
-use crate::cross_file::concepts::population::types::{ClosedPopulations, CollectedPopulation};
+use crate::cross_file::concepts::population::types::CollectedPopulation;
+use crate::cross_file::types::ClosedPopulations;
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile};
+use crate::missing::interface::MissingServicePort;
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileBytes;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_language::{
-    Bytes, EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
-    LanguageError, LanguageNumber, LanguagePort, LinkedNames, ManifestReading, ObservedEntries,
-    ObservedEntryState, ProjectAnswer, ProjectEntries, ProjectFileRows, ProjectSearchScope,
-    ProjectToRead, Refused, RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage,
-    UnknownReasons,
-};
-use ryo_operators::FileBuffers;
+use ryo_language::SymbolTableService;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::EntryObservation;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ObservedEntryState;
+use ryo_language::author::types::ProjectEntries;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::language_port::types::ManifestReading;
+use ryo_language::connection::concepts::language_port::types::ProjectAnswer;
+use ryo_language::connection::concepts::language_port::types::ProjectToRead;
+use ryo_language::connection::concepts::manifest::types::Refused;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::vocabulary::types::LinkedNames;
+use ryo_language::connection::concepts::vocabulary::types::UnknownReasons;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_operators::run::types::FileBuffers;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::Relation;
@@ -119,7 +138,7 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
             kind: CellKind::Symbol,
         },
     ]);
-    let src_dict_service = ryo_symbols::factory::new(Off);
+    let src_dict_service = crate::cross_file::service_test::dictionaries(Off);
     let mut src_dict = src_dict_service.layer(&FrozenDictionary::default());
     let sym = src_dict_service.intern(&mut src_dict, TextBytes::from(&b"pkg"[..]));
     let frozen = src_dict_service.freeze(src_dict);
@@ -136,7 +155,7 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
     let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let buf_prep = buffers.writes().prepare(&shape);
     let mut filler = buffers.writes().write_filled(&buf_prep);
-    let dst_dict_service = ryo_symbols::factory::new(Off);
+    let dst_dict_service = crate::cross_file::service_test::dictionaries(Off);
     let mut dst_dict = dst_dict_service.layer(&FrozenDictionary::default());
     let rows = SymbolInterner::new(Arc::new(SymbolTableService), dst_dict_service.clone())
         .write_packed_slice(
@@ -262,7 +281,7 @@ impl FileProject for StubObserver {
 
 struct StubMissing(Arc<AtomicUsize>);
 
-impl MissingContribution for StubMissing {
+impl MissingServicePort for StubMissing {
     fn missing_contribution(&self, _root: &RootPath, path: &FilePath) -> ToolMessage {
         let _prev = self.0.fetch_add(1_usize, Ordering::SeqCst);
         ToolMessage::from(format!("late open failed: {}", path.as_ref()))
@@ -271,7 +290,8 @@ impl MissingContribution for StubMissing {
 
 fn empty_joined() -> JoinedHandovers<TestStore> {
     JoinedHandovers {
-        words: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        words: crate::cross_file::service_test::dictionaries(Off)
+            .layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),
@@ -295,7 +315,7 @@ fn closed_population_caches_and_preserves_unread_vs_missing_contribution() {
         Arc::new(SymbolTableService),
         StubMissing(Arc::clone(&missing_calls)),
         Off,
-        ryo_symbols::factory::new(Off),
+        crate::cross_file::service_test::dictionaries(Off),
     );
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let root = RootPath::from("/repo".to_owned());
@@ -365,7 +385,7 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
         Arc::new(SymbolTableService),
         StubMissing(Arc::new(AtomicUsize::new(0_usize))),
         Off,
-        ryo_symbols::factory::new(Off),
+        crate::cross_file::service_test::dictionaries(Off),
     );
     check(&svc, ReceiptCheck::Mismatched);
     let valid = super::factory::new(
@@ -377,7 +397,7 @@ fn mismatched_observation_receipt_refuses_and_is_not_cached() {
         Arc::new(SymbolTableService),
         StubMissing(Arc::new(AtomicUsize::new(0_usize))),
         Off,
-        ryo_symbols::factory::new(Off),
+        crate::cross_file::service_test::dictionaries(Off),
     );
     check(&valid, ReceiptCheck::Matches);
 }
@@ -433,7 +453,7 @@ fn check(service: &impl ProjectCollectServicePort, receipt: ReceiptCheck) {
 fn collect_once<O>(
     svc: &impl ProjectCollectServicePort,
     store: &mut TestStore,
-    inputs: &ProjectInputs<'_, O>,
+    inputs: &ProjectInputs<'_>,
     inv_files: &[RequestFile<'_>],
     joined: &JoinedHandovers<TestStore>,
     retained: &mut ClosedPopulations<<TestStore as PackTables>::Packed>,
@@ -463,7 +483,7 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
         Arc::new(SymbolTableService),
         StubMissing(Arc::new(AtomicUsize::new(0_usize))),
         Off,
-        ryo_symbols::factory::new(Off),
+        crate::cross_file::service_test::dictionaries(Off),
     );
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let root = RootPath::from("/repo".to_owned());

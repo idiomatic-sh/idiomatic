@@ -1,15 +1,21 @@
 //! Unit tests for public `cross_file` value types and conversions.
 
 use super::types::{
-    BudgetCheck, ClosedRule, CrossFilePartial, PartialPlace, ProjectAuthority, ProjectReach,
-    ProjectRoot, RequestDependencies, RequestFile, RequestUnread, ShardCount, ShardOrdinal,
+    ClosedRule, CrossFilePartial, PartialPlace, ProjectAuthority, ProjectReach, ProjectRoot,
+    RequestDependencies, RequestFile, RequestUnread, ShardCount, ShardOrdinal,
 };
-use crate::scan::concepts::answers::types::RowKeeping;
-use crate::scan::concepts::outcomes::types::{BindingPlace, PartialRead, PartialRelation};
+use crate::rule_budget::types::BudgetCheck;
+use crate::scan::types::RowKeeping;
+
+use crate::scan::concepts::outcomes::types::PartialRelation;
 use crate::scan::errors::PartialCause;
+use crate::scan::types::{BindingPlace, PartialRead};
 use crate::scan::types::{FileBytes, RequestPlace};
-use ryo_language::{FilePath, Refused, SourcePath, ToolMessage};
-use ryo_operators::RuleOrdinal;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::Refused;
+use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_relations::{
     cells::types::FileId, description::types::RelationName, row_writer::types::Missing,
 };

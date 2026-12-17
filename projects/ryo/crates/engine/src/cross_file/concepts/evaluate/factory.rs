@@ -2,16 +2,16 @@
 use super::interface::EvaluateServicePort;
 use super::service::EvaluateService;
 use super::types::EvaluationServices;
+use crate::completeness::interface::CompletenessServicePort;
 use crate::completeness::types::CompletenessParts;
 use crate::cross_file::concepts::framing::interface::FramingServicePort;
 use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
 use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use crate::cross_file::concepts::repeats::interface::RepeatsServicePort;
-use crate::cross_file::interface::RuleBudgetServicePort;
+use crate::rule_budget::interface::RuleBudgetServicePort;
 use instrumentation::Instruments;
-use ryo_operators::OperatorCatalog;
-use ryo_operators::Run;
-use ryo_operators::completeness::interface::CompletenessServicePort;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_tree::locate::interface::LocateServicePort as Locate;
@@ -19,7 +19,7 @@ use ryo_tree::trees::interface::TreesServicePort;
 use std::sync::Arc;
 
 /// Bind the selected collaborators for cross-file evaluation.
-pub(crate) fn new<F, Frame, Readers, Validation, Reuse, R, Policy, Op, L, B, I, T, D>(
+pub(crate) fn new<F, Frame, Readers, Validation, Reuse, R, W, Policy, Op, L, B, I, T, D>(
     services: EvaluationServices<F, Frame, Readers, Validation, Reuse>,
     completeness: CompletenessParts<R, Policy, Arc<Op>>,
     locate: L,
@@ -27,7 +27,7 @@ pub(crate) fn new<F, Frame, Readers, Validation, Reuse, R, Policy, Op, L, B, I, 
     instruments: I,
     dictionaries: D,
     trees: T,
-) -> impl EvaluateServicePort<F, L, I>
+) -> impl EvaluateServicePort<F>
 where
     F: StoreFactory + Send + Sync,
     Frame: FramingServicePort<I>,
@@ -36,7 +36,8 @@ where
     Reuse: RepeatsServicePort,
     Policy: CompletenessServicePort + Send + Sync,
     Op: OperatorCatalog + Send + Sync,
-    R: Run<F::Store> + Send + Sync,
+    R: Fn(F::Store) -> W + Send + Sync,
+    W: RunServicePort<F::Store>,
     L: Locate + Clone + Send + Sync,
     B: RuleBudgetServicePort,
     D: InternServicePort<Instruments = I>,

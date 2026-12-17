@@ -5,12 +5,13 @@ use crate::cross_file::concepts::joined::types::{
     BlockKey, BlockPresence, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
-use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::types::BindingPlace;
+
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::RequestPlace;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_language::FilePath;
+use ryo_language::author::types::FilePath;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -125,7 +126,7 @@ fn check(svc: &impl LastReaderServicePort) {
     let tracker = svc.count_readers(&items, &joined);
     assert_eq!(tracker.live_block_count(), Count::from(2_usize));
     assert_eq!(
-        tracker.may_repeat(tracker.scopes[0]),
+        RepeatEligibility::from((&tracker, tracker.scopes[0])),
         RepeatEligibility::Repeated
     );
 
@@ -154,7 +155,8 @@ fn check(svc: &impl LastReaderServicePort) {
 }
 fn empty_joined() -> JoinedHandovers<TestStore> {
     JoinedHandovers::<TestStore> {
-        words: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        words: crate::cross_file::service_test::dictionaries(Off)
+            .layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
         blocks: RwLock::new(FxHashMap::default()),

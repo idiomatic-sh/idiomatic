@@ -9,13 +9,14 @@ use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, HostedMemoTable, ProjectMemoTable,
 };
 use crate::cross_file::types::CrossFileRequest;
-use crate::scan::concepts::answers::types::{AbsentWord, AnswerPlace, AnswerWords, RowKeeping};
+use crate::scan::concepts::answers::types::{AnswerPlace, AnswerWords};
 use crate::scan::types::ScanBinding;
+use crate::scan::types::{AbsentWord, RowKeeping};
 use rustc_hash::FxHashMap;
-use ryo_language::FilePath;
-use ryo_operators::PreparedProgram;
+use ryo_language::author::types::FilePath;
+use ryo_operators::prepare::types::PreparedProgram;
 use ryo_plan::partition::types::RuleCut;
-use ryo_programs::BoundEmit;
+use ryo_programs::bind::types::BoundEmit;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;

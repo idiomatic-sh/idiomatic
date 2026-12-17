@@ -1,51 +1,67 @@
-//! Worker-to-destination handover transfer (`Handover`, `FileHandover`, `WorkerTransfer`),
-//! `CrossFileSink`, shard `receive` finalization, and deterministic file-order handover joining.
-use super::interface::{CarryNumbers, CarryServicePort};
+//! Worker-to-destination handover transfer (`Handover`, `FileHandoverWriter`, `WorkerTransfer`),
+//! `CrossFileSinkServicePort`, shard `receive` finalization, and deterministic file-order handover joining.
+use super::interface::CarryServicePort;
+use super::interface::JoinServicePort;
+use super::schema::SourceNumbers;
+use super::types::SeedPrefix;
 use super::types::{
-    CarriedEntry, CarryBlock, FileHandover, FileHandoverRecord, FinalizeState, FrontierRecord,
-    Handover, IntakeState, PackedSuffix, SourceNumbers, SuffixEnd, TransferVocabulary, WordSlot,
-    WorkerTransfer,
+    CarriedEntry, FileHandoverRecord, FileHandoverWriter, FinalizeState, FrontierRecord,
+    IntakeState, PackedSuffix, SuffixEnd, WordSlot,
 };
+use crate::cross_file::concepts::carry_writer::interface::CarryWriterServicePort;
 use crate::cross_file::concepts::joined::service as joined;
 use crate::cross_file::concepts::joined::types::{
     BlockCount, BlockKey, DispatchedRequest, FrontierSlotKey, JoinedHandovers, LanguageNotes,
     OwnedCutFrontier,
 };
+use crate::cross_file::concepts::packing::interface::{
+    CarryNumbersServicePort, PackServicePort, PackingServicePort,
+};
+use crate::cross_file::concepts::packing::types::CarryBlock;
 use crate::cross_file::types::{CrossFileCount, CrossFilePoint, Handovers};
-use crate::scan::concepts::answers::types::AbsentWord;
+use crate::cross_file::types::{Handover, TransferVocabulary};
+use crate::scan::types::AbsentWord;
+
 use crate::scan::concepts::crossing_origins::types::{CarrySource, CarryTable, CutFrontier};
-use crate::scan::concepts::outcomes::types::BindingPlace;
-use crate::scan::interface::CrossFileSink;
-use crate::scan::types::{FileLanguage, RequestPlace};
+use crate::scan::types::BindingPlace;
+
+use crate::scan::interface::CrossFileSinkServicePort;
+use crate::scan::types::RequestPlace;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
-use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText, SourcePath};
-use ryo_operators::FileBuffers;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
+
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextId, TextLookup};
-use ryo_table::column_read::interface::ColumnReadServicePort as _;
+
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
+
 use ryo_table::table::errors::TableError;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{
-    CellKind, CellWord, Count, FileRenumbering, Half, PackedColumn, RowNumber, WordRenumbering,
-};
-use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+
+use ryo_table::table::types::{CellWord, Count, FileRenumbering, Half, WordRenumbering};
+
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::sync::Arc;
 
-impl<S: Tables> Handover<S> {
-    /// Opens one worker's hand-over seeded with declared words and reserved unknown reasons.
-    #[must_use = "Pass FileHandover from Handover::file to ScanServicePort::scan and finalize with CrossFileServicePort::receive."]
-    pub(crate) fn new(
-        prefix: &FrozenDictionary,
-        absent: AbsentWord,
-        vocabularies: &[TransferVocabulary<'_>],
-        dictionaries: &impl InternServicePort,
+impl<S: Tables, D: InternServicePort>
+    From<(&FrozenDictionary, AbsentWord, &[TransferVocabulary<'_>], &D)> for Handover<S>
+{
+    fn from(
+        (prefix, absent, vocabularies, dictionaries): (
+            &FrozenDictionary,
+            AbsentWord,
+            &[TransferVocabulary<'_>],
+            &D,
+        ),
     ) -> Self {
         let mut words = dictionaries.seeded(prefix);
         let mut reserved_reasons: FxHashMap<LanguageNumber, Vec<TextId>> = FxHashMap::default();
@@ -73,6 +89,25 @@ impl<S: Tables> Handover<S> {
             finalized: FinalizeState::Open,
         }
     }
+}
+impl<S: Tables> Handover<S> {
+    /// Release the transfer vocabulary after freezing both suffixes.
+    fn seal(&mut self, empty: Dictionary) {
+        let frozen_count = WordSlot(u64::from(TextCount::from(&self.prefix)));
+        let total_words = WordSlot(u64::from(TextCount::from(&self.words)));
+        self.reserved_prefix =
+            PackedSuffix::capture_range(&self.words, frozen_count, self.prefix_count);
+        self.finalized_suffix =
+            PackedSuffix::capture_range(&self.words, self.prefix_count, total_words);
+        // Drop per-worker transfer dictionary, reverse path map, and reserved reason map immediately
+        // once finalized so idle worker handovers do not retain hash tables until coordinator join.
+        self.words = empty;
+        self.path_ids = FxHashMap::default();
+        self.reserved_reasons = FxHashMap::default();
+        self.paths.shrink_to_fit();
+        self.records.shrink_to_fit();
+        self.finalized = FinalizeState::Finalized;
+    }
 
     /// Interns `path` in this worker's transfer world on first encounter and returns its ordinal.
     fn intern_path(&mut self, path: SourcePath<'_>) -> Result<FileId, TableError> {
@@ -93,7 +128,7 @@ impl<S: Tables> Handover<S> {
     }
 }
 
-impl<S: Tables, I> Drop for FileHandover<'_, S, I> {
+impl<S: Tables, I, P> Drop for FileHandoverWriter<'_, S, I, P> {
     fn drop(&mut self) {
         if self.intake == IntakeState::Finalized {
             return;
@@ -118,167 +153,23 @@ impl<S: Tables, I> Drop for FileHandover<'_, S, I> {
     }
 }
 
-impl<'a, S, N> WorkerTransfer<'a, S, N>
-where
-    S: WorkerWriteServicePort,
-    N: CarryNumbers,
+impl<S: Tables, I: InternServicePort> CarryNumbersServicePort
+    for CarryService<SourceNumbers<'_, S, I>, (), ()>
 {
-    /// Bind the worker resources once for the tables produced by this source.
-    pub(crate) const fn new(store: S, numbers: &'a mut N) -> Self {
-        Self { store, numbers }
-    }
-
-    /// Publish each packed block before requesting another table from this source.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first packing error. Earlier blocks remain published.
-    pub(crate) fn carry<'t, B>(
-        &mut self,
-        home: CellWord,
-        blocks: impl IntoIterator<Item = CarryBlock<'t, B, <S::Store as PackTables>::Table>>,
-        mut publish: impl FnMut(B, <S::Store as PackTables>::Packed),
-    ) -> Result<(), TableError>
-    where
-        <S::Store as PackTables>::Table: 't,
-    {
-        for item in blocks {
-            publish(item.block, self.pack(item.table, home, item.retained)?);
-        }
-        Ok(())
-    }
-
-    /// Translate only retained identifiers, then give the columns to their representation owner.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`TableError`] on unknown source files, invalid nodes, unknown words, missing
-    /// public absent identity, or packing mismatches.
-    pub(crate) fn pack(
-        &mut self,
-        table: &<S::Store as PackTables>::Table,
-        home: CellWord,
-        retained: &[ColumnNumber],
-    ) -> Result<<S::Store as PackTables>::Packed, TableError> {
-        let origin = self.numbers.file(home)?;
-        let reader = self.store.columns(table);
-        let width = usize::from(reader.width());
-        let rows = usize::from(reader.rows());
-        let absent = CellWord::from(u64::MAX);
-        if rows == 0_usize {
-            let columns = std::iter::repeat_n(absent, width).map(PackedColumn::Constant);
-            return self.store.pack(table, CellWord::from(0_u64), columns);
-        }
-        let mut columns = Vec::with_capacity(width);
-        columns.resize_with(width, || PackedColumn::Constant(absent));
-        for &requested in retained {
-            if let Ok(index) = usize::try_from(u32::from(requested))
-                && let Some(slot) = columns.get_mut(index)
-            {
-                *slot = PackedColumn::Original;
-            }
-        }
-        for (ordinal, slot) in (0_u32..=u32::MAX).zip(&mut columns) {
-            if !matches!(slot, PackedColumn::Original) {
-                continue;
-            }
-            let column = ColumnNumber::from(ordinal);
-            let kind = reader.kind(column);
-            if matches!(kind, CellKind::Span | CellKind::Number | CellKind::Flag) {
-                continue;
-            }
-            let last = u32::try_from(rows - 1_usize).map_err(|_err| TableError::TooManyRows)?;
-            let cursor = reader.column(column);
-            let ordinals = (0_u32..=last).map(RowNumber::from);
-            if kind == CellKind::File && ordinals.clone().all(|row| cursor.at(row) == home) {
-                *slot = PackedColumn::Constant(origin);
-                continue;
-            }
-            let mut translated = Vec::with_capacity(rows);
-            for row in ordinals {
-                let word = cursor.at(row);
-                let mapped = match kind {
-                    _ if word == absent => word,
-                    CellKind::File if word == home => origin,
-                    CellKind::File => self.numbers.file(word)?,
-                    CellKind::Symbol => self.numbers.word(word)?,
-                    CellKind::Node => {
-                        let node = u32::try_from(u64::from(word))
-                            .map_err(|_err| TableError::UnboundNode { node: word })?;
-                        CellWord::from((u64::from(origin) << 32_u32) | u64::from(node))
-                    }
-                    CellKind::Span | CellKind::Number | CellKind::Flag => word,
-                };
-                translated.push(mapped);
-            }
-            *slot = PackedColumn::Translated(translated);
-        }
-        self.store.pack(table, origin, columns)
-    }
-}
-
-/// Binds one source mapper for a single `CrossFileSink::carry` call, pre-seeding reserved
-/// reason translations for the source language by declaration position and refusing length
-/// mismatches instead of silently truncating.
-///
-/// # Errors
-///
-/// Returns [`TableError::UnboundWord`] when `source.reserved` and the destination handover's
-/// reserved vocabulary for `source.language` differ in length.
-fn source_numbers<'a, S, I>(
-    dictionaries: &'a I,
-    source: CarrySource<'a>,
-    handover: &'a mut Handover<S>,
-) -> Result<SourceNumbers<'a, S, I>, TableError>
-where
-    S: Tables,
-{
-    let mut words = FxHashMap::default();
-    let dst_reasons: &[TextId] = match source.language {
-        FileLanguage::Claimed(lang) => handover
-            .reserved_reasons
-            .get(&lang)
-            .map_or(&[][..], Vec::as_slice),
-        FileLanguage::Unclaimed => &[],
-    };
-    if source.reserved.len() != dst_reasons.len() {
-        let offending = source
-            .reserved
-            .get(dst_reasons.len())
-            .map_or(CellWord::from(u64::MAX), |&id| {
-                CellWord::from(u64::from(u32::from(id)))
-            });
-        return Err(TableError::UnboundWord { word: offending });
-    }
-    for (idx, &src_id) in source.reserved.iter().enumerate() {
-        if let Some(&dst_id) = dst_reasons.get(idx) {
-            let _prev = words.insert(src_id, CellWord::from(u64::from(u32::from(dst_id))));
-        }
-    }
-    Ok(SourceNumbers {
-        dictionaries,
-        source,
-        handover,
-        files: FxHashMap::default(),
-        words,
-    })
-}
-
-impl<S: Tables, I: InternServicePort> CarryNumbers for SourceNumbers<'_, S, I> {
     fn file(&mut self, file: CellWord) -> Result<CellWord, TableError> {
         let raw =
             u32::try_from(u64::from(file)).map_err(|_err| TableError::UnboundFile { file })?;
         let src_id = FileId::from(raw);
-        if let Some(&cached) = self.files.get(&src_id) {
+        if let Some(&cached) = self.instruments.files.get(&src_id) {
             return Ok(cached);
         }
         let idx = usize::try_from(raw).map_err(|_err| TableError::UnboundFile { file })?;
-        let Some(&path) = self.source.paths.get(idx) else {
+        let Some(&path) = self.instruments.source.paths.get(idx) else {
             return Err(TableError::UnboundFile { file });
         };
-        let dst = self.handover.intern_path(path)?;
+        let dst = self.instruments.handover.intern_path(path)?;
         let mapped = CellWord::from(u64::from(u32::from(dst)));
-        let _prev = self.files.insert(src_id, mapped);
+        let _prev = self.instruments.files.insert(src_id, mapped);
         Ok(mapped)
     }
 
@@ -286,58 +177,78 @@ impl<S: Tables, I: InternServicePort> CarryNumbers for SourceNumbers<'_, S, I> {
         let raw =
             u32::try_from(u64::from(word)).map_err(|_err| TableError::UnboundWord { word })?;
         let src_id = TextId::from(raw);
-        if self.source.absent == AbsentWord::Known(src_id) {
-            return match self.handover.absent {
+        if self.instruments.source.absent == AbsentWord::Known(src_id) {
+            return match self.instruments.handover.absent {
                 AbsentWord::Known(dst_absent) => {
                     Ok(CellWord::from(u64::from(u32::from(dst_absent))))
                 }
                 AbsentWord::Missing => Err(TableError::MissingPublicNull),
             };
         }
-        if let Some(&cached) = self.words.get(&src_id) {
+        if let Some(&cached) = self.instruments.words.get(&src_id) {
             return Ok(cached);
         }
-        if u64::from(raw) >= u64::from(TextCount::from(self.source.symbols)) {
+        if u64::from(raw) >= u64::from(TextCount::from(self.instruments.source.symbols)) {
             return Err(TableError::UnboundWord { word });
         }
-        let spelling = TextBytes::from(&self.source.symbols[src_id]);
-        let dst_id = self.dictionaries.intern(&mut self.handover.words, spelling);
+        let spelling = TextBytes::from(&self.instruments.source.symbols[src_id]);
+        let dst_id = self
+            .instruments
+            .dictionaries
+            .intern(&mut self.instruments.handover.words, spelling);
         let mapped = CellWord::from(u64::from(u32::from(dst_id)));
-        let _prev = self.words.insert(src_id, mapped);
+        let _prev = self.instruments.words.insert(src_id, mapped);
         Ok(mapped)
     }
 }
 
-impl<S: Tables, I: Instruments, D: InternServicePort<Instruments = I>> CrossFileSink<S, I>
-    for FileHandover<'_, S, D>
+impl<P, W> From<(P, W)> for CarryService<P, W, ()> {
+    fn from((instruments, dictionaries): (P, W)) -> Self {
+        Self {
+            instruments,
+            dictionaries,
+            packing: (),
+        }
+    }
+}
+impl<S: Tables, D: InternServicePort, P: PackingServicePort, W: WorkerWriteServicePort<Store = S>>
+    CarryWriterServicePort<S>
+    for CarryService<&mut CarryService<FileHandoverWriter<'_, S, D, P>, (), ()>, W, ()>
 {
     fn carry<'t>(
-        &mut self,
+        self,
         source: CarrySource<'_>,
-        buffers: &mut FileBuffers<S>,
+
         file: FileId,
         tables: impl IntoIterator<Item = CarryTable<'t, S::Table>>,
     ) -> Result<(), TableError>
     where
         S::Table: 't,
     {
-        if self.intake == IntakeState::Finalized {
+        let sink = &mut self.instruments.instruments;
+        if sink.intake == IntakeState::Finalized {
             return Err(TableError::UnboundFile {
                 file: CellWord::from(u64::from(u32::from(file))),
             });
         }
-        self.file = Some(file);
+        sink.file = Some(file);
         let home = CellWord::from(u64::from(u32::from(file)));
-        let mut mapper = source_numbers(self.dictionaries, source, self.handover)?;
-        let mut transfer = WorkerTransfer::new(buffers.writes(), &mut mapper);
+        let mut mapper = CarryService::from((
+            SourceNumbers::try_from((sink.dictionaries, source, &mut *sink.handover))?,
+            (),
+        ));
+        let mut transfer = P::Session::from((sink.packing, self.dictionaries, &mut mapper));
         let iter = tables.into_iter().map(|entry| CarryBlock {
             block: entry.block,
             table: entry.table,
             retained: entry.retained,
         });
-        let blocks = &mut self.blocks;
-        let positions = &mut self.block_positions;
-        transfer.carry(home, iter, |block, packed| {
+        let blocks = &mut sink.blocks;
+        let positions = &mut sink.block_positions;
+        for packed_block in transfer.carry(home, iter) {
+            let item = packed_block?;
+            let block = item.block;
+            let packed = item.packed;
             if let Some(&pos) = positions.get(&block) {
                 if let Some(slot) = blocks.get_mut(usize::from(pos)) {
                     *slot = CarriedEntry { block, packed };
@@ -347,9 +258,18 @@ impl<S: Tables, I: Instruments, D: InternServicePort<Instruments = I>> CrossFile
                 blocks.push(CarriedEntry { block, packed });
                 let _prev = positions.insert(block, pos);
             }
-        })
+        }
+        Ok(())
     }
-
+}
+impl<S: Tables, I: Instruments, D: InternServicePort<Instruments = I>, P: PackingServicePort>
+    CrossFileSinkServicePort<S, I> for CarryService<FileHandoverWriter<'_, S, D, P>, (), ()>
+{
+    type Writer<'a, W>
+        = CarryService<&'a mut Self, W, ()>
+    where
+        Self: 'a,
+        W: WorkerWriteServicePort<Store = S> + 'a;
     fn frontier(
         &mut self,
         file: FileId,
@@ -357,14 +277,15 @@ impl<S: Tables, I: Instruments, D: InternServicePort<Instruments = I>> CrossFile
         request: RequestPlace,
         part: CutFrontier<'_>,
     ) {
-        if self.intake == IntakeState::Finalized {
+        if self.instruments.intake == IntakeState::Finalized {
             return;
         }
-        if self.last_dispatched_request != Some(request) {
-            self.handover
+        if self.instruments.last_dispatched_request != Some(request) {
+            self.instruments
+                .handover
                 .dispatched_requests
                 .push(DispatchedRequest { file, request });
-            self.last_dispatched_request = Some(request);
+            self.instruments.last_dispatched_request = Some(request);
         }
         let owned = match part {
             CutFrontier::Rows { inputs, partial } => OwnedCutFrontier::Rows {
@@ -378,8 +299,8 @@ impl<S: Tables, I: Instruments, D: InternServicePort<Instruments = I>> CrossFile
             CutFrontier::SyntaxRejected => OwnedCutFrontier::SyntaxRejected,
             CutFrontier::Refused(refusal) => OwnedCutFrontier::Refused(refusal.clone()),
         };
-        self.file = Some(file);
-        self.frontiers.push(FrontierRecord {
+        self.instruments.file = Some(file);
+        self.instruments.frontiers.push(FrontierRecord {
             file,
             binding,
             request,
@@ -388,22 +309,22 @@ impl<S: Tables, I: Instruments, D: InternServicePort<Instruments = I>> CrossFile
     }
 
     fn notes(&mut self, file: FileId, language: LanguageNumber, notes: Bytes) {
-        if self.intake == IntakeState::Finalized {
+        if self.instruments.intake == IntakeState::Finalized {
             return;
         }
-        self.file = Some(file);
-        self.notes = Some(LanguageNotes {
+        self.instruments.file = Some(file);
+        self.instruments.notes = Some(LanguageNotes {
             language,
             bytes: notes,
         });
     }
 
     fn manifest(&mut self, file: FileId, text: ManifestText) {
-        if self.intake == IntakeState::Finalized {
+        if self.instruments.intake == IntakeState::Finalized {
             return;
         }
-        self.file = Some(file);
-        self.manifest = Some(text);
+        self.instruments.file = Some(file);
+        self.instruments.manifest = Some(text);
     }
 }
 
@@ -443,7 +364,7 @@ impl PackedSuffix {
 
     /// Iterates over every packed word spelling as a borrowed `TextBytes` slice in slot order.
     fn iter(&self) -> impl Iterator<Item = TextBytes<'_>> {
-        let bytes: &[u8] = self.bytes.as_slice().into();
+        let bytes: &[u8] = ByteSlice::from(&self.bytes).into();
         let mut prev = 0_usize;
         self.ends.iter().map(move |&SuffixEnd(end)| {
             let start = prev;
@@ -455,25 +376,92 @@ impl PackedSuffix {
 
 /// Sub-service owning instrumentation for handover suffix finalization and coordinator join.
 #[derive(Clone, Debug)]
-pub(super) struct CarryService<I, D> {
+pub(super) struct CarryService<I, D, P> {
     /// Creates coordinator dictionaries using the worker kit.
     dictionaries: D,
+    /// Selected packer.
+    packing: P,
     /// Measuring adapter for `cross_file.receive` and `cross_file.carry.join`.
     instruments: I,
 }
 
-impl<I: Instruments, D: InternServicePort<Instruments = I>> CarryService<I, D> {
+impl<I: Instruments, D: InternServicePort<Instruments = I>, P: PackingServicePort>
+    CarryService<I, D, P>
+{
     /// Constructs a carry service instrumented with `instruments`.
-    pub(super) const fn new(instruments: I, dictionaries: D) -> Self {
+    pub(super) const fn new(instruments: I, dictionaries: D, packing: P) -> Self {
         Self {
             dictionaries,
+            packing,
             instruments,
         }
     }
+}
 
+impl<I: Instruments, D: InternServicePort<Instruments = I>, P: PackingServicePort>
+    CarryServicePort<D> for CarryService<I, D, P>
+{
+    type Join<'a, S>
+        = CarryService<&'a Self, &'a mut S, ()>
+    where
+        S: Tables + 'a,
+        Self: 'a;
+    fn file<'a, S>(
+        &'a self,
+        handover: &'a mut Handover<S>,
+    ) -> impl CrossFileSinkServicePort<S, I> + AsRef<IntakeState> + 'a
+    where
+        S: Tables,
+    {
+        let intake = match handover.finalized {
+            FinalizeState::Open => IntakeState::Open,
+            FinalizeState::Finalized => IntakeState::Finalized,
+        };
+        CarryService::from((
+            FileHandoverWriter {
+                handover,
+                dictionaries: &self.dictionaries,
+                packing: &self.packing,
+                intake,
+                file: None,
+                blocks: Vec::new(),
+                block_positions: FxHashMap::default(),
+                frontiers: Vec::new(),
+                notes: None,
+                manifest: None,
+                last_dispatched_request: None,
+            },
+            (),
+        ))
+    }
+    fn finalize_handover<S>(&self, handover: &mut Handover<S>)
+    where
+        S: Tables,
+    {
+        let start = self.instruments.enter(CrossFilePoint::Receive.into());
+        if handover.finalized == FinalizeState::Open {
+            handover.seal(self.dictionaries.layer(&FrozenDictionary::default()));
+        }
+        let blocks_in: u64 = handover
+            .records
+            .iter()
+            .map(|rec| u64::try_from(rec.blocks.len()).unwrap_or(u64::MAX))
+            .sum();
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsIn.into(),
+                value: CountAmount::from(blocks_in),
+            }],
+        );
+    }
+}
+impl<I: Instruments, D: InternServicePort<Instruments = I>, P: PackingServicePort, S: Tables>
+    CarryService<&CarryService<I, D, P>, &mut S, ()>
+{
     /// Interns all distinct suffix words and paths across every worker handover in deterministic
     /// sorted order so subsequent per-worker consumption needs only read-only canonical lookups.
-    fn intern_canonical_vocabulary<S>(
+    fn intern_canonical_vocabulary(
         &self,
         handed: &[Handover<S>],
         joined: &mut JoinedHandovers<S>,
@@ -501,6 +489,7 @@ impl<I: Instruments, D: InternServicePort<Instruments = I>> CarryService<I, D> {
 
         for word_bytes in distinct_words {
             let _id = self
+                .instruments
                 .dictionaries
                 .intern(&mut joined.words, TextBytes::from(word_bytes));
         }
@@ -511,7 +500,7 @@ impl<I: Instruments, D: InternServicePort<Instruments = I>> CarryService<I, D> {
     }
 
     /// Builds one worker's canonical word and file renumbering tables into reusable scratch vectors.
-    fn fill_worker_maps<S>(
+    fn fill_worker_maps(
         &self,
         handover: &Handover<S>,
         joined: &JoinedHandovers<S>,
@@ -530,7 +519,11 @@ impl<I: Instruments, D: InternServicePort<Instruments = I>> CarryService<I, D> {
             wmap.push(Half::from(raw));
         }
         for (offset, word_bytes) in handover.finalized_suffix.iter().enumerate() {
-            let TextLookup::Found(dst) = self.dictionaries.find(&joined.words, word_bytes) else {
+            let TextLookup::Found(dst) = self
+                .instruments
+                .dictionaries
+                .find(&joined.words, word_bytes)
+            else {
                 let slot = prefix.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
                 return Err(TableError::UnboundWord {
                     word: CellWord::from(slot),
@@ -552,12 +545,37 @@ impl<I: Instruments, D: InternServicePort<Instruments = I>> CarryService<I, D> {
         Ok(())
     }
 
+    /// Seeds the joined dictionary with the shared program prefix and reserved vocabulary slots.
+    fn seed_joined_words(&self, handed: &[Handover<S>], base_prefix: SeedPrefix<'_>) -> Dictionary
+    where
+        S: Tables,
+    {
+        match handed.first() {
+            Some(first) => {
+                let mut words = self.instruments.dictionaries.seeded(&first.prefix);
+                for reserved_bytes in first.reserved_prefix.iter() {
+                    let _id = self
+                        .instruments
+                        .dictionaries
+                        .reserve(&mut words, reserved_bytes);
+                }
+                words
+            }
+            None => match base_prefix {
+                SeedPrefix::Program(prefix) => self.instruments.dictionaries.seeded(prefix),
+                SeedPrefix::Empty => self
+                    .instruments
+                    .dictionaries
+                    .seeded(&FrozenDictionary::default()),
+            },
+        }
+    }
+
     /// Consumes worker handovers one at a time, dropping each worker's suffix, paths, and packed
     /// blocks immediately as its records are renumbered and folded into `joined`.
-    fn consume_renumbered_handovers<S>(
-        &self,
+    fn consume_renumbered_handovers(
+        self,
         handed: Handovers<S>,
-        store: &mut S,
         joined: &mut JoinedHandovers<S>,
     ) -> Result<BlockCount, TableError>
     where
@@ -620,7 +638,7 @@ impl<I: Instruments, D: InternServicePort<Instruments = I>> CarryService<I, D> {
             let w_renum = WordRenumbering(&wmap);
             for rec in records {
                 for entry in rec.blocks {
-                    let renumbered = store.renumber(entry.packed, f_renum, w_renum);
+                    let renumbered = self.dictionaries.renumber(entry.packed, f_renum, w_renum);
                     let key = BlockKey {
                         file: rec.file,
                         block: entry.block,
@@ -656,141 +674,43 @@ impl<I: Instruments, D: InternServicePort<Instruments = I>> CarryService<I, D> {
         joined.dispatched_requests.dedup();
         Ok(BlockCount(joined_blocks))
     }
-
-    /// Seeds the joined dictionary with the shared program prefix and reserved vocabulary slots.
-    fn seed_joined_words<S>(
-        &self,
-        handed: &[Handover<S>],
-        base_prefix: Option<&FrozenDictionary>,
-    ) -> Dictionary
-    where
-        S: Tables,
-    {
-        match handed.first() {
-            Some(first) => {
-                let mut words = self.dictionaries.seeded(&first.prefix);
-                for reserved_bytes in first.reserved_prefix.iter() {
-                    let _id = self.dictionaries.reserve(&mut words, reserved_bytes);
-                }
-                words
-            }
-            None => match base_prefix {
-                Some(prefix) => self.dictionaries.seeded(prefix),
-                None => self.dictionaries.seeded(&FrozenDictionary::default()),
-            },
-        }
-    }
-
-    /// Extracts reserved prefix and suffix word spellings past `handover.prefix_count`, drops
-    /// transfer-time dictionaries and lookup maps immediately, and marks the handover finalized.
-    /// Idempotent when `handover` is already finalized.
-    fn freeze_suffix<S>(&self, handover: &mut Handover<S>)
-    where
-        S: Tables,
-    {
-        if handover.finalized == FinalizeState::Finalized {
-            return;
-        }
-        let frozen_count = WordSlot(u64::from(TextCount::from(&handover.prefix)));
-        let total_words = WordSlot(u64::from(TextCount::from(&handover.words)));
-        handover.reserved_prefix =
-            PackedSuffix::capture_range(&handover.words, frozen_count, handover.prefix_count);
-        handover.finalized_suffix =
-            PackedSuffix::capture_range(&handover.words, handover.prefix_count, total_words);
-        // Drop per-worker transfer dictionary, reverse path map, and reserved reason map immediately
-        // once finalized so idle worker handovers do not retain hash tables until coordinator join.
-        handover.words = self.dictionaries.layer(&FrozenDictionary::default());
-        handover.path_ids = FxHashMap::default();
-        handover.reserved_reasons = FxHashMap::default();
-        handover.paths.shrink_to_fit();
-        handover.records.shrink_to_fit();
-        handover.finalized = FinalizeState::Finalized;
-    }
-
-    /// Ensures `handover` has a finalized suffix even if a caller omitted an explicit `receive` call.
-    fn ensure_suffix<S>(&self, handover: &mut Handover<S>)
-    where
-        S: Tables,
-    {
-        if handover.finalized == FinalizeState::Open {
-            self.freeze_suffix(handover);
-        }
-    }
 }
-
-impl<I: Instruments, D: InternServicePort<Instruments = I>> CarryServicePort<D>
-    for CarryService<I, D>
+impl<I: Instruments, D: InternServicePort<Instruments = I>, P: PackingServicePort, S: Tables>
+    JoinServicePort<S> for CarryService<&CarryService<I, D, P>, &mut S, ()>
 {
-    fn file<'a, S>(&'a self, handover: &'a mut Handover<S>) -> FileHandover<'a, S, D>
-    where
-        S: Tables,
-    {
-        let intake = match handover.finalized {
-            FinalizeState::Open => IntakeState::Open,
-            FinalizeState::Finalized => IntakeState::Finalized,
-        };
-        FileHandover {
-            handover,
-            dictionaries: &self.dictionaries,
-            intake,
-            file: None,
-            blocks: Vec::new(),
-            block_positions: FxHashMap::default(),
-            frontiers: Vec::new(),
-            notes: None,
-            manifest: None,
-            last_dispatched_request: None,
-        }
-    }
-    fn finalize_handover<S>(&self, handover: &mut Handover<S>)
-    where
-        S: Tables,
-    {
-        let start = self.instruments.enter(CrossFilePoint::Receive.into());
-        self.freeze_suffix(handover);
-        let blocks_in: u64 = handover
-            .records
-            .iter()
-            .map(|rec| u64::try_from(rec.blocks.len()).unwrap_or(u64::MAX))
-            .sum();
-        self.instruments.leave(
-            start,
-            &[MeasurementCount {
-                name: CrossFileCount::RowsIn.into(),
-                value: CountAmount::from(blocks_in),
-            }],
-        );
-    }
-    fn join_handovers<S>(
-        &self,
+    fn join_handovers(
+        self,
         mut handed: Handovers<S>,
-        base_prefix: Option<&FrozenDictionary>,
-        store: &mut S,
-    ) -> Result<JoinedHandovers<S>, TableError>
-    where
-        S: Tables,
-    {
-        let start = self.instruments.enter(CrossFilePoint::CarryJoin.into());
+        base_prefix: SeedPrefix<'_>,
+    ) -> Result<JoinedHandovers<S>, TableError> {
+        let kit = &self.instruments.instruments;
+        let start = kit.enter(CrossFilePoint::CarryJoin.into());
         for handover in &mut handed.0 {
-            self.ensure_suffix(handover);
+            if handover.finalized == FinalizeState::Open {
+                handover.seal(
+                    self.instruments
+                        .dictionaries
+                        .layer(&FrozenDictionary::default()),
+                );
+            }
         }
 
         let mut joined =
             JoinedHandovers::with_words(self.seed_joined_words(&handed.0, base_prefix));
 
         if let Err(err) = self.intern_canonical_vocabulary(&handed.0, &mut joined) {
-            self.instruments.leave(start, &[]);
+            kit.leave(start, &[]);
             return Err(err);
         }
 
-        let joined_blocks = match self.consume_renumbered_handovers(handed, store, &mut joined) {
+        let joined_blocks = match self.consume_renumbered_handovers(handed, &mut joined) {
             Ok(blocks) => blocks,
             Err(err) => {
-                self.instruments.leave(start, &[]);
+                kit.leave(start, &[]);
                 return Err(err);
             }
         };
-        self.instruments.leave(
+        kit.leave(
             start,
             &[MeasurementCount {
                 name: CrossFileCount::RowsIn.into(),
@@ -798,5 +718,37 @@ impl<I: Instruments, D: InternServicePort<Instruments = I>> CarryServicePort<D>
             }],
         );
         Ok(joined)
+    }
+}
+
+impl<S> Debug for Handover<S>
+where
+    S: Tables,
+{
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(Handover))
+            .field(stringify!(records), &self.records.len())
+            .field(stringify!(paths), &self.paths.len())
+            .field(stringify!(finalized), &self.finalized)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S, I, P> Debug for FileHandoverWriter<'_, S, I, P>
+where
+    S: Tables,
+{
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(FileHandoverWriter))
+            .field(stringify!(file), &self.file)
+            .field(stringify!(blocks), &self.blocks.len())
+            .field(stringify!(frontiers), &self.frontiers.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S: Tables, D, P> AsRef<IntakeState> for CarryService<FileHandoverWriter<'_, S, D, P>, (), ()> {
+    fn as_ref(&self) -> &IntakeState {
+        &self.instruments.intake
     }
 }

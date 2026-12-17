@@ -3,7 +3,10 @@
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::types::{ProjectInputs, RequestFile};
 use crate::scan::errors::PartialCause;
-use ryo_language::{FileNote, ManifestFile, ProjectAnswer, Refused};
+use ryo_language::connection::concepts::language_port::types::FileNote;
+use ryo_language::connection::concepts::language_port::types::ProjectAnswer;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::Refused;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::Missing;
@@ -113,7 +116,9 @@ where
     S: Tables,
 {
     /// Project authority, root check, inventory, scope, and observer.
-    pub inputs: &'a ProjectInputs<'a, O>,
+    pub inputs: &'a ProjectInputs<'a>,
+    /// Observation for the representative request.
+    pub observe: &'a O,
     /// Independent read outcome for each full inventory slot.
     pub inventory_files: &'a [RequestFile<'a>],
     /// Coordinator-joined handovers holding per-file notes and manifests.

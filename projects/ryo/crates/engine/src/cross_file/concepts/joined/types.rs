@@ -1,12 +1,18 @@
 //! Cross-file joined handover state (`JoinedHandovers`) and operator phase input/resource types.
 
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
-use crate::scan::concepts::outcomes::types::{BindingPlace, PartialRead};
+use crate::scan::types::{BindingPlace, PartialRead};
+
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
-use ryo_language::{Bytes, FilePath, LanguageNumber, ManifestText};
-use ryo_operators::{HostedNumber, InputNumber, RelationInput};
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::steps::types::RelationInput;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::{intern::types::Dictionary, lookup::types::TextId};
 use ryo_table::{
@@ -180,3 +186,6 @@ pub(crate) struct PhaseResources<'a, I> {
     /// Loaded reserved absent word identity.
     pub absent: TextId,
 }
+
+/// Closed inputs already have their tables when handed to the evaluator.
+pub(crate) struct PhaseFillWriter<P, W, D>(pub P, pub W, pub D);
