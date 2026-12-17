@@ -1,20 +1,28 @@
 //! Check the fixture edge with actual kernel ports and a known one-column relation.
-use crate::fixtures;
 use instrumentation::Off;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::schema::AnalyzedSourceRow;
-use ryo_relations::catalog::types::Relation;
+use ryo_relations::catalog::types::{Class, Relation};
 use ryo_relations::cells::types::FileId;
+use ryo_relations::description::interface::DescriptionServicePort as _;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::rows::interface::RowsServicePort;
+use ryo_relations::terms::interface::TermsServicePort as _;
+use ryo_relations::terms::types::SymbolMeaning;
 
 #[test]
 fn fixture_collector_distinguishes_values_and_partial_reports() {
-    let _words = fixtures::dictionaries(Off);
-    let _trees = fixtures::trees(Off);
+    assert_eq!(
+        crate::terms(Off).symbol_meaning(7_u32.into()),
+        SymbolMeaning::Name
+    );
+    assert!(crate::Collect::new(crate::cells(Off)).rows().is_empty());
+    let _words = crate::dictionaries(Off);
+    let _trees = crate::trees(Off);
     let relation = Relation::AnalyzedSource;
-    assert!(fixtures::catalog(Off).all().contains(&relation));
-    let mut observed = fixtures::collect(Off);
+    assert_eq!(crate::description(Off).class_of(relation), Class::Manifest);
+    assert!(crate::catalog(Off).all().contains(&relation));
+    let mut observed = crate::collect(Off);
     observed.write(AnalyzedSourceRow {
         path: FileId::from(17_u32),
     });
