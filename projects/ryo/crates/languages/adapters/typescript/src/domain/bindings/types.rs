@@ -1,6 +1,7 @@
 //! The types of the `bindings` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use ryo_language::{DeclarationKind, Position};
+use ryo_language::DeclarationKind;
+use ryo_language::Position;
 
 /// One name a declaration binds: the `defines` row it gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

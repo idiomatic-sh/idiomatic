@@ -32,3 +32,9 @@ operation = "fill.defines"
 point = "symbols.intern"
 calls = 66
 counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "relations.cells.encode-row"
+calls = 33
+counts = {}

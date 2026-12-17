@@ -3,7 +3,10 @@ use super::constants::{
     BLOCK_COMMENT, BLOCK_END, CLOSE_PARAMETERS, CONSTANT, EXTENDS, HASHBANG, LINE_COMMENT,
     OPEN_COMPUTED, OPEN_PARAMETERS, USING,
 };
+use super::interface::AnnotatesRowsServicePort;
+use super::interface::InheritsRowsServicePort;
 use super::interface::NameFactsServicePort;
+use super::interface::ParameterRowsServicePort;
 use super::types::{Assignment, NameReference, TokenSpelling};
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
@@ -13,41 +16,65 @@ use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use crate::domain::word_assembly::interface::WordAssemblyServicePort;
-use ryo_language::{
-    AnnotatesRow, DeclarationKind, Dictionary, InheritsRow, Instruments, Integer, NameText,
-    ParameterRow, PointName, Position, Rows, Symbol, Terms as _, TermsService, UnknownReason,
-};
+use ryo_language::AnnotatesRow;
+use ryo_language::DeclarationKind;
+use ryo_language::Dictionary;
+use ryo_language::InheritsRow;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::ParameterRow;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::RowsServicePort;
+use ryo_language::Symbol;
+use ryo_language::TermsServicePort;
+use ryo_language::UnknownReason;
 
 /// Reads name facts with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
-pub(super) struct NameFactsService<I, V, S, A> {
-    /// Recorder selected when constructing the worker.
-    instruments: I,
+pub(super) struct NameFactsService<Owner, V = (), S = (), A = (), Terms = (), Output = ()> {
+    /// The worker owns its recorder. A projection borrows the entire worker.
+    owner: Owner,
+    /// A bound projection borrows one concrete destination for its entire lifetime.
+    output: Output,
     /// Worker-bound file view operations.
     views: V,
     /// Worker-bound syntax reading operations.
     syntax: S,
     /// Composite name operations for this worker.
     assembly: A,
+    /// Selected language term encoding.
+    terms: Terms,
 }
 
-impl<I, V, S, A> NameFactsService<I, V, S, A>
+impl<I, V, S, A, Terms> NameFactsService<I, V, S, A, Terms>
 where
+    Terms: TermsServicePort + Clone + Send + Sync + 'static,
     I: Instruments,
 {
     /// Bind the worker's inputs without touching file storage.
-    pub(super) const fn new(instruments: I, views: V, syntax: S, assembly: A) -> Self {
+    pub(super) const fn new(
+        instruments: I,
+        views: V,
+        syntax: S,
+        assembly: A,
+        terms: Terms,
+    ) -> Self {
         Self {
-            instruments,
+            owner: instruments,
+            output: (),
             views,
             syntax,
             assembly,
+            terms,
         }
     }
 }
 
-impl<I, V, S, A> NameFactsService<I, V, S, A>
+impl<I, V, S, A, Terms> NameFactsService<I, V, S, A, Terms>
 where
+    Terms: TermsServicePort + Clone + Send + Sync + 'static,
     I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     A: WordAssemblyServicePort<Instruments = I>,
@@ -71,8 +98,9 @@ where
             .map(|value| self.syntax.derived(symbols, value))
     }
 }
-impl<I, V, S, A> NameFactsServicePort for NameFactsService<I, V, S, A>
+impl<I, V, S, A, Terms> NameFactsServicePort for NameFactsService<I, V, S, A, Terms>
 where
+    Terms: TermsServicePort + Clone + Send + Sync + 'static,
     I: Instruments,
     V: FileViewServicePort<Instruments = I>,
     A: WordAssemblyServicePort<Instruments = I>,
@@ -103,7 +131,7 @@ where
     }
 
     fn unknown(&self) -> Symbol {
-        TermsService.unknown_symbol(UnknownReason::from(0_u8))
+        self.terms.unknown_symbol(UnknownReason::from(0_u8))
     }
 
     fn identifier(
@@ -584,21 +612,42 @@ where
                 ))
         })
     }
-    fn parameter_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<ParameterRow>,
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
+    type ParameterRows<'a, Out: RowsServicePort<ParameterRow> + 'a>
+        = NameFactsService<&'a Self, (), (), (), (), &'a mut Out>
+    where
+        Self: 'a;
+    type AnnotatesRows<'a, Out: RowsServicePort<AnnotatesRow> + 'a>
+        = NameFactsService<&'a Self, (), (), (), (), &'a mut Out>
+    where
+        Self: 'a;
+    type InheritsRows<'a, Out: RowsServicePort<InheritsRow> + 'a>
+        = NameFactsService<&'a Self, (), (), (), (), &'a mut Out>
+    where
+        Self: 'a;
+}
+
+impl<I, V, S, A, Terms, Out: RowsServicePort<ParameterRow>> ParameterRowsServicePort
+    for NameFactsService<&NameFactsService<I, V, S, A, Terms>, (), (), (), (), &mut Out>
+where
+    Terms: TermsServicePort + Clone + Send + Sync + 'static,
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    A: WordAssemblyServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+{
+    fn parameter_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary) {
+        let reader = self.owner;
+        let rows = &mut *self.output;
+
+        let start = reader.owner.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(NameWriter.parameter_rows)
         )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = self.syntax.word_sink(words, &mut word_buf);
-            for at in self.views.of_kinds(
+            let mut words = reader.syntax.word_sink(words, &mut word_buf);
+            for at in reader.views.of_kinds(
                 file,
                 &[
                     Kind::Node(Node::FunctionDeclaration),
@@ -608,69 +657,87 @@ where
                     Kind::Node(Node::TSEmptyBodyFunctionExpression),
                 ],
             ) {
-                for (ordinal, parameter) in self.parameters(file, at).enumerate() {
+                for (ordinal, parameter) in reader.parameters(file, at).enumerate() {
                     rows.write(ParameterRow {
-                        id: self.views.node_cell(file, parameter),
-                        kind: self.syntax.parameter_kind(file, parameter),
-                        refinement: self.syntax.kind_symbol(file, &mut words, parameter),
-                        name: self.parameter_name(file, &mut words, parameter),
+                        id: reader.views.node_cell(file, parameter),
+                        kind: reader.syntax.parameter_kind(file, parameter),
+                        refinement: reader.syntax.kind_symbol(file, &mut words, parameter),
+                        name: reader.parameter_name(file, &mut words, parameter),
                         ordinal: Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX)),
-                        owner: self.views.node_cell(file, at),
+                        owner: reader.views.node_cell(file, at),
                         file: file.file,
-                        span: self.views.span_at(file, parameter),
+                        span: reader.views.span_at(file, parameter),
                     });
                 }
             }
         }
-        self.instruments.leave(start, &[]);
+        reader.owner.leave(start, &[]);
     }
-    fn annotates_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<AnnotatesRow>,
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
+}
+
+impl<I, V, S, A, Terms, Out: RowsServicePort<AnnotatesRow>> AnnotatesRowsServicePort
+    for NameFactsService<&NameFactsService<I, V, S, A, Terms>, (), (), (), (), &mut Out>
+where
+    Terms: TermsServicePort + Clone + Send + Sync + 'static,
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    A: WordAssemblyServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+{
+    fn annotates_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary) {
+        let reader = self.owner;
+        let rows = &mut *self.output;
+
+        let start = reader.owner.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(NameWriter.annotates_rows)
         )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = self.syntax.word_sink(words, &mut word_buf);
-            for at in self
+            let mut words = reader.syntax.word_sink(words, &mut word_buf);
+            for at in reader
                 .views
                 .of_kinds(file, &[Kind::Node(Node::TSTypeAnnotation)])
             {
-                let Some(annotation) = self.nodes(file, at).next() else {
+                let Some(annotation) = reader.nodes(file, at).next() else {
                     continue;
                 };
                 rows.write(AnnotatesRow {
-                    occurrence: self.views.node_cell(file, at),
-                    owner: self.views.node_cell(file, self.syntax.parent(file, at)),
-                    annotation: self.written(file, &mut words, annotation),
+                    occurrence: reader.views.node_cell(file, at),
+                    owner: reader.views.node_cell(file, reader.syntax.parent(file, at)),
+                    annotation: reader.written(file, &mut words, annotation),
                     file: file.file,
-                    span: self.views.span_at(file, annotation),
+                    span: reader.views.span_at(file, annotation),
                 });
             }
         }
-        self.instruments.leave(start, &[]);
+        reader.owner.leave(start, &[]);
     }
-    fn inherits_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<InheritsRow>,
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
+}
+
+impl<I, V, S, A, Terms, Out: RowsServicePort<InheritsRow>> InheritsRowsServicePort
+    for NameFactsService<&NameFactsService<I, V, S, A, Terms>, (), (), (), (), &mut Out>
+where
+    Terms: TermsServicePort + Clone + Send + Sync + 'static,
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    A: WordAssemblyServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+{
+    fn inherits_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary) {
+        let reader = self.owner;
+        let rows = &mut *self.output;
+
+        let start = reader.owner.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(NameWriter.inherits_rows)
         )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = self.syntax.word_sink(words, &mut word_buf);
-            for at in self.views.of_kinds(
+            let mut words = reader.syntax.word_sink(words, &mut word_buf);
+            for at in reader.views.of_kinds(
                 file,
                 &[
                     Kind::Node(Node::ClassDeclaration),
@@ -678,17 +745,32 @@ where
                     Kind::Node(Node::TSInterfaceDeclaration),
                 ],
             ) {
-                for base in self.bases(file, at) {
+                for base in reader.bases(file, at) {
                     rows.write(InheritsRow {
-                        occurrence: self.views.node_cell(file, base),
-                        declaration: self.views.node_cell(file, at),
-                        target: self.target(file, &mut words, base),
+                        occurrence: reader.views.node_cell(file, base),
+                        declaration: reader.views.node_cell(file, at),
+                        target: reader.target(file, &mut words, base),
                         file: file.file,
-                        span: self.views.span_at(file, base),
+                        span: reader.views.span_at(file, base),
                     });
                 }
             }
         }
-        self.instruments.leave(start, &[]);
+        reader.owner.leave(start, &[]);
+    }
+}
+
+impl<'a, Worker, Out> From<(&'a Worker, &'a mut Out)>
+    for NameFactsService<&'a Worker, (), (), (), (), &'a mut Out>
+{
+    fn from((owner, output): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            owner,
+            output,
+            views: (),
+            syntax: (),
+            assembly: (),
+            terms: (),
+        }
     }
 }

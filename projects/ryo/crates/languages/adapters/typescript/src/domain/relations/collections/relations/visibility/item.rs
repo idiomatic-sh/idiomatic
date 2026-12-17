@@ -1,7 +1,8 @@
 //! TypeScript visibility rows.
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::visibilities::interface::VisibilitiesServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows, Visibility};
+use crate::domain::visibilities::interface::VisibilityRowsServicePort as _;
+use ryo_language::Visibility;
 
 /// Reads the `visibility` rows of one TypeScript file from its syntax tree.
 pub(super) struct VisibilityItem<I, H> {
@@ -22,23 +23,9 @@ impl<I, H> VisibilityItem<I, H> {
 }
 
 // The engine fills `visibility` from the walked file: every row of the file, once.
-impl<I, H> FillItem for VisibilityItem<I, H>
-where
-    I: Instruments,
-    H: VisibilitiesServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = Visibility;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method VisibilityItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            self.visibilities.visibility_rows(file, words, rows);
-        }
+ryo_language::fills! {
+    VisibilityItem<I, H: VisibilitiesServicePort<Instruments = I>> => Visibility,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        H::VisibilityRows::from((&owner.visibilities,rows)).visibility_rows(file, words);
     }
 }

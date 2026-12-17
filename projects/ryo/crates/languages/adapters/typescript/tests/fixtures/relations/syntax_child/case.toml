@@ -15,7 +15,7 @@ sha256 = "edb2769b80af5d94bde2c633d3744e3e27176919823530726d0ae5a950788f69"
 [components]
 "fields.type_parameter" = "src/domain/field_holding/service.rs"
 "fields.operator_of" = "src/domain/field_placing/service.rs"
-"oxc.write_tree" = "src/outbound/syntax/adapters/oxc_parser/writer/service.rs"
+"oxc.write_tree" = "src/outbound/syntax/adapters/oxc_parser/passes/writer.rs"
 
 [operations]
 "fields.type_parameter" = 1
@@ -30,11 +30,11 @@ sha256 = "edb2769b80af5d94bde2c633d3744e3e27176919823530726d0ae5a950788f69"
 [entry_clocks]
 "fields.type_parameter" = "ryo_typescript::domain::field_holding::service::FieldHoldingService.type_parameter"
 "fields.operator_of" = "ryo_typescript::domain::field_placing::service::OperatorFinder.operator_of"
-"oxc.write_tree" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree"
+"oxc.write_tree" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::writer::SyntaxOxcWriterReader.write_tree"
 
 [[points]]
 operation = "oxc.write_tree"
-point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree"
+point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::writer::SyntaxOxcWriterReader.write_tree"
 calls = 1
 counts = {}
 

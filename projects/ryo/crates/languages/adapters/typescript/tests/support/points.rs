@@ -1,17 +1,52 @@
 //! Instrumentation points integration checks: verifies every TypeScript point is entered and left
 //! in LIFO pairs across TypeScript, embedded Vue/Svelte, project resolution, and declined walks.
 use super::contract;
-use super::contract::Cell;
-use super::tables_fake::{Collect, ColumnSink};
-use crate::support::contract::FixtureLanguage;
-use ryo_language::Relation::{BindingRead, BindingUse, Defines, Resolves};
-use ryo_language::{
-    ByteSlice, Bytes, Catalog as _, CatalogService, FactAnswer, FieldRequest, FileId, FilePath,
-    FillExtent, GivenProjectInventory, Instruments, Integer, LanguageNaming, ManifestFile,
-    ManifestText, MeasurementCount, NoteRequest, NumberedReader, ObservedEntries, OutcomeName,
-    PointName, ProjectFileRows, ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath,
-    SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
-};
+use super::contract::QuietKit;
+use super::observe::Observe as _;
+use super::tables_fake::Cell;
+use super::tables_fake::CheckFile;
+use super::tables_fake::ColumnSink;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
+use ryo_language::connection::concepts::project_rows::types::Delivery;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
+
+use ryo_language::CatalogServicePort as _;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Relation;
+use ryo_language::Relation::BindingRead;
+use ryo_language::Relation::BindingUse;
+use ryo_language::Relation::Defines;
+use ryo_language::Relation::Resolves;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
@@ -101,7 +136,7 @@ fn check_declined_walk_balanced<R>(
     log: &PointLog,
 ) -> Result<(), String>
 where
-    R: NumberedReader + ?Sized,
+    R: NumberedReader,
 {
     let before = source_reads(&log.snapshot()?);
     let bad_visit = VisitRequest {
@@ -163,8 +198,8 @@ fn assert_embedded_blocks(events: &[Event]) {
 /// Each file starts cold. The first consumer builds the shared index and later reads reuse it.
 fn check_binding_index_lifetime() -> Result<(), String> {
     let log = PointLog::default();
-    let linked = FixtureLanguage::linked(log.clone()).map_err(|err| err.to_string())?;
-    let mut reader = linked.walk().open();
+    let linked = contract::provider(log.clone()).map_err(|err| err.to_string())?;
+    let mut reader = linked.as_ref().walk.as_ref().open();
 
     let mut symbols = Symbols::default();
     let point =
@@ -188,29 +223,18 @@ fn check_binding_index_lifetime() -> Result<(), String> {
             words: WordRequest::Unwanted,
         };
         let mut observed = Vec::new();
-        reader
-            .visit(visit, &mut symbols, &mut |file, _| {
-                for (relation, expected) in order.into_iter().zip(counts) {
-                    let demand = contract::all_columns(CatalogService.kinds(relation).len());
-                    let mut first = ColumnSink::default();
-                    let mut repeated = ColumnSink::default();
-                    for sink in [&mut first, &mut repeated] {
-                        let answer = file.facts.fill(relation, &demand, file.fact_words, sink);
-                        assert_eq!(
-                            answer,
-                            FactAnswer::Answered(FillExtent::Asked),
-                            "{relation:?}"
-                        );
-                        observed.push((relation, expected, log.snapshot()));
-                    }
-                    assert!(
-                        first.columns.first().is_some_and(|rows| !rows.is_empty()),
-                        "empty {relation:?}"
-                    );
-                    assert_eq!(first.columns, repeated.columns, "repeated {relation:?}");
-                }
-            })
-            .map_err(|err| format!("binding walk failed: {err:?}"))?;
+        super::tables_fake::check_file(
+            &mut reader,
+            visit,
+            &mut symbols,
+            IndexLifetime {
+                order,
+                counts,
+                observed: &mut observed,
+                log: &log,
+            },
+        )
+        .map_err(|err| format!("binding walk failed: {err:?}"))?;
         assert_eq!(observed.len(), 6, "one complete walk for file {file_id}");
         for (relation, expected, snapshot) in observed {
             let events = snapshot?;
@@ -233,10 +257,10 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     check_field_projections()?;
     check_writer_rounds()?;
     let log = PointLog::default();
-    let linked = FixtureLanguage::linked(log.clone())
+    let linked = contract::provider(log.clone())
         .map_err(|err| format!("ryo_typescript::factory::new failed: {err}"))?;
 
-    let mut reader = linked.walk().open();
+    let mut reader = linked.as_ref().walk.as_ref().open();
 
     let mut symbols = Symbols::default();
     // The project linker binary-searches the inventory. Keep notes in matching path order.
@@ -291,7 +315,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         FilePath::from("src/helper.ts".to_owned()),
         FilePath::from("src/index.ts".to_owned()),
     ];
-    let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(Bytes::as_slice).collect();
+    let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(ByteSlice::from).collect();
     let wanted = [
         Relation::SourceDependency,
         Relation::FilePackage,
@@ -310,13 +334,15 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     };
     check_link_demand(&req)?;
     let mut proj_symbols = Symbols::default();
-    let mut rows = ProjectFileRows::new();
-    let mut out = Collect::default();
+    let mut rows = ProjectFileRows::default();
+    let mut out = ryo_provider_fixtures::collect(QuietKit);
     let resolved = linked
-        .project()
+        .as_ref()
+        .project
+        .as_ref()
         .project(&req, &mut proj_symbols, &mut rows)
         .map_err(|err| format!("project resolution failed: {err}"))?;
-    rows.drain_into(&mut out);
+    let _delivered = Delivery::from((&mut rows, &mut out));
     assert!(
         resolved.refused.is_empty(),
         "demo package.json must not be refused: {:?}",
@@ -327,7 +353,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     assert_all_points_paired(&events);
     assert_embedded_blocks(&events);
     assert_walk_points(&events);
-    check_declined_walk_balanced(&mut *reader, &mut symbols, &log)?;
+    check_declined_walk_balanced(&mut reader, &mut symbols, &log)?;
     Ok(())
 }
 
@@ -520,7 +546,7 @@ fn check_writer_batches<const N: usize>(
     for (source, expected) in cases {
         let log = PointLog::default();
         let linked =
-            FixtureLanguage::linked(log.clone()).map_err(|err| format!("writer link: {err}"))?;
+            contract::provider(log.clone()).map_err(|err| format!("writer link: {err}"))?;
         let request = VisitRequest {
             request: WalkRequest {
                 path: SourcePath::from("text.ts"),
@@ -532,34 +558,17 @@ fn check_writer_batches<const N: usize>(
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
-        linked
-            .walk()
-            .open()
-            .visit(request, &mut Symbols::default(), &mut |file, _| {
-                for ((relation, _), count) in writers.into_iter().zip(expected) {
-                    let demand = contract::all_columns(CatalogService.kinds(relation).len());
-                    let mut first = ColumnSink::default();
-                    let mut again = ColumnSink::default();
-                    for rows in [&mut first, &mut again] {
-                        let answer = file.facts.fill(relation, &demand, file.fact_words, rows);
-                        assert_eq!(
-                            answer,
-                            FactAnswer::Answered(FillExtent::Asked),
-                            "{relation:?} on {source}"
-                        );
-                        assert_eq!(
-                            rows.columns.first().map(Vec::len),
-                            Some(count),
-                            "{relation:?} on {source}"
-                        );
-                    }
-                    assert_eq!(
-                        first.columns, again.columns,
-                        "repeat {relation:?} on {source}"
-                    );
-                }
-            })
-            .map_err(|err| format!("writer walk failed: {err:?}"))?;
+        super::tables_fake::check_file(
+            &mut linked.as_ref().walk.as_ref().open(),
+            request,
+            &mut Symbols::default(),
+            WriterBatches {
+                writers,
+                expected,
+                source,
+            },
+        )
+        .map_err(|err| format!("writer walk failed: {err:?}"))?;
         let events = log.snapshot()?;
         assert_all_points_paired(&events);
         let actual: Vec<_> = events
@@ -583,31 +592,35 @@ fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
     let demand = PointName::from(
         "ryo_typescript::domain::manifests::service::ManifestsService.links_demand",
     );
-    let link = PointName::from("ryo_typescript::domain::links::service::LinkResolver.linked");
-    let mut batch = ProjectFileRows::new();
+    let link = PointName::from("ryo_typescript::domain::links::service::LinksService.linked");
+    let mut batch = ProjectFileRows::default();
     for (relation, points) in [
         (Relation::FilePackage, &[demand][..]),
         (Relation::SourceDependency, &[demand, link][..]),
         (Relation::AnalyzedSource, &[demand, link][..]),
     ] {
         let log = PointLog::default();
-        let linked = FixtureLanguage::linked(log.clone()).map_err(|err| err.to_string())?;
+        let linked = contract::provider(log.clone()).map_err(|err| err.to_string())?;
         let req = ProjectRequest {
             wanted: &[relation],
             ..*request
         };
-        let mut out = Collect::default();
+        let mut out = ryo_provider_fixtures::collect(QuietKit);
         let resolved = linked
-            .project()
+            .as_ref()
+            .project
+            .as_ref()
             .project(&req, &mut Symbols::default(), &mut batch)
             .map_err(|err| format!("select {relation:?}: {err}"))?;
-        batch.drain_into(&mut out);
+        let _delivered = Delivery::from((&mut batch, &mut out));
         assert!(
             resolved.refused.is_empty(),
             "unexpected project refusal for {relation:?}"
         );
         assert!(
-            out.rows.get(&relation).is_some_and(|rows| !rows.is_empty()),
+            out.rows()
+                .get(&relation)
+                .is_some_and(|rows| !rows.is_empty()),
             "missing {relation:?} rows"
         );
         let observed: Vec<_> = log
@@ -630,10 +643,10 @@ fn check_link_demand(request: &ProjectRequest<'_>) -> Result<(), String> {
 /// Each numbered field scan runs only for the corresponding child inside a tree write.
 fn check_field_projections() -> Result<(), String> {
     let log = PointLog::default();
-    let linked = FixtureLanguage::linked(log.clone()).map_err(|err| err.to_string())?;
-    let mut reader = linked.walk().open();
+    let linked = contract::provider(log.clone()).map_err(|err| err.to_string())?;
+    let mut reader = linked.as_ref().walk.as_ref().open();
     let write = PointName::from(
-        "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree",
+        "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::writer::SyntaxOxcWriterReader.write_tree",
     );
     let operator = PointName::from(
         "ryo_typescript::domain::field_placing::service::OperatorFinder.operator_of",
@@ -712,7 +725,7 @@ fn check_flow_words() -> Result<(), String> {
         (
             Relation::FlowStep,
             "ryo_typescript::domain::relations::collections::relations::flow_step::item::FlowStepItem.fill",
-            "ryo_language::author::concepts::flow::service::FlowWordsService.flow_step_word",
+            "ryo_language::author::concepts::flow::service::FlowService.flow_step_word",
             [
                 number(1),
                 number(0),
@@ -724,7 +737,7 @@ fn check_flow_words() -> Result<(), String> {
         (
             Relation::FlowEdge,
             "ryo_typescript::domain::relations::collections::relations::flow_edge::item::FlowEdgeItem.fill",
-            "ryo_language::author::concepts::flow::service::FlowWordsService.flow_edge_word",
+            "ryo_language::author::concepts::flow::service::FlowService.flow_edge_word",
             [
                 number(1),
                 number(0),
@@ -735,15 +748,15 @@ fn check_flow_words() -> Result<(), String> {
         ),
     ] {
         let log = PointLog::default();
-        let linked = FixtureLanguage::linked(log.clone()).map_err(|err| err.to_string())?;
-        let rows = super::conformance::read_relation_file(
+        let linked = contract::provider(log.clone()).map_err(|err| err.to_string())?;
+        let reading = super::conformance::read_relation_file(
             &linked,
             relation,
             "call.ts",
             b"f();",
             &mut BTreeSet::new(),
         )?;
-        assert_eq!(rows, [row], "{relation:?}");
+        assert_eq!(reading.rows, [row], "{relation:?}");
         let item = PointName::from(item);
         let word = PointName::from(word);
         let events: Vec<_> = log
@@ -768,3 +781,108 @@ fn check_flow_words() -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Inspect one accepted file and its selected relation readers.
+struct IndexLifetime<'a> {
+    /// Order in which to request the relations.
+    order: [Relation; 3],
+    /// Counters collected during this visit.
+    counts: [usize; 3],
+    /// Readings from the measured visits.
+    observed: &'a mut Vec<Observation>,
+    /// Ordered entry and exit events.
+    log: &'a PointLog,
+}
+impl CheckFile for IndexLifetime<'_> {
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        _symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self {
+            order,
+            counts,
+            observed,
+            log,
+        } = self;
+        for (relation, expected) in order.into_iter().zip(counts) {
+            let demand = contract::all_columns(
+                ryo_provider_fixtures::catalog(QuietKit)
+                    .kinds(relation)
+                    .len(),
+            );
+            let mut first = ColumnSink::default();
+            let mut repeated = ColumnSink::default();
+            for sink in [&mut first, &mut repeated] {
+                let answer =
+                    super::tables_fake::fill(facts, relation, &demand, file.fact_words, sink);
+                assert_eq!(
+                    answer,
+                    FactAnswer::Answered(FillExtent::Asked),
+                    "{relation:?}"
+                );
+                observed.push((relation, expected, log.snapshot()));
+            }
+            assert!(
+                first.columns.first().is_some_and(|rows| !rows.is_empty()),
+                "empty {relation:?}"
+            );
+            assert_eq!(first.columns, repeated.columns, "repeated {relation:?}");
+        }
+    }
+}
+
+/// Inspect one accepted file and its selected relation readers.
+struct WriterBatches<'a, const N: usize> {
+    /// Measurement point for each selected relation.
+    writers: [(Relation, PointName); N],
+    /// Expected call counts in writer order.
+    expected: [usize; N],
+    /// Unmodified input for this visit.
+    source: &'a str,
+}
+impl<const N: usize> CheckFile for WriterBatches<'_, N> {
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        _symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self {
+            writers,
+            expected,
+            source,
+        } = self;
+        for ((relation, _), count) in writers.into_iter().zip(expected) {
+            let demand = contract::all_columns(
+                ryo_provider_fixtures::catalog(QuietKit)
+                    .kinds(relation)
+                    .len(),
+            );
+            let mut first = ColumnSink::default();
+            let mut again = ColumnSink::default();
+            for rows in [&mut first, &mut again] {
+                let answer =
+                    super::tables_fake::fill(facts, relation, &demand, file.fact_words, rows);
+                assert_eq!(
+                    answer,
+                    FactAnswer::Answered(FillExtent::Asked),
+                    "{relation:?} on {source}"
+                );
+                assert_eq!(
+                    rows.columns.first().map(Vec::len),
+                    Some(count),
+                    "{relation:?} on {source}"
+                );
+            }
+            assert_eq!(
+                first.columns, again.columns,
+                "repeat {relation:?} on {source}"
+            );
+        }
+    }
+}
+
+/// Per-relation expected index count and measured events.
+type Observation = (Relation, usize, Result<Vec<Event>, String>);

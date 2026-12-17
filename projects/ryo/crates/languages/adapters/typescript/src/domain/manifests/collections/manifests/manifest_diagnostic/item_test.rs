@@ -3,8 +3,8 @@
 use super::item::ManifestDiagnosticItem;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::fixtures::projects;
-use crate::fixtures::projects::{WORKSPACE, shown};
+use crate::fixtures::manifest as projects;
+use crate::fixtures::manifest::{WORKSPACE, shown};
 use ryo_language::Relation;
 
 type Files = &'static [(&'static str, &'static str)];
@@ -53,7 +53,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    let (written, symbols) = projects::read::<ManifestDiagnosticItem>(files);
+    let (written, symbols) =
+        projects::read::<ManifestDiagnosticItem, _>(&crate::fixtures::manifest::worker(), files);
     let lines: Vec<String> = written
         .rows
         .iter()
@@ -79,6 +80,7 @@ fn subject(files: Input) -> Value {
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
         &ManifestDiagnosticItem,
         Relation::ManifestDiagnostic,
         &[],

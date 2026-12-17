@@ -1,15 +1,10 @@
-//! Contract for reading a walked TypeScript file's numbered tree for relation fillers.
-use super::types::{
-    FlowFacts, FlowInput, OpenedTree, ParserScratch, PatternFacts, ScriptInput, SemanticFacts,
-    TokenSpellings, TypeScriptFile,
-};
-use crate::domain::syntax::types::{Dialect, Kind};
-use ryo_language::walk::interface::SyntaxOutboundPort;
+//! Operations on the numbered TypeScript syntax view.
+use super::types::{OpenedTree, TypeScriptFile};
+use crate::domain::syntax::types::Kind;
 use ryo_language::{
-    ByteSlice, ByteSpan, Dictionary, FileColumns, Instruments as InstrumentsPort, NameText, NodeId,
-    Position, Rows, SourceWords, Symbol, SyntaxErrorRow, TreeRead, WalkScratch,
+    ByteSpan, Dictionary, FileColumns, Instruments as InstrumentsPort, NameText, NodeId, Position,
+    RowsServicePort, Symbol, SyntaxErrorRow,
 };
-
 /// Helper reads over a walked `TypeScriptFile`.
 pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
     /// Recorder used by the tree writer.
@@ -33,70 +28,18 @@ pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
     /// Interns `text` in the per-file `words` dictionary as a `Symbol`.
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
 
-    /// Commit the writer and report the final size of the view.
-    fn open<'f>(&self, writer: &'f mut impl TreeRead) -> OpenedTree<'f>;
+    /// Report the final size of the view.
+    fn open<'f>(&self, table: &'f FileColumns) -> OpenedTree<'f>;
 
     /// Emit the file's syntax error rows in their original order.
-    fn syntax_error_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<SyntaxErrorRow>,
-    );
-}
-
-/// A worker shares the same parser storage between syntax and on-demand analysis.
-pub(crate) trait ScriptParserServicePort<I: InstrumentsPort>:
-    LazyFactsServicePort + SyntaxOutboundPort<I, Scratch = ParserScratch<Self::Projection>>
-{
-    /// Select a script grammar for one bound reader, including scripts embedded in host markup.
-    fn with_dialect<Tree>(
-        reader: Self::Reader<'_, Tree>,
-        dialect: Dialect,
-    ) -> Self::Reader<'_, Tree>
+    type SyntaxErrorRows<'a, Out: RowsServicePort<SyntaxErrorRow> + 'a>: From<(&'a Self, &'a mut Out)>
+        + SyntaxErrorRowsServicePort
     where
-        Tree: TreeRead;
+        Self: 'a;
 }
 
-/// TypeScript analysis available on demand after the shared syntax reader finishes.
-pub(crate) trait LazyFactsServicePort {
-    /// Retained parser storage that subsequent passes can borrow.
-    type Projection: WalkScratch;
-
-    /// Lazily computes `oxc_semantic` binding facts and semantic early errors (`with_cfg(false)`,
-    /// `with_build_nodes(false)`) mapped onto `tree`'s positions, reusing `scratch`.
-    fn read_semantics(
-        &self,
-        script: ScriptInput<'_>,
-        tree: &FileColumns,
-        scratch: &mut Self::Projection,
-        out: &mut SemanticFacts,
-    );
-
-    /// Lazily computes `oxc_semantic` control-flow graph facts (`with_cfg(true)`,
-    /// `with_build_nodes(true)`) at the granularity specified by `input.scope`, reusing `scratch`.
-    /// When `semantics_out` is `Some`, also populates binding facts and semantic early errors in
-    /// the same `oxc_semantic` pass.
-    fn read_flow(
-        &self,
-        input: FlowInput<'_>,
-        tree: &FileColumns,
-        scratch: &mut Self::Projection,
-        out: &mut FlowFacts,
-        semantics_out: Option<&mut SemanticFacts>,
-    );
-
-    /// Lazily parses regular-expression patterns from `tree` and `text`, assigning synthetic
-    /// pattern node positions in the high-bit namespace.
-    fn read_patterns(
-        &self,
-        text: ByteSlice<'_>,
-        tree: &FileColumns,
-        decoded: &TokenSpellings,
-        semantics: Option<&SemanticFacts>,
-        out: &mut PatternFacts,
-    );
-
-    /// Declares identifier classification for source-word screening.
-    fn source_words(&self) -> SourceWords;
+/// Borrow the destination for the current file.
+pub(crate) trait SyntaxErrorRowsServicePort {
+    /// Stream the selected rows without buffering a second copy.
+    fn syntax_error_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary);
 }

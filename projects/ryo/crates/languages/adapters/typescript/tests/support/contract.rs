@@ -1,13 +1,39 @@
 //! Shared integration-test support for `idiomatic-sh-ryo-typescript`: typed row expectations,
 //! in-memory `RowWriter` and `TableFill` sinks, decoding helpers, and quiet measuring kit.
-use super::tables_fake::Collect;
-use ryo_language::{
-    Catalog as _, CatalogService, ColumnNumber, ColumnSet, Demand, DiagnosticRowsService,
-    FileTrees, FixedNamesError, FlowRoles, Instruments, KeysService, KindBits, LanguageConnection,
-    LosslessTreesService, MeasurementCount, NameText, OrdinaryRegistration, OutcomeName, PointName,
-    ProjectDependencies, ProjectInputsServicePort as _, Relation, SourceTextService, TextCarriage,
-    TextRoles, WalkSelection,
-};
+use super::tables_fake::Point;
+use super::tables_fake::{self as reading, Cell, DecodeContext};
+use super::wiring;
+use ryo_language::CellsServicePort;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::{Element, Symbol};
+use ryo_provider_fixtures::Collect;
+
+use ryo_language::CatalogServicePort as _;
+use ryo_language::ColumnNumber;
+use ryo_language::ColumnSet;
+use ryo_language::Demand;
+use ryo_language::Instruments;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::NameText;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Relation;
+use ryo_language::TextCarriage;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::{FactAnswer, FillExtent};
+
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::types::FlowRoles;
+use ryo_language::project::types::TextRoles;
+
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+
+use ryo_language::{CellKind, CellWord, FileColumns, FileId, FileSummary, Position, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -34,7 +60,36 @@ pub(crate) fn all_columns(count: usize) -> Demand {
     Demand::Columns(ColumnSet(cols.into_boxed_slice()))
 }
 
-include!("../../src/fixtures/reading.rs");
+/// Expected answer for one typed relation fixture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Expected {
+    /// Relation folder name.
+    pub(crate) relation: &'static str,
+    /// Independently declared rows and coverage.
+    pub(crate) reading: Reading,
+}
+
+/// A complete relation observation on the source fixture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Reading {
+    /// Decoded cells using the fixture's independent node numbering.
+    pub(crate) rows: Vec<Vec<Cell>>,
+    /// Tree projections have no fact fill. Provider fills carry their original answer.
+    pub(crate) answer: Option<FactAnswer>,
+}
+
+impl From<(&'static str, Vec<Vec<Cell>>)> for Expected {
+    fn from((relation, rows): (&'static str, Vec<Vec<Cell>>)) -> Self {
+        let answer = match relation {
+            "syntax_child" | "syntax_tree" | "semantic_child" | "semantic_syntax" => None,
+            _ => Some(FactAnswer::Answered(FillExtent::Asked)),
+        };
+        Self {
+            relation,
+            reading: Reading { rows, answer },
+        }
+    }
+}
 
 /// Static cell expectation matching build-139 `Want` debug formatting for frozen route digests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,21 +133,21 @@ impl Cell {
 /// leading `File` column to resolve `Span` coordinates against that file's source bytes.
 #[must_use = "decodes collected manifest rows into sorted cells"]
 pub(crate) fn decoded_collected_with_bytes(
-    collected: &Collect,
+    collected: &Collect<impl CellsServicePort>,
     symbols: &Symbols,
     files: &[&str],
     file_bytes: &[Vec<u8>],
     shown: &str,
     relation: Relation,
 ) -> Vec<Vec<Cell>> {
-    let kinds = CatalogService.kinds(relation);
+    let kinds = ryo_provider_fixtures::catalog(QuietKit).kinds(relation);
     let mut rows = Vec::new();
-    if let Some(raw_rows) = collected.rows.get(&relation) {
+    if let Some(raw_rows) = collected.rows().get(&relation) {
         for raw in raw_rows {
             let row_bytes: &[u8] = if kinds.first() == Some(&CellKind::File)
                 && let Some(&first_word) = raw.first()
-                && let Value::File(file_id) =
-                    CellsService.decode(CellKind::File, CellWord::from(first_word))
+                && let Value::File(file_id) = ryo_provider_fixtures::cells(QuietKit)
+                    .decode(CellKind::File, CellWord::from(first_word))
                 && file_id != FileId::NO_FILE
                 && let Ok(idx) = usize::try_from(u32::from(file_id))
                 && let Some(bytes) = file_bytes.get(idx)
@@ -112,7 +167,7 @@ pub(crate) fn decoded_collected_with_bytes(
             let decoded: Vec<Cell> = kinds
                 .iter()
                 .zip(raw.iter())
-                .map(|(kind, word)| decode_word(*kind, CellWord::from(*word), &context))
+                .map(|(kind, word)| reading::decode_word(*kind, CellWord::from(*word), &context))
                 .collect();
             rows.push(decoded);
         }
@@ -181,14 +236,14 @@ pub(crate) fn record_spelled_kinds(
     }
 }
 
-/// Verifies that every spelled kind in `linked.walk().vocabulary().kinds` is either seen in
+/// Verifies that every spelled kind in `linked.as_ref().walk.as_ref().vocabulary().kinds` is either seen in
 /// `seen_spelled` or listed in `unreachable`, and that no entry in `unreachable` is stale or non-spelled.
 pub(crate) fn verify_spelled_kind_coverage(
-    linked: &LanguageConnection,
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     seen_spelled: &BTreeSet<String>,
     unreachable: &BTreeMap<String, String>,
 ) -> Result<(), String> {
-    let walk = linked.walk();
+    let walk = linked.as_ref().walk.as_ref();
     let vocabulary = walk.vocabulary();
     let mut all_spelled = BTreeSet::new();
     for (idx, name) in vocabulary.kinds.0.iter().enumerate() {
@@ -223,41 +278,54 @@ pub(crate) fn verify_spelled_kind_coverage(
 }
 
 /// Build the provider with the same instrumentation for project dependencies and dictionaries.
-pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, FixedNamesError>
+pub(crate) fn provider<I>(
+    kit: I,
+) -> Result<LanguageConnection<impl NumberedServicePort, impl LinkedServicePort>, FixedNamesError>
 where
     I: Instruments,
 {
     let project_kit = kit.clone();
     let dependencies = move || ProjectDependencies {
-        files: ryo_language::factory::new(project_kit.clone()).files(),
-        context: ryo_language::factory::new(project_kit.clone()).context(),
+        files: ryo_language::author::concepts::files::factory::new(project_kit.clone()),
+        context: ryo_language::author::concepts::project_context::factory::new(project_kit.clone()),
     };
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
-    let trees = ryo_language::testing::trees::factory::new(kit.clone());
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit.clone());
+    let trees = ryo_provider_fixtures::trees(kit.clone());
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(WalkSelection {
-        instruments: kit.clone(),
-        project: dependencies,
-        worker: move |observer: I| TextRoles {
+    let selected =
+        ryo_language::factory::new(kit.clone(), dependencies, move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: CellsService,
-            source: SourceTextService::owned(observer.clone()),
-            diagnostics: DiagnosticRowsService::new(observer.clone(), words.clone()),
+            cells: ryo_provider_fixtures::cells(observer.clone()),
+            source: wiring::source(observer.clone()),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer.clone(),
+                words.clone(),
+                ryo_provider_fixtures::cells(observer.clone()),
+            ),
             relations: FlowRoles {
-                keys: KeysService,
-                flow_source: LosslessTreesService,
-                decoded: ryo_language::factory::new(observer).decoded(),
+                keys: ryo_language::author::concepts::keys::factory::new(observer.clone()),
+                flow_source: wiring::source(observer.clone()),
+                decoded: ryo_language::author::concepts::decoded::factory::new(observer.clone()),
+                flow_words: ryo_language::author::concepts::flow::factory::new(observer.clone()),
+                terms: ryo_provider_fixtures::terms(observer.clone()),
             },
-        },
-    })
-    .registration();
+        });
     ryo_typescript::factory::new(
-        kit,
         selected,
         dictionaries,
-        &mut OrdinaryRegistration(SymbolTableService, trees),
+        ryo_provider_fixtures::cells(kit.clone()),
+        ryo_provider_fixtures::catalog(kit.clone()),
+        ryo_provider_fixtures::description(kit.clone()),
+        &ryo_language::walk::concepts::registrar::factory::new(
+            ryo_language::author::concepts::token_words::factory::new(
+                wiring::table(kit.clone()),
+                kit.clone(),
+            ),
+            trees,
+            kit,
+        ),
     )
 }
 

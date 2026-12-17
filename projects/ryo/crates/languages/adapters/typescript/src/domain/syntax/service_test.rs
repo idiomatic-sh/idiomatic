@@ -1,6 +1,7 @@
 //! The `syntax` service's cases.
+use super::types;
+use super::types::CommentText;
 use super::types::Kind;
-use super::{service, types};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
@@ -8,11 +9,24 @@ use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{
-    ByteSlice, CellsService, Count, FieldCode, FieldNames, FileId, FileTrees, FixedNames, Flag,
-    NameText, NodeId, Offset, Position, TreeRead, TreeWrite as _, WalkKinds, WalkVocabulary,
-};
+
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::FixedNames;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::connection::concepts::vocabulary::types::WalkKinds;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_replay::PointProbe;
 
 /// What a row asks of the service.
@@ -77,8 +91,8 @@ fn subject(question: Input) -> Value {
             .count()
             .to_string(),
         Question::Documentation => {
-            let doc = service::documentation_of(NameText::from("/** docs */")) == Flag::Raised
-                && service::documentation_of(NameText::from("/**/")) == Flag::Lowered;
+            let doc = Flag::from(CommentText(NameText::from("/** docs */"))) == Flag::Raised
+                && Flag::from(CommentText(NameText::from("/**/"))) == Flag::Lowered;
             doc.to_string()
         }
     };
@@ -87,7 +101,7 @@ fn subject(question: Input) -> Value {
 
 /// Compare the complete ordered vocabulary with the independent replay answer.
 fn check(service: &impl SyntaxServicePort) {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut tree, Count::from(203_usize));
     let field = FieldCode::from(0_u16);
     let start = Offset::from(0_u32);
@@ -121,11 +135,8 @@ fn check(service: &impl SyntaxServicePort) {
     let point = PointProbe::new(name);
     let reader = super::factory::new(
         point.worker().at_point(name),
-        CellsService,
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-            point.worker().at_point(name),
-        ))
-        .clone(),
+        ryo_provider_fixtures::cells(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(point.worker().at_point(name))).clone(),
         crate::domain::fields::factory::new(point.worker().at_point(name)),
         FieldsServicePort::names,
     );
@@ -156,8 +167,8 @@ fn check(service: &impl SyntaxServicePort) {
 fn succeeds() {
     check(&super::factory::new(
         QuietKit,
-        CellsService,
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        ryo_provider_fixtures::cells(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
         crate::domain::fields::factory::new(QuietKit),
         FieldsServicePort::names,
     ));
@@ -171,11 +182,9 @@ fn succeeds() {
             .verify_once(|| {
                 check(&super::factory::new(
                     point.worker().at_point(name),
-                    CellsService,
-                    FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                        point.worker().at_point(name),
-                    ))
-                    .clone(),
+                    ryo_provider_fixtures::cells(QuietKit),
+                    FileTrees::lookup(&ryo_provider_fixtures::trees(point.worker().at_point(name)))
+                        .clone(),
                     crate::domain::fields::factory::new(point.worker().at_point(name)),
                     FieldsServicePort::names,
                 ));

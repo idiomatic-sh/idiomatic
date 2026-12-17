@@ -1,13 +1,14 @@
 //! The bun adapter runs the manifest reading port's shared cases.
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::catalogs::service::CatalogsService;
 use crate::domain::packages::types::{PackageName, Version};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::fixtures::fake::SelectedCatalog;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestRequest;
-use ryo_language::{FilePath, ManifestFile, ManifestText};
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 
 type Input = ();
 type Value = ();
@@ -23,7 +24,7 @@ fn succeeds() {
     cases::run(CASES, Word::Succeeds, |()| {
         crate::outbound::manifest_reading::fixtures::contract::check(&super::factory::new(
             QuietKit,
-            CatalogsService,
+            crate::fixtures::contracts::catalogs(),
         ));
         selected_policies();
         Ok(())

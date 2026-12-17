@@ -1,6 +1,5 @@
 //! Dispatch each demand through the typed reader selected for this worker.
 use super::interface::{FillsServicePort, RelationReadersServicePort};
-use crate::domain::file_view::interface::LazyFactsServicePort;
 use crate::domain::file_view::types::{
     FlowInput, FlowScope, PassState, TokenOrdinal, TokenSpellings, TypeScriptFile,
     TypeScriptWalkFile,
@@ -10,11 +9,25 @@ use crate::domain::patterns::constants::REGEXP_CONSTRUCTOR;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    AbsenceCause, ByteSlice, Coverage, Demand, Dictionary, Element, FileColumns, FileSummary, Fill,
-    FillDispatch as _, Instruments, LosslessTreesService, NameText, PointName, Position, Relation,
-    RelationsItem, Rows, Trees as _,
-};
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use ryo_language::AbsenceCause;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
+use ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as _;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::Fill;
 
 /// One provider's relation readers and worker recorder.
 pub(super) struct FillsService<I, R> {
@@ -78,7 +91,7 @@ fn decoded_token_text<'a>(
 /// Checks whether `tree` contains any `RegExp(...)` or `new RegExp(...)` call expression.
 fn has_regexp_constructor(
     tree: &FileColumns,
-    script: ByteSlice<'_>,
+    script: NameText<'_>,
     decoded: &TokenSpellings,
 ) -> CarrierPresence {
     let calls = &tree[syntax_types::kind_bits(Kind::Node(Node::CallExpression))];
@@ -113,7 +126,7 @@ fn has_regexp_constructor(
             })
             .and_then(|tok| decoded_token_text(tree, decoded, tok))
             .or_else(|| {
-                let source = <&str>::from(LosslessTreesService.readable_text(script).0);
+                let source = <&str>::from(script);
                 let span = Element::from((tree, callee)).span;
                 let Ok(from) = usize::try_from(u32::from(span.start)) else {
                     return None;
@@ -133,10 +146,11 @@ fn has_regexp_constructor(
 /// Checks whether `tree` carries any regex literal (`/.../`) or `RegExp(...)` call.
 fn has_pattern_carriers(
     tree: &FileColumns,
-    script: ByteSlice<'_>,
+    raw: ByteSlice<'_>,
+    script: NameText<'_>,
     decoded: &TokenSpellings,
 ) -> CarrierPresence {
-    let bytes = <&[u8]>::from(script);
+    let bytes = <&[u8]>::from(raw);
     for &lit in &tree[syntax_types::kind_bits(Kind::Node(Node::Literal))] {
         let start =
             usize::try_from(u32::from(Element::from((tree, lit)).span.start)).unwrap_or(usize::MAX);
@@ -149,7 +163,7 @@ fn has_pattern_carriers(
 
 impl<S, N> TypeScriptWalkFile<'_, S, S::Projection, N>
 where
-    S: LazyFactsServicePort,
+    S: SyntaxOutboundPort,
 {
     /// Lazily populates `self.semantics_buf` via `with_cfg(false)` without building CFG or a second arena.
     fn ensure_semantics(&mut self) {
@@ -221,8 +235,11 @@ where
     /// only when a `RegExp(...)` constructor call exists in the file.
     fn ensure_patterns(&mut self) {
         if self.patterns_ready == PassState::Unloaded {
-            if has_regexp_constructor(self.table, self.script.text, self.decoded)
-                == CarrierPresence::Present
+            if has_regexp_constructor(
+                self.table,
+                self.syntax.readable(self.script.text),
+                self.decoded,
+            ) == CarrierPresence::Present
             {
                 self.ensure_semantics();
             }
@@ -285,8 +302,12 @@ where
 
     /// Ensures `patterns_buf` only when the file carries regexes, then borrows a `TypeScriptFile`.
     fn source_location_view(&mut self) -> TypeScriptFile<'_> {
-        if has_pattern_carriers(self.table, self.script.text, self.decoded)
-            == CarrierPresence::Present
+        if has_pattern_carriers(
+            self.table,
+            self.script.text,
+            self.syntax.readable(self.script.text),
+            self.decoded,
+        ) == CarrierPresence::Present
         {
             self.ensure_patterns();
         }
@@ -330,13 +351,14 @@ macro_rules! dispatch {
                 file: &mut TypeScriptWalkFile<'_, S, S::Projection, N>,
                 words: &mut Dictionary,
                 demand: &Demand,
-                rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
-            ) -> Fill where S: LazyFactsServicePort {
+                rows: &mut impl RowsServicePort<<ryo_language::$relation as RelationsItem>::Row>,
+            ) -> Fill where S: SyntaxOutboundPort {
                 let start = self.instruments.enter(PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($method)
                 )));
                 let mut view = $with(file);
-                let answer = self.readers.$method().filled(&mut view, words, demand, rows);
+                let mut bound=<R::$relation as FillBindingServicePort>::Reader::from((self.readers.$method(),rows,()));
+let answer=bound.filled(&mut view,words,demand);
                 self.instruments.leave(start, &[]);
                 answer
             }

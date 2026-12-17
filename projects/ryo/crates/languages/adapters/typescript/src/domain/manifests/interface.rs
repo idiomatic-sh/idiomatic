@@ -1,5 +1,6 @@
 //! Contract for classifying manifest-driven source-link demand in TypeScript.
-use ryo_language::{Instruments as InstrumentsPort, Relation};
+use ryo_language::Instruments as InstrumentsPort;
+use ryo_language::Relation;
 
 /// Whether a project request requires linking per-file import notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

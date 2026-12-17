@@ -6,9 +6,14 @@ use core::fmt::{Debug, Formatter, Result as FmtResult};
 use oxc_allocator::Allocator;
 use oxc_semantic::NodeId;
 use oxc_span::Span;
-use ryo_language::{
-    BlockNumber, Count, FloatBits, FlowStepFact, NameText, Offset, Position, PropertyId,
-};
+use ryo_language::Count;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::PropertyId;
+use ryo_language::author::concepts::decoded::types::FloatBits;
+use ryo_language::author::concepts::flow::types::BlockNumber;
+use ryo_language::author::concepts::flow::types::FlowStepFact;
 
 /// Whether `VisitorStack` records Oxc semantic `NodeId` mappings alongside projected nodes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -131,9 +136,9 @@ pub(super) struct ArenaCapacity {
     pub source_bytes: Count,
 }
 
-/// Reusable per-worker scratch buffers owned by `SyntaxOxcParserAdapter` across file walks.
+/// Reusable per-worker buffers owned by `SyntaxOxcParserAdapter` across file walks.
 #[derive(Default)]
-pub(crate) struct OxcWalkScratch {
+pub(crate) struct OxcBuffers {
     /// Reusable Oxc AST bump allocator kept across normal files and released when oversized.
     pub allocator: Allocator,
     /// Flat projection arena reused across files.
@@ -154,9 +159,9 @@ pub(crate) struct OxcWalkScratch {
     pub flow_positions: NodePositions,
 }
 
-impl Debug for OxcWalkScratch {
+impl Debug for OxcBuffers {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(OxcWalkScratch))
+        f.debug_struct(stringify!(OxcBuffers))
             .field(
                 super::constants::DEBUG_FIELD_ALLOCATOR_CAPACITY,
                 &self.allocator.capacity(),
@@ -266,7 +271,7 @@ pub(super) struct VisitorStack<'buf> {
     pub decoded: &'buf mut Vec<OxcDecoded>,
     /// Native node whose typed callback finishes its projection after the upstream walk.
     pub deferred: Option<VisitDepth>,
-    /// Reusable scratch buffer for sorting a node's child list during `attach`.
+    /// Reusable buffers buffer for sorting a node's child list during `attach`.
     pub sort_scratch: &'buf mut Vec<SiblingHandle>,
     /// Whether to record semantic `NodeId` mappings for lazy CFG projection.
     pub track_nodes: TrackNodes,
@@ -389,14 +394,3 @@ pub(crate) struct DraftStep {
 /// The written tree position (`WrittenNodePosition`, or `NO_INDEX` if absent) of each parser semantic node, indexed by `NodeId::index()`.
 #[derive(Debug, Default)]
 pub(crate) struct NodePositions(pub Vec<WrittenNodePosition>);
-
-/// File-level parser passes bound to the adapter's single instrument kit.
-#[derive(Debug)]
-pub(super) struct OxcPasses<I, R, D> {
-    /// Selected number formatter shared with the syntax reader.
-    pub(super) decoder: D,
-    /// Worker-bound child role classifier.
-    pub(super) roles: R,
-    /// The instrument kit supplied by the language composition root.
-    pub(super) instruments: I,
-}

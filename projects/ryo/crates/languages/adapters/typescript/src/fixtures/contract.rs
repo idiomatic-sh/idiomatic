@@ -1,13 +1,46 @@
 //! Local test-support contract types owned by the TypeScript language provider.
 use super::reading as super_reading;
 use super::reading::{Cell, Expected};
-use ryo_language::{
-    ByteSlice, Catalog as _, CatalogMembership, CatalogService, CellWord, ColumnNumber, ColumnSet,
-    Demand, Dictionary, FactAnswer, FieldRequest, FileId, Instruments, KindBits,
-    LanguageConnection, LanguageNaming, MeasurementCount, NoteRequest, OutcomeName, PointName,
-    RelationsItem, SourcePath, Symbols, TableFill, VisitRequest, WalkError, WalkRequest,
-    WordRequest,
+use ryo_language::CatalogMembership;
+use ryo_language::connection::concepts::facts::interface::{
+    CatalogFillServicePort as _, FileFactsServicePort,
 };
+use ryo_language::connection::concepts::typed_reader::interface::{
+    ConsumeServicePort, NumberedConsumerServicePort, VisitServicePort as _,
+};
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort, WalkEngineServicePort,
+};
+use ryo_language::connection::types::Coverage;
+use ryo_language::{CellKind, Relation, UnknownName};
+
+use ryo_language::CatalogServicePort as _;
+use ryo_language::CellWord;
+use ryo_language::ColumnNumber;
+use ryo_language::ColumnSet;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::RelationsItem;
+use ryo_language::TableFillServicePort as TableFill;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
 
 /// Quiet `Instruments` implementation for unit tests.
 #[derive(Clone, Copy, Debug, Default)]
@@ -115,14 +148,14 @@ pub(crate) struct Reading {
 }
 
 /// Run a relation on an already linked worker with separately instrumented tree storage.
-pub(crate) struct RelationProbe {
+pub(crate) struct RelationProbe<W, P> {
     /// The worker chosen at the test edge.
-    language: LanguageConnection,
+    language: LanguageConnection<W, P>,
 }
 
-impl RelationProbe {
+impl<W: WalkEngineServicePort, P> RelationProbe<W, P> {
     /// Bind worker and storage before selecting any input.
-    pub(crate) fn new(language: LanguageConnection) -> Self {
+    pub(crate) fn new(language: LanguageConnection<W, P>) -> Self {
         Self { language }
     }
 
@@ -140,16 +173,13 @@ impl RelationProbe {
         R: RelationsItem,
         CatalogMembership: From<[R; 0]>,
     {
-        let walk = self.language.walk();
-        assert_eq!(
-            walk.coverage(R::relation()),
-            ryo_language::Coverage::Answers
-        );
+        let walk = self.language.as_ref().walk.as_ref();
+        assert_eq!(walk.coverage(R::RELATION), Coverage::Answers);
         let mut reader = walk.open();
 
         let mut symbols = Symbols::default();
-        let relation = R::relation();
-        let kinds = CatalogService.kinds(relation);
+        let relation = R::RELATION;
+        let kinds = ryo_provider_fixtures::catalog(QuietKit).kinds(relation);
         let width = kinds.len();
         let cols: Box<[ColumnNumber]> = (0..width)
             .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
@@ -166,31 +196,90 @@ impl RelationProbe {
             notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
-        let mut summary = None;
-        reader.visit(request, &mut symbols, &mut |file, _symbols| {
-            let mut sink = ColumnSink::default();
-            let words: &mut Dictionary = file.fact_words;
-            let answer = file.facts.fill(relation, &demand, words, &mut sink);
-            assert_eq!(width, R::TYPED_COLUMNS.len());
-            assert_eq!(sink.columns.len(), width);
-            let count = sink.columns.first().map_or(0, Vec::len);
-            assert!(sink.columns.iter().all(|column| column.len() == count));
-            let lookup = &*words;
-            let decoded = super_reading::reading(
-                &sink.columns,
-                kinds,
-                lookup,
-                source.0.as_bytes(),
-                path.as_ref(),
-                walk.unknown_reasons(),
-            );
-            assert!(summary.is_none(), "duplicate visit for {path:?}");
-            summary = Some(Reading {
-                answer,
-                columns: sink.columns.len(),
-                rows: super_reading::remap_nodes(decoded, &super_reading::dfs_order_map(file.tree)),
-            });
-        })?;
-        Ok(summary.expect("the walk must visit the file"))
+        assert_eq!(width, R::TYPED_COLUMNS.len());
+        let mut probe = Probe {
+            path,
+            source,
+            unknowns: walk.unknown_reasons(),
+            kinds,
+            relation,
+            demand,
+            summary: None,
+        };
+        visit(&mut reader, request, &mut symbols, &mut probe)?;
+        Ok(probe.summary.expect("the walk must visit the file"))
+    }
+}
+/// Bind the file probe to the admitted reader.
+fn visit<R>(
+    reader: &mut R,
+    request: VisitRequest<'_>,
+    symbols: &mut Symbols,
+    probe: &mut Probe<'_>,
+) -> Result<(), WalkError>
+where
+    R: NumberedReaderServicePort,
+{
+    R::Session::from((reader, probe)).visit(request, symbols)
+}
+/// Independent relation and expected column layout for one source.
+struct Probe<'a> {
+    /// File location.
+    path: SourcePath<'a>,
+    /// Source bytes under test.
+    source: SampleText,
+    /// Unknown spelling catalog.
+    unknowns: &'static [UnknownName],
+    /// Declared columns.
+    kinds: &'static [CellKind],
+    /// File relation.
+    relation: Relation,
+    /// All columns requested at once.
+    demand: Demand,
+    /// Exactly one walk observation.
+    summary: Option<Reading>,
+}
+/// A file probe bound to deferred relation facts.
+struct BoundProbe<'a, 'b, F>(&'a mut Probe<'b>, &'a mut F);
+impl<'b> NumberedConsumerServicePort for Probe<'b> {
+    type Session<'a, F: FileFactsServicePort + 'a>
+        = BoundProbe<'a, 'b, F>
+    where
+        Self: 'a;
+}
+impl<'a, 'b, F> From<(&'a mut Probe<'b>, &'a mut F)> for BoundProbe<'a, 'b, F> {
+    fn from((probe, facts): (&'a mut Probe<'b>, &'a mut F)) -> Self {
+        Self(probe, facts)
+    }
+}
+impl<F: FileFactsServicePort> ConsumeServicePort for BoundProbe<'_, '_, F> {
+    fn consume(self, file: NumberedFile<'_>, _symbols: &mut Symbols) {
+        let Self(probe, facts) = self;
+        let mut sink = ColumnSink::default();
+        let words: &mut Dictionary = file.fact_words;
+        let answer = F::Fill::from((facts, &mut sink)).fill(probe.relation, &probe.demand, words);
+        let width = probe.kinds.len();
+        assert_eq!(sink.columns.len(), width);
+        let count = sink.columns.first().map_or(0, Vec::len);
+        assert!(sink.columns.iter().all(|column| column.len() == count));
+        let lookup = &*words;
+        let decoded = super_reading::reading(
+            &sink.columns,
+            probe.kinds,
+            lookup,
+            probe.source.0.as_bytes(),
+            probe.path.as_ref(),
+            probe.unknowns,
+        );
+        assert!(
+            probe.summary.is_none(),
+            "duplicate visit for {:?}",
+            probe.path
+        );
+        probe.summary = Some(Reading {
+            answer,
+            columns: sink.columns.len(),
+            rows: super_reading::remap_nodes(decoded, &super_reading::dfs_order_map(file.tree)),
+        });
     }
 }

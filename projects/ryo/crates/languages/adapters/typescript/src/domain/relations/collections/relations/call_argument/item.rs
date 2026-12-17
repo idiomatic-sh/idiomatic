@@ -1,7 +1,8 @@
 //! TypeScript `call_argument` rows: each argument of a call or `new`, by its place among the arguments.
 use crate::domain::call_argument_reader::interface::CallArgumentReaderServicePort;
+use crate::domain::call_argument_reader::interface::CallArgumentRowsServicePort as _;
 use crate::domain::file_view::types::TypeScriptFile;
-use ryo_language::{CallArgument, Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::CallArgument;
 
 /// Reads the `call-argument` rows of one TypeScript file from its syntax tree.
 pub(super) struct CallArgumentItem<I, A> {
@@ -22,23 +23,9 @@ impl<I, A> CallArgumentItem<I, A> {
 }
 
 // The engine fills `call-argument` from the walked file: every row of the file, once.
-impl<I, A> FillItem for CallArgumentItem<I, A>
-where
-    I: Instruments,
-    A: CallArgumentReaderServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = CallArgument;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method CallArgumentItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            self.arguments.call_argument_rows(file, words, rows);
-        }
+ryo_language::fills! {
+    CallArgumentItem<I, A: CallArgumentReaderServicePort<Instruments = I>> => CallArgument,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        A::CallArgumentRows::from((&owner.arguments,rows)).call_argument_rows(file, words);
     }
 }

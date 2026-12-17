@@ -1,6 +1,6 @@
 //! Bind the `bun` adapter to the worker.
 use super::adapter::ManifestReadingBunAdapter;
-use crate::domain::catalogs::interface::CatalogEntries;
+use crate::domain::catalogs::interface::CatalogEntriesServicePort;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use ryo_language::Instruments;
 
@@ -9,7 +9,7 @@ use ryo_language::Instruments;
 pub(crate) fn new<I, C>(instruments: I, catalogs: C) -> impl ManifestReadingOutboundPort
 where
     I: Instruments,
-    C: CatalogEntries + Send + Sync,
+    C: CatalogEntriesServicePort + Send + Sync,
 {
     ManifestReadingBunAdapter::new(instruments, catalogs)
 }

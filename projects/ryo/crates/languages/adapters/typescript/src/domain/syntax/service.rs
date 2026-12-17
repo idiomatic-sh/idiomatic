@@ -1,35 +1,23 @@
 //! The `syntax` service: free functions named by verb over the domain's types, with no IO and no
 //! ports. It maps a kind to the number the element table holds and back, says its name, and classifies comments.
-use super::constants::{DOC_OPEN, EMPTY_BLOCK};
 use super::types;
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{
-    ByteSlice, Cells, Element, ElementForm, FieldNames, FileColumns, FileId, FixedNames, Flag,
-    Instruments, NameText, NodeId, Position, TreeLookup, WalkVocabulary,
-};
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::Element;
+use ryo_language::ElementForm;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Position;
+use ryo_language::TreeLookupServicePort as TreeLookup;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::FixedNames;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 
 ryo_language::kinds!(@names pub, types);
-
-/// Whether a comment written as `raw` is documentation.
-#[must_use = "returns whether the comment is documentation"]
-pub(crate) fn documentation_of(raw: NameText<'_>) -> Flag {
-    let raw = <&str>::from(raw);
-    if raw.starts_with(DOC_OPEN) && raw != EMPTY_BLOCK {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
-
-/// Whether a file is TypeScript, from the text of its `Program`'s syntax flag.
-#[must_use = "returns whether the syntax flag is raised"]
-pub(crate) fn syntax_flag(flag: NameText<'_>) -> Flag {
-    if <&str>::from(flag) == super::constants::RAISED_FLAG {
-        Flag::Raised
-    } else {
-        Flag::Lowered
-    }
-}
 
 /// Builds the ordered names under the registering worker's instruments.
 pub(super) struct SyntaxService<I, C, Q, K> {

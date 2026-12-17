@@ -1,8 +1,9 @@
 //! TypeScript `expression_shape` rows: each node under the file's root and the class of nodes structurally equal to it, from the
 //! file's shapes. The root is the file, which no other node equals.
+use crate::domain::expression_shapes::interface::ExpressionShapeRowsServicePort as _;
 use crate::domain::expression_shapes::interface::ExpressionShapesServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
-use ryo_language::{Dictionary, ExpressionShape, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::ExpressionShape;
 
 /// Reads the `expression-shape` rows of one TypeScript file; a tree the parser could not read completely gives none.
 pub(super) struct ExpressionShapeItem<I, E> {
@@ -23,23 +24,9 @@ impl<I, E> ExpressionShapeItem<I, E> {
 }
 
 // The engine fills `expression-shape` from the walked file: every row of the file, or none and the part it could not read.
-impl<I, E> FillItem for ExpressionShapeItem<I, E>
-where
-    I: Instruments,
-    E: ExpressionShapesServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = ExpressionShape;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method ExpressionShapeItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            self.shapes.expression_shape_rows(file, words, rows);
-        }
+ryo_language::fills! {
+    ExpressionShapeItem<I, E: ExpressionShapesServicePort<Instruments = I>> => ExpressionShape,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        E::ExpressionShapeRows::from((&owner.shapes,rows)).expression_shape_rows(file, words);
     }
 }

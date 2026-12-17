@@ -5,7 +5,8 @@ use crate::domain::field_placing::interface::FieldPlacingServicePort;
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Returning};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
 /// Classifies fields for a single worker.
 #[derive(Clone, Debug)]

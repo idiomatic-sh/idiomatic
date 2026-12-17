@@ -26,3 +26,9 @@ counts = {}
 
 [expected_outputs]
 "fill.flow_member" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.flow_member"
+point = "relations.cells.encode-row"
+calls = 61
+counts = {}

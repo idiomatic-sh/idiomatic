@@ -44,3 +44,9 @@ operation = "fill.source_location"
 point = "ryo_typescript::domain::model::service::LineIndexer.line_starts"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.source_location"
+point = "relations.cells.encode-row"
+calls = 13
+counts = {}

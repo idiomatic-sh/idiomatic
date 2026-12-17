@@ -1,7 +1,20 @@
-//! The library's own reading of a file, compared with rows: the oracle rail hook.
-
-/// Compares `text` against expected oracle differences (empty when in agreement).
-#[must_use = "caller checks that no oracle discrepancies were found"]
-pub(crate) fn oracle(_text: &str) -> Vec<String> {
-    Vec::new()
+//! Compare top-level function declarations with the provider's decoded function rows.
+use super::walk;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::Kind;
+use crate::fixtures::reading::Cell;
+/// For declaration-only fixtures every function node should produce a row.
+pub(crate) fn oracle(text: &str, rows: &[Vec<Cell>]) -> Vec<String> {
+    let expected = walk::walked(text)
+        .into_iter()
+        .filter(|(kind, _)| matches!(kind, Kind::Node(Node::FunctionDeclaration)))
+        .count();
+    if rows.len() == expected {
+        Vec::new()
+    } else {
+        vec![format!(
+            "expected {expected} top-level functions, received {}",
+            rows.len()
+        )]
+    }
 }

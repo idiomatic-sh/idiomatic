@@ -1,6 +1,6 @@
 //! The typed shape of `pnpm-workspace.yaml` and its conversion to package declarations.
 use super::adapter::ManifestReadingPnpmAdapter;
-use crate::domain::catalogs::interface::CatalogEntries;
+use crate::domain::catalogs::interface::CatalogEntriesServicePort;
 use crate::domain::packages::interface::ManifestPathsServicePort;
 use crate::domain::packages::types::{
     Binding, CatalogName, CatalogTable, Declared, ManifestKind, ManifestPath, RepositoryPath,
@@ -8,7 +8,8 @@ use crate::domain::packages::types::{
 };
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use globset::GlobBuilder;
-use ryo_language::{FilePath, ManifestFile};
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -51,7 +52,9 @@ struct PnpmWorkspaceSchema {
     overrides: BTreeMap<PnpmKeySchema, PnpmTextSchema>,
 }
 
-impl<I, P: ManifestPathsServicePort, C: CatalogEntries> ManifestReadingPnpmAdapter<I, P, C> {
+impl<I, P: ManifestPathsServicePort, C: CatalogEntriesServicePort>
+    ManifestReadingPnpmAdapter<I, P, C>
+{
     /// Decode a manifest and apply the provider's package rules.
     pub(super) fn read(
         &self,
@@ -131,3 +134,7 @@ impl<I, P: ManifestPathsServicePort, C: CatalogEntries> ManifestReadingPnpmAdapt
         })
     }
 }
+
+#[cfg(test)]
+#[path = "schemas_test.rs"]
+mod tests;

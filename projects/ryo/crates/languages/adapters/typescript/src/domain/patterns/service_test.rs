@@ -1,4 +1,7 @@
 //! Unit cases for `PatternsService`.
+use super::interface::PatternChildRowsServicePort as _;
+use super::interface::PatternParseRowsServicePort as _;
+use super::interface::PatternSyntaxRowsServicePort as _;
 use super::interface::PatternsServicePort;
 use super::types::PatternRole;
 use crate::cases;
@@ -13,10 +16,16 @@ use crate::domain::syntax::types::PatternNode;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts as fixture;
 use fixture::Element::Branch;
-use ryo_language::{
-    ByteSpan, ChildOrdinal, FileTrees, Integer, Offset, PatternChildRow, PatternParseRow,
-    PatternSyntaxRow, Position, Symbol,
-};
+use ryo_language::ByteSpan;
+use ryo_language::ChildOrdinal;
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::PatternChildRow;
+use ryo_language::PatternParseRow;
+use ryo_language::PatternSyntaxRow;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::TreesServicePort as FileTrees;
 
 type Input = (PatternParentKind, ChildOrdinal);
 type Value = PatternRole;
@@ -68,8 +77,8 @@ fn subject(
 fn succeeds() {
     let (views, syntax) = crate::fixtures::contracts::tree_readers(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
     );
     check(&super::factory::new(
         QuietKit,
@@ -81,7 +90,10 @@ fn succeeds() {
 }
 
 /// Check the carrier, the range endpoint and its relationship.
-fn check(service: &impl PatternsServicePort) {
+fn check<Provider>(service: &Provider)
+where
+    Provider: PatternsServicePort,
+{
     let mut tree = fixture::sample(b"/[a-z]/i", &[Branch(Node::Literal, 0, 8, &[])]);
     let mut input = tree.file();
     let element = PatternElementFact {
@@ -122,7 +134,8 @@ fn check(service: &impl PatternsServicePort) {
         span: fixture::span(0, 8),
     }]);
     assert_ne!(pattern_parse_out, pattern_parse_expected);
-    service.pattern_parse_rows(&input, &mut words, &mut pattern_parse_out);
+    Provider::PatternParseRows::from((service, &mut pattern_parse_out))
+        .pattern_parse_rows(&input, &mut words);
     assert_eq!(pattern_parse_out, pattern_parse_expected);
     let mut pattern_syntax_out = fixture::rows([]);
     let pattern_syntax_expected = fixture::rows([PatternSyntaxRow {
@@ -135,7 +148,8 @@ fn check(service: &impl PatternsServicePort) {
         span: fixture::span(2, 3),
     }]);
     assert_ne!(pattern_syntax_out, pattern_syntax_expected);
-    service.pattern_syntax_rows(&input, &mut words, &mut pattern_syntax_out);
+    Provider::PatternSyntaxRows::from((service, &mut pattern_syntax_out))
+        .pattern_syntax_rows(&input, &mut words);
     assert_eq!(pattern_syntax_out, pattern_syntax_expected);
     let mut pattern_child_out = fixture::rows([]);
     let pattern_child_expected = fixture::rows([PatternChildRow {
@@ -146,6 +160,7 @@ fn check(service: &impl PatternsServicePort) {
         field: 4_u32.into(),
     }]);
     assert_ne!(pattern_child_out, pattern_child_expected);
-    service.pattern_child_rows(&input, &mut words, &mut pattern_child_out);
+    Provider::PatternChildRows::from((service, &mut pattern_child_out))
+        .pattern_child_rows(&input, &mut words);
     assert_eq!(pattern_child_out, pattern_child_expected);
 }

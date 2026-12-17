@@ -1,7 +1,8 @@
 //! TypeScript function rows from its standard syntax tree.
 use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::scopes::interface::FunctionRowsServicePort as _;
 use crate::domain::scopes::interface::ScopesServicePort;
-use ryo_language::{Dictionary, FillItem, Function, Instruments, RelationsItem, Rows};
+use ryo_language::Function;
 
 /// Reads the `function` rows of one TypeScript file from its syntax tree.
 pub(super) struct FunctionItem<I, L> {
@@ -22,23 +23,9 @@ impl<I, L> FunctionItem<I, L> {
 }
 
 // The engine fills `function` from the walked file: every row of the file, once.
-impl<I, L> FillItem for FunctionItem<I, L>
-where
-    I: Instruments,
-    L: ScopesServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = Function;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method FunctionItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            self.scopes.function_rows(file, words, rows);
-        }
+ryo_language::fills! {
+    FunctionItem<I, L: ScopesServicePort<Instruments = I>> => Function,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        L::FunctionRows::from((&owner.scopes,rows)).function_rows(file, words);
     }
 }

@@ -2,7 +2,8 @@
 //! semantic pass binds the name to where it is written.
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::resolutions::interface::ResolutionsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Resolves, Rows};
+use crate::domain::resolutions::interface::ResolvesRowsServicePort as _;
+use ryo_language::Resolves;
 
 /// Reads the `resolves` rows of one TypeScript file from its syntax tree.
 pub(super) struct ResolvesItem<I, R> {
@@ -23,23 +24,9 @@ impl<I, R> ResolvesItem<I, R> {
 }
 
 // The engine fills `resolves` from the walked file: every row of the file, once.
-impl<I, R> FillItem for ResolvesItem<I, R>
-where
-    I: Instruments,
-    R: ResolutionsServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = Resolves;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method ResolvesItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            self.resolutions.resolves_rows(file, words, rows);
-        }
+ryo_language::fills! {
+    ResolvesItem<I, R: ResolutionsServicePort<Instruments = I>> => Resolves,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        R::ResolvesRows::from((&owner.resolutions,rows)).resolves_rows(file, words);
     }
 }

@@ -1,6 +1,8 @@
 //! Contract for resetting per-file read indexes between files.
 use super::types::{ReadIndexes, ShapeTable};
-use ryo_language::{ByteSlice, Instruments as InstrumentsPort, Offset};
+use ryo_language::Instruments as InstrumentsPort;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
 
 /// Resets per-file read indexes while retaining buffer capacity.
 pub(crate) trait ModelServicePort: Clone + Send + Sync + 'static {

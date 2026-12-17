@@ -1,4 +1,6 @@
 //! Lexical scopes exclude ordinary value expressions.
+use super::interface::FunctionRowsServicePort as _;
+use super::interface::ScopeRowsServicePort as _;
 use super::interface::ScopesServicePort;
 use super::types::LexicalScope;
 use crate::cases;
@@ -10,7 +12,8 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts as fixture;
 use fixture::Element::{Branch, Leaf};
-use ryo_language::{FunctionRow, ScopeRow};
+use ryo_language::FunctionRow;
+use ryo_language::ScopeRow;
 
 type Input = Kind;
 type Value = LexicalScope;
@@ -56,7 +59,10 @@ fn succeeds() {
 }
 
 /// A named function opens a scope and belongs to the outer program.
-fn check(service: &impl ScopesServicePort) {
+fn check<Provider>(service: &Provider)
+where
+    Provider: ScopesServicePort,
+{
     let mut sample = fixture::sample(
         b"function f(){}",
         &[Branch(
@@ -106,7 +112,7 @@ fn check(service: &impl ScopesServicePort) {
         },
     ]);
     assert_ne!(scope_out, scope_expected);
-    service.scope_rows(&input, &mut scope_out);
+    Provider::ScopeRows::from((service, &mut scope_out)).scope_rows(&input);
     assert_eq!(scope_out, scope_expected);
     let mut function_out = fixture::rows([]);
     let function_expected = fixture::rows([FunctionRow {
@@ -116,6 +122,6 @@ fn check(service: &impl ScopesServicePort) {
         span: fixture::span(0, 14),
     }]);
     assert_ne!(function_out, function_expected);
-    service.function_rows(&input, &mut words, &mut function_out);
+    Provider::FunctionRows::from((service, &mut function_out)).function_rows(&input, &mut words);
     assert_eq!(function_out, function_expected);
 }

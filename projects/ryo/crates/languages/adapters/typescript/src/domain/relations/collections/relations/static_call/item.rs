@@ -6,7 +6,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows, StaticCall};
+use ryo_language::RelationsItem;
+use ryo_language::StaticCall;
 
 /// Reads the `static-call` rows of one TypeScript file from its syntax tree.
 pub(super) struct StaticCallItem<I, V, S, N, L> {
@@ -36,48 +37,31 @@ impl<I, V, S, N, L> StaticCallItem<I, V, S, N, L> {
 }
 
 // The engine fills `static-call` from the walked file: every row of the file, once.
-impl<I, V, S, N, L> FillItem for StaticCallItem<I, V, S, N, L>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-    S: SyntaxReadingServicePort<Instruments = I>,
-    N: NameFactsServicePort<Instruments = I>,
-    L: ScopesServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = StaticCall;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method StaticCallItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+ryo_language::fills! {
+    StaticCallItem<I, V: FileViewServicePort<Instruments = I>, S: SyntaxReadingServicePort<Instruments = I>, N: NameFactsServicePort<Instruments = I>, L: ScopesServicePort<Instruments = I>> => StaticCall,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        /// One row of the relation.
+        type Row = <StaticCall as RelationsItem>::Row;
+        let file = &*file;
+        let mut word_buf = file.model.word_buf.borrow_mut();
+        let mut words = owner.syntax.word_sink(words, &mut word_buf);
+        for at in owner.views.of_kinds(
+            file,
+            &[
+                Kind::Node(Node::CallExpression),
+                Kind::Node(Node::NewExpression),
+            ],
         ) {
-            /// One row of the relation.
-            type Row = <StaticCall as RelationsItem>::Row;
-            let file = &*file;
-            let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = self.syntax.word_sink(words, &mut word_buf);
-            for at in self.views.of_kinds(
-                file,
-                &[
-                    Kind::Node(Node::CallExpression),
-                    Kind::Node(Node::NewExpression),
-                ],
-            ) {
-                let Some(callee) = self.names.nodes(file, at).next() else {
-                    continue;
-                };
-                rows.write(Row {
-                    occurrence: self.views.node_cell(file, at),
-                    owner: self.scopes.owner(file, at),
-                    target: self.names.target(file, &mut words, callee),
-                    file: file.file,
-                    span: self.views.span_at(file, callee),
-                });
-            }
+            let Some(callee) = owner.names.nodes(file, at).next() else {
+                continue;
+            };
+            rows.write(Row {
+                occurrence: owner.views.node_cell(file, at),
+                owner: owner.scopes.owner(file, at),
+                target: owner.names.target(file, &mut words, callee),
+                file: file.file,
+                span: owner.views.span_at(file, callee),
+            });
         }
     }
 }

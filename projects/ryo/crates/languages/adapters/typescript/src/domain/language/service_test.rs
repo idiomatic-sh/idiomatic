@@ -3,8 +3,10 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::syntax::types::{Dialect, ScriptSource, Stretch, Written};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::walk::interface::LanguageServicePort;
-use ryo_language::{Count, Recognition, SourcePath};
+use ryo_language::Count;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::Recognition;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 
 /// What a row asks of a path.
 #[derive(Clone, Copy, Debug)]

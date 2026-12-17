@@ -1,12 +1,16 @@
 //! Package manifests as npm and Yarn write them: name, dependencies and workspaces.
 use super::constants::CLAIMS;
-use crate::domain::catalogs::interface::{CatalogEntries, ReadRequirements};
+use crate::domain::catalogs::interface::CatalogEntriesServicePort;
 use crate::domain::packages::interface::ManifestPathsServicePort;
 use crate::domain::packages::types::{Declared, ManifestPath};
+use crate::domain::requirements::interface::RequirementsServicePort;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::manifest_reading::types::ManifestRequest;
-use ryo_language::{Instruments, ManifestFile, ManifestName, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::ManifestName;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 
 /// Reads a package manifest as npm and Yarn write it.
 #[derive(Debug)]
@@ -39,27 +43,41 @@ where
 
 impl<
     I: Instruments,
-    R: ReadRequirements + Send + Sync,
+    R: RequirementsServicePort + Send + Sync,
     P: ManifestPathsServicePort + Send + Sync,
-    C: CatalogEntries + Send + Sync,
+    C: CatalogEntriesServicePort + Send + Sync,
 > ManifestReadingOutboundPort for ManifestReadingNpmAdapter<I, P, C, R>
 {
     fn claims(&self) -> &'static [ManifestName] {
-        CLAIMS
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ManifestReadingNpmAdapter.claims)
+        )));
+        let result = { CLAIMS };
+        self.instruments.leave(start, &[]);
+        result
     }
 
     fn about(&self, manifest: &ManifestFile) -> ManifestPath {
-        ManifestPath(manifest.path.as_ref().into())
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ManifestReadingNpmAdapter.about)
+        )));
+        let result = { ManifestPath(manifest.path.as_ref().into()) };
+        self.instruments.leave(start, &[]);
+        result
     }
 
     fn declared(&self, request: ManifestRequest<'_>) -> Result<Declared, ManifestReadingError> {
-        self.instruments.measure(
-            PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ManifestReadingNpmAdapter.declared)
-            )),
-            || self.read(request.manifest, request.candidates),
-        )
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ManifestReadingNpmAdapter.declared)
+        )));
+        let result = self.read(request.manifest, request.candidates);
+        self.instruments.leave(start, &[]);
+        result
     }
 }

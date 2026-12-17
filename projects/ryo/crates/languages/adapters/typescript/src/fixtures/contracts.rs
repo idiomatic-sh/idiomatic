@@ -1,5 +1,6 @@
 //! The contracts of the language over its own ports, for this provider's own unit tests.
 use super::contract::{QuietKit, RelationProbe};
+use crate::domain::catalogs::interface::CatalogsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{
     ReferenceFact, SemanticFacts, TokenSpellings, TypeScriptFile,
@@ -15,60 +16,141 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
-use crate::inbound::use_cases::walk::use_case::EmbeddedReadersServicePort;
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::walk::interface::{LanguageServicePort, WalkProviderServicePort};
-use ryo_language::{
-    ByteSpan, CellsService, Count, DiagnosticRowsService, Dictionaries, Dictionary, FileId,
-    FileTrees, FixedNamesError, FlowRoles, FrozenDictionary, Instruments, KeysService,
-    LanguageConnection, LosslessTreesService, Missing, OrdinaryRegistration, ProjectDependencies,
-    ProjectInputsServicePort as _, Recognition, ReportText, Rows, SourcePath, SourceTextService,
-    SymbolTableService, TextBytes, TextRoles, TreeLookup, TreeRead, WalkFactoryServicePort as _,
-    WalkParts, WalkSelection,
-};
+use crate::inbound::use_cases::walk::readers::fills::interface::EmbeddedReadersServicePort;
+use ryo_language::ByteSpan;
+
+use ryo_language::Count;
+use ryo_language::Dictionary;
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::Missing;
+use ryo_language::ReportText;
+use ryo_language::RowsServicePort;
+use ryo_language::TextBytes;
+use ryo_language::TreeLookupServicePort as TreeLookup;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::Recognition;
+
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::types::FlowRoles;
+use ryo_language::project::types::TextRoles;
+
+use ryo_language::walk::concepts::bound_walk::types::WalkParts;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort as _;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use strum::EnumCount as _;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
-pub(crate) fn linked() -> Result<LanguageConnection, FixedNamesError> {
-    linked_with(QuietKit, QuietKit)
+pub(crate) fn linked()
+-> Result<LanguageConnection<impl NumberedServicePort, impl LinkedServicePort>, FixedNamesError> {
+    let project_kit = QuietKit;
+    let dependencies = move || ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(project_kit),
+        context: ryo_language::author::concepts::project_context::factory::new(project_kit),
+    };
+    let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
+    let trees = ryo_provider_fixtures::trees(QuietKit);
+    let words = dictionaries.clone();
+    let lookup = FileTrees::lookup(&trees).clone();
+    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+        TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_provider_fixtures::cells(observer),
+            source: crate::lib_test::wiring::source(observer),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer,
+                words.clone(),
+                ryo_provider_fixtures::cells(observer),
+            ),
+            relations: FlowRoles {
+                keys: ryo_language::author::concepts::keys::factory::new(observer),
+                flow_source: crate::lib_test::wiring::source(observer),
+                decoded: ryo_language::author::concepts::decoded::factory::new(observer),
+                flow_words: ryo_language::author::concepts::flow::factory::new(observer),
+                terms: ryo_provider_fixtures::terms(observer),
+            },
+        }
+    });
+    crate::factory::new(
+        selected,
+        dictionaries,
+        ryo_provider_fixtures::cells(QuietKit),
+        ryo_provider_fixtures::catalog(QuietKit),
+        ryo_provider_fixtures::description(QuietKit),
+        &ryo_language::walk::concepts::registrar::factory::new(
+            ryo_language::author::concepts::token_words::factory::new(
+                crate::lib_test::wiring::table(QuietKit),
+                QuietKit,
+            ),
+            trees,
+            QuietKit,
+        ),
+    )
 }
 
 /// Link the production worker and dictionary with independently chosen instruments.
-fn linked_with<I>(worker: I, storage: I) -> Result<LanguageConnection, FixedNamesError>
+fn linked_with<I>(
+    kit: I,
+    storage: I,
+) -> Result<LanguageConnection<impl NumberedServicePort, impl LinkedServicePort>, FixedNamesError>
 where
     I: Instruments,
 {
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(storage.clone());
-    let trees = ryo_language::testing::trees::factory::new(storage);
+    let project_kit = kit.clone();
+    let dependencies = move || ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(project_kit.clone()),
+        context: ryo_language::author::concepts::project_context::factory::new(project_kit.clone()),
+    };
+    let dictionaries = ryo_provider_fixtures::dictionaries(storage.clone());
+    let trees = ryo_provider_fixtures::trees(storage);
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
-    let project_kit = worker.clone();
-    let dependencies = ryo_language::factory::new(WalkSelection {
-        instruments: worker.clone(),
-        project: move || ProjectDependencies {
-            files: ryo_language::factory::new(project_kit.clone()).files(),
-            context: ryo_language::factory::new(project_kit.clone()).context(),
-        },
-        worker: move |observer: I| TextRoles {
+    let selected =
+        ryo_language::factory::new(kit.clone(), dependencies, move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: CellsService,
-            source: SourceTextService::owned(observer.clone()),
-            diagnostics: DiagnosticRowsService::new(observer.clone(), words.clone()),
+            cells: ryo_provider_fixtures::cells(observer.clone()),
+            source: crate::lib_test::wiring::source(observer.clone()),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer.clone(),
+                words.clone(),
+                ryo_provider_fixtures::cells(observer.clone()),
+            ),
             relations: FlowRoles {
-                keys: KeysService,
-                flow_source: LosslessTreesService,
-                decoded: ryo_language::factory::new(observer).decoded(),
+                keys: ryo_language::author::concepts::keys::factory::new(observer.clone()),
+                flow_source: crate::lib_test::wiring::source(observer.clone()),
+                decoded: ryo_language::author::concepts::decoded::factory::new(observer.clone()),
+                flow_words: ryo_language::author::concepts::flow::factory::new(observer.clone()),
+                terms: ryo_provider_fixtures::terms(observer.clone()),
             },
-        },
-    })
-    .registration();
-
+        });
     crate::factory::new(
-        worker,
-        dependencies,
+        selected,
         dictionaries,
-        &mut OrdinaryRegistration(SymbolTableService, trees),
+        ryo_provider_fixtures::cells(kit.clone()),
+        ryo_provider_fixtures::catalog(kit.clone()),
+        ryo_provider_fixtures::description(kit.clone()),
+        &ryo_language::walk::concepts::registrar::factory::new(
+            ryo_language::author::concepts::token_words::factory::new(
+                crate::lib_test::wiring::table(kit.clone()),
+                kit.clone(),
+            ),
+            trees,
+            kit,
+        ),
     )
 }
 
@@ -84,8 +166,8 @@ pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
     crate::factory::build_project(
         QuietKit,
         ProjectDependencies {
-            files: ryo_language::factory::new(QuietKit).files(),
-            context: ryo_language::factory::new(QuietKit).context(),
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
         },
     )
 }
@@ -105,8 +187,8 @@ impl LanguageServicePort for SelectedFile {
 
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
 pub(crate) fn selected_walk() -> impl WalkProviderServicePort<Instruments = QuietKit> {
-    let words = ryo_language::testing::dictionaries::factory::new(QuietKit);
-    let trees = ryo_language::testing::trees::factory::new(QuietKit);
+    let words = ryo_provider_fixtures::dictionaries(QuietKit);
+    let trees = ryo_provider_fixtures::trees(QuietKit);
     let lookup = FileTrees::lookup(&trees);
     crate::inbound::use_cases::walk::factory::new(
         QuietKit,
@@ -114,13 +196,19 @@ pub(crate) fn selected_walk() -> impl WalkProviderServicePort<Instruments = Quie
             roles: TextRoles {
                 dictionaries: words.clone(),
                 lookup: lookup.clone(),
-                cells: CellsService,
-                source: SourceTextService::owned(QuietKit),
-                diagnostics: DiagnosticRowsService::new(QuietKit, words.clone()),
+                cells: ryo_provider_fixtures::cells(QuietKit),
+                source: crate::lib_test::wiring::source(QuietKit),
+                diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                    QuietKit,
+                    words.clone(),
+                    ryo_provider_fixtures::cells(QuietKit),
+                ),
                 relations: FlowRoles {
-                    keys: KeysService,
-                    flow_source: LosslessTreesService,
-                    decoded: ryo_language::factory::new(QuietKit).decoded(),
+                    keys: ryo_language::author::concepts::keys::factory::new(QuietKit),
+                    flow_source: crate::lib_test::wiring::source(QuietKit),
+                    flow_words: ryo_language::author::concepts::flow::factory::new(QuietKit),
+                    terms: ryo_provider_fixtures::terms(QuietKit),
+                    decoded: ryo_language::author::concepts::decoded::factory::new(QuietKit),
                 },
             },
             constructors: (
@@ -141,6 +229,7 @@ pub(crate) fn selected_walk() -> impl WalkProviderServicePort<Instruments = Quie
                 crate::domain::field_holding::factory::new,
                 crate::domain::numbered_fields::factory::new,
                 crate::domain::fact_notes::factory::new,
+                crate::domain::buffers::factory::new,
                 crate::factory::build_readers,
             ),
         },
@@ -148,7 +237,10 @@ pub(crate) fn selected_walk() -> impl WalkProviderServicePort<Instruments = Quie
 }
 
 /// Bind the worker separately from tree and dictionary storage.
-pub(crate) fn probe<I>(worker: I, storage: I) -> RelationProbe
+pub(crate) fn probe<I>(
+    worker: I,
+    storage: I,
+) -> RelationProbe<impl NumberedServicePort, impl LinkedServicePort>
 where
     I: Instruments,
 {
@@ -214,7 +306,7 @@ pub(crate) fn sample(
             ),
         }
     }
-    let mut table = ryo_language::testing::trees::factory::new(QuietKit).empty();
+    let mut table = ryo_provider_fixtures::trees(QuietKit).empty();
     let writer = TreeRead::writer(&mut table, Count::from(Node::COUNT + Token::COUNT));
     emit(
         writer,
@@ -239,7 +331,7 @@ pub(crate) fn dictionary<I>(storage: I, spellings: &[&str]) -> Dictionary
 where
     I: Instruments,
 {
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(storage);
+    let dictionaries = ryo_provider_fixtures::dictionaries(storage);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
     for (index, text) in spellings.iter().enumerate() {
         let id = dictionaries.intern(&mut words, TextBytes::from(text.as_bytes()));
@@ -262,7 +354,7 @@ pub(crate) struct Written<Row> {
     pub(crate) reports: Vec<(Option<u32>, String, Missing)>,
 }
 
-impl<Row> Rows<Row> for Written<Row> {
+impl<Row> RowsServicePort<Row> for Written<Row> {
     fn write(&mut self, row: Row) {
         self.rows.push(row);
     }
@@ -308,8 +400,8 @@ pub(crate) fn names() -> (
 ) {
     let (views, syntax) = tree_readers(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
     );
     let names = crate::domain::name_facts::factory::new(
         QuietKit,
@@ -317,8 +409,9 @@ pub(crate) fn names() -> (
         syntax.clone(),
         crate::domain::word_assembly::factory::new(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_provider_fixtures::dictionaries(QuietKit),
         ),
+        ryo_provider_fixtures::terms(QuietKit),
     );
     (views, syntax, names)
 }
@@ -381,32 +474,28 @@ pub(crate) fn real_worker<I>(
 where
     I: Instruments,
 {
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
-    let trees = ryo_language::testing::trees::factory::new(kit.clone());
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit.clone());
+    let trees = ryo_provider_fixtures::trees(kit.clone());
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
-    let project_kit = kit.clone();
-    let dependencies = ryo_language::factory::new(WalkSelection {
-        instruments: kit.clone(),
-        project: move || ProjectDependencies {
-            files: ryo_language::factory::new(project_kit.clone()).files(),
-            context: ryo_language::factory::new(project_kit.clone()).context(),
+    let dependencies = move |observer: I| TextRoles {
+        dictionaries: words.clone(),
+        lookup: lookup.clone(),
+        cells: ryo_provider_fixtures::cells(observer.clone()),
+        source: crate::lib_test::wiring::source(observer.clone()),
+        diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+            observer.clone(),
+            words.clone(),
+            ryo_provider_fixtures::cells(observer.clone()),
+        ),
+        relations: FlowRoles {
+            keys: ryo_language::author::concepts::keys::factory::new(observer.clone()),
+            flow_source: crate::lib_test::wiring::source(observer.clone()),
+            decoded: ryo_language::author::concepts::decoded::factory::new(observer.clone()),
+            flow_words: ryo_language::author::concepts::flow::factory::new(observer.clone()),
+            terms: ryo_provider_fixtures::terms(observer.clone()),
         },
-        worker: move |observer: I| TextRoles {
-            dictionaries: words.clone(),
-            lookup: lookup.clone(),
-            cells: CellsService,
-            source: SourceTextService::owned(observer.clone()),
-            diagnostics: DiagnosticRowsService::new(observer.clone(), words.clone()),
-            relations: FlowRoles {
-                keys: KeysService,
-                flow_source: LosslessTreesService,
-                decoded: ryo_language::factory::new(observer).decoded(),
-            },
-        },
-    })
-    .registration();
-
+    };
     crate::factory::build_walk(kit, dependencies).worker()
 }
 /// Bind a single file view for both opening the tree and reading it.
@@ -424,11 +513,16 @@ where
     let views = crate::domain::file_view::factory::new(
         instruments.clone(),
         dictionaries.clone(),
-        DiagnosticRowsService::new(instruments.clone(), dictionaries.clone()),
+        ryo_language::author::concepts::diagnostics::factory::new(
+            instruments.clone(),
+            dictionaries.clone(),
+            ryo_provider_fixtures::cells(instruments.clone()),
+        ),
+        ryo_provider_fixtures::cells(instruments.clone()),
     );
     let syntax = crate::domain::syntax_reading::factory::new(
         instruments.clone(),
-        ryo_language::factory::new(instruments).decoded(),
+        ryo_language::author::concepts::decoded::factory::new(instruments),
         dictionaries,
         lookup,
         views.clone(),
@@ -444,4 +538,13 @@ where
     let placing = crate::domain::field_placing::factory::new(instruments.clone());
     let holding = crate::domain::field_holding::factory::new(instruments.clone(), placing.clone());
     crate::domain::numbered_fields::factory::new(instruments, placing, holding)
+}
+
+/// Construct the normal catalog resolver for manifest adapter checks.
+pub(crate) fn catalogs() -> impl CatalogsServicePort + Clone {
+    crate::domain::catalogs::factory::new(
+        QuietKit,
+        packages(),
+        crate::domain::requirements::factory::new(QuietKit, packages()),
+    )
 }

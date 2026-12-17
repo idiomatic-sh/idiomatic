@@ -1,4 +1,5 @@
 //! Unit cases for `ProloguesService`.
+use super::interface::DirectiveRowsServicePort as _;
 use super::interface::ProloguesServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -9,7 +10,10 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts as fixture;
 use fixture::Element::{Branch, Leaf};
-use ryo_language::{Dictionaries, DirectiveRow, FileTrees, FrozenDictionary};
+use ryo_language::DirectiveRow;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::TreesServicePort as FileTrees;
 
 type Input = ();
 type Value = String;
@@ -24,14 +28,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 fn subject(service: &impl ProloguesServicePort, (): ()) -> String {
     let mut dict = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
     let (_, syntax) = crate::fixtures::contracts::tree_readers(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     let sym = service.argument(&mut sink);
@@ -54,7 +58,10 @@ fn succeeds() {
 }
 
 /// Preserve the directive spelling while clearing its argument.
-fn check(service: &impl ProloguesServicePort) {
+fn check<Provider>(service: &Provider)
+where
+    Provider: ProloguesServicePort,
+{
     let mut sample = fixture::sample(
         b"'use strict';",
         &[Branch(
@@ -83,6 +90,6 @@ fn check(service: &impl ProloguesServicePort) {
         span: fixture::span(0, 13),
     }]);
     assert_ne!(directive_out, directive_expected);
-    service.directive_rows(&input, &mut words, &mut directive_out);
+    Provider::DirectiveRows::from((service, &mut directive_out)).directive_rows(&input, &mut words);
     assert_eq!(directive_out, directive_expected);
 }

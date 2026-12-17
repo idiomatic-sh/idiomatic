@@ -56,3 +56,9 @@ operation = "fill.numeric_literal"
 point = "tree.text.property"
 calls = 8
 counts = {}
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "relations.cells.encode-row"
+calls = 4
+counts = {}

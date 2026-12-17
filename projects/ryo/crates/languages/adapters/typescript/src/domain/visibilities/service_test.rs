@@ -1,5 +1,6 @@
 //! Unit cases for `VisibilitiesService`.
 use super::interface::VisibilitiesServicePort;
+use super::interface::VisibilityRowsServicePort as _;
 use super::types::Visible;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -9,7 +10,10 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts as fixture;
 use fixture::Element::{Branch, Leaf};
-use ryo_language::{ByteSpan, Offset, Position, VisibilityRow};
+use ryo_language::ByteSpan;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::VisibilityRow;
 
 type Input = ();
 type Value = (u32, u32);
@@ -39,7 +43,7 @@ fn succeeds() {
     let (views, syntax, names) = fixture::names();
     let assembly = crate::domain::word_assembly::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_provider_fixtures::dictionaries(QuietKit),
     );
     check(&super::factory::new(
         QuietKit,
@@ -53,7 +57,10 @@ fn succeeds() {
 }
 
 /// Associate the export keyword with the class it introduces.
-fn check(service: &impl VisibilitiesServicePort) {
+fn check<Provider>(service: &Provider)
+where
+    Provider: VisibilitiesServicePort,
+{
     let mut sample = fixture::sample(
         b"export class C{}",
         &[Branch(
@@ -105,6 +112,7 @@ fn check(service: &impl VisibilitiesServicePort) {
         span: fixture::span(0, 6),
     }]);
     assert_ne!(visibility_out, visibility_expected);
-    service.visibility_rows(&input, &mut words, &mut visibility_out);
+    Provider::VisibilityRows::from((service, &mut visibility_out))
+        .visibility_rows(&input, &mut words);
     assert_eq!(visibility_out, visibility_expected);
 }

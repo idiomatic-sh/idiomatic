@@ -8,7 +8,9 @@ use crate::domain::fields::types::{
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Instruments, NameText, PointName};
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
 
 /// Classifies fields for a single worker.
 #[derive(Clone, Debug)]

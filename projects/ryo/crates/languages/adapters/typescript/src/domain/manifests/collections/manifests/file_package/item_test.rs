@@ -2,9 +2,9 @@
 use super::item::FilePackageItem;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::fixtures::projects;
-use crate::fixtures::projects::WORKSPACE;
-use crate::fixtures::workspaces::{UNNAMED_NESTED, UNNAMED_ROOT};
+use crate::fixtures::manifest as projects;
+use crate::fixtures::manifest::WORKSPACE;
+use crate::fixtures::project::{UNNAMED_NESTED, UNNAMED_ROOT};
 use ryo_language::Relation;
 
 type Files = &'static [(&'static str, &'static str)];
@@ -46,7 +46,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 fn subject((files, expected): Input) -> Value {
-    let (written, _) = projects::read::<FilePackageItem>(files);
+    let (written, _) =
+        projects::read::<FilePackageItem, _>(&crate::fixtures::manifest::worker(), files);
     written.partial == 0
         && written
             .rows
@@ -59,6 +60,7 @@ fn subject((files, expected): Input) -> Value {
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
         &FilePackageItem,
         Relation::FilePackage,
         &["0 in 3", "1 in 2", "2 in 2", "3 in 3"],

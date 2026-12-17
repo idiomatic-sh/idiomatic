@@ -4,9 +4,12 @@ use super::types::{IndexState, ReadIndexes, ShapeTable};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{
-    ByteSlice, InternedKey, Keys as _, KeysService, Offset, Position, StructuralKeySlot,
-};
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::author::concepts::keys::interface::KeysServicePort as _;
+use ryo_language::author::concepts::keys::types::InternedKey;
+use ryo_language::author::concepts::keys::types::StructuralKeySlot;
+use ryo_language::author::types::ByteSlice;
 
 /// Scenarios for clearing per-file read indexes.
 #[derive(Clone, Copy, Debug)]
@@ -90,8 +93,14 @@ fn subject(service: &impl ModelServicePort, scenario: Scenario) -> bool {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit, KeysService));
-    let service = super::factory::new(QuietKit, KeysService);
+    check(&super::factory::new(
+        QuietKit,
+        ryo_language::author::concepts::keys::factory::new(QuietKit),
+    ));
+    let service = super::factory::new(
+        QuietKit,
+        ryo_language::author::concepts::keys::factory::new(QuietKit),
+    );
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
@@ -140,18 +149,21 @@ fn check(service: &impl ModelServicePort) {
     let old = Position::from(11_u32);
     let current = Position::from(2_u32);
     assert_eq!(
-        KeysService.intern_key(&mut shapes.index, old),
+        ryo_language::author::concepts::keys::factory::new(QuietKit)
+            .intern_key(&mut shapes.index, old),
         InternedKey::Representative(old)
     );
     assert_eq!(
-        KeysService.intern_key(&mut shapes.index, current),
+        ryo_language::author::concepts::keys::factory::new(QuietKit)
+            .intern_key(&mut shapes.index, current),
         InternedKey::Representative(old)
     );
     assert_ne!(shapes, Empty);
     service.release_shapes(&mut shapes);
     assert_eq!(shapes, Empty);
     assert_eq!(
-        KeysService.intern_key(&mut shapes.index, current),
+        ryo_language::author::concepts::keys::factory::new(QuietKit)
+            .intern_key(&mut shapes.index, current),
         InternedKey::Representative(current)
     );
 

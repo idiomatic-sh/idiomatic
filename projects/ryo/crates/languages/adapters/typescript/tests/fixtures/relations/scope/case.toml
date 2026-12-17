@@ -44,3 +44,9 @@ operation = "fill.scope"
 point = "ryo_typescript::domain::scopes::service::ScopeWriter.scope_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.scope"
+point = "relations.cells.encode-row"
+calls = 3
+counts = {}

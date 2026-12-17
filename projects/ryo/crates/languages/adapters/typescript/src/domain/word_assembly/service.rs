@@ -3,9 +3,16 @@ use super::constants::SELECTION;
 use super::interface::WordAssemblyServicePort;
 use super::types::NameMark;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{
-    ByteSlice, Dictionaries, Instruments, NameText, Offset, PointName, Symbol, TextBytes, TextId,
-};
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::TextId;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::types::ByteSlice;
 
 /// Assembles composite words on one worker.
 #[derive(Clone, Debug)]
@@ -50,7 +57,10 @@ where
         start: Offset,
         end: Offset,
     ) {
-        self.push_text(words, source.row_text(start, end));
+        self.push_text(
+            words,
+            NameText::from(SymbolText::from((source, start, end))),
+        );
     }
 
     fn push_name(&self, words: &mut WordSink<'_>, symbol: Symbol) {

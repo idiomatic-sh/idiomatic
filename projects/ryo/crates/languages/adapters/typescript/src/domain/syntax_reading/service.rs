@@ -1,4 +1,5 @@
 //! Implementation of `SyntaxReadingServicePort` over `TypeScriptFile` and `WordSink`.
+use super::interface::NumericLiteralRowsServicePort;
 use super::interface::SyntaxReadingServicePort;
 use super::types::WordSink;
 use crate::domain::file_view::interface::FileViewServicePort;
@@ -10,23 +11,44 @@ use crate::domain::syntax::constants::{
 };
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, Leaf};
-use ryo_language::{
-    Decoded, Dictionaries, Dictionary, Element, FileSummary, Flag, FloatBits, Instruments,
-    KindBits, NameText, NumericLiteralRow, Offset, ParameterKind, PointName, Position, PropertyId,
-    PropertyText, Rows, Symbol, TextBytes, TextId, TreeLookup, WRITTEN_DIGITS_BYTES,
-};
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileSummary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::KindBits;
+use ryo_language::NameText;
+use ryo_language::NumericLiteralRow;
+use ryo_language::Offset;
+use ryo_language::ParameterKind;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::PropertyId;
+use ryo_language::PropertyText;
+use ryo_language::RowsServicePort;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::TextId;
+use ryo_language::TreeLookupServicePort as TreeLookup;
+use ryo_language::author::concepts::decoded::constants::WRITTEN_DIGITS_BYTES;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
+use ryo_language::author::concepts::decoded::types::FloatBits;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
 
 /// Reads syntax with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
-pub(super) struct SyntaxReadingService<I, V, D, L, N> {
+pub(super) struct SyntaxReadingService<Owner, V = (), D = (), L = (), N = (), Output = ()> {
     /// Checks significant digits against the selected binary64 representation.
     decoder: N,
     /// Resolves the selected parser properties.
     lookup: L,
     /// Resolve worker-local spellings.
     dictionaries: D,
-    /// Recorder selected when constructing the worker.
-    instruments: I,
+    /// The worker owns its recorder. A projection borrows the entire worker.
+    owner: Owner,
+    /// A bound projection borrows one concrete destination for its entire lifetime.
+    output: Output,
     /// Worker-bound file view operations.
     views: V,
 }
@@ -47,7 +69,8 @@ where
             decoder,
             lookup,
             dictionaries,
-            instruments,
+            owner: instruments,
+            output: (),
             views,
         }
     }
@@ -243,8 +266,11 @@ where
     }
 
     fn written<'a>(&self, file: &TypeScriptFile<'a>, at: Position) -> NameText<'a> {
-        file.source
-            .row_text(self.start_of(file, at), self.end_of(file, at))
+        NameText::from(SymbolText::from((
+            file.source,
+            self.start_of(file, at),
+            self.end_of(file, at),
+        )))
     }
 
     fn spelling(
@@ -302,34 +328,66 @@ where
         }
     }
 
-    fn numeric_literal_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<NumericLiteralRow>,
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
+    type NumericLiteralRows<'a, Out: RowsServicePort<NumericLiteralRow> + 'a>
+        = SyntaxReadingService<&'a Self, (), (), (), (), &'a mut Out>
+    where
+        Self: 'a;
+}
+
+impl<
+    D: Dictionaries,
+    I,
+    V,
+    L: TreeLookup,
+    N: Decoded + Clone + Send + Sync + 'static,
+    Out: RowsServicePort<NumericLiteralRow>,
+> NumericLiteralRowsServicePort
+    for SyntaxReadingService<&SyntaxReadingService<I, V, D, L, N>, (), (), (), (), &mut Out>
+where
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+{
+    fn numeric_literal_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary) {
+        let reader = self.owner;
+        let rows = &mut *self.output;
+
+        let start = reader.owner.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(NumericWriter.numeric_literal_rows)
         )));
-        for at in self.views.of_kinds(file, &[Kind::Node(Node::Literal)]) {
+        for at in reader.views.of_kinds(file, &[Kind::Node(Node::Literal)]) {
             let (PropertyText::Recorded(kind), PropertyText::Recorded(value)) = (
-                self.lookup.property_of(file.table, at, NUMERIC_KIND),
-                self.lookup.property_of(file.table, at, NUMERIC_VALUE),
+                reader.lookup.property_of(file.table, at, NUMERIC_KIND),
+                reader.lookup.property_of(file.table, at, NUMERIC_VALUE),
             ) else {
                 continue;
             };
             rows.write(NumericLiteralRow {
-                id: self.views.node_cell(file, at),
-                kind: self.views.word(words, kind),
-                value: self.views.word(words, value),
-                exact_digits: self.exactness_of(kind, value, self.views.written(file, at)),
+                id: reader.views.node_cell(file, at),
+                kind: reader.views.word(words, kind),
+                value: reader.views.word(words, value),
+                exact_digits: reader.exactness_of(kind, value, reader.views.written(file, at)),
                 file: file.file,
-                span: self.views.span_at(file, at),
+                span: reader.views.span_at(file, at),
             });
         }
 
-        self.instruments.leave(start, &[]);
+        reader.owner.leave(start, &[]);
+    }
+}
+
+impl<'a, Worker, Out> From<(&'a Worker, &'a mut Out)>
+    for SyntaxReadingService<&'a Worker, (), (), (), (), &'a mut Out>
+{
+    fn from((owner, output): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            owner,
+            output,
+            decoder: (),
+            lookup: (),
+            dictionaries: (),
+            views: (),
+        }
     }
 }

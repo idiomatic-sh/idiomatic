@@ -1,24 +1,27 @@
 //! The npm adapter runs the manifest reading port's shared cases.
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::catalogs::interface::{ReadRequirements, ResolveCatalogs as _};
-use crate::domain::catalogs::service::CatalogsService;
-use crate::domain::catalogs::types::{CatalogResolver, RequirementReader};
+use crate::domain::catalogs::interface::CatalogsServicePort as _;
 use crate::domain::packages::interface::PackageLocationsServicePort;
 use crate::domain::packages::types::{
     Binding, Containment, Directory, ManifestPath, Package, PackageName, PackageSet,
     RepositoryPath, Requirement, Spec, Version,
 };
+use crate::domain::requirements::interface::RequirementsServicePort;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::fixtures::fake::{Relocated, SelectedCatalog};
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestRequest;
-use ryo_language::{DependencyKind, FilePath, ManifestFile, ManifestText, Optionality};
+use ryo_language::DependencyKind;
+use ryo_language::Optionality;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 
 /// Make substitutions observable in the declarations produced by the reader.
 #[derive(Clone, Copy)]
 struct PinnedRequirements<R>(R);
-impl<R: ReadRequirements> ReadRequirements for PinnedRequirements<R> {
+impl<R: RequirementsServicePort> RequirementsServicePort for PinnedRequirements<R> {
     fn requirement(
         &self,
         base: Directory<'_>,
@@ -37,6 +40,7 @@ impl<R: ReadRequirements> ReadRequirements for PinnedRequirements<R> {
 }
 
 /// Treat a separate configuration directory as part of this workspace.
+#[derive(Clone, Copy)]
 struct SharedCatalog;
 impl PackageLocationsServicePort for SharedCatalog {
     fn directory<'a>(&self, _path: RepositoryPath<'a>) -> Directory<'a> {
@@ -66,10 +70,11 @@ fn succeeds() {
         let adapter = super::factory::new(
             QuietKit,
             crate::fixtures::contracts::packages(),
-            CatalogsService,
-            RequirementReader {
-                packages: crate::fixtures::contracts::packages(),
-            },
+            crate::fixtures::contracts::catalogs(),
+            crate::domain::requirements::factory::new(
+                QuietKit,
+                crate::fixtures::contracts::packages(),
+            ),
         );
         crate::outbound::manifest_reading::fixtures::contract::check(&adapter);
         let read = |text: &str| {
@@ -97,13 +102,14 @@ fn succeeds() {
             declared.overrides.get(&PackageName("b".into())),
             Some(&Version("3".into()))
         );
-        let requirements = PinnedRequirements(RequirementReader {
-            packages: crate::fixtures::contracts::packages(),
-        });
+        let requirements = PinnedRequirements(crate::domain::requirements::factory::new(
+            QuietKit,
+            crate::fixtures::contracts::packages(),
+        ));
         let linked = super::factory::new(
             QuietKit,
             crate::fixtures::contracts::packages(),
-            CatalogsService,
+            crate::fixtures::contracts::catalogs(),
             requirements.clone(),
         );
         let manifest = ManifestFile {
@@ -157,11 +163,7 @@ fn succeeds() {
             ],
             refused: Vec::new(),
         };
-        let resolver = CatalogResolver {
-            requirements,
-            instruments: QuietKit,
-            packages: SharedCatalog,
-        };
+        let resolver = crate::domain::catalogs::factory::new(QuietKit, SharedCatalog, requirements);
         let rejected = resolver.resolved(&mut packages);
         assert!(rejected.is_empty(), "{rejected:?}");
         let dependency = packages
@@ -183,7 +185,7 @@ fn selected_policies() {
         QuietKit,
         paths.clone(),
         SelectedCatalog,
-        RequirementReader { packages: paths },
+        crate::domain::requirements::factory::new(QuietKit, paths),
     );
     let text = r#"{
         "workspaces":["packages/*"],

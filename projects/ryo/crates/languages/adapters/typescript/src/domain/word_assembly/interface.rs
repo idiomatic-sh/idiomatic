@@ -1,7 +1,11 @@
 //! Contract for assembling interned names.
 use super::types::NameMark;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{ByteSlice, Instruments as InstrumentsPort, NameText, Offset, Symbol};
+use ryo_language::Instruments as InstrumentsPort;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::Symbol;
+use ryo_language::author::types::ByteSlice;
 
 /// Build names inside a reusable file buffer.
 pub(crate) trait WordAssemblyServicePort: Clone + Send + Sync + 'static {

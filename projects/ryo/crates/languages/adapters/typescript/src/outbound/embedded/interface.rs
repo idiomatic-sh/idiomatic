@@ -2,7 +2,8 @@
 
 use super::types::Markup;
 use crate::domain::syntax::types::Stretch;
-use ryo_language::{Recognition, SourcePath};
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::Recognition;
 
 /// What every `embedded` adapter implements.
 pub(crate) trait EmbeddedOutboundPort: Send + Sync {

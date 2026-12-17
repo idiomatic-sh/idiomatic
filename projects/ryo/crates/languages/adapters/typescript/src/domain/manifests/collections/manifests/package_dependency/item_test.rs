@@ -2,10 +2,13 @@
 use super::item::PackageDependencyItem;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::fixtures::projects;
-use crate::fixtures::projects::WORKSPACE;
-use crate::fixtures::workspaces::{PEERS, UNNAMED_NESTED, UNNAMED_REFERENCE, UNNAMED_ROOT};
-use ryo_language::{DependencyKind, DependencyOrigin, Optionality, Relation};
+use crate::fixtures::manifest as projects;
+use crate::fixtures::manifest::WORKSPACE;
+use crate::fixtures::project::{PEERS, UNNAMED_NESTED, UNNAMED_REFERENCE, UNNAMED_ROOT};
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::Optionality;
+use ryo_language::Relation;
 
 type Files = &'static [(&'static str, &'static str)];
 /// The source and target files (`NO_FILE`'s number for a package outside the repository), the binding, the kind, the optionality and
@@ -172,7 +175,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((files, expected): Input) -> Value {
-    let (written, symbols) = projects::read::<PackageDependencyItem>(files);
+    let (written, symbols) =
+        projects::read::<PackageDependencyItem, _>(&crate::fixtures::manifest::worker(), files);
     let rows = written
         .rows
         .iter()
@@ -211,6 +215,7 @@ fn subject((files, expected): Input) -> Value {
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
         &PackageDependencyItem,
         Relation::PackageDependency,
         &[

@@ -1,6 +1,7 @@
 //! Expected fixture rows for every TypeScript relation fixture under `tests/fixtures/relations/`.
 
 use super::contract::Expected;
+use super::tables_fake::Expected as TypedExpected;
 use ryo_language::Relation;
 
 /// Declares one fixture module by including its `expected.rs` file without `#[path]`.
@@ -95,13 +96,26 @@ fixture_module!(
 fixture_module!(syntax_tree, "../fixtures/relations/syntax_tree/expected.rs");
 fixture_module!(visibility, "../fixtures/relations/visibility/expected.rs");
 
+/// One oracle and its independently selected input folder.
+pub(crate) struct RelationFixture {
+    /// Relation under test.
+    pub(crate) relation: Relation,
+    /// Input folder relative to the relation fixtures.
+    pub(crate) folder: &'static str,
+    /// Independent expected records.
+    pub(crate) expected: Expected,
+}
 /// Pair the typed catalog selector with its independently declared expected rows.
-fn fixture(relation: Relation, expected: Expected) -> (Relation, &'static str, Expected) {
-    (relation, expected.relation, expected)
+fn fixture(relation: Relation, expected: TypedExpected) -> RelationFixture {
+    RelationFixture {
+        relation,
+        folder: expected.relation,
+        expected: Expected::from((expected.relation, expected.rows)),
+    }
 }
 
 /// Typed expected rows for each member of this provider’s production collection.
-pub(crate) fn item_fixtures() -> Vec<(Relation, &'static str, Expected)> {
+pub(crate) fn item_fixtures() -> Vec<RelationFixture> {
     Vec::from([
         fixture(Relation::Annotates, annotates::expected()),
         fixture(Relation::Assigns, assigns::expected()),
@@ -138,15 +152,29 @@ pub(crate) fn item_fixtures() -> Vec<(Relation, &'static str, Expected)> {
 }
 
 /// All catalog fixtures, including independently handled projections and readers.
-pub(crate) fn catalog_fixtures() -> Vec<(Relation, &'static str, Expected)> {
+pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
     let mut cases = item_fixtures();
     cases.extend([
-        (Relation::Comment, "embedded", embedded::expected()),
+        RelationFixture {
+            relation: Relation::Comment,
+            folder: "embedded",
+            expected: Expected::from(embedded::expected()),
+        },
         fixture(Relation::SemanticChild, semantic_child::expected()),
         fixture(Relation::SemanticSyntax, semantic_syntax::expected()),
         fixture(Relation::SyntaxChild, syntax_child::expected()),
-        (Relation::SyntaxChild, "invocation", invocation::expected()),
+        RelationFixture {
+            relation: Relation::SyntaxChild,
+            folder: "invocation",
+            expected: Expected::from(invocation::expected()),
+        },
         fixture(Relation::SyntaxTree, syntax_tree::expected()),
     ]);
     cases
+}
+
+impl From<TypedExpected> for Expected {
+    fn from(expected: TypedExpected) -> Self {
+        Self::from((expected.relation, expected.rows))
+    }
 }

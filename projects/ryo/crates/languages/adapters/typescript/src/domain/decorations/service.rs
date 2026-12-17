@@ -1,4 +1,5 @@
 //! Implementation of `DecorationsServicePort`: reads arguments passed by a TypeScript decorator.
+use super::interface::DecoratesRowsServicePort;
 use super::interface::DecorationsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
@@ -11,22 +12,30 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::word_assembly::interface::WordAssemblyServicePort;
-use ryo_language::{
-    ByteSlice, DecoratesRow, Dictionary, Instruments, Integer, Offset, PointName, Position, Rows,
-    Symbol,
-};
+use ryo_language::DecoratesRow;
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::RowsServicePort;
+use ryo_language::Symbol;
+use ryo_language::author::types::ByteSlice;
 
 /// Reads decorations with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
-pub(super) struct DecorationsService<I, V, S, N, A> {
-    /// Recorder selected when constructing the worker.
-    instruments: I,
+pub(super) struct DecorationsService<Owner, V = (), S = (), N = (), A = (), Output = ()> {
+    /// The worker owns its recorder. A projection borrows the entire worker.
+    owner: Owner,
+    /// A bound projection borrows one concrete destination for its entire lifetime.
+    output: Output,
     /// Worker-bound file view operations.
     views: V,
     /// Worker-bound syntax reading operations.
     syntax: S,
     /// Worker-bound name facts operations.
-    names: N,
+    decorator_names: N,
     /// Composite name operations for this worker.
     assembly: A,
 }
@@ -38,10 +47,11 @@ where
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S, names: N, assembly: A) -> Self {
         Self {
-            instruments,
+            owner: instruments,
+            output: (),
             views,
             syntax,
-            names,
+            decorator_names: names,
             assembly,
         }
     }
@@ -57,46 +67,10 @@ where
 {
     type Instruments = I;
 
-    fn decorates_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<DecoratesRow>,
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(DecorationsService.decorates_rows)
-        )));
-        {
-            let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = self.syntax.word_sink(words, &mut word_buf);
-            for at in self.views.of_kinds(file, &[Kind::Node(Node::Decorator)]) {
-                let declaration = self.syntax.parent(file, at);
-                rows.write(DecoratesRow {
-                    occurrence: self.views.node_cell(file, at),
-                    declaration: self.views.node_cell(file, declaration),
-                    ordinal: Integer::from(
-                        i64::try_from(
-                            self.names
-                                .nodes(file, declaration)
-                                .take_while(|child| *child != at)
-                                .filter(|child| {
-                                    self.syntax.kind(file, *child) == Kind::Node(Node::Decorator)
-                                })
-                                .count(),
-                        )
-                        .unwrap_or(i64::MAX),
-                    ),
-                    target: self.names.target(file, &mut words, at),
-                    arguments: self.arguments(file, &mut words, at),
-                    file: file.file,
-                    span: self.views.span_at(file, at),
-                });
-            }
-        }
-        self.instruments.leave(start, &[]);
-    }
+    type DecoratesRows<'a, Out: RowsServicePort<DecoratesRow> + 'a>
+        = DecorationsService<&'a Self, (), (), (), (), &'a mut Out>
+    where
+        Self: 'a;
 
     fn arguments(
         &self,
@@ -105,11 +79,11 @@ where
         at: Position,
     ) -> Symbol {
         let call = self
-            .names
+            .decorator_names
             .nodes(tree, at)
             .find(|child| self.syntax.kind(tree, *child) == Kind::Node(Node::CallExpression));
         let between = call.and_then(|call| {
-            let mut parts = self.names.nodes(tree, call);
+            let mut parts = self.decorator_names.nodes(tree, call);
             let callee = parts.next()?;
             let mut after = self.syntax.end_of(tree, callee);
             if let Some(generic) = parts.next()
@@ -163,4 +137,69 @@ fn open_parenthesis(bytes: ByteSlice<'_>) -> Option<Offset> {
         }
     }
     None
+}
+
+impl<I, V, S, N, A, Out: RowsServicePort<DecoratesRow>> DecoratesRowsServicePort
+    for DecorationsService<&DecorationsService<I, V, S, N, A>, (), (), (), (), &mut Out>
+where
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    A: WordAssemblyServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
+{
+    fn decorates_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary) {
+        let reader = self.owner;
+        let rows = &mut *self.output;
+
+        let start = reader.owner.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(DecorationsService.decorates_rows)
+        )));
+        {
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = reader.syntax.word_sink(words, &mut word_buf);
+            for at in reader.views.of_kinds(file, &[Kind::Node(Node::Decorator)]) {
+                let declaration = reader.syntax.parent(file, at);
+                rows.write(DecoratesRow {
+                    occurrence: reader.views.node_cell(file, at),
+                    declaration: reader.views.node_cell(file, declaration),
+                    ordinal: Integer::from(
+                        i64::try_from(
+                            reader
+                                .decorator_names
+                                .nodes(file, declaration)
+                                .take_while(|child| *child != at)
+                                .filter(|child| {
+                                    reader.syntax.kind(file, *child) == Kind::Node(Node::Decorator)
+                                })
+                                .count(),
+                        )
+                        .unwrap_or(i64::MAX),
+                    ),
+                    target: reader.decorator_names.target(file, &mut words, at),
+                    arguments: reader.arguments(file, &mut words, at),
+                    file: file.file,
+                    span: reader.views.span_at(file, at),
+                });
+            }
+        }
+        reader.owner.leave(start, &[]);
+    }
+}
+
+impl<'a, Worker, Out> From<(&'a Worker, &'a mut Out)>
+    for DecorationsService<&'a Worker, (), (), (), (), &'a mut Out>
+{
+    fn from((owner, output): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            owner,
+            output,
+            views: (),
+            syntax: (),
+            decorator_names: (),
+            assembly: (),
+        }
+    }
 }

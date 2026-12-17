@@ -13,9 +13,14 @@ use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{
-    DeclarationKind, Instruments, NameText, Offset, ParameterKind, PointName, Position, Symbol,
-};
+use ryo_language::DeclarationKind;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::ParameterKind;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Symbol;
 use std::cell::{Ref, RefCell};
 
 /// Looks up the lazily computed semantic reference fact at `at`, if any.

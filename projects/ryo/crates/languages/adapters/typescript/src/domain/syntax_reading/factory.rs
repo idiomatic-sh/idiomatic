@@ -2,7 +2,10 @@
 use super::interface::SyntaxReadingServicePort;
 use super::service::SyntaxReadingService;
 use crate::domain::file_view::interface::FileViewServicePort;
-use ryo_language::{Decoded, Dictionaries, Instruments, TreeLookup};
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::TreeLookupServicePort as TreeLookup;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 
 /// Bind the worker recorder and selected inputs.
 pub(crate) fn new<I>(

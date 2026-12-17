@@ -5,12 +5,13 @@ use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::language::constants::TYPESCRIPT_SYNTAX;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::TYPESCRIPT_SYNTAX_FLAG;
-use crate::domain::syntax::service::syntax_flag;
 use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::SyntaxFlag;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
-use ryo_language::{
-    CompilerFeature, Dictionary, FillItem, Instruments, NameText, RelationsItem, Rows,
-};
+use ryo_language::CompilerFeature;
+use ryo_language::Flag;
+use ryo_language::NameText;
+use ryo_language::RelationsItem;
 
 /// Reads the `compiler-feature` row of one TypeScript or JavaScript file: `typescript.syntax`, raised for TypeScript.
 pub(super) struct CompilerFeatureItem<I, V, S> {
@@ -34,39 +35,24 @@ impl<I, V, S> CompilerFeatureItem<I, V, S> {
 }
 
 // The engine fills `compiler-feature` from the walked file: every row of the file, once.
-impl<I, V, S> FillItem for CompilerFeatureItem<I, V, S>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-    S: SyntaxReadingServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = CompilerFeature;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method CompilerFeatureItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            /// One row of the relation.
-            type Row = <CompilerFeature as RelationsItem>::Row;
-            let file = &*file;
-            let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = self.syntax.word_sink(words, &mut word_buf);
-            for at in self.views.of_kinds(file, &[Kind::Node(Node::Program)]) {
-                // The adapter writes the flag on every `Program` it reads.
-                let Some(flag) = self.syntax.property_of(file, at, TYPESCRIPT_SYNTAX_FLAG) else {
-                    continue;
-                };
-                rows.write(Row {
-                    file: file.file,
-                    feature: self.syntax.derived(&mut words, NameText::from(TYPESCRIPT_SYNTAX)),
-                    enabled: syntax_flag(flag),
-                });
-            }
+ryo_language::fills! {
+    CompilerFeatureItem<I, V: FileViewServicePort<Instruments = I>, S: SyntaxReadingServicePort<Instruments = I>> => CompilerFeature,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        /// One row of the relation.
+        type Row = <CompilerFeature as RelationsItem>::Row;
+        let file = &*file;
+        let mut word_buf = file.model.word_buf.borrow_mut();
+        let mut words = owner.syntax.word_sink(words, &mut word_buf);
+        for at in owner.views.of_kinds(file, &[Kind::Node(Node::Program)]) {
+            // The adapter writes the flag on every `Program` it reads.
+            let Some(flag) = owner.syntax.property_of(file, at, TYPESCRIPT_SYNTAX_FLAG) else {
+                continue;
+            };
+            rows.write(Row {
+                file: file.file,
+                feature: owner.syntax.derived(&mut words, NameText::from(TYPESCRIPT_SYNTAX)),
+                enabled: Flag::from(SyntaxFlag(flag)),
+            });
         }
     }
 }

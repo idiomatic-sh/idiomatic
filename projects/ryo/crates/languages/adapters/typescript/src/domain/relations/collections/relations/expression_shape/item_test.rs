@@ -5,7 +5,13 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::reading::ExpressionShapeExpectedRow;
 use crate::fixtures::{contracts, reading, relations};
-use ryo_language::{ExpressionShape, FactAnswer, FillExtent, FillerSentence, Missing, PartialRows};
+use ryo_language::ExpressionShape;
+use ryo_language::Missing;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::FillerSentence;
+use ryo_language::connection::types::PartialOrigin;
+use ryo_language::connection::types::PartialRows;
 use ryo_replay::PointProbe;
 
 type Input = Source;
@@ -33,6 +39,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Source {
             answer: FactAnswer::Partial(PartialRows {
+                origin: PartialOrigin::Unspecified,
                 cause: FillerSentence::from(
                     "expression shapes require a complete syntax tree".to_owned(),
                 ),

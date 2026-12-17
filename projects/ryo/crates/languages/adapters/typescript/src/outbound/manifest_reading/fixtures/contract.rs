@@ -6,7 +6,9 @@ use crate::domain::packages::interface::PackageLocationsServicePort as _;
 use crate::domain::packages::types::{Catalog, CatalogTable, Declared, RepositoryPath};
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::types::ManifestRequest;
-use ryo_language::{FilePath, ManifestFile, ManifestText};
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 use std::collections::BTreeMap;
 
 /// The text of the manifest a row hands the adapter.

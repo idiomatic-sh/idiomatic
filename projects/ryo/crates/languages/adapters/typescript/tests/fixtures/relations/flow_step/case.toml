@@ -32,3 +32,9 @@ operation = "fill.flow_step"
 point = "symbols.intern"
 calls = 24
 counts = {}
+
+[[points]]
+operation = "fill.flow_step"
+point = "relations.cells.encode-row"
+calls = 24
+counts = {}

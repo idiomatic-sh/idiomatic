@@ -5,7 +5,9 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::reading::CompilerFeatureExpectedRow;
 use crate::fixtures::{contracts, reading, relations};
-use ryo_language::{CompilerFeature, FactAnswer, FillExtent};
+use ryo_language::CompilerFeature;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FillExtent;
 use ryo_replay::PointProbe;
 
 type Input = Source;

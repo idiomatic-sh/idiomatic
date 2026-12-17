@@ -1,6 +1,7 @@
 //! Inputs borrowed from one project read.
 
-use ryo_language::{FilePath, ManifestFile};
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 
 /// A manifest and the project paths available to its workspace globs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -5,7 +5,9 @@ use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
-use ryo_language::{FillItem, Instruments, Reference};
+use ryo_language::Instruments;
+use ryo_language::Reference;
+use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
 
 /// Bind the worker's instruments to the reader.
 pub(crate) fn new<I>(
@@ -14,8 +16,11 @@ pub(crate) fn new<I>(
     syntax: impl SyntaxReadingServicePort<Instruments = I>,
     names: impl NameFactsServicePort<Instruments = I>,
     scopes: impl ScopesServicePort<Instruments = I>,
-) -> impl for<'f> FillItem<Instruments = I, Relation = Reference, File<'f> = TypeScriptFile<'f>>
-+ Send
+) -> impl for<'f> FillBindingServicePort<
+    Instruments = I,
+    Relation = Reference,
+    File<'f> = TypeScriptFile<'f>,
+> + Send
 + Sync
 + 'static
 where

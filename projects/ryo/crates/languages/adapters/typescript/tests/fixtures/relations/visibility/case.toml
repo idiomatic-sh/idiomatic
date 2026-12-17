@@ -50,3 +50,9 @@ operation = "fill.visibility"
 point = "symbols.intern"
 calls = 10
 counts = {}
+
+[[points]]
+operation = "fill.visibility"
+point = "relations.cells.encode-row"
+calls = 10
+counts = {}

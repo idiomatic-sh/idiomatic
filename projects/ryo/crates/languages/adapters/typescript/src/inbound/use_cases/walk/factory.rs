@@ -1,18 +1,27 @@
 //! Bind TypeScript's selected worker ports.
+use super::readers::fills::interface::EmbeddedReadersServicePort;
 use super::readers::fills::interface::FillsServicePort;
-use super::use_case::{
-    EmbeddedReadersServicePort, TypeScriptScratch, WalkNotes, WalkPorts, WalkProviderService,
-};
+use super::use_case::{WalkNotes, WalkPorts, WalkProviderService};
+use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::fact_notes::interface::FactNotesServicePort;
 use crate::domain::fields::interface::FieldsServicePort;
-use crate::domain::file_view::interface::{FileViewServicePort, ScriptParserServicePort};
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::ParserScratch;
 use crate::domain::model::interface::ModelServicePort;
+use crate::inbound::use_cases::walk::readers::fills::interface::ReaderVocabulary;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::notes::interface::NotesOutboundPort;
-use ryo_language::walk::interface::{
-    LanguageServicePort, SyntaxServicePort, WalkProviderServicePort,
-};
-use ryo_language::{Decoded, FieldNames, FlowRoles, Instruments, TextRoles, WalkParts};
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use ryo_language::Instruments;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::project::types::FlowRoles;
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::bound_walk::types::WalkParts;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 
 /// Construct the worker with its caller's ports and bound readers.
 pub(crate) fn new<
@@ -33,6 +42,8 @@ pub(crate) fn new<
     F,
     Items,
     Decoder,
+    Vocabulary,
+    Terms,
     ParserFactory,
     LanguageFactory,
     VocabularyFactory,
@@ -48,6 +59,8 @@ pub(crate) fn new<
     HoldingFactory,
     NumberedFactory,
     FactsFactory,
+    BufferFactory,
+    Q,
     ReadersFactory,
     I,
     Source,
@@ -62,7 +75,7 @@ pub(crate) fn new<
 >(
     instruments: I,
     parts: WalkParts<TextRoles<Words, Lookup, Cells, Source, Diagnostics, Policies>, Constructors>,
-) -> impl WalkProviderServicePort<Instruments = I, Scratch = TypeScriptScratch<S::Projection>>
+) -> impl WalkProviderServicePort<Instruments = I, Scratch = Q::Storage<S::Projection>>
 + EmbeddedReadersServicePort
 where
     Constructors: Into<(
@@ -80,6 +93,7 @@ where
         HoldingFactory,
         NumberedFactory,
         FactsFactory,
+        BufferFactory,
         ReadersFactory,
     )>,
     Decoder: Decoded + Clone + Send + Sync + 'static,
@@ -90,7 +104,7 @@ where
     VueFactory: FnOnce(I) -> E,
     SvelteFactory: FnOnce(I) -> H,
     CodecFactory: FnOnce(I) -> N,
-    ViewsFactory: FnOnce(I, Words, Diagnostics) -> T,
+    ViewsFactory: FnOnce(I, Words, Diagnostics, Cells) -> T,
     SyntaxFactory: FnOnce(I, Decoder, Words, Lookup, T) -> Syntax,
     FieldsFactory: FnOnce(I) -> Fields,
     ModelFactory: FnOnce(I, Keys) -> M,
@@ -98,16 +112,20 @@ where
     HoldingFactory: FnOnce(I, Placing) -> Holding,
     NumberedFactory: FnOnce(I, Placing, Holding) -> Numbered,
     FactsFactory: FnOnce(Syntax, I) -> F,
-    ReadersFactory: FnOnce(&I, Words, (T, Syntax), M, Keys) -> Items,
+    BufferFactory: FnOnce(I) -> Q,
+    Q: BuffersServicePort,
+    ReadersFactory:
+        FnOnce(&I, Words, T, Syntax, M, Keys, ReaderVocabulary<Vocabulary, Terms>) -> Items,
     Words: Clone,
     Lookup: Clone,
+    Cells: Clone,
     Placing: Clone,
     Syntax: Clone,
     Fields: FieldsServicePort,
-    Policies: Into<FlowRoles<Keys, Flow, Decoder>>,
+    Policies: Into<FlowRoles<Keys, Flow, Decoder, Vocabulary, Terms>>,
     Keys: Clone,
     L: LanguageServicePort + Send + Sync + 'static,
-    S: ScriptParserServicePort<I>,
+    S: SyntaxOutboundPort + SyntaxReadServicePort<I, Scratch = ParserScratch<S::Projection>>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
@@ -133,6 +151,7 @@ where
         holding,
         numbered,
         facts,
+        buffers,
         readers,
     ) = parts.constructors.into();
 
@@ -146,11 +165,13 @@ where
     } = parts.roles;
     let FlowRoles {
         keys,
+        flow_words,
+        terms,
         flow_source,
         decoded,
     } = relations.into();
     let kit = || instruments.clone();
-    let views = views(kit(), dictionaries.clone(), diagnostics);
+    let views = views(kit(), dictionaries.clone(), diagnostics, cells.clone());
     let syntax = syntax(
         kit(),
         decoded.clone(),
@@ -163,15 +184,18 @@ where
     let items = readers(
         &instruments,
         dictionaries,
-        (views.clone(), syntax.clone()),
+        views.clone(),
+        syntax.clone(),
         indexes.clone(),
         keys,
+        ReaderVocabulary { flow_words, terms },
     );
     let placing = placing(kit());
     let holding = holding(kit(), placing.clone());
     let numbered = numbered(kit(), placing, holding);
     let facts = facts(syntax, kit());
     WalkProviderService::new(WalkPorts {
+        buffers: buffers(kit()),
         vocabulary,
         indexes,
         fills: fills(kit(), items),

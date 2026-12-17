@@ -2,7 +2,11 @@
 use crate::cases::Case;
 use crate::fixtures::contract::{Reading, SampleText};
 use crate::fixtures::reading::Expected;
-use ryo_language::{CatalogMembership, FactAnswer, RelationsItem, SourcePath, WalkError};
+use ryo_language::CatalogMembership;
+use ryo_language::RelationsItem;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FactAnswer;
 use ryo_replay::PointProbe;
 
 /// Fixture files with paths relative to their relation folder.

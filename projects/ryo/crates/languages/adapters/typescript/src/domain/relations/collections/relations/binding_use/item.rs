@@ -7,7 +7,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
-use ryo_language::{BindingUse, Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::BindingUse;
+use ryo_language::RelationsItem;
 
 /// Reads the `binding_use` rows of one TypeScript file from its syntax tree.
 pub(super) struct BindingUseItem<I, V, S, L, B> {
@@ -37,53 +38,36 @@ impl<I, V, S, L, B> BindingUseItem<I, V, S, L, B> {
 }
 
 // The engine fills `binding-use` from the walked file: every row of the file, once.
-impl<I, V, S, L, B> FillItem for BindingUseItem<I, V, S, L, B>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-    S: SyntaxReadingServicePort<Instruments = I>,
-    L: ScopesServicePort<Instruments = I>,
-    B: BindingsServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = BindingUse;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method BindingUseItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+ryo_language::fills! {
+    BindingUseItem<I, V: FileViewServicePort<Instruments = I>, S: SyntaxReadingServicePort<Instruments = I>, L: ScopesServicePort<Instruments = I>, B: BindingsServicePort<Instruments = I>> => BindingUse,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        /// One row of the relation.
+        type Row = <BindingUse as RelationsItem>::Row;
+        let file = &*file;
+        let bindings = &owner.bindings;
+        let mut word_buf = file.model.word_buf.borrow_mut();
+        let mut words = owner.syntax.word_sink(words, &mut word_buf);
+        for at in owner.views.of_kinds(
+            file,
+            &[Kind::Node(Node::Identifier), Kind::Node(Node::JSXIdentifier)],
         ) {
-            /// One row of the relation.
-            type Row = <BindingUse as RelationsItem>::Row;
-            let file = &*file;
-            let bindings = &self.bindings;
-            let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = self.syntax.word_sink(words, &mut word_buf);
-            for at in self.views.of_kinds(
-                file,
-                &[Kind::Node(Node::Identifier), Kind::Node(Node::JSXIdentifier)],
-            ) {
-                let Some(context) = bindings.context(file, &mut words, at) else {
-                    continue;
-                };
-                let index = bindings.indexed(file, &file.model.bindings);
-                let candidates = bindings.candidates(file, &index, at);
-                let certainty = bindings.certainty(&mut words, candidates);
-                for candidate in candidates {
-                    rows.write(Row {
-                        reference: self.views.node_cell(file, at),
-                        binding: self.views.node_cell(file, candidate.at),
-                        scope: self.views.node_cell(file, self.scopes.enclosing(file, at)),
-                        phase: self.views.node_cell(file, bindings.phase(file, at)),
-                        context,
-                        certainty,
-                        file: file.file,
-                        span: self.views.span_at(file, at),
-                    });
-                }
+            let Some(context) = bindings.context(file, &mut words, at) else {
+                continue;
+            };
+            let index = bindings.indexed(file, &file.model.bindings);
+            let candidates = bindings.candidates(file, &index, at);
+            let certainty = bindings.certainty(&mut words, candidates);
+            for candidate in candidates {
+                rows.write(Row {
+                    reference: owner.views.node_cell(file, at),
+                    binding: owner.views.node_cell(file, candidate.at),
+                    scope: owner.views.node_cell(file, owner.scopes.enclosing(file, at)),
+                    phase: owner.views.node_cell(file, bindings.phase(file, at)),
+                    context,
+                    certainty,
+                    file: file.file,
+                    span: owner.views.span_at(file, at),
+                });
             }
         }
     }

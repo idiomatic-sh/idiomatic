@@ -50,3 +50,9 @@ operation = "fill.binding_use"
 point = "symbols.intern"
 calls = 10
 counts = {}
+
+[[points]]
+operation = "fill.binding_use"
+point = "relations.cells.encode-row"
+calls = 6
+counts = {}

@@ -14,7 +14,7 @@ sha256 = "d4b63bc3c76d1dd0f2fb7825be1af1e2da92097073ae1b676412ba4b3a4668d1"
 
 [components]
 "oxc.read_flow" = "src/outbound/syntax/adapters/oxc_parser/adapter.rs"
-"oxc.project_graph" = "src/outbound/syntax/adapters/oxc_parser/flow/service.rs"
+"oxc.project_graph" = "src/outbound/syntax/adapters/oxc_parser/passes/flow.rs"
 "fill.flow_edge" = "src/domain/relations/collections/relations/flow_edge/item.rs"
 
 [operations]
@@ -35,11 +35,11 @@ counts = {}
 
 [entry_clocks]
 "oxc.read_flow" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow"
-"oxc.project_graph" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::flow::service::OxcPasses.project_graph"
+"oxc.project_graph" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::flow::SyntaxOxcPassReader.project_graph"
 
 [[points]]
 operation = "oxc.project_graph"
-point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::flow::service::OxcPasses.project_graph"
+point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::flow::SyntaxOxcPassReader.project_graph"
 calls = 1
 counts = {}
 
@@ -52,5 +52,11 @@ counts = {}
 [[points]]
 operation = "fill.flow_edge"
 point = "symbols.intern"
+calls = 63
+counts = {}
+
+[[points]]
+operation = "fill.flow_edge"
+point = "relations.cells.encode-row"
 calls = 63
 counts = {}

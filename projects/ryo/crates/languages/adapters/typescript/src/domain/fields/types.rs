@@ -5,7 +5,8 @@
 
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{NameText, Offset};
+use ryo_language::NameText;
+use ryo_language::Offset;
 
 /// The role of an element under its parent.
 #[derive(

@@ -3,7 +3,9 @@ use super::types::Definition;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::{BindingIndex, BoundName};
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{Instruments as InstrumentsPort, Position, Symbol};
+use ryo_language::Instruments as InstrumentsPort;
+use ryo_language::Position;
+use ryo_language::Symbol;
 use std::cell::{Ref, RefCell};
 
 /// Operations over lexical bindings and semantic resolutions in a TypeScript syntax tree.

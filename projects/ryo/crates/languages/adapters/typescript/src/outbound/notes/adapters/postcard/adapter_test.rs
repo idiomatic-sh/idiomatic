@@ -5,7 +5,9 @@ use crate::domain::fact_notes::types::{ImportNote, ImportSpelling, Note, Specifi
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesOutboundPort as _;
-use ryo_language::{ByteSlice, Bytes, Offset};
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 
 /// A scenario: what is written and read, and what it comes to.
 type Input = fn() -> Result<String, NotesError>;
@@ -41,13 +43,13 @@ fn written_bytes(note: &Note) -> Bytes {
 fn read_back() -> Result<String, NotesError> {
     let bytes = written_bytes(&note());
     super::factory::new(QuietKit)
-        .note_in(bytes.as_slice())
+        .note_in(ByteSlice::from(&bytes))
         .map(|each| (each == note()).to_string())
 }
 
 fn cut_short() -> Result<String, NotesError> {
     let bytes = written_bytes(&note());
-    let slice = <&[u8]>::from(bytes.as_slice());
+    let slice = <&[u8]>::from(ByteSlice::from(&bytes));
     super::factory::new(QuietKit)
         .note_in(ByteSlice::from(&slice[..slice.len() - 1]))
         .map(|_| String::new())
@@ -70,13 +72,16 @@ fn tiny_bytes() -> String {
             text: ImportSpelling("a".into()),
         }],
     };
-    format!("{:?}", <&[u8]>::from(written_bytes(&tiny).as_slice()))
+    format!(
+        "{:?}",
+        <&[u8]>::from(ByteSlice::from(&written_bytes(&tiny)))
+    )
 }
 
 fn no_import_bytes() -> String {
     format!(
         "{:?}",
-        <&[u8]>::from(written_bytes(&Note::default()).as_slice())
+        <&[u8]>::from(ByteSlice::from(&written_bytes(&Note::default())))
     )
 }
 

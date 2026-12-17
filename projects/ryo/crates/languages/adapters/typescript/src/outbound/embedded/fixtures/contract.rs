@@ -4,7 +4,8 @@ use super::super::types::Markup;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::syntax::types::Written;
-use ryo_language::{Recognition, SourcePath};
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::Recognition;
 
 /// What a row is given: the text of a file.
 type Input = &'static str;

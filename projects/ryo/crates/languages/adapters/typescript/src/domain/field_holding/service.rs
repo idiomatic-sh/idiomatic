@@ -7,7 +7,8 @@ use crate::domain::fields::constants::{
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Lastness, Sharing};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
 /// Classifies fields for a single worker.
 #[derive(Clone, Debug)]

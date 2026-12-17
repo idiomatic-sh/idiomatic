@@ -1,11 +1,19 @@
 //! Typed relation operations and the readers selected by the composition root.
 
-use crate::domain::file_view::interface::LazyFactsServicePort;
 use crate::domain::file_view::types::{TypeScriptFile, TypeScriptWalkFile};
-use ryo_language::{
-    Coverage, Demand, Dictionary, Fill, FillItem, Instruments, Relation, RelationsItem, Rows,
-};
-
+use crate::domain::syntax::types::Stretch;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::Relation;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort;
+use ryo_language::author::types::{ByteSlice, SourcePath};
+use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::Fill;
+use ryo_language::connection::types::Recognition;
 /// Declare each supported reader once for construction, dispatch and forwarding.
 macro_rules! each_reader {
     ($emit:ident) => {
@@ -50,7 +58,7 @@ macro_rules! declare_reader {
     ($( $method:ident: $relation:ident => $with:path; )*) => {
         $(
             /// The caller's implementation of this catalog relation.
-            type $relation: for<'f> FillItem<
+            type $relation: for<'f> FillBindingServicePort<
                 Instruments = I,
                 Relation = ryo_language::$relation,
                 File<'f> = TypeScriptFile<'f>,
@@ -84,7 +92,7 @@ macro_rules! bundle {
         where
             I: Instruments,
             $(
-                $relation: for<'f> FillItem<
+                $relation: for<'f> FillBindingServicePort<
                     Instruments = I,
                     Relation = ryo_language::$relation,
                     File<'f> = TypeScriptFile<'f>,
@@ -113,8 +121,8 @@ macro_rules! declare_fill {
                 file: &mut TypeScriptWalkFile<'_, S, S::Projection, N>,
                 words: &mut Dictionary,
                 demand: &Demand,
-                rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
-            ) -> Fill where S: LazyFactsServicePort;
+                rows: &mut impl RowsServicePort<<ryo_language::$relation as RelationsItem>::Row>,
+            ) -> Fill where S: SyntaxOutboundPort;
         )*
     };
 }
@@ -128,4 +136,26 @@ where
     fn coverage(&self, relation: Relation) -> Coverage;
 
     each_reader!(declare_fill);
+}
+
+/// Static dispatch over the language's embedded-script host adapters (such as `.vue` and `.svelte`).
+pub(crate) trait EmbeddedReadersServicePort: Send + Sync + 'static {
+    /// Whether any embedded adapter claims `path`.
+    fn claims(&self, path: SourcePath<'_>) -> Recognition;
+
+    /// Replace the worker's ranges and report whether a host adapter claimed the file.
+    fn stretches(
+        &self,
+        path: SourcePath<'_>,
+        source: ByteSlice<'_>,
+        out: &mut Vec<Stretch>,
+    ) -> Recognition;
+}
+
+/// Symbol policies shared by the selected relation readers.
+pub(crate) struct ReaderVocabulary<F, T> {
+    /// Maps graph edge and step kinds to their spellings.
+    pub flow_words: F,
+    /// Maps well-known and unknown terms to their symbols.
+    pub terms: T,
 }

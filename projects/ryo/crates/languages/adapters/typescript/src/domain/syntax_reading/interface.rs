@@ -3,10 +3,18 @@ use super::types::WordSink;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax::types::{Kind, Leaf};
-use ryo_language::{
-    Dictionary, Flag, Instruments as InstrumentsPort, KindBits, NameText, NumericLiteralRow,
-    Offset, ParameterKind, Position, PropertyId, Rows, Symbol,
-};
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Instruments as InstrumentsPort;
+use ryo_language::KindBits;
+use ryo_language::NameText;
+use ryo_language::NumericLiteralRow;
+use ryo_language::Offset;
+use ryo_language::ParameterKind;
+use ryo_language::Position;
+use ryo_language::PropertyId;
+use ryo_language::RowsServicePort;
+use ryo_language::Symbol;
 
 /// Operations for reading a walked `TypeScriptFile`'s syntax tree and interning words into `WordSink`.
 pub(crate) trait SyntaxReadingServicePort: Clone + Send + Sync + 'static {
@@ -94,10 +102,11 @@ pub(crate) trait SyntaxReadingServicePort: Clone + Send + Sync + 'static {
     fn text_of<'a>(&self, words: &'a WordSink<'_>, symbol: Symbol) -> Option<NameText<'a>>;
 
     /// Emit the file's numeric literal rows in their original order.
-    fn numeric_literal_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<NumericLiteralRow>,
-    );
+    type NumericLiteralRows<'a, Out:RowsServicePort<NumericLiteralRow>+'a>:From<(&'a Self,&'a mut Out)>+NumericLiteralRowsServicePort where Self:'a;
+}
+
+/// Borrow the destination for the current file.
+pub(crate) trait NumericLiteralRowsServicePort {
+    /// Stream the selected rows without buffering a second copy.
+    fn numeric_literal_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary);
 }

@@ -1,5 +1,6 @@
 //! Implementation of `CallArgumentReaderServicePort`: reads call arguments from a TypeScript syntax tree.
 use super::interface::CallArgumentReaderServicePort;
+use super::interface::CallArgumentRowsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
@@ -7,15 +8,22 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{
-    CallArgumentRow, Dictionary, Instruments, Integer, PointName, Position, Rows, Symbol,
-};
+use ryo_language::CallArgumentRow;
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::RowsServicePort;
+use ryo_language::Symbol;
 
 /// Reads call argument reader with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
-pub(super) struct CallArgumentReaderService<I, V, S, N> {
-    /// Recorder selected when constructing the worker.
-    instruments: I,
+pub(super) struct CallArgumentReaderService<Owner, V = (), S = (), N = (), Output = ()> {
+    /// The worker owns its recorder. A projection borrows the entire worker.
+    owner: Owner,
+    /// A bound projection borrows one concrete destination for its entire lifetime.
+    output: Output,
     /// Worker-bound file view operations.
     views: V,
     /// Worker-bound syntax reading operations.
@@ -31,7 +39,8 @@ where
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S, names: N) -> Self {
         Self {
-            instruments,
+            owner: instruments,
+            output: (),
             views,
             syntax,
             names,
@@ -48,41 +57,10 @@ where
 {
     type Instruments = I;
 
-    fn call_argument_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<CallArgumentRow>,
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(CallArgumentReaderService.call_argument_rows)
-        )));
-        {
-            let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = self.syntax.word_sink(words, &mut word_buf);
-            for at in self.views.of_kinds(
-                file,
-                &[
-                    Kind::Node(Node::CallExpression),
-                    Kind::Node(Node::NewExpression),
-                ],
-            ) {
-                for (position, argument) in self.arguments_of(file, at).enumerate() {
-                    rows.write(CallArgumentRow {
-                        call: self.views.node_cell(file, at),
-                        position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
-                        expression: self.views.node_cell(file, argument),
-                        passes: self.passed(file, &mut words, argument),
-                        file: file.file,
-                        span: self.views.span_at(file, argument),
-                    });
-                }
-            }
-        }
-        self.instruments.leave(start, &[]);
-    }
+    type CallArgumentRows<'a, Out: RowsServicePort<CallArgumentRow> + 'a>
+        = CallArgumentReaderService<&'a Self, (), (), (), &'a mut Out>
+    where
+        Self: 'a;
 
     fn arguments_of<'a>(
         &'a self,
@@ -111,6 +89,63 @@ where
             self.names.identifier(tree, symbols, current)
         } else {
             Symbol::NO_SYMBOL
+        }
+    }
+}
+
+impl<I, V, S, N, Out: RowsServicePort<CallArgumentRow>> CallArgumentRowsServicePort
+    for CallArgumentReaderService<&CallArgumentReaderService<I, V, S, N>, (), (), (), &mut Out>
+where
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
+{
+    fn call_argument_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary) {
+        let reader = self.owner;
+        let rows = &mut *self.output;
+
+        let start = reader.owner.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(CallArgumentReaderService.call_argument_rows)
+        )));
+        {
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = reader.syntax.word_sink(words, &mut word_buf);
+            for at in reader.views.of_kinds(
+                file,
+                &[
+                    Kind::Node(Node::CallExpression),
+                    Kind::Node(Node::NewExpression),
+                ],
+            ) {
+                for (position, argument) in reader.arguments_of(file, at).enumerate() {
+                    rows.write(CallArgumentRow {
+                        call: reader.views.node_cell(file, at),
+                        position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
+                        expression: reader.views.node_cell(file, argument),
+                        passes: reader.passed(file, &mut words, argument),
+                        file: file.file,
+                        span: reader.views.span_at(file, argument),
+                    });
+                }
+            }
+        }
+        reader.owner.leave(start, &[]);
+    }
+}
+
+impl<'a, Worker, Out> From<(&'a Worker, &'a mut Out)>
+    for CallArgumentReaderService<&'a Worker, (), (), (), &'a mut Out>
+{
+    fn from((owner, output): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            owner,
+            output,
+            views: (),
+            syntax: (),
+            names: (),
         }
     }
 }

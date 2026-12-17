@@ -2,7 +2,9 @@
 use super::interface::{LinksDemand, ManifestsServicePort};
 use crate::domain::packages::interface::CombineDeclarationsServicePort;
 use crate::domain::packages::types::Declared;
-use ryo_language::{Instruments, PointName, Relation};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Relation;
 
 /// Select project phases with the instruments chosen at provider composition.
 #[derive(Clone, Debug)]

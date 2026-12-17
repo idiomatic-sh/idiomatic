@@ -1,12 +1,7 @@
 //! Implementation of `Links`: resolves relative, `paths`, and `baseUrl` TypeScript module imports.
-use super::constants::{
-    CONFIGURATION, CURRENT, EXTENDS_DEPTH, EXTENSIONS, INDEX, PACKAGE_IMPORT, PARENT, REWRITES,
-    ROOT, SEPARATOR, UNRESOLVED_CAUSE, WILDCARD,
-};
-use super::interface::{Links, ResolveLinks};
+use super::interface::LinksServicePort;
 use super::types::{
-    Candidate, Cause, FilePlace, ImportOutcome, LinkResolver, Linked, Matched, Options,
-    TypeScriptImportLink, Unresolved,
+    Cause, ImportOutcome, Linked, Matched, Options, TypeScriptImportLink, Unresolved,
 };
 use crate::domain::fact_notes::types::{Note, Specifier};
 use crate::domain::packages::interface::PackageLocationsServicePort;
@@ -14,7 +9,17 @@ use crate::domain::packages::types::{
     AliasPattern, Directory, ManifestPath, Package, PackageSet, PackageView, PathAlias,
     RepositoryPath,
 };
-use ryo_language::{ByteSpan, FileId, FilePath, Instruments, ManifestInput, PointName};
+use crate::domain::specifiers::constants::{
+    CONFIGURATION, CURRENT, EXTENDS_DEPTH, PACKAGE_IMPORT, PARENT, ROOT, SEPARATOR,
+    UNRESOLVED_CAUSE, WILDCARD,
+};
+use crate::domain::specifiers::interface::SpecifiersServicePort;
+use crate::domain::specifiers::types::FilePlace;
+use ryo_language::ByteSpan;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestInput;
 
 impl<'a> From<&ManifestInput<'a, Linked>> for PackageView<'a> {
     fn from(input: &ManifestInput<'a, Linked>) -> Self {
@@ -25,20 +30,29 @@ impl<'a> From<&ManifestInput<'a, Linked>> for PackageView<'a> {
     }
 }
 
-/// Stateless service implementing `Links`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LinksService;
-
-impl LinksService {
-    /// Binary-searches `files` for `path`.
-    fn listed(self, files: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
-        match files.binary_search_by(|each| each.as_ref().cmp(path.0)) {
-            Ok(place) => Some(self.file_id(FilePlace(place))),
-            Err(_) => None,
+/// The selected project policies for links.
+#[derive(Clone)]
+pub(super) struct LinksService<I, L, P> {
+    /// Observer attached to this worker.
+    instruments: I,
+    /// Import specifier policy.
+    links: L,
+    /// Selected package path rules.
+    packages: P,
+}
+impl<I, L, P> LinksService<I, L, P>
+where
+    I: Instruments,
+{
+    /// Retain the root selections.
+    pub(super) const fn new(instruments: I, links: L, packages: P) -> Self {
+        Self {
+            instruments,
+            links,
+            packages,
         }
     }
 }
-
 /// Nearest enclosing `tsconfig.json` above `path`.
 fn configuration_of<'a>(packages: &'a PackageSet, path: RepositoryPath<'_>) -> Option<&'a Package> {
     packages
@@ -105,78 +119,21 @@ fn matched<'a>(pattern: &AliasPattern, specifier: &'a Specifier) -> Option<Match
     }
 }
 
-impl Links for LinksService {
-    type Resolver<I: Instruments, P: PackageLocationsServicePort> = LinkResolver<I, Self, P>;
-
-    fn file_id(&self, place: FilePlace) -> FileId {
-        FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
-    }
-
-    fn link_span(&self, link: &TypeScriptImportLink) -> ByteSpan {
+impl From<&TypeScriptImportLink> for ByteSpan {
+    fn from(link: &TypeScriptImportLink) -> Self {
         ByteSpan {
             start: link.start,
             end: link.end,
         }
     }
-
-    fn cause_of(&self, unresolved: &Unresolved) -> Cause {
+}
+impl From<&Unresolved> for Cause {
+    fn from(unresolved: &Unresolved) -> Self {
         Cause(format!("`{}` {UNRESOLVED_CAUSE}", unresolved.specifier.0).into())
     }
-
-    fn linked_in(&self, input: &ManifestInput<'_, Linked>) -> Linked {
-        input.derived.clone()
-    }
-
-    fn normalized(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> Option<Candidate> {
-        let mut parts: Vec<&str> = base
-            .0
-            .split(SEPARATOR)
-            .filter(|part| !part.is_empty())
-            .collect();
-        for part in path.0.split(SEPARATOR) {
-            match part {
-                PARENT => {
-                    let _: &str = parts.pop()?;
-                }
-                _ if part.is_empty() || part == CURRENT => {}
-                _ => parts.push(part),
-            }
-        }
-        Some(Candidate(parts.join(&SEPARATOR.to_string()).into()))
-    }
-
-    fn probed(&self, files: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
-        if let Some(file) = self.listed(files, path) {
-            return Some(file);
-        }
-        for (ending, endings) in REWRITES {
-            if let Some(stem) = path.0.strip_suffix(ending) {
-                for each in endings {
-                    if let Some(file) = self.listed(files, RepositoryPath(&format!("{stem}{each}")))
-                    {
-                        return Some(file);
-                    }
-                }
-            }
-        }
-        let index = if path.0.is_empty() {
-            INDEX.to_owned()
-        } else {
-            format!("{}{SEPARATOR}{INDEX}", path.0)
-        };
-        EXTENSIONS
-            .iter()
-            .find_map(|each| self.listed(files, RepositoryPath(&format!("{}{each}", path.0))))
-            .or_else(|| {
-                EXTENSIONS
-                    .iter()
-                    .find_map(|each| self.listed(files, RepositoryPath(&format!("{index}{each}"))))
-            })
-    }
 }
-
-impl<I: Instruments, L: Links, P: PackageLocationsServicePort> ResolveLinks
-    for LinkResolver<I, L, P>
+impl<I: Instruments, L: SpecifiersServicePort, P: PackageLocationsServicePort> LinksServicePort
+    for LinksService<I, L, P>
 {
     fn outcome(
         &self,
@@ -245,7 +202,7 @@ impl<I: Instruments, L: Links, P: PackageLocationsServicePort> ResolveLinks
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
-            stringify!(LinkResolver.linked)
+            stringify!(LinksService.linked)
         )));
         let mut found = Linked::default();
         for (place, (file, note)) in files.iter().zip(notes).enumerate() {

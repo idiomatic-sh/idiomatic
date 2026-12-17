@@ -2,7 +2,8 @@
 //! `require`, whose binding is unknown and whose module is unknown unless a string names it.
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::imports::interface::ImportsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows, StaticImport};
+use crate::domain::imports::interface::StaticImportRowsServicePort as _;
+use ryo_language::StaticImport;
 
 /// Reads the `static-import` rows of one TypeScript file from its syntax tree.
 pub(super) struct StaticImportItem<I, M> {
@@ -23,23 +24,9 @@ impl<I, M> StaticImportItem<I, M> {
 }
 
 // The engine fills `static-import` from the walked file: every row of the file, once.
-impl<I, M> FillItem for StaticImportItem<I, M>
-where
-    I: Instruments,
-    M: ImportsServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = StaticImport;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method StaticImportItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            self.imports.static_import_rows(file, words, rows);
-        }
+ryo_language::fills! {
+    StaticImportItem<I, M: ImportsServicePort<Instruments = I>> => StaticImport,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        M::StaticImportRows::from((&owner.imports,rows)).static_import_rows(file, words);
     }
 }

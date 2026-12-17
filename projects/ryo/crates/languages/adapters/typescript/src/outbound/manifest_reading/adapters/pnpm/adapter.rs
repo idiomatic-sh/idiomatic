@@ -1,13 +1,16 @@
 //! The packages and catalogs a pnpm workspace declares in YAML, about the package manifest beside it.
 use super::constants::MANIFEST;
-use crate::domain::catalogs::interface::CatalogEntries;
+use crate::domain::catalogs::interface::CatalogEntriesServicePort;
 use crate::domain::packages::constants::PACKAGE;
 use crate::domain::packages::interface::ManifestPathsServicePort;
 use crate::domain::packages::types::{Declared, ManifestPath, RepositoryPath};
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::manifest_reading::types::ManifestRequest;
-use ryo_language::{Instruments, ManifestFile, ManifestName, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::ManifestName;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 
 /// The manifest file a pnpm workspace is declared in.
 const CLAIMS: &[ManifestName] = &[ManifestName::literal(MANIFEST)];
@@ -38,29 +41,48 @@ where
     }
 }
 
-impl<I: Instruments, P: ManifestPathsServicePort + Send + Sync, C: CatalogEntries + Send + Sync>
-    ManifestReadingOutboundPort for ManifestReadingPnpmAdapter<I, P, C>
+impl<
+    I: Instruments,
+    P: ManifestPathsServicePort + Send + Sync,
+    C: CatalogEntriesServicePort + Send + Sync,
+> ManifestReadingOutboundPort for ManifestReadingPnpmAdapter<I, P, C>
 {
     fn claims(&self) -> &'static [ManifestName] {
-        CLAIMS
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ManifestReadingPnpmAdapter.claims)
+        )));
+        let result = { CLAIMS };
+        self.instruments.leave(start, &[]);
+        result
     }
 
     fn about(&self, manifest: &ManifestFile) -> ManifestPath {
-        self.packages.relative(
-            self.packages
-                .directory(RepositoryPath(manifest.path.as_ref())),
-            RepositoryPath(PACKAGE),
-        )
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ManifestReadingPnpmAdapter.about)
+        )));
+        let result = {
+            self.packages.relative(
+                self.packages
+                    .directory(RepositoryPath(manifest.path.as_ref())),
+                RepositoryPath(PACKAGE),
+            )
+        };
+        self.instruments.leave(start, &[]);
+        result
     }
 
     fn declared(&self, request: ManifestRequest<'_>) -> Result<Declared, ManifestReadingError> {
-        self.instruments.measure(
-            PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ManifestReadingPnpmAdapter.declared)
-            )),
-            || self.read(request.manifest, request.candidates),
-        )
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ManifestReadingPnpmAdapter.declared)
+        )));
+        let result = self.read(request.manifest, request.candidates);
+        self.instruments.leave(start, &[]);
+        result
     }
 }

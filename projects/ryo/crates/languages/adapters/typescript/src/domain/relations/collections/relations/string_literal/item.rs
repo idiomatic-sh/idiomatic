@@ -7,7 +7,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows, StringLiteral};
+use ryo_language::RelationsItem;
+use ryo_language::StringLiteral;
 
 /// Reads the `string-literal` rows of one TypeScript file from its syntax tree.
 pub(super) struct StringLiteralItem<I, V, S, N, L> {
@@ -37,49 +38,32 @@ impl<I, V, S, N, L> StringLiteralItem<I, V, S, N, L> {
 }
 
 // The engine fills `string-literal` from the walked file: every row of the file, once.
-impl<I, V, S, N, L> FillItem for StringLiteralItem<I, V, S, N, L>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-    S: SyntaxReadingServicePort<Instruments = I>,
-    N: NameFactsServicePort<Instruments = I>,
-    L: ScopesServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = StringLiteral;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method StringLiteralItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+ryo_language::fills! {
+    StringLiteralItem<I, V: FileViewServicePort<Instruments = I>, S: SyntaxReadingServicePort<Instruments = I>, N: NameFactsServicePort<Instruments = I>, L: ScopesServicePort<Instruments = I>> => StringLiteral,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        /// One row of the relation.
+        type Row = <StringLiteral as RelationsItem>::Row;
+        let file = &*file;
+        let mut word_buf = file.model.word_buf.borrow_mut();
+        let mut words = owner.syntax.word_sink(words, &mut word_buf);
+        for at in owner.views.of_kinds(
+            file,
+            &[
+                Kind::Node(Node::Literal),
+                Kind::Node(Node::TemplateLiteral),
+            ],
         ) {
-            /// One row of the relation.
-            type Row = <StringLiteral as RelationsItem>::Row;
-            let file = &*file;
-            let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = self.syntax.word_sink(words, &mut word_buf);
-            for at in self.views.of_kinds(
-                file,
-                &[
-                    Kind::Node(Node::Literal),
-                    Kind::Node(Node::TemplateLiteral),
-                ],
-            ) {
-                let Some(value) = self.names.string(file, &mut words, at) else {
-                    continue;
-                };
-                rows.write(Row {
-                    occurrence: self.views.node_cell(file, at),
-                    owner: self.scopes.owner(file, at),
-                    value,
-                    file: file.file,
-                    span: self.views.span_at(file, at),
-                    import: self.syntax.specifier(file, at),
-                });
-            }
+            let Some(value) = owner.names.string(file, &mut words, at) else {
+                continue;
+            };
+            rows.write(Row {
+                occurrence: owner.views.node_cell(file, at),
+                owner: owner.scopes.owner(file, at),
+                value,
+                file: file.file,
+                span: owner.views.span_at(file, at),
+                import: owner.syntax.specifier(file, at),
+            });
         }
     }
 }

@@ -1,12 +1,15 @@
 //! The provider recognizes TypeScript files. The walk use case builds the syntax tree
 //! and lends the parsed file to `ParsedVisitServicePort`.
 //! Embedded readers locate TypeScript regions before parsing.
+use super::readers::fills::interface::EmbeddedReadersServicePort;
 use super::readers::fills::interface::FillsServicePort;
+use crate::domain::buffers::interface::BuffersServicePort;
+use crate::domain::buffers::types::TypeScriptBuffers;
 use crate::domain::extras::types::Extra;
 use crate::domain::fact_notes::interface::FactNotesServicePort;
-use crate::domain::file_view::interface::{FileViewServicePort, ScriptParserServicePort};
+use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{
-    ParserScratch, PassState, ScriptInput, TypeScriptFile, TypeScriptWalkFile, WalkBuffers,
+    ParserScratch, PassState, ScriptInput, TypeScriptFile, TypeScriptWalkFile,
 };
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::model::interface::ModelServicePort;
@@ -21,36 +24,58 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
 use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::types::TypescriptPoint;
-use ryo_language::walk::interface::{
-    LanguageServicePort, SyntaxReadServicePort as _, SyntaxServicePort, WalkProviderServicePort,
-    WalkScratch, WalkUseCase,
-};
-use ryo_language::{
-    AbsenceCause, ByteSlice, Count, CountName, Coverage, Demand, Dictionary, Expansions,
-    FileColumns, FileCompleteness, FileNotes, FileRelation, FileSummary, Fill, FillCompleteness,
-    Fillers, Instruments, KindBits, MeasurementCount, NamedFills, NoSyntaxRenderer,
-    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PointName,
-    ProjectUse, Recognition, Relation, RelationsItem, Rows, SkippedDirectory, SourcePath,
-    SourceWords, SyntaxCompleteness, TableFill, TextCarriage, TreeRead, UnknownName, WalkError,
-    WalkRequest, WalkVocabulary,
-};
+use ryo_language::AbsenceCause;
+use ryo_language::Count;
+use ryo_language::CountName;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Expansions;
+use ryo_language::FileColumns;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::OptionalCapability;
+use ryo_language::PointName;
+use ryo_language::Relation;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort;
+use ryo_language::TableFillServicePort as TableFill;
+use ryo_language::TextCarriage;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::UnknownName;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::fillers::interface::FileNotes;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::fillers::interface::NamedFills;
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
+use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FileCompleteness;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::Fill;
+use ryo_language::connection::types::FillCompleteness;
+use ryo_language::connection::types::ProjectUse;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
 use std::str::Utf8Error;
 use strum::EnumCount as _;
-
-/// Static dispatch over the language's embedded-script host adapters (such as `.vue` and `.svelte`).
-pub(crate) trait EmbeddedReadersServicePort: Send + Sync + 'static {
-    /// Whether any embedded adapter claims `path`.
-    fn claims(&self, path: SourcePath<'_>) -> Recognition;
-
-    /// Replace the worker's ranges and report whether a host adapter claimed the file.
-    fn stretches(
-        &self,
-        path: SourcePath<'_>,
-        source: ByteSlice<'_>,
-        out: &mut Vec<Stretch>,
-    ) -> Recognition;
-}
 
 /// Keep script offsets and line endings aligned with the host, masking all other bytes.
 fn script_bytes<'a>(
@@ -99,7 +124,7 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, E, H, N, I, L, F, R, K, T, M>
+pub(super) struct WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>
 where
     I: Instruments,
 {
@@ -121,91 +146,10 @@ where
     pub(crate) svelte: H,
     /// The per-file note collaborators, composed once at link time.
     pub(crate) notes: WalkNotes<N, F>,
+    /// Construct reader-local buffers.
+    pub(super) buffers: Q,
     /// Measuring kit injected at link time.
     pub(crate) instruments: I,
-}
-
-/// Soft capacity retained in control-flow, decoded-entry, and sibling stacks between files.
-pub(super) const SOFT_CAP_WALK_ITEMS: usize = 2_048;
-
-/// Soft capacity retained in parsed regex pattern carrier lists between files.
-const SOFT_CAP_PATTERNS: usize = 256;
-
-/// Soft byte capacity retained per text buffer between files (`16 KiB`).
-pub(super) const SOFT_CAP_TEXT_BYTES: usize = 16 * 1024;
-
-/// Shrink an already-cleared `Vec` back to `cap` only when its capacity exceeds `cap`.
-#[inline]
-fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
-    let limit = usize::from(cap);
-    if vec.capacity() > limit {
-        vec.shrink_to(limit);
-    }
-}
-
-/// Clears per-file syntax walk buffers and shrinks any buffer that grew past its soft cap.
-fn clear_and_shrink_walk_buffers(buffers: &mut WalkBuffers) {
-    let items_cap = Count::from(SOFT_CAP_WALK_ITEMS);
-    let patterns_cap = Count::from(SOFT_CAP_PATTERNS);
-    buffers.semantics.references.clear();
-    shrink_vec(&mut buffers.semantics.references, items_cap);
-    buffers.semantics.redeclarations.clear();
-    shrink_vec(&mut buffers.semantics.redeclarations, items_cap);
-    buffers.semantics.diagnostics.clear();
-    shrink_vec(&mut buffers.semantics.diagnostics, patterns_cap);
-    buffers.flow.blocks.clear();
-    shrink_vec(&mut buffers.flow.blocks, items_cap);
-    buffers.flow.edges.clear();
-    shrink_vec(&mut buffers.flow.edges, items_cap);
-    buffers.flow.steps.clear();
-    shrink_vec(&mut buffers.flow.steps, items_cap);
-    buffers.flow.members.clear();
-    shrink_vec(&mut buffers.flow.members, items_cap);
-    buffers.patterns.carriers.clear();
-    shrink_vec(&mut buffers.patterns.carriers, patterns_cap);
-    buffers.patterns.elements.clear();
-    shrink_vec(&mut buffers.patterns.elements, items_cap);
-    buffers.decoded.texts.0.clear();
-    if buffers.decoded.texts.0.capacity() > SOFT_CAP_TEXT_BYTES {
-        buffers.decoded.texts.0.shrink_to(SOFT_CAP_TEXT_BYTES);
-    }
-    buffers.decoded.places.clear();
-    shrink_vec(&mut buffers.decoded.places, items_cap);
-    buffers.sibling_pieces.clear();
-    shrink_vec(&mut buffers.sibling_pieces, items_cap);
-    buffers.open_nodes.clear();
-    shrink_vec(&mut buffers.open_nodes, items_cap);
-    buffers.sibling_kinds.clear();
-    shrink_vec(&mut buffers.sibling_kinds, items_cap);
-    buffers.sibling_starts.clear();
-    shrink_vec(&mut buffers.sibling_starts, items_cap);
-    buffers.sibling_ends.clear();
-    shrink_vec(&mut buffers.sibling_ends, items_cap);
-}
-
-/// Reusable per-worker scratch kept across files so repeated walks do not reallocate buffers.
-#[derive(Debug, Default)]
-pub(crate) struct TypeScriptScratch<P> {
-    /// Host ranges hold offsets only, so the worker never retains borrowed file data.
-    pub(super) blocks: Vec<Stretch>,
-    /// Masked host bytes borrowed by the parser and lazy passes for this walk.
-    pub(super) script: MaskedScript,
-    /// Per-file lazy indexes (bindings, expression shapes, line starts, word assembly buffer).
-    pub(crate) model: ReadIndexes,
-    /// Parser outputs and worker storage reused across file visits.
-    pub(crate) parser: ParserScratch<P>,
-}
-
-impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
-    fn reset_after_file(&mut self) {
-        // The walk releases model indexes while it still has the active worker.
-        self.blocks.clear();
-        shrink_vec(&mut self.blocks, Count::from(SOFT_CAP_WALK_ITEMS));
-        self.script.0.clear();
-        shrink_vec(&mut self.script.0, Count::from(SOFT_CAP_TEXT_BYTES));
-        clear_and_shrink_walk_buffers(&mut self.parser.walk);
-        self.parser.projection.reset_after_file();
-    }
 }
 
 /// One worker retains the selected parser, readers and instrumentation across files.
@@ -217,22 +161,24 @@ pub(super) struct WalkProviderService<P> {
 
 impl<P> WalkProviderService<P> {
     /// Bind ports once before the worker is handed to the engine.
+    #[must_use = "the worker owns its bound ports"]
     pub(super) const fn new(ports: P) -> Self {
         Self { ports }
     }
 }
 
 /// Keep host dispatch on the worker that owns both format adapters.
-impl<S, E, H, N, I, L, F, R, K, T, M> EmbeddedReadersServicePort
-    for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>
+impl<S, E, H, N, I, L, F, R, K, T, M, Q> EmbeddedReadersServicePort
+    for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: ScriptParserServicePort<I>,
+    S: SyntaxOutboundPort + SyntaxReadServicePort<I, Scratch = ParserScratch<S::Projection>>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
     T: FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
+    Q: BuffersServicePort,
     K: SyntaxServicePort + Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
     F: FactNotesServicePort,
@@ -272,22 +218,35 @@ where
 }
 
 /// Walk provider for TypeScript.
-impl<S, E, H, N, I, L, F, R, K, T, M> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>
+impl<S, E, H, N, I, L, F, R, K, T, M, Q> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
 where
     L: LanguageServicePort + Send + Sync + 'static,
-    S: ScriptParserServicePort<I>,
+    S: SyntaxOutboundPort + SyntaxReadServicePort<I, Scratch = ParserScratch<S::Projection>>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
     T: FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
+    Q: BuffersServicePort,
     K: SyntaxServicePort + Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
     F: FactNotesServicePort,
     I: Instruments,
 {
-    type Scratch = TypeScriptScratch<S::Projection>;
+    type Scratch = Q::Storage<S::Projection>;
+    fn parser_scratch(&self) -> Self::Scratch {
+        Q::Storage::from((
+            self.ports.buffers.clone(),
+            TypeScriptBuffers {
+                blocks: Vec::new(),
+                script: MaskedScript::default(),
+                model: ReadIndexes::default(),
+                parser: self.ports.syntax.scratch(),
+            },
+            self.ports.syntax.release(),
+        ))
+    }
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, Tree, Self, V>;
 
@@ -420,7 +379,7 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(crate) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
@@ -446,32 +405,33 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, E, H, N, I, L, F, R, K, T, M, V, Tree> WalkUseCase
+impl<S, E, H, N, I, L, F, R, K, T, M, Q, V, Tree> WalkUseCase
     for WalkUseCaseImpl<
         '_,
         Tree,
-        WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>,
+        WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>,
         V,
     >
 where
     Tree: TreeRead,
     L: LanguageServicePort + Send + Sync + 'static,
-    S: ScriptParserServicePort<I>,
+    S: SyntaxOutboundPort + SyntaxReadServicePort<I, Scratch = ParserScratch<S::Projection>>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
     T: FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
+    Q: BuffersServicePort,
     K: SyntaxServicePort + Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
     F: FactNotesServicePort,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
         let tree = &mut *self.tree;
-        let scratch = &mut *self.scratch;
+        let scratch = self.scratch.as_mut();
         let host = {
             let mark = provider
                 .ports
@@ -497,10 +457,12 @@ where
             .ports
             .instruments
             .enter(PointName::from(TypescriptPoint::Syntax));
-        let walk_result = S::with_dialect(
-            S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser)),
+        let walk_result = S::Script::from((
+            &provider.ports.syntax,
+            &mut *tree,
+            &mut scratch.parser,
             dialect,
-        )
+        ))
         .read(&WalkRequest {
             source: script_bytes,
             ..request
@@ -515,7 +477,7 @@ where
             );
             return Err(err);
         }
-        let opened = provider.ports.views.open(tree);
+        let opened = provider.ports.views.open(tree.finished().as_ref());
         let table = opened.table;
         let elements = u64::try_from(usize::from(opened.elements)).unwrap_or(u64::MAX);
         provider.ports.instruments.leave(
@@ -586,7 +548,7 @@ macro_rules! forward {
                 file: &mut Self::File<'_>,
                 words: &mut Dictionary,
                 demand: &Demand,
-                rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
+                rows: &mut impl RowsServicePort<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
                 self.ports.fills.$module(file, words, demand, rows)
             }
@@ -603,7 +565,7 @@ macro_rules! absent {
                 _file: &mut Self::File<'_>,
                 _words: &mut Dictionary,
                 _demand: &Demand,
-                _rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
+                _rows: &mut impl RowsServicePort<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
                 Fill::Absent(AbsenceCause::$cause)
             }
@@ -696,16 +658,17 @@ fn spells_of(kind: KindBits) -> TextCarriage {
     }
 }
 
-impl<S, E, H, N, I, L, F, R, K, T, M> Fillers
-    for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M>>
+impl<S, E, H, N, I, L, F, R, K, T, M, Q> FillersServicePort
+    for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
 where
     L: Send + Sync + 'static,
-    S: ScriptParserServicePort<I>,
+    S: SyntaxOutboundPort + SyntaxReadServicePort<I, Scratch = ParserScratch<S::Projection>>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
     R: FillsServicePort<I>,
     T: FileViewServicePort<Instruments = I>,
     M: ModelServicePort<Instruments = I>,
+    Q: BuffersServicePort,
     K: SyntaxServicePort + Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
     F: FactNotesServicePort,
@@ -726,7 +689,7 @@ where
 
     each_absent!(absent);
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         completeness_of(file.table)
     }
 
@@ -734,18 +697,18 @@ where
         self.ports.fills.coverage(relation)
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
         fills_are_complete_of(file.table)
     }
 
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
 
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::FromFile(|file, out| {
             let notes = file.notes;
             let note = notes.facts.noted(&TypeScriptFile::from(file));

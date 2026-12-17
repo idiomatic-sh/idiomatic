@@ -66,3 +66,9 @@ operation = "fill.decorates"
 point = "ryo_typescript::domain::word_assembly::service::WordAssemblyService.selection"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.decorates"
+point = "relations.cells.encode-row"
+calls = 10
+counts = {}

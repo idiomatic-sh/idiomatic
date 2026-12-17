@@ -1,5 +1,6 @@
 //! Unit cases for `CallArgumentReaderService`.
 use super::interface::CallArgumentReaderServicePort;
+use super::interface::CallArgumentRowsServicePort as _;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
@@ -13,10 +14,19 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts as fixture;
 use fixture::Element::Branch;
-use ryo_language::{
-    ByteSlice, CallArgumentRow, Count, Dictionaries, FieldCode, FileId, FileTrees,
-    FrozenDictionary, Offset, Position, Symbol, TreeRead, TreeWrite as _,
-};
+use ryo_language::CallArgumentRow;
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
 use strum::EnumCount as _;
 
 type Input = ();
@@ -31,7 +41,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject(service: &impl CallArgumentReaderServicePort, (): ()) -> usize {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let builder = TreeRead::writer(&mut tree, kind_count);
     builder.enter_node(
@@ -54,14 +64,14 @@ fn subject(service: &impl CallArgumentReaderServicePort, (): ()) -> usize {
         decoded: &decoded,
     };
     let mut dict = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
     let (_, syntax) = crate::fixtures::contracts::tree_readers(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     assert_eq!(
@@ -85,7 +95,10 @@ fn succeeds() {
 }
 
 /// Keep source argument order and resolve a plain identifier.
-fn check(service: &impl CallArgumentReaderServicePort) {
+fn check<Provider>(service: &Provider)
+where
+    Provider: CallArgumentReaderServicePort,
+{
     let mut sample = fixture::sample(
         b"f(x)",
         &[Branch(
@@ -124,6 +137,7 @@ fn check(service: &impl CallArgumentReaderServicePort) {
         span: fixture::span(2, 3),
     }]);
     assert_ne!(call_argument_out, call_argument_expected);
-    service.call_argument_rows(&input, &mut words, &mut call_argument_out);
+    Provider::CallArgumentRows::from((service, &mut call_argument_out))
+        .call_argument_rows(&input, &mut words);
     assert_eq!(call_argument_out, call_argument_expected);
 }

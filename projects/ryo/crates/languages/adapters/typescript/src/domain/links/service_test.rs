@@ -1,11 +1,7 @@
 //! The `links` service's cases: where a specifier leads as TypeScript's resolution finds it, its file before its endings, its endings
 //! before its `index`, an alias of `paths` before `baseUrl`, and a package of the repository or outside it is no file and no doubt.
-use super::interface::{Links, ResolveLinks as _};
-use super::service::LinksService;
-use super::types::{
-    Candidate, Cause, FilePlace, ImportOutcome, LinkResolver, Linked, TypeScriptImportLink,
-    Unresolved,
-};
+use super::interface::LinksServicePort;
+use super::types::ImportOutcome;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::{Note, Specifier};
@@ -14,8 +10,11 @@ use crate::domain::packages::types::{
     AliasPattern, Containment, Declared, Directory, ManifestPath, Package, PackageSet, PathAlias,
     RepositoryPath,
 };
+use crate::domain::specifiers::interface::SpecifiersServicePort;
+use crate::domain::specifiers::types::{Candidate, FilePlace};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSpan, FileId, FilePath, Instruments, ManifestInput};
+use ryo_language::FileId;
+use ryo_language::author::types::FilePath;
 
 /// A virtual manifest moves relative imports into the shared library.
 struct LibraryRoot;
@@ -30,8 +29,7 @@ impl PackageLocationsServicePort for LibraryRoot {
 
 /// Resolve an otherwise missing virtual module and number its source independently.
 struct VirtualModule;
-impl Links for VirtualModule {
-    type Resolver<I: Instruments, P: PackageLocationsServicePort> = LinkResolver<I, Self, P>;
+impl SpecifiersServicePort for VirtualModule {
     fn file_id(&self, _: FilePlace) -> FileId {
         FileId::from(41_u32)
     }
@@ -40,15 +38,6 @@ impl Links for VirtualModule {
     }
     fn probed(&self, _: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
         (path.0 == "virtual-entry").then(|| FileId::from(42_u32))
-    }
-    fn link_span(&self, link: &TypeScriptImportLink) -> ByteSpan {
-        LinksService.link_span(link)
-    }
-    fn cause_of(&self, unresolved: &Unresolved) -> Cause {
-        LinksService.cause_of(unresolved)
-    }
-    fn linked_in(&self, input: &ManifestInput<'_, Linked>) -> Linked {
-        LinksService.linked_in(input)
     }
 }
 
@@ -202,16 +191,11 @@ fn packages() -> PackageSet {
     }
 }
 
-fn subject((path, specifier): Input) -> Value {
+fn subject(resolver: &impl LinksServicePort, (path, specifier): Input) -> Value {
     let files: Vec<FilePath> = FILES
         .iter()
         .map(|each| FilePath::from((*each).to_owned()))
         .collect();
-    let resolver = LinkResolver {
-        instruments: QuietKit,
-        links: LinksService,
-        packages: crate::fixtures::contracts::packages(),
-    };
     match resolver.outcome(
         &files,
         &packages(),
@@ -228,13 +212,19 @@ fn subject((path, specifier): Input) -> Value {
 
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let resolver = super::factory::new(
+        QuietKit,
+        crate::domain::specifiers::factory::new(QuietKit),
+        crate::fixtures::contracts::packages(),
+    );
+    check(&resolver);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&resolver, input)));
 
-    let relocated = LinkResolver {
-        instruments: QuietKit,
-        links: LinksService,
-        packages: LibraryRoot,
-    };
+    let relocated = super::factory::new(
+        QuietKit,
+        crate::domain::specifiers::factory::new(QuietKit),
+        LibraryRoot,
+    );
     assert_eq!(
         relocated.outcome(
             &[FilePath::from("lib/b.ts".to_owned())],
@@ -250,12 +240,12 @@ fn succeeds() {
         FilePath::from("missing.ts".to_owned()),
         FilePath::from("empty.ts".to_owned()),
     ];
-    let resolver = LinkResolver {
-        instruments: QuietKit,
-        links: LinksService,
-        packages: crate::fixtures::contracts::packages(),
-    };
-    let found = resolver.linked(
+    let selected = super::factory::new(
+        QuietKit,
+        crate::domain::specifiers::factory::new(QuietKit),
+        crate::fixtures::contracts::packages(),
+    );
+    let found = selected.linked(
         &files,
         &[None, Some(Note::default())],
         PackageSet::default(),
@@ -264,11 +254,11 @@ fn succeeds() {
     assert_eq!(found.dependencies, []);
     assert_eq!(found.unresolved, []);
 
-    let custom = LinkResolver {
-        instruments: QuietKit,
-        links: VirtualModule,
-        packages: crate::fixtures::contracts::packages(),
-    };
+    let custom = super::factory::new(
+        QuietKit,
+        VirtualModule,
+        crate::fixtures::contracts::packages(),
+    );
     assert_eq!(
         custom.outcome(
             &files,
@@ -284,4 +274,11 @@ fn succeeds() {
         PackageSet::default(),
     );
     assert_eq!(alternate.analyzed, [FileId::from(41_u32)]);
+}
+
+fn check(resolver: &impl LinksServicePort) {
+    assert_eq!(
+        subject(resolver, ("src/a.ts", "missing_external_module")),
+        ExpectedOutcome::Outside
+    );
 }

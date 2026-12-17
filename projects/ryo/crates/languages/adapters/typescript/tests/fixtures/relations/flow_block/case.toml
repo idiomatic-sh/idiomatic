@@ -40,3 +40,15 @@ counts = {}
 [expected_outputs]
 "fill.flow_block.js" = ["decoded-rows"]
 "fill.flow_block.ts" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.flow_block.js"
+point = "relations.cells.encode-row"
+calls = 37
+counts = {}
+
+[[points]]
+operation = "fill.flow_block.ts"
+point = "relations.cells.encode-row"
+calls = 37
+counts = {}
