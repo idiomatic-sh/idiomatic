@@ -17,7 +17,7 @@ fn measure_spelling() {
     let mut buffer = FloatBuffer::default();
     let before = crate::blocks();
     let retained = crate::live_bytes();
-    let decoder = crate::fixture_inputs::decoded(Off);
+    let decoder = crate::subject::author::concepts::decoded::factory::new(Off);
     for (bits, length) in [
         ((-0.0_f64).to_bits(), 4),
         (1_u64, 326),

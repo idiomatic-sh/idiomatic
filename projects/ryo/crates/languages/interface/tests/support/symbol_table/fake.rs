@@ -3,7 +3,6 @@ use crate::author_fixture;
 use crate::subject::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
 use crate::subject::author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
 use crate::subject::author::types::ByteSlice;
-use instrumentation::Off;
 use ryo_relations::cells::types::{Name, NamePlace};
 use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::{Count, NameText, Offset};

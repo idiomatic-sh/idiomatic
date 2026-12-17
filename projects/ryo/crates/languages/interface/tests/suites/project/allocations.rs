@@ -11,7 +11,7 @@ ryo_replay::allocation_cases! {
 }
 fn measure() {
     let _profiler = Profiler::builder().testing().build();
-    let files = crate::fixture_inputs::files(Off);
+    let files = ryo_language::author::concepts::files::factory::new(Off);
     let name = ManifestName::literal(b"fixture.toml");
     let before = crate::blocks();
     let retained = crate::live_bytes();

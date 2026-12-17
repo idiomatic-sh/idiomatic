@@ -28,7 +28,7 @@ mod recording_table;
 #[path = "support/terms/builder.rs"]
 mod fixture_terms;
 
-#[path = "support/author/fake.rs"]
+#[path = "support/spellings/builder.rs"]
 mod author_fixture;
 
 #[path = "support/connection/builder.rs"]
@@ -37,11 +37,12 @@ mod connection_builder;
 #[path = "support/symbols/builder.rs"]
 mod fixture_symbols;
 
-#[path = "support/inputs/builder.rs"]
-pub(crate) mod fixture_inputs;
 
 #[path = "support/visit/builder.rs"]
 mod visit_fixture;
 
 #[path="support/numbering/builder.rs"]
 mod numbering;
+
+#[path="support/visit/fake.rs"]
+mod refusal;
