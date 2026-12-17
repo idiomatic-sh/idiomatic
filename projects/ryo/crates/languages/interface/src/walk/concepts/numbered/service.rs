@@ -31,9 +31,10 @@ use crate::connection::errors::WalkError;
 use crate::connection::types::{
     Coverage, FileRelation, LanguageNaming, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
-use crate::walk::interface::{
-    WalkFactoryServicePort, WalkProviderServicePort, WalkScratch as _, WalkUseCase as _,
-};
+use crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use crate::walk::concepts::walk_provider::interface::WalkScratchServicePort as _;
+use crate::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
@@ -302,6 +303,7 @@ where
     D: InternServicePort<Instruments = I>,
     I: Instruments,
 {
+    fn release_tree(&mut self){ self.tree.clear(); }
     type Session<'a, C>
         = VisitSession<'a, Self, C, true>
     where
@@ -411,7 +413,7 @@ where
                     reader.tokens,
                     instruments,
                 );
-                crate::walk::factory::new(walk, writer, &mut reader.scratch, &mut lend)
+                <W::Worker as WalkProviderServicePort>::UseCase::from((walk, writer, &mut reader.scratch, &mut lend))
                     .walk(request)
             };
             (outcome, state.elements, state.visits)

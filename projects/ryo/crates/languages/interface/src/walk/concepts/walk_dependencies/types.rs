@@ -88,3 +88,11 @@ pub struct ExpansionRoles<E, D, S, N, B, M, H, P> {
     /// Prepare expression classes on the worker recorder.
     pub index: P,
 }
+
+/// The registration observer and worker constructors used after project selection.
+pub struct WorkerSelection<I, W> {
+    /// Measurement kit retained by each worker.
+    pub instruments: I,
+    /// Construct the selected provider roles.
+    pub worker: W,
+}

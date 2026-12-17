@@ -1,4 +1,6 @@
 //! Primary local walk language double and `FileProject` double for `ryo_language` contract suites.
+use instrumentation::Off;
+use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 use crate::recorder::PointLog;
 use crate::subject::CellsService;
 use crate::subject::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
@@ -20,7 +22,8 @@ use crate::subject::connection::types::{
     Coverage, FileColumn, FileCompleteness, FileRelation, FileRows, Fill, FillCompleteness,
     FillExtent, ProjectUse, Recognition, WalkRequest,
 };
-use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
+use crate::subject::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use crate::subject::walk::concepts::walk_provider::interface::WalkServicePort;
 use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
 use ryo_language::connection::concepts::fillers::interface::NamedFills;
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
@@ -145,7 +148,7 @@ impl<D: Dictionaries> FixtureWalk<D, ()> {
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 kit.clone(),
                 dictionaries.clone(),
-                ryo_relations::cells::factory::new(instrumentation::Off),
+                ryo_relations::cells::factory::new(Off),
             ),
             functions: FixtureFunction {
                 dictionaries,
@@ -202,7 +205,7 @@ fn emit_token_links(
     keep: impl Fn(Position, Position) -> bool,
 ) {
     let link_kind = Symbol::from(u32::from(
-        ryo_language::connection::concepts::fixed::factory::new(instrumentation::Off)
+        ryo_language::connection::concepts::fixed::factory::new(Off)
             .fixed(&fixture_fixed_names(), FixedWord::from(0_u32)),
     ));
     for pair in token_positions(file.tree).windows(2_usize) {
@@ -302,7 +305,7 @@ impl<D: Dictionaries, Q: DiagnosticsServicePort + Clone + Send + Sync + 'static>
             for row in self.diagnostics.syntax_error_rows(ryo_tree::tree_read::types::DiagnosticRows::from(file.tree), file.file, words){rows.write(row);}
             Fill::Written(match demand { Demand::Columns(_) | Demand::Exists => FillExtent::Asked, Demand::Key { .. } => FillExtent::Whole })
         }
-        fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+        fn completeness(&self,_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
         }
         fn coverage(&self, relation: Relation) -> Coverage {
@@ -310,10 +313,10 @@ impl<D: Dictionaries, Q: DiagnosticsServicePort + Clone + Send + Sync + 'static>
             else if relation == Relation::Scope { Coverage::Absent(AbsenceCause::NotYetRead) }
             else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
-        fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+        fn fills_are_complete(&self,file: &Self::File<'_>) -> FillCompleteness {
             if file.mark_partial { FillCompleteness::Incomplete } else { FillCompleteness::Complete }
         }
-        fn notes() -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+        fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
             ryo_language::connection::concepts::fillers::interface::FileNotes::FromFile(|file, out| {
             let mut buf = Vec::from(core::mem::take(out));
             buf.extend_from_slice(b"fixture:");
@@ -332,7 +335,7 @@ impl<D: Dictionaries, Q: DiagnosticsServicePort + Clone + Send + Sync + 'static>
             }
         }
     }
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
@@ -388,7 +391,7 @@ impl<D: Dictionaries, Q: DiagnosticsServicePort + Clone + Send + Sync + 'static>
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
-    type Scratch = ();
+    type Scratch = EmptyScratchReader;
     const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
 
     compact_methods! {
@@ -415,7 +418,7 @@ impl<
     D: Dictionaries,
     Q: DiagnosticsServicePort + Clone + Send + Sync + 'static,
     V: ParsedVisitServicePort<FixtureWalk<D, Q>>,
-> WalkUseCase for WalkUseCaseImpl<(&FixtureWalk<D, Q>, &mut Tree, &mut (), &mut V)>
+> WalkServicePort for WalkUseCaseImpl<(&FixtureWalk<D, Q>, &mut Tree, &mut EmptyScratchReader, &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, (), visit) = &mut self.0;

@@ -1,13 +1,5 @@
-//! Unit tests for `WalkUseCase`, `NumberedWalk` single-parse visits, `LanguageRegistration`, and `link!`.
-use super::concepts::numbered::interface::LanguageRegistration;
-use super::concepts::numbered::schema::NumberedWalk;
-use super::concepts::numbered::service_test::{DuplicateFixedWalk, EmptyFixedWalk};
-use super::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
-use super::interface::{
-    LanguageServicePort, SyntaxOutboundPort, SyntaxReadServicePort, SyntaxServicePort,
-    WalkProviderServicePort, WalkUseCase,
-};
-use super::service::FillKeyService;
+//! Unit tests for `WalkServicePort`, `NumberedWalk` single-parse visits, `LanguageRegistration`, and `link!`.
+use super::interface::FillKeyServicePort;
 use crate::author::concepts::diagnostics::interface::DiagnosticsServicePort;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -27,7 +19,6 @@ use crate::connection::concepts::language_connection::interface::WalkEngineServi
 use crate::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
-use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
@@ -41,12 +32,26 @@ use crate::connection::types::{
     WordRequest,
 };
 use crate::connection::types_test::test_tables;
+use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use crate::project::concepts::linked::types::RegisteredManifest;
-use crate::project::concepts::provider::interface::{NoPerFileProject, ProviderServicePort as ProjectUseCase};
+use crate::project::concepts::provider::interface::{
+    NoPerFileProject, ProviderServicePort as ProjectUseCase,
+};
+use crate::walk::concepts::language::interface::LanguageServicePort;
+use crate::walk::concepts::numbered::interface::LanguageRegistration;
+use crate::walk::concepts::numbered::schema::NumberedWalk;
+use crate::walk::concepts::numbered::service_test::{DuplicateFixedWalk, EmptyFixedWalk};
+use crate::walk::concepts::syntax::interface::SyntaxServicePort;
+use crate::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use crate::walk::concepts::walk_provider::interface::WalkServicePort;
+use crate::walk::concepts::walk_provider::types::EmptyScratchReader;
+use crate::walk::concepts::walk_provider::types::SyntaxOutboundPort;
+use crate::walk::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
 
 use crate::walk::concepts::numbered::interface::RegistrationServicePort;
 use crate::walk::concepts::numbered::types::OrdinaryRegistration;
-use crate::walk::interface::WalkFactoryServicePort;
+use crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::prepare::types::Demand;
@@ -152,7 +157,7 @@ impl<I: Instruments, D: DiagnosticsServicePort + Clone> Fillers for CountingWalk
             Demand::Key { .. } => FillExtent::Whole,
         })
     }
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
@@ -160,7 +165,7 @@ impl<I: Instruments, D: DiagnosticsServicePort + Clone> Fillers for CountingWalk
     }
 
     compact_methods! {
-        fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+        fn completeness(&self,_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
         }
         fn coverage(&self, relation: Relation) -> Coverage {
@@ -168,8 +173,8 @@ impl<I: Instruments, D: DiagnosticsServicePort + Clone> Fillers for CountingWalk
             else if relation == Relation::Scope { Coverage::Absent(AbsenceCause::NotYetRead) }
             else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
-        fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
-        fn notes() -> crate::connection::concepts::fillers::interface::FileNotes<Self> {
+        fn fills_are_complete(&self,_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
+        fn notes(&self) -> crate::connection::concepts::fillers::interface::FileNotes<Self> {
             crate::connection::concepts::fillers::interface::FileNotes::FromFile(|_, out| {
             out.as_mut().extend_from_slice(b"note");
         })
@@ -209,7 +214,7 @@ impl<I: Instruments, D: DiagnosticsServicePort + Clone> WalkProviderServicePort
         &'a mut V,
     )>;
 
-    type Scratch = ();
+    type Scratch = EmptyScratchReader;
     const KIND_COUNT: Count = Count(3_usize);
 
     compact_methods! {
@@ -228,12 +233,13 @@ impl<I: Instruments, D: DiagnosticsServicePort + Clone> WalkProviderServicePort
 impl<I: Instruments, D: DiagnosticsServicePort + Clone> SyntaxOutboundPort<I>
     for CountingWalk<I, D>
 {
-    type Scratch = ();
-    type Reader<'a, Tree: TreeRead> = WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut ())>;
+    type Scratch = EmptyScratchReader;
+    type Reader<'a, Tree: TreeRead> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut EmptyScratchReader)>;
 }
 
 impl<Tree: TreeRead, I: Instruments, D: DiagnosticsServicePort + Clone> SyntaxReadServicePort
-    for WalkUseCaseImpl<(&CountingWalk<I, D>, &mut Tree, &mut ())>
+    for WalkUseCaseImpl<(&CountingWalk<I, D>, &mut Tree, &mut EmptyScratchReader)>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, ()) = &mut self.0;
@@ -269,7 +275,13 @@ impl<
     I: Instruments,
     D: DiagnosticsServicePort + Clone,
     V: ParsedVisitServicePort<CountingWalk<I, D>>,
-> WalkUseCase for WalkUseCaseImpl<(&CountingWalk<I, D>, &mut Tree, &mut (), &mut V)>
+> WalkServicePort
+    for WalkUseCaseImpl<(
+        &CountingWalk<I, D>,
+        &mut Tree,
+        &mut EmptyScratchReader,
+        &mut V,
+    )>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, scratch, visit) = &mut self.0;
@@ -823,10 +835,10 @@ struct MethodDiagnostics<D> {
 
 impl<D: DiagnosticsServicePort + Clone> MethodDiagnostics<D> {
     crate::fills! {
-        method MethodDiagnostics, self, kit = &self.instruments;
+        method MethodDiagnostics, owner, kit = &owner.instruments;
         fn fill(file: &mut CountingState<'_>, words: &mut Dictionary, rows: &mut impl Rows<SyntaxErrorRow>) {
 
-            for row in self.diagnostics
+            for row in owner.diagnostics
                 .write_diagnostics(FileDiagnostics::from(file.tree), file.file, words){rows.write(row);}
         }
     }
@@ -888,8 +900,8 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
         tree: writer.finished().as_ref(),
         file: FileId::from(3),
     };
-    let mut words =
-        crate::author::types_test::fixture_symbols::new(kit.clone()).layer(&FrozenDictionary::default());
+    let mut words = crate::author::types_test::fixture_symbols::new(kit.clone())
+        .layer(&FrozenDictionary::default());
     let mut rows = ProjectFileRows::new();
     let answer = FillDispatch::filled(
         &CountingDiagnostics {
@@ -1052,7 +1064,7 @@ fn preparing_a_custom_registration_defers_the_selected_policy() {
         LanguageName::from(String::from("custom")),
         LanguageBuild::from(String::from("caller")),
         walk,
-        crate::project::concepts::linked::factory::new(StubProjectUseCase,RegisteredManifest, Off),
+        crate::project::concepts::linked::factory::new(StubProjectUseCase, RegisteredManifest, Off),
     ));
     assert_eq!(registrar.registrations.load(Ordering::SeqCst), 0);
     let (name, build) = RegistrationServicePort::register(pending);
@@ -1092,7 +1104,11 @@ fn binding_a_language_does_not_publish_it_before_registration() {
             LanguageName::from(String::from("registered")),
             LanguageBuild::from(String::from("build")),
             walk,
-            crate::project::concepts::linked::factory::new(StubProjectUseCase,RegisteredManifest, kit.clone()),
+            crate::project::concepts::linked::factory::new(
+                StubProjectUseCase,
+                RegisteredManifest,
+                kit.clone(),
+            ),
         ));
     assert_eq!(kit.0.load(Ordering::SeqCst), 0);
     let linked = RegistrationServicePort::register(pending);
@@ -1132,9 +1148,12 @@ fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engin
 
 #[test]
 fn ordinal_tracks_declaration_order_and_reserves_zero_for_an_absent_arm() {
+    check(&super::factory::new(&Off));
+}
+fn check(selector: &impl FillKeyServicePort) {
     let source = Column::TokenLink(TokenLinkColumn::Source);
     let target = Column::TokenLink(TokenLinkColumn::Target);
-    let selector = FillKeyService::new(&Off);
+
     assert_eq!(
         usize::from(selector.key_ordinal(&[source, target], target)),
         2
@@ -1204,7 +1223,9 @@ impl Instruments for KeyDispatchProbe {
     fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
         assert_eq!(
             point,
-            PointName::from("ryo_language::walk::service::FillKeyService.key_ordinal")
+            PointName::from(
+                "ryo_language::walk::concepts::fill_key::service::FillKeyService.key_ordinal"
+            )
         );
         assert_eq!(self.step.fetch_add(1, Ordering::SeqCst), 0, "one dispatch");
         let answer = operation();
@@ -1256,7 +1277,7 @@ fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
 
 /// Record worker-selected walk checks without opening ordinary spans.
 #[derive(Clone, Debug, Default)]
-pub(super) struct WalkLeafLog(pub(super) Arc<Mutex<Vec<PointName>>>);
+pub(crate) struct WalkLeafLog(pub(crate) Arc<Mutex<Vec<PointName>>>);
 
 impl Instruments for WalkLeafLog {
     type Start = ();
@@ -1280,49 +1301,49 @@ impl Instruments for WalkLeafLog {
     }
 }
 
-/// A worker grammar can borrow a tree owned by another recorder and the original file bytes.
-#[test]
-fn syntax_contract_preserves_the_selected_vocabulary_and_borrowed_token() {
-    struct Grammar(NameText<'static>);
+struct Grammar(NameText<'static>);
 
-    impl SyntaxServicePort for Grammar {
-        fn vocabulary(&self) -> WalkVocabulary {
-            WalkVocabulary {
-                kinds: WalkKinds(vec![NameText::from("root"), self.0]),
-                ..WalkVocabulary::default()
-            }
-        }
-
-        fn node(&self, file: FileId, at: Position) -> NodeId {
-            CellsService.node_id(file, at)
-        }
-
-        fn kind(&self, table: &FileColumns, at: Position) -> NameText<'static> {
-            if Element::from((table, at)).kind == KindBits::from(1_u16) {
-                self.0
-            } else {
-                NameText::from("root")
-            }
-        }
-
-        fn token_text<'a>(
-            &self,
-            table: &FileColumns,
-            source: ByteSlice<'a>,
-            at: Position,
-        ) -> ByteSlice<'a> {
-            if usize::try_from(u32::from(at)).expect("fixture index")
-                < usize::from(FileSummary::from(table).nodes)
-            {
-                return ByteSlice::default();
-            }
-            let span = Element::from((table, at)).span;
-            let start = usize::try_from(u32::from(span.start)).expect("fixture offset");
-            let end = usize::try_from(u32::from(span.end)).expect("fixture offset");
-            ByteSlice::from(<&[u8]>::from(source).get(start..end).unwrap_or_default())
+impl SyntaxServicePort for Grammar {
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary {
+            kinds: WalkKinds(vec![NameText::from("root"), self.0]),
+            ..WalkVocabulary::default()
         }
     }
 
+    fn node(&self, file: FileId, at: Position) -> NodeId {
+        ryo_relations::cells::factory::new(Off).node_id(file, at)
+    }
+
+    fn kind(&self, table: &FileColumns, at: Position) -> NameText<'static> {
+        if Element::from((table, at)).kind == KindBits::from(1_u16) {
+            self.0
+        } else {
+            NameText::from("root")
+        }
+    }
+
+    fn token_text<'a>(
+        &self,
+        table: &FileColumns,
+        source: ByteSlice<'a>,
+        at: Position,
+    ) -> ByteSlice<'a> {
+        if usize::try_from(u32::from(at)).expect("fixture index")
+            < usize::from(FileSummary::from(table).nodes)
+        {
+            return ByteSlice::default();
+        }
+        let span = Element::from((table, at)).span;
+        let start = usize::try_from(u32::from(span.start)).expect("fixture offset");
+        let end = usize::try_from(u32::from(span.end)).expect("fixture offset");
+        ByteSlice::from(<&[u8]>::from(source).get(start..end).unwrap_or_default())
+    }
+}
+
+/// A worker grammar can borrow a tree owned by another recorder and the original file bytes.
+#[test]
+fn syntax_contract_preserves_the_selected_vocabulary_and_borrowed_token() {
     let mut tree = FileTrees::empty(&crate::author::types_test::fixture_trees::new(Off));
     let writer = tree.writer(Count::from(2_usize));
     writer.enter_node(

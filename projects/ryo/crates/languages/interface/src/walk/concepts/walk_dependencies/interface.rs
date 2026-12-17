@@ -1,5 +1,6 @@
 //! Construction policies selected by the application.
 
+use super::types::WorkerSelection;
 use crate::author::types::ProjectDependencies;
 
 use instrumentation::Instruments;
@@ -11,7 +12,7 @@ pub trait WalkDependenciesServicePort<I: Instruments>: Sized {
     /// Worker selection at the application edge.
     type Worker;
     /// Release the selected worker constructor and kit after project selection.
-    fn into_worker(self) -> (I, Self::Worker);
+    fn into_worker(self) -> WorkerSelection<I, Self::Worker>;
     /// Build the project inputs once before binding the worker.
     fn project<F, C>(&self) -> ProjectDependencies<F, C>
     where

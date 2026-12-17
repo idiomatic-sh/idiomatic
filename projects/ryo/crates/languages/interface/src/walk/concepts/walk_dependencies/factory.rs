@@ -4,7 +4,7 @@ use super::service::WalkDependenciesService;
 use instrumentation::Instruments;
 
 /// Bind independently selected project and worker inputs to the registration kit.
-pub(crate) fn new<I, P, W>(
+pub fn new<I, P, W>(
     instruments: I,
     project: P,
     worker: W,

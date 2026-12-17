@@ -34,7 +34,7 @@ fn reader_bindings_preserve_the_selected_roles() {
     );
     assert_eq!(projects.get(), 0);
     check(&service);
-    let (kit, worker) = service.into_worker();
-    assert_eq!(worker(kit), 11);
+    let selected = service.into_worker();
+    assert_eq!((selected.worker)(selected.instruments), 11);
     assert_eq!(projects.get(), 1);
 }

@@ -1,4 +1,5 @@
 //! Unit tests for `NumberedWalk` storage accessors and `Debug`.
+use crate::walk::concepts::walk_provider::types::EmptyScratchReader;
 use super::schema::NumberedWalk;
 use crate::author::types::SourcePath;
 use crate::author::types::SyntaxCompleteness;
@@ -17,7 +18,8 @@ use crate::connection::types::{
     WalkRequest,
 };
 use crate::walk::constants::NO_CONFIGURATION;
-use crate::walk::interface::{WalkProviderServicePort, WalkUseCase};
+use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use crate::walk::concepts::walk_provider::interface::WalkServicePort;
 use instrumentation::Off;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
@@ -37,7 +39,7 @@ impl Fillers for StubWalk {
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
-    fn completeness(_file: &()) -> FileCompleteness {
+    fn completeness(&self,_file: &()) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -46,16 +48,16 @@ impl Fillers for StubWalk {
     fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
-    fn fills_are_complete(_file: &()) -> FillCompleteness {
+    fn fills_are_complete(&self,_file: &()) -> FillCompleteness {
         FillCompleteness::Complete
     }
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::Absent
     }
     fn spells(&self, _: KindBits) -> TextCarriage {
@@ -82,7 +84,7 @@ impl WalkProviderServicePort for StubWalk {
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
-    type Scratch = ();
+    type Scratch = EmptyScratchReader;
     const KIND_COUNT: Count = Count(1_usize);
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -113,8 +115,8 @@ impl WalkProviderServicePort for StubWalk {
     }
 }
 
-impl<Tree: TreeRead, V: ParsedVisitServicePort<StubWalk>> WalkUseCase
-    for WalkUseCaseImpl<(&StubWalk, &mut Tree, &mut (), &mut V)>
+impl<Tree: TreeRead, V: ParsedVisitServicePort<StubWalk>> WalkServicePort
+    for WalkUseCaseImpl<(&StubWalk, &mut Tree, &mut EmptyScratchReader, &mut V)>
 {
     fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)

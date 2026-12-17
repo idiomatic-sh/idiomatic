@@ -35,7 +35,7 @@ fn standalone_input_preserves_its_recorder() {
         diagnostics: crate::author::concepts::diagnostics::factory::new(
             instruments.clone(),
             crate::author::types_test::fixture_symbols::new(instruments),
-            ryo_relations::cells::factory::new(instrumentation::Off),
+            ryo_relations::cells::factory::new(Off),
         ),
         relations: TargetRoles {
             targets: crate::author::concepts::targets::factory::new(Off),

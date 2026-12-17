@@ -1,4 +1,5 @@
 //! every_filled_relation_answered: the compiler accepts this.
+use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 use instrumentation::Off;
 use ryo_language::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
 use ryo_language::author::types::{
@@ -26,7 +27,8 @@ use ryo_language::connection::types::{
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::project::interface::{NoPerFileProject, PerFileHandle, ProjectEntrySource};
 use ryo_language::project::service::absent;
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
 use ryo_operators::prepare::types::Demand;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::schema::{Function, FunctionRow};
@@ -159,7 +161,7 @@ impl WalkProviderServicePort for CompleteLanguage {
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
-    type Scratch = ();
+    type Scratch = EmptyScratchReader;
 
     const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
 
@@ -200,8 +202,8 @@ impl WalkProviderServicePort for CompleteLanguage {
     }
 }
 
-impl<Tree: TreeRead, V: ParsedVisitServicePort<CompleteLanguage>> WalkUseCase
-    for WalkUseCaseImpl<(&CompleteLanguage, &mut Tree, &mut (), &mut V)>
+impl<Tree: TreeRead, V: ParsedVisitServicePort<CompleteLanguage>> WalkServicePort
+    for WalkUseCaseImpl<(&CompleteLanguage, &mut Tree, &mut EmptyScratchReader, &mut V)>
 {
     fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)

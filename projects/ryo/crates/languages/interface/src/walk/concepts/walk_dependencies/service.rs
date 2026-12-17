@@ -1,5 +1,6 @@
 //! Registration inputs selected by the caller.
 use super::interface::WalkDependenciesServicePort;
+use super::types::WorkerSelection;
 use crate::author::types::ProjectDependencies;
 
 use instrumentation::{Instruments, PointName};
@@ -28,8 +29,11 @@ impl<I: Instruments, P, W> WalkDependenciesService<I, P, W> {
 impl<I: Instruments, P, W> WalkDependenciesServicePort<I> for WalkDependenciesService<I, P, W> {
     type Project = P;
     type Worker = W;
-    fn into_worker(self) -> (I, W) {
-        (self.instruments, self.worker)
+    fn into_worker(self) -> WorkerSelection<I, W> {
+        WorkerSelection {
+            instruments: self.instruments,
+            worker: self.worker,
+        }
     }
     fn project<F, C>(&self) -> ProjectDependencies<F, C>
     where

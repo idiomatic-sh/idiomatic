@@ -10,7 +10,7 @@ use ryo_language::walk::concepts::parse_memory::errors::{ParseMemoryError, Scrat
 use ryo_language::walk::concepts::parse_memory::types::{
     HeapBytes, ParseMemoryMultiplier, ParseMemoryReport, ScratchShrinkReport,
 };
-use ryo_language::walk::service::FillKeyService;
+
 use ryo_relations::catalog::schema::TokenLinkColumn;
 use ryo_relations::catalog::types::Column;
 use ryo_replay::{
@@ -56,14 +56,14 @@ impl ReplayCase<RecordingKit> for KeyReplay {
             prepared: (
                 [column(first)?, column(second)?],
                 column(requested)?,
-                kit.at_point("ryo_language::walk::service::FillKeyService.key_ordinal"),
+                kit.at_point("ryo_language::walk::concepts::fill_key::service::FillKeyService.key_ordinal"),
             ),
             expected,
         })
     }
 
     fn run((declared, requested, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        FillKeyService::new(kit).key_ordinal(declared, *requested)
+        Self::measure_key(kit,declared,*requested)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

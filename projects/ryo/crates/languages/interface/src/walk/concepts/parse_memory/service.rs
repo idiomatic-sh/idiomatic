@@ -50,13 +50,29 @@ pub(super) struct ParseMemoryService<'a, I, W, P, H> {
     instruments: I,
     linked: &'a LanguageConnection<W, P>,
     heap: H,
+    reading: Reading,
+    observed: Option<ObservedWalk>,
+    fills: FillCompleteness,
+    during: HeapBytes,
+    outcome: Option<Result<RenderOutcome, WalkError>>,
 }
-impl<'a, I, W, P, H> ParseMemoryService<'a, I, W, P, H> {
+enum Reading {
+    Peak,
+    Seen,
+    Render(RenderContext),
+}
+
+impl<'a, I: Instruments, W, P, H> ParseMemoryService<'a, I, W, P, H> {
     pub(super) fn new(instruments: I, linked: &'a LanguageConnection<W, P>, heap: H) -> Self {
         Self {
             instruments,
             linked,
             heap,
+            reading: Reading::Seen,
+            observed: None,
+            fills: FillCompleteness::Complete,
+            during: HeapBytes::from(0_usize),
+            outcome: None,
         }
     }
 }
@@ -88,7 +104,7 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
         &mut self,
         sample: ParseMemorySample<'_>,
     ) -> Result<ParseMemoryReport, ParseMemoryError> {
-        self.instruments.measure_leaf(
+        self.instruments.clone().measure_leaf(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
@@ -117,22 +133,15 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
                     words: WordRequest::Unwanted,
                 };
 
-                let mut probe = Peak {
-                    heap: &mut self.heap,
-                    syntax: SyntaxCompleteness::Complete,
-                    fills: FillCompleteness::Complete,
-                    elements: Count::from(0_usize),
-                    during: HeapBytes::from(0_usize),
-                };
-                <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut probe))
+                self.reading = Reading::Peak;
+                self.observed = None;
+                <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut *self))
                     .visit(visit, &mut symbols)?;
-                let Peak {
-                    syntax,
-                    fills,
-                    elements,
-                    during: peak_during,
-                    ..
-                } = probe;
+                let observed = self.observed.ok_or(ParseMemoryError::EmptyTree)?;
+                let elements = observed.elements;
+                let syntax = observed.completeness.syntax;
+                let fills = self.fills;
+                let peak_during = self.during;
                 let peak_after = (self.heap)();
                 let peak = if peak_after > peak_during {
                     peak_after
@@ -174,7 +183,7 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
         &mut self,
         sample: ScratchShrinkSample<'_>,
     ) -> Result<ScratchShrinkReport, ScratchShrinkError> {
-        self.instruments.measure_leaf(
+        self.instruments.clone().measure_leaf(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
@@ -193,44 +202,53 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
                 }
 
                 let mut reader = self.linked.walk.open();
-                let mut run_shrink_visit = |path: SourcePath<'_>,
-                                            file_id: FileId,
-                                            source: ByteSlice<'_>|
-                 -> Result<Count, ScratchShrinkError> {
-                    let mut symbols = Symbols::default();
-                    let visit = VisitRequest {
-                        request: WalkRequest {
-                            path,
-                            file: file_id,
-                            source,
-                            fields: FieldRequest::Wanted,
-                        },
-                        naming: LanguageNaming::Detected,
-                        notes: NoteRequest::Wanted,
-                        words: WordRequest::Wanted,
+                let mut run_shrink_visit =
+                    |path: SourcePath<'_>,
+                     file_id: FileId,
+                     source: ByteSlice<'_>|
+                     -> Result<RetainedVisit, ScratchShrinkError> {
+                        let mut symbols = Symbols::default();
+                        let visit = VisitRequest {
+                            request: WalkRequest {
+                                path,
+                                file: file_id,
+                                source,
+                                fields: FieldRequest::Wanted,
+                            },
+                            naming: LanguageNaming::Detected,
+                            notes: NoteRequest::Wanted,
+                            words: WordRequest::Wanted,
+                        };
+                        self.reading = Reading::Seen;
+                        self.observed = None;
+                        <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut *self))
+                            .visit(visit, &mut symbols)?;
+                        let elements = self
+                            .observed
+                            .map_or(Count::from(0_usize), |seen| seen.elements);
+                        reader.release_tree();
+                        if usize::from(elements) == 0_usize {
+                            return Err(ScratchShrinkError::EmptyTree);
+                        }
+                        drop(symbols);
+                        Ok(RetainedVisit {
+                            elements,
+                            heap: (self.heap)(),
+                        })
                     };
-                    let mut probe = Seen(None);
-                    <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut probe))
-                        .visit(visit, &mut symbols)?;
-                    let elements = probe.0.map_or(Count::from(0_usize), |seen| seen.elements);
-                    reader.release_tree();
-                    if usize::from(elements) == 0_usize {
-                        return Err(ScratchShrinkError::EmptyTree);
-                    }
-                    Ok(elements)
-                };
-                let _warmup =
+                let warmup =
                     run_shrink_visit(sample.path, FileId::from(0_u32), sample.tiny_source)?;
-                let baseline = usize::from((self.heap)());
 
-                let large_elements =
+                let large =
                     run_shrink_visit(sample.path, FileId::from(1_u32), sample.large_source)?;
-                let retained_after_large =
-                    HeapBytes::from(usize::from((self.heap)()).saturating_sub(baseline));
+                let retained_after_large = HeapBytes::from(
+                    usize::from(large.heap).saturating_sub(usize::from(warmup.heap)),
+                );
 
-                let _tiny = run_shrink_visit(sample.path, FileId::from(2_u32), sample.tiny_source)?;
-                let retained_after_tiny =
-                    HeapBytes::from(usize::from((self.heap)()).saturating_sub(baseline));
+                let tiny = run_shrink_visit(sample.path, FileId::from(2_u32), sample.tiny_source)?;
+                let retained_after_tiny = HeapBytes::from(
+                    usize::from(tiny.heap).saturating_sub(usize::from(warmup.heap)),
+                );
 
                 let peak_retained = if retained_after_large > retained_after_tiny {
                     retained_after_large
@@ -249,7 +267,7 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
 
                 Ok(ScratchShrinkReport {
                     large_source_bytes: Count::from(large_bytes),
-                    large_elements,
+                    large_elements: large.elements,
                     retained_after_large,
                     retained_after_tiny,
                     max_retained_bytes: sample.max_retained_bytes,
@@ -267,7 +285,7 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
     ///
     /// Returns [`NamingContractError`] if any routing or parity invariant fails.
     fn check_naming_routing(
-        &self,
+        &mut self,
         recognized_path: SourcePath<'_>,
         unrecognized_path: SourcePath<'_>,
         source: ByteSlice<'_>,
@@ -286,7 +304,8 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
                              file_id: FileId,
                              naming: LanguageNaming|
          -> Result<ObservedWalk, WalkError> {
-            let mut observed = Seen(None);
+            self.reading = Reading::Seen;
+            self.observed = None;
             let visit = VisitRequest {
                 request: WalkRequest {
                     path,
@@ -298,9 +317,9 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
                 notes: NoteRequest::Unwanted,
                 words: WordRequest::Unwanted,
             };
-            <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut observed))
+            <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut *self))
                 .visit(visit, &mut symbols)?;
-            observed.0.ok_or(WalkError::Unsupported)
+            self.observed.ok_or(WalkError::Unsupported)
         };
 
         let detected = walk_with(
@@ -350,7 +369,7 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
     ///
     /// Returns [`ProjectContractError`] if any H1/H2 contract invariant is violated.
     fn check_project_wanted_gate(
-        &self,
+        &mut self,
         broken_manifest: BrokenManifestProbe<'_>,
         expected_per_file: PerFileSupport,
     ) -> Result<(), ProjectContractError> {
@@ -448,7 +467,7 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
     ///
     /// Returns [`RenderContractError`] if any H3 contract invariant is violated.
     fn check_render_capability(
-        &self,
+        &mut self,
         recognized_path: SourcePath<'_>,
         source: ByteSlice<'_>,
         expected_render: RenderSupport,
@@ -464,10 +483,8 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
         let mut reader = self.linked.walk.open();
         let mut symbols = Symbols::default();
         let context = RenderContext::from(String::from(RENDER_PROBE_CONTEXT));
-        let mut probe = RenderProbe {
-            context: &context,
-            outcome: None,
-        };
+        self.reading = Reading::Render(context);
+        self.outcome = None;
         let visit = VisitRequest {
             request: WalkRequest {
                 path: recognized_path,
@@ -479,9 +496,9 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
-        <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut probe))
+        <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut *self))
             .visit(visit, &mut symbols)?;
-        let Some(result) = probe.outcome else {
+        let Some(result) = self.outcome.take() else {
             return Err(RenderContractError::NoVisit);
         };
         match expected_render {
@@ -555,70 +572,58 @@ pub(super) fn refusal(error: Option<WalkError>) -> Result<(), NamingContractErro
     require_refusal(error)
 }
 
-struct Peak<H> {
-    heap: H,
-    syntax: SyntaxCompleteness,
-    fills: FillCompleteness,
-    elements: Count,
-    during: HeapBytes,
-}
-impl<H: FnMut() -> HeapBytes> NumberedConsumerServicePort for Peak<H> {
+impl<I, W, P, H: FnMut() -> HeapBytes> NumberedConsumerServicePort
+    for ParseMemoryService<'_, I, W, P, H>
+{
     type Session<'a, F>
-        = (&'a mut Self, &'a mut F)
+        = ProbeReader<'a, Self, F>
     where
         Self: 'a,
         F: FileFactsServicePort + 'a;
 }
-impl<H: FnMut() -> HeapBytes, F: FileFactsServicePort> ConsumeServicePort
-    for (&mut Peak<H>, &mut F)
-{
-    fn consume(self, file: NumberedFile<'_>, _symbols: &mut Symbols) {
-        let (probe, facts) = self;
-        probe.syntax = file.completeness.syntax;
-        probe.fills = facts.fills_are_complete();
-        probe.elements = FileSummary::from(file.tree).elements;
-        let _tree = hint::black_box(file.tree);
-        probe.during = (probe.heap)();
+pub(super) struct ProbeReader<'a, S, F> {
+    probe: &'a mut S,
+    facts: &'a mut F,
+}
+impl<'a, S, F> From<(&'a mut S, &'a mut F)> for ProbeReader<'a, S, F> {
+    fn from((probe, facts): (&'a mut S, &'a mut F)) -> Self {
+        Self { probe, facts }
     }
 }
-struct Seen(Option<ObservedWalk>);
-impl NumberedConsumerServicePort for Seen {
-    type Session<'a, F>
-        = (&'a mut Self, &'a mut F)
-    where
-        Self: 'a,
-        F: FileFactsServicePort + 'a;
-}
-impl<F: FileFactsServicePort> ConsumeServicePort for (&mut Seen, &mut F) {
-    fn consume(self, file: NumberedFile<'_>, _symbols: &mut Symbols) {
-        self.0.0 = Some(ObservedWalk {
+impl<I, W, P, H: FnMut() -> HeapBytes, F: FileFactsServicePort> ConsumeServicePort
+    for ProbeReader<'_, ParseMemoryService<'_, I, W, P, H>, F>
+{
+    fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
+        let _live = hint::black_box(symbols);
+        let probe = self.probe;
+        probe.observed = Some(ObservedWalk {
             elements: FileSummary::from(file.tree).elements,
             completeness: file.completeness,
         });
-        let _notes = hint::black_box(file.notes);
-        let _words = hint::black_box(file.words);
+        match &probe.reading {
+            Reading::Peak => {
+                probe.fills = self.facts.fills_are_complete();
+                let _tree = hint::black_box(file.tree);
+                probe.during = (probe.heap)();
+            }
+            Reading::Seen => {
+                let _notes = hint::black_box(file.notes);
+                let _words = hint::black_box(file.words);
+            }
+            Reading::Render(context) => {
+                probe.outcome = Some(self.facts.render(
+                    RenderRequest {
+                        node: Position::from(0_u32),
+                        context,
+                    },
+                    file.fact_words,
+                ));
+            }
+        }
     }
 }
-struct RenderProbe<'a> {
-    context: &'a RenderContext,
-    outcome: Option<Result<RenderOutcome, WalkError>>,
-}
-impl NumberedConsumerServicePort for RenderProbe<'_> {
-    type Session<'a, F>
-        = (&'a mut Self, &'a mut F)
-    where
-        Self: 'a,
-        F: FileFactsServicePort + 'a;
-}
-impl<F: FileFactsServicePort> ConsumeServicePort for (&mut RenderProbe<'_>, &mut F) {
-    fn consume(self, file: NumberedFile<'_>, _symbols: &mut Symbols) {
-        let (probe, facts) = self;
-        probe.outcome = Some(facts.render(
-            RenderRequest {
-                node: Position::from(0_u32),
-                context: probe.context,
-            },
-            file.fact_words,
-        ));
-    }
+
+struct RetainedVisit {
+    elements: Count,
+    heap: HeapBytes,
 }

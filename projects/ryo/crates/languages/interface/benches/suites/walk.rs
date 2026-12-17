@@ -28,7 +28,7 @@ use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePor
 use ryo_language::walk::concepts::parse_memory::types::{
     HeapBytes, ParseMemorySample, ScratchShrinkSample,
 };
-use ryo_language::walk::interface::WalkScratch as _;
+use ryo_language::walk::concepts::walk_provider::interface::WalkScratchServicePort as _;
 use ryo_operators::prepare::types::{ColumnSet, Demand};
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
@@ -134,7 +134,7 @@ where
     inputs: Vec<(String, Vec<u8>)>,
 }
 
-/// Replay `WalkUseCase` + `NumberedWalk` single-parse visits across all four corpora.
+/// Replay `WalkServicePort` + `NumberedWalk` single-parse visits across all four corpora.
 pub(crate) struct WalkReplay;
 
 impl<I, D, R> ReplayCase<I, (I, D, R)> for WalkReplay

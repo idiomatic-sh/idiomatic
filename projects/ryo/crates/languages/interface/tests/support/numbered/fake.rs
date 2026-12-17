@@ -24,8 +24,10 @@ use ryo_language::connection::types::{
     Coverage, FileCompleteness, FileRelation, Fill, FillCompleteness, ProjectUse, Recognition,
     WalkRequest,
 };
-use ryo_language::walk::interface::{WalkFactoryServicePort, WalkScratch};
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkScratchServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
 use ryo_language::{CatalogService, CellsService};
 use ryo_operators::prepare::types::Demand;
 use ryo_operators::run::types::TextCarriage;
@@ -139,7 +141,7 @@ impl<I: Instruments> WalkFactoryServicePort for BatchWalkFactory<I> {
     }
 }
 
-/// Multi-file `WalkUseCase` replaying real corpus tree events into `FileTreeWriter`.
+/// Multi-file `WalkServicePort` replaying real corpus tree events into `FileTreeWriter`.
 pub(crate) struct BatchWalk<I> {
     /// Pre-indexed corpus file records keyed by file ordinal.
     files: Arc<HashMap<u32, FixtureFile>>,
@@ -173,7 +175,7 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         )
     }
 
-    fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self,_file: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -188,18 +190,18 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         }
     }
 
-    fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self,_file: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
 
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::FromFile(|file, out| {
             let mut owned = core::mem::take(out);
             let mut vec = Vec::from(owned);
@@ -335,7 +337,7 @@ pub(crate) struct BatchScratch {
     active: Option<()>,
 }
 
-impl WalkScratch for BatchScratch {
+impl WalkScratchServicePort for BatchScratch {
     fn reset_after_file(&mut self) {
         if let Some(mut scratch) = self.active.take() {
             scratch.reset_after_file();
@@ -410,7 +412,7 @@ impl<I: Instruments> WalkProviderServicePort for BatchWalk<I> {
     }
 }
 
-impl<Tree: TreeRead, I: Instruments, V: ParsedVisitServicePort<BatchWalk<I>>> WalkUseCase
+impl<Tree: TreeRead, I: Instruments, V: ParsedVisitServicePort<BatchWalk<I>>> WalkServicePort
     for WalkUseCaseImpl<(&BatchWalk<I>, &mut Tree, &mut BatchScratch, &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {

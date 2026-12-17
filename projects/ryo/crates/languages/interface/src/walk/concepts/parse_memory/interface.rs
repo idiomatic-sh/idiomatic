@@ -37,7 +37,7 @@ pub trait ParseMemoryServicePort {
     ///
     /// Returns [`NamingContractError`] if any routing or parity invariant fails.
     fn check_naming_routing(
-        &self,
+        &mut self,
         recognized_path: SourcePath<'_>,
         unrecognized_path: SourcePath<'_>,
         source: ByteSlice<'_>,
@@ -48,7 +48,7 @@ pub trait ParseMemoryServicePort {
     ///
     /// Returns [`ProjectContractError`] if any H1/H2 contract invariant is violated.
     fn check_project_wanted_gate(
-        &self,
+        &mut self,
         broken_manifest: BrokenManifestProbe<'_>,
         expected_per_file: PerFileSupport,
     ) -> Result<(), ProjectContractError>;
@@ -58,7 +58,7 @@ pub trait ParseMemoryServicePort {
     ///
     /// Returns [`RenderContractError`] if any H3 contract invariant is violated.
     fn check_render_capability(
-        &self,
+        &mut self,
         recognized_path: SourcePath<'_>,
         source: ByteSlice<'_>,
         expected_render: RenderSupport,

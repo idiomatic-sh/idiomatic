@@ -1,15 +1,16 @@
 //! Unit tests for `NumberedWalk` validation and walk error mapping.
+use crate::walk::concepts::walk_provider::types::EmptyScratchReader;
 use super::schema::NumberedWalk;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, FixedNames, FixedWord, SourcePath};
 use crate::author::types_test::author_fixture;
-use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
+use crate::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
 use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
 use crate::connection::concepts::fixed::interface::FixedServicePort as _;
-use crate::connection::concepts::language_connection::interface::WalkEngine as _;
+use crate::connection::concepts::language_connection::interface::WalkEngineServicePort as _;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
@@ -28,7 +29,9 @@ use crate::connection::types::{
     NoteRequest, ProjectUse, Recognition, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk::constants::NO_CONFIGURATION;
-use crate::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
+use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use crate::walk::concepts::walk_provider::interface::WalkScratchServicePort;
+use crate::walk::concepts::walk_provider::interface::WalkServicePort;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_operators::run::types::TextCarriage;
@@ -68,7 +71,7 @@ macro_rules! stub_walk {
             type File<'f> = ();
             type Renderer = NoSyntaxRenderer;
             ryo_relations::each_relation!(crate::no_fillers);
-            fn completeness(_: &()) -> FileCompleteness {
+            fn completeness(&self,_: &()) -> FileCompleteness {
                 FileCompleteness {
                     syntax: SyntaxCompleteness::Complete,
                     lexical: SyntaxCompleteness::Complete,
@@ -77,16 +80,16 @@ macro_rules! stub_walk {
             fn coverage(&self, _: Relation) -> Coverage {
                 Coverage::Absent(AbsenceCause::NoSuchConstruct)
             }
-            fn fills_are_complete(_: &()) -> FillCompleteness {
+            fn fills_are_complete(&self,_: &()) -> FillCompleteness {
                 FillCompleteness::Complete
             }
-            fn named<Sink>() -> crate::connection::concepts::fillers::interface::NamedFills<Self, Sink>
+            fn named<Sink>(&self) -> crate::connection::concepts::fillers::interface::NamedFills<Self, Sink>
             where
                 Sink: ryo_table::table_fill::interface::TableFillServicePort + ?Sized,
             {
                 crate::connection::concepts::fillers::interface::NamedFills::Unsupported
             }
-            fn notes() -> crate::connection::concepts::fillers::interface::FileNotes<Self> {
+            fn notes(&self) -> crate::connection::concepts::fillers::interface::FileNotes<Self> {
                 crate::connection::concepts::fillers::interface::FileNotes::Absent
             }
             fn spells(&self, kind: KindBits) -> TextCarriage {
@@ -117,7 +120,7 @@ macro_rules! stub_walk {
                 &'a mut V,
             )>;
 
-            type Scratch = ();
+            type Scratch = EmptyScratchReader;
             const KIND_COUNT: Count =
                 ryo_table::table::types::Count(4_usize);
             fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -149,8 +152,8 @@ macro_rules! stub_walk {
             }
         }
 
-        impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort,V: ParsedVisitServicePort<$name>> WalkUseCase
-            for WalkUseCaseImpl<(&$name, &mut Tree, &mut (), &mut V)>
+        impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort,V: ParsedVisitServicePort<$name>> WalkServicePort
+            for WalkUseCaseImpl<(&$name, &mut Tree, &mut EmptyScratchReader, &mut V)>
         {
             fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
                 $outcome
@@ -257,7 +260,7 @@ struct TrackingScratch {
     buf: Vec<u8>,
 }
 
-impl WalkScratch for TrackingScratch {
+impl WalkScratchServicePort for TrackingScratch {
     fn reset_after_file(&mut self) {
         self.resets += 1_usize;
         self.buf.clear();
@@ -305,7 +308,7 @@ impl Fillers for GatedWalk {
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
-    fn completeness((): &()) -> FileCompleteness {
+    fn completeness(&self,(): &()) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -318,16 +321,16 @@ impl Fillers for GatedWalk {
             Metadata::Words => Coverage::Answers,
         }
     }
-    fn fills_are_complete((): &()) -> FillCompleteness {
+    fn fills_are_complete(&self,(): &()) -> FillCompleteness {
         FillCompleteness::Complete
     }
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::Absent
     }
     fn spells(&self, _: KindBits) -> TextCarriage {
@@ -397,7 +400,7 @@ impl WalkProviderServicePort for GatedWalk {
     }
 }
 
-impl<Tree: TreeRead, V: ParsedVisitServicePort<GatedWalk>> WalkUseCase
+impl<Tree: TreeRead, V: ParsedVisitServicePort<GatedWalk>> WalkServicePort
     for WalkUseCaseImpl<(&GatedWalk, &mut Tree, &mut TrackingScratch, &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {

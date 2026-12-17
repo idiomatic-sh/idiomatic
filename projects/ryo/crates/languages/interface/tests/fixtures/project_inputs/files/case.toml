@@ -6,20 +6,30 @@ workload = "Select the file classifier and use it on a nested package manifest."
 producer = "The basename package.json is in the supplied manifest names and therefore denotes configuration."
 
 [components]
+"language.walk_dependencies.project" = "src/walk/concepts/walk_dependencies/service.rs"
 "language.walk_dependencies.parts" = "src/walk/concepts/bound_walk/service.rs"
 "language.project_inputs.files" = "src/project/concepts/inputs/service.rs"
 
 [entry_clocks]
+"language.walk_dependencies.project" = "ryo_language::walk::concepts::walk_dependencies::service::WalkDependenciesService.project"
 "language.walk_dependencies.parts" = "ryo_language::walk::concepts::bound_walk::service::BoundWalkService.parts"
 "language.project_inputs.files" = "ryo_language::project::concepts::inputs::service::InputsService.files"
 
 [operations]
+"language.walk_dependencies.project" = 1
 "language.walk_dependencies.parts" = 1
 "language.project_inputs.files" = 1
 
 [expected_outputs]
+"language.walk_dependencies.project" = ["primary-role"]
 "language.walk_dependencies.parts" = ["primary-role"]
 "language.project_inputs.files" = ["primary-role"]
+
+[[points]]
+operation = "language.walk_dependencies.project"
+point = "ryo_language::walk::concepts::walk_dependencies::service::WalkDependenciesService.project"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "language.walk_dependencies.parts"

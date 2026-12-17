@@ -6,10 +6,10 @@ workload = "Select the second keyed fill arm in reversed token-link declaration 
 producer = "Handwritten keyed request with independent expected answers."
 
 [components]
-"language.walk.match_key" = "src/walk/service.rs"
+"language.walk.match_key" = "src/walk/concepts/fill_key/service.rs"
 
 [entry_clocks]
-"language.walk.match_key" = "ryo_language::walk::service::FillKeyService.key_ordinal"
+"language.walk.match_key" = "ryo_language::walk::concepts::fill_key::service::FillKeyService.key_ordinal"
 
 [operations]
 "language.walk.match_key" = 1
@@ -19,7 +19,7 @@ producer = "Handwritten keyed request with independent expected answers."
 
 [[points]]
 operation = "language.walk.match_key"
-point = "ryo_language::walk::service::FillKeyService.key_ordinal"
+point = "ryo_language::walk::concepts::fill_key::service::FillKeyService.key_ordinal"
 calls = 1
 counts = {}
 

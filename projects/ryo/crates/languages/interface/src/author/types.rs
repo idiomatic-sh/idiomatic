@@ -255,18 +255,6 @@ pub enum SyntaxCompleteness {
 /// Owned byte buffer backing `Bytes` mutations inside `ryo_language`.
 type ByteBuffer = Vec<u8>;
 
-/// Four little-endian bytes encoding a 32-bit word (`NameNote`, `FixedWord`).
-type LeWordBytes = [u8; 4];
-
-/// Static byte array passed to `const fn literal` constructors.
-type StaticBytes<const N: usize> = &'static [u8; N];
-
-/// Empty static string constructed without a string literal for `const fn` fallbacks.
-const EMPTY_STR: &str = match core::str::from_utf8(&[]) {
-    Ok(text) => text,
-    Err(_) => panic!("empty slice is valid UTF-8"),
-};
-
 impl<'a> From<&'a Bytes> for ByteSlice<'a> {
     fn from(bytes: &'a Bytes) -> Self {
         ByteSlice::from(bytes.0.as_slice())
@@ -282,35 +270,6 @@ impl AsMut<ByteBuffer> for Bytes {
         &mut self.0
     }
 }
-impl NameNote {
-    /// Constructs a `NameNote` from its four little-endian bytes.
-    #[inline]
-    #[must_use = "discarding the decoded name note drops the word"]
-    pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
-        Self(u32::from_le_bytes(bytes))
-    }
-}
-
-impl ManifestName {
-    /// Constructs a `ManifestName` from a static UTF-8 byte literal.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `bytes` is not valid UTF-8.
-    #[inline]
-    #[must_use = "discarding the manifest name literal drops the identifier"]
-    pub const fn literal<const N: usize>(bytes: StaticBytes<N>) -> Self {
-        let decoded = core::str::from_utf8(bytes);
-        assert!(
-            decoded.is_ok(),
-            "ManifestName::literal requires valid UTF-8 bytes",
-        );
-        match decoded {
-            Ok(text) => Self(text),
-            Err(_) => Self(EMPTY_STR),
-        }
-    }
-}
 
 impl From<Vec<EntryObservation>> for ObservedEntries {
     /// Sorts `entries` stably by path (retaining duplicate paths and their relative order).
@@ -322,31 +281,5 @@ impl From<Vec<EntryObservation>> for ObservedEntries {
 impl AsRef<[EntryObservation]> for ObservedEntries {
     fn as_ref(&self) -> &[EntryObservation] {
         &self.0
-    }
-}
-impl Why {
-    /// Constructs a `Why` from a static UTF-8 byte literal.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `bytes` is not valid UTF-8.
-    #[inline]
-    #[must_use = "discarding the reason literal drops the explanation"]
-    pub const fn literal<const N: usize>(bytes: StaticBytes<N>) -> Self {
-        let decoded = core::str::from_utf8(bytes);
-        assert!(decoded.is_ok(), "Why::literal requires valid UTF-8 bytes");
-        match decoded {
-            Ok(text) => Self(text),
-            Err(_) => Self(EMPTY_STR),
-        }
-    }
-}
-
-impl FixedWord {
-    /// Constructs a `FixedWord` from its four little-endian bytes.
-    #[inline]
-    #[must_use = "discarding the fixed word drops the handle"]
-    pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
-        Self(u32::from_le_bytes(bytes))
     }
 }

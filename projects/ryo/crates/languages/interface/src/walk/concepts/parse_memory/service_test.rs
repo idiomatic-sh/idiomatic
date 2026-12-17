@@ -1,5 +1,6 @@
 //! Unit tests exercising every passing and failing branch of `check_parse_memory_multiplier`,
 //! `check_scratch_high_water_shrink`, and `check_naming_routing`.
+use crate::walk::concepts::walk_provider::types::EmptyScratchReader;
 use super::constants::MIN_PARSE_MEMORY_SAMPLE_BYTES;
 use super::errors::{
     NamingContractError, ParseMemoryError, ProjectContractError, RenderContractError,
@@ -41,8 +42,9 @@ use crate::project::concepts::provider::interface::{
 };
 
 use crate::walk::constants::NO_CONFIGURATION;
-use crate::walk::interface::{WalkProviderServicePort, WalkUseCase};
-use crate::walk::service_test::WalkLeafLog;
+use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use crate::walk::concepts::walk_provider::interface::WalkServicePort;
+use crate::walk::concepts::fill_key::service_test::WalkLeafLog;
 use instrumentation::{Instruments, Off, PointName};
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
@@ -86,7 +88,7 @@ impl<I: Instruments> Fillers for FakeWalk<I> {
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self,file: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: file.syntax,
             lexical: SyntaxCompleteness::Complete,
@@ -97,18 +99,18 @@ impl<I: Instruments> Fillers for FakeWalk<I> {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self,file: &Self::File<'_>) -> FillCompleteness {
         file.fills
     }
 
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
 
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::Absent
     }
 
@@ -141,7 +143,7 @@ impl<I: Instruments> WalkProviderServicePort for FakeWalk<I> {
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
-    type Scratch = ();
+    type Scratch = EmptyScratchReader;
     const KIND_COUNT: Count = Count(1_usize);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -188,8 +190,8 @@ impl<I: Instruments> WalkProviderServicePort for FakeWalk<I> {
     }
 }
 
-impl<Tree: TreeRead, I: Instruments, V: ParsedVisitServicePort<FakeWalk<I>>> WalkUseCase
-    for WalkUseCaseImpl<(&FakeWalk<I>, &mut Tree, &mut (), &mut V)>
+impl<Tree: TreeRead, I: Instruments, V: ParsedVisitServicePort<FakeWalk<I>>> WalkServicePort
+    for WalkUseCaseImpl<(&FakeWalk<I>, &mut Tree, &mut EmptyScratchReader, &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, (), visit) = &mut self.0;
