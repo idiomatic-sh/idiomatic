@@ -44,6 +44,7 @@ rules = [
   { rule = "idiomatic.arch/behavior-implementation-name@0.1.1", include = ["crates/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/tests/**", "**/tests.rs", "**/fixtures/**", "**/fixtures.rs", "**/cases.rs", "**/acceptance.rs"], params = { sdk-roles = [
     { path = "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort", role = "WalkUseCase" },
     { path = "ryo_language::project::concepts::provider::interface::ProviderServicePort", role = "ProjectUseCase" },
+    { path = "ryo_language::project::concepts::provider::interface::PerFileServicePort", role = "ProjectUseCase" },
     { path = "ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort", role = "SyntaxOutboundPort" },
   ] }, description = "Check the concrete owner of a behavior contract independently of whether its name already looks like a dependency." },
   { rule = "idiomatic.arch/behavior-role-name@0.1.0", include = ["crates/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/tests/**", "**/tests.rs", "**/fixtures/**", "**/fixtures.rs", "**/cases.rs", "**/acceptance.rs"], description = "Discover behavior in production traits and require a role-specific name, including callbacks and nested services." },
@@ -1094,4 +1095,24 @@ then.only = ["idiomatic.arch/layer-order"]
 then.findings = [
   { rule = "idiomatic.arch/layer-order", path = "crates/edges/cli/Cargo.toml", line = 1 },
   { rule = "idiomatic.arch/layer-order", path = "crates/languages/adapters/rust/Cargo.toml", line = 1 },
+]
+
+
+[[scenarios]]
+id = "per-file-is-a-project-capability"
+scenario = "The project entry may implement the SDK's per-file capability. The capability alone cannot replace the main project contract. Other traits with the same name retain their service role."
+given.files.'crates/languages/adapters/full/src/inbound/use_cases/project/use_case.rs' = '''
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
+use ryo_language::project::concepts::provider::interface::PerFileServicePort as FileReader;
+struct ProjectUseCaseImpl;
+impl ProviderServicePort for ProjectUseCaseImpl {}
+impl FileReader for ProjectUseCaseImpl {}
+'''
+given.files.'crates/languages/adapters/partial/src/inbound/use_cases/project/use_case.rs' = 'use ryo_language::project::concepts::provider::interface::PerFileServicePort; struct ProjectUseCaseImpl; impl PerFileServicePort for ProjectUseCaseImpl {}'
+given.files.'crates/languages/adapters/foreign/src/inbound/use_cases/project/use_case.rs' = 'use other::PerFileServicePort; struct ProjectUseCaseImpl; impl PerFileServicePort for ProjectUseCaseImpl {}'
+then.only = ["idiomatic.arch/behavior-implementation-name", "idiomatic.arch/executable-implements-role"]
+then.findings = [
+  { rule = "idiomatic.arch/executable-implements-role", path = "crates/languages/adapters/partial/src/inbound/use_cases/project/use_case.rs" },
+  { rule = "idiomatic.arch/behavior-implementation-name", path = "crates/languages/adapters/foreign/src/inbound/use_cases/project/use_case.rs", line = 1 },
+  { rule = "idiomatic.arch/executable-implements-role", path = "crates/languages/adapters/foreign/src/inbound/use_cases/project/use_case.rs" },
 ]

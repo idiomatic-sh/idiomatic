@@ -1,3 +1,7 @@
+## 0.3.50
+
+Recognize the language SDK's per-file project capability on the project use case. Keep the primary provider contract mandatory.
+
 ## 0.3.49
 
 Check the ownership of borrowed session types at their component factories.
