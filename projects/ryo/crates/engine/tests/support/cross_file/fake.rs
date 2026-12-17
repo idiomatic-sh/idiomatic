@@ -85,7 +85,9 @@ impl<R> DispatchServicePort<CrossFileStore> for Pair<'_, R>
 where
     R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<CrossFileStore>, CrossFileError> + Sync,
 {
-    fn spread(self, _jobs: CrossFileJobs) -> Result<JobAnswers<CrossFileStore>, CrossFileError> {
+    fn spread(self, jobs: CrossFileJobs) -> Result<JobAnswers<CrossFileStore>, CrossFileError> {
+        assert_eq!(jobs.group_count, Count::from(2_usize));
+        assert_eq!(jobs.registered_work, Count::from(128_usize));
         let width = self.0.width();
         let mut all = (self.1)(ShardOrdinal::from(1_u32), width)?;
         all += (self.1)(ShardOrdinal::from(0_u32), width)?;

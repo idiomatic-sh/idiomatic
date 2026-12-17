@@ -13,10 +13,11 @@ use ryo_operators::file_resources::interface::FileResourcesServicePort as _;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::errors::RenderContext;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort as _;
+use ryo_operators::prepare::types::{BoundObservationPlace, ObservationBindingId, RuleOrdinal};
 use ryo_operators::render_rows::interface::RenderRowsServicePort as _;
 use ryo_operators::render_rows::types::RenderOutcome;
 use ryo_operators::render_rows::types::RenderRequest;
-use ryo_operators::run::types::RunPhase;
+use ryo_operators::run::types::{HeldRows, RunPhase};
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_tree::tree_read::types::FileColumns;
@@ -73,6 +74,14 @@ where
     let inputs = J::Inputs::from((inputs, (), ()));
     assert!(
         matches!(inputs.phase(), RunPhase::AfterLastFile(subjects) if subjects.0.len() == 1_usize)
+    );
+
+    let observation = BoundObservationPlace {
+        rule: RuleOrdinal::from(1_u32),
+        input: ObservationBindingId::from(7_u32),
+    };
+    assert!(
+        matches!(inputs.observation(observation), HeldRows::Withheld(id) if u32::from(id) == 7_u32)
     );
 
     let mut dict =

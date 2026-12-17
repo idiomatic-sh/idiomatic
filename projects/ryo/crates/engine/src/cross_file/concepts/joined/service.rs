@@ -265,8 +265,8 @@ where
         )
     }
 
-    fn observation(&self, _place: BoundObservationPlace) -> HeldRows<S::Table> {
-        HeldRows::Withheld(0_u32.into())
+    fn observation(&self, place: BoundObservationPlace) -> HeldRows<S::Table> {
+        HeldRows::Withheld(u32::from(place.input).into())
     }
 
     fn tree(&self) -> &FileColumns {

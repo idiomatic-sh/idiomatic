@@ -220,3 +220,42 @@ where
     assert_eq!(published, vec![0_u32]);
     assert_eq!(polled, 2_usize);
 }
+
+#[test]
+fn translated_ids_must_fit_and_nodes_cannot_alias_null() {
+    check_identifiers(&super::factory::new(Off));
+}
+
+fn check_identifiers<P>(policy: &P)
+where
+    P: PackingServicePort,
+{
+    let mut worker = crate::scan::service_test::worker(
+        Store::default().worker(WorkerShare(Count::from(1_usize))),
+    );
+    let mut store = worker.writes();
+    let prepared = store.prepare(&sample_shape());
+    let mut writer = store.write(&prepared, RowCount::from(1_usize));
+    let file = CellWord::from(2_u64);
+    let node = CellWord::from(u64::from(u32::MAX));
+    let word = CellWord::from(3_u64);
+    writer.row(&[file, node, word, CellWord::from(99_u64)]);
+    let table = writer.finish();
+    let mut nums = MapNumbers {
+        files: vec![(0, u64::from(u32::MAX)), (2, 1_u64 << 32_u32)],
+        words: vec![(3, u64::MAX)],
+        fail_word: None,
+    };
+    for (column, expected) in [
+        (0_u32, TableError::UnboundFile { file }),
+        (1_u32, TableError::UnboundNode { node }),
+        (2_u32, TableError::UnboundWord { word }),
+    ] {
+        let result = P::Session::from((policy, store.reborrow(), &mut nums)).pack(
+            &table,
+            CellWord::from(0_u64),
+            &[ColumnNumber::from(column)],
+        );
+        assert_eq!(result.err(), Some(expected));
+    }
+}

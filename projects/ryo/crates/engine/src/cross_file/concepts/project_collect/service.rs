@@ -528,7 +528,7 @@ where {
             &self.policy.policy.writers,
             (&mut *self.binding.0, FxHashMap::default()),
         ));
-        writers.open(wanted);
+        ProjectTablesWriterServicePort::open(&mut writers, wanted);
         ProjectCollectServicePort::observer(self.policy).leave(
             numbers_start,
             &[MeasurementCount {
@@ -595,7 +595,7 @@ where {
         }
         drop(symbols);
 
-        let packed_tables = ProjectTablesWriterServicePort::pack(writers, wanted)?;
+        let packed_tables = ProjectTablesWriterServicePort::pack_relations(writers, wanted)?;
 
         let mut refused: Vec<Refused> = answer
             .refused

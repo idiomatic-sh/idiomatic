@@ -1,24 +1,17 @@
 //! Build project relations once for each unique layout and serve subsequent file visits.
-use super::interface::PopulationReadServicePort;
 use super::interface::PopulationServicePort;
-use super::types::PartSource;
-use super::types::PopulationBuild;
-use super::types::PopulationCatalog;
-use super::types::PopulationPart;
-use super::types::PopulationParts;
-use super::types::PrecollectedProviderOutput;
-use super::types::ProjectPopulation;
-use super::types::ProjectSourceParts;
-use super::types::RelationFileSlice;
-use super::types::RuleProjectRelations;
-use super::types::VisitContext;
-use super::types::VisitReadRequest;
+use super::interface::{PopulationLayoutServicePort, PopulationReadServicePort};
+use super::types::{
+    PartSource, PopulationBuild, PopulationCatalog, PopulationPart, PopulationParts,
+    PrecollectedProviderOutput, ProjectPopulation, ProjectSourceParts, RelationFileSlice,
+    RuleProjectRelations, VisitContext, VisitReadRequest,
+};
 use crate::cross_file::concepts::project_collect::types::ObservedBatch;
 use crate::cross_file::concepts::project_collect::types::ProjectRowCollector;
 use crate::cross_file::concepts::project_collect::types::ReceiptCheck;
 use crate::cross_file::concepts::project_collect::types::SliceFailure;
 use crate::cross_file::concepts::project_writing::interface::{
-    ProjectTablesWriterServicePort as _, ProjectWritingServicePort, SliceServicePort as _,
+    ProjectTablesWriterServicePort, ProjectWritingServicePort, SliceServicePort as _,
     VisitWriterServicePort as _,
 };
 use crate::cross_file::interface::PopulationReachServicePort;
@@ -39,10 +32,7 @@ use instrumentation::MeasurementCount;
 use rustc_hash::FxHashMap;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
-use ryo_language::author::types::FilePath;
-use ryo_language::author::types::ObservedEntries;
-use ryo_language::author::types::Repository;
-use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::{FilePath, ObservedEntries, Repository, SourcePath};
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
 use ryo_language::connection::concepts::language_port::types::FileNote;
@@ -68,8 +58,7 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::pack_tables::interface::PackTablesServicePort;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::Count;
+use ryo_table::table::types::{CellKind, Count};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_table::tables::types::WorkerShare;
@@ -316,7 +305,7 @@ where
             &self.selected.binding.0,
             (&mut *self.binding.1, FxHashMap::default()),
         ));
-        writers.open(kept);
+        ProjectTablesWriterServicePort::open(&mut writers, kept);
         let mut partials = Vec::new();
         if writers
             .drain_into_writers(collector, &symbols, &all_paths, words, &mut partials)
@@ -328,6 +317,23 @@ where
         }
         writers.slice(kept, &all_paths)
     }
+}
+impl<L, F, Cat, Desc, Sym, I, P, D, R, O: FileProject, S: Tables> PopulationLayoutServicePort<S>
+    for PopulationService<
+        &PopulationService<PopulationParts<L, F, Cat, Desc, Sym, P, D>, (R, I)>,
+        (&O, &mut S),
+    >
+where
+    L: LanguagePort<Instruments = I>,
+    F: StoreFactory + Send + Sync,
+    Cat: Catalog,
+    Desc: Description,
+    Sym: SymbolTable + Send + Sync,
+    P: FormServicePort + Send + Sync + Clone,
+    D: InternServicePort<Instruments = I>,
+    R: ProjectWritingServicePort<Kit = I>,
+    I: Instruments + Clone,
+{
     /// Evaluates one distinct ordered relation set and records its parts on `PerFile` success.
     fn evaluate_relation_set(
         self,
@@ -364,9 +370,7 @@ where
         let new_slices = if kept.is_empty() {
             Vec::new()
         } else {
-            let Ok(slices) =
-                PopulationService::from((self.selected, (self.binding.0, &mut *self.binding.1)))
-                    .collect_precollected_slices(inputs, &kept, &mut build.words)
+            let Ok(slices) = self.collect_precollected_slices(inputs, &kept, &mut build.words)
             else {
                 return ProjectReach::WholeProject;
             };
@@ -473,8 +477,11 @@ where
                 let _prev = reach.insert(ordinal, *cached);
                 continue;
             }
-            let verdict = PopulationService::from((self.selected, (self.binding, &mut store)))
-                .evaluate_relation_set(inputs, &rels, &mut build);
+            let verdict = <PopulationService<_, _> as PopulationServicePort>::Layout::from((
+                self.selected,
+                (self.binding, &mut store),
+            ))
+            .evaluate_relation_set(inputs, &rels, &mut build);
             let _prev = reach.insert(ordinal, verdict);
             set_outcomes.push((rels, verdict));
         }
@@ -542,6 +549,12 @@ where
     where
         Self: 'a,
         O: FileProject + 'a;
+    type Layout<'a, O, S>
+        = PopulationService<&'a Self, (&'a O, &'a mut S)>
+    where
+        Self: 'a,
+        O: FileProject + 'a,
+        S: Tables + 'a;
     fn supports_in_visit(&self, inventory: &[FilePath], in_visit: &[Relation]) -> Presence {
         if inventory.is_empty() || in_visit.is_empty() {
             return Presence::Absent;

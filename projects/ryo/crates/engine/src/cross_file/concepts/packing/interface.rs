@@ -28,7 +28,7 @@ pub trait PackingServicePort: Send + Sync {
     /// Recorder used for all packed blocks.
     type Kit: Instruments;
     /// Borrow the recorder for a scoped session.
-    fn observer(&self) -> &Self::Kit;
+    fn packing_observer(&self) -> &Self::Kit;
     /// Bind the worker writer and this source's number mapping.
     type Session<'a, W, N>: From<(&'a Self, W, &'a mut N)> + PackServicePort<W::Store>
     where

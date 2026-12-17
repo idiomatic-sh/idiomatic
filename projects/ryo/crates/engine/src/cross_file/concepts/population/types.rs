@@ -184,16 +184,17 @@ pub(crate) struct PrecollectedProviderOutput {
 }
 
 /// Mutable build accumulator threaded across relation sets during population construction.
-pub(crate) struct PopulationBuild<K>
+#[derive(Debug)]
+pub struct PopulationBuild<K>
 where
     K: Send + Sync + 'static,
 {
     /// Symbol dictionary collecting spellings from precollected tables.
-    pub words: Dictionary,
+    pub(crate) words: Dictionary,
     /// Per-relation population parts accumulated so far.
-    pub parts: FxHashMap<Relation, PopulationPart<K>>,
+    pub(crate) parts: FxHashMap<Relation, PopulationPart<K>>,
     /// Distinct in-visit relations accumulated across eligible sets.
-    pub visit_relations: Vec<Relation>,
+    pub(crate) visit_relations: Vec<Relation>,
 }
 
 /// Ordered, deduplicated project-scope catalog relations read by one selected rule.

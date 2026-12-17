@@ -33,7 +33,7 @@ pub trait ProjectWritingServicePort: Send + Sync + Clone {
     /// Instrumentation used when opening writers.
     type Kit: Instruments;
     /// Recorder for the writer allocation pass.
-    fn observer(&self) -> &Self::Kit;
+    fn writing_observer(&self) -> &Self::Kit;
     /// Bind a packed input block and a column sink.
     type Slice<'a, K, W>: From<(&'a Self, (Option<&'a K>, &'a mut W))> + SliceServicePort
     where
@@ -115,7 +115,10 @@ pub trait ProjectTablesWriterServicePort<S: Tables> {
     /// # Errors
     ///
     /// Releases remaining writers and propagates storage errors.
-    fn pack(self, wanted: &[Relation]) -> Result<BTreeMap<Relation, S::Packed>, FileRefusal>;
+    fn pack_relations(
+        self,
+        wanted: &[Relation],
+    ) -> Result<BTreeMap<Relation, S::Packed>, FileRefusal>;
     /// Slice the finished relations by the unique file column.
     ///
     /// # Errors

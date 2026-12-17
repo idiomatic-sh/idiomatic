@@ -30,7 +30,7 @@ impl<I: Instruments> PackingService<I> {
 }
 impl<I: Instruments> PackingServicePort for PackingService<I> {
     type Kit = I;
-    fn observer(&self) -> &Self::Kit {
+    fn packing_observer(&self) -> &Self::Kit {
         &self.policy
     }
     type Session<'a, W, N>
@@ -82,7 +82,7 @@ impl<S: Tables, I: Instruments, W: WorkerWriteServicePort<Store = S>, N: CarryNu
         retained: &[ColumnNumber],
     ) -> Result<S::Packed, TableError> {
         let (store, numbers) = &mut self.binding;
-        PackingServicePort::observer(self.policy).measure_result(
+        PackingServicePort::packing_observer(self.policy).measure_result(
             concat!(module_path!(), stringify!(::pack)).into(),
             || {
                 let origin = numbers.file(home)?;
@@ -130,9 +130,20 @@ impl<S: Tables, I: Instruments, W: WorkerWriteServicePort<Store = S>, N: CarryNu
                         let mapped = match kind {
                             _ if word == absent => word,
                             CellKind::File if word == home => origin,
-                            CellKind::File => numbers.file(word)?,
+                            CellKind::File => {
+                                let file = numbers.file(word)?;
+                                if u32::try_from(u64::from(file)).is_err() {
+                                    return Err(TableError::UnboundFile { file: word });
+                                }
+                                file
+                            }
                             CellKind::Symbol => {
-                                CarryNumbersServicePort::word(&mut **numbers, word)?
+                                let translated_word =
+                                    CarryNumbersServicePort::word(&mut **numbers, word)?;
+                                if u32::try_from(u64::from(translated_word)).is_err() {
+                                    return Err(TableError::UnboundWord { word });
+                                }
+                                translated_word
                             }
                             CellKind::Node => {
                                 let node = u32::try_from(u64::from(word))

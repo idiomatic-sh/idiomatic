@@ -2,7 +2,9 @@
 //! `cross_file`.
 use super::concepts::carry::types::FinalizeState;
 use super::concepts::evaluate::types::EvaluationServices;
+use super::concepts::population::interface::PopulationLayoutServicePort;
 use super::concepts::population::service_test::{DummyWalkEngine, PanicOnPerFileProjectEngine};
+use super::concepts::population::types::{PopulationBuild, PopulationParts, ProjectSourceParts};
 use super::concepts::{
     carry, evaluate, framing, joined, last_reader, packing, population, project_collect,
     project_writing, readiness, repeats,
@@ -14,12 +16,18 @@ use super::interface::{
 use super::types::{CrossFileAnswers, CrossFileWorkers};
 use crate::cross_file::types::ClosedPopulations;
 use crate::missing::interface::MissingServicePort;
+use ryo_language::author::types::{
+    DependencyFingerprint, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries,
+    ObservedEntryState, ProjectDependency, ProjectDependencyState, ProjectEntries,
+    ProjectSearchScope, RootPath, SourcePath, ToolMessage,
+};
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_plan::expansion::types::{EmitSubject, PlanEmit, RuleEmit};
 use ryo_programs::load::types::ProgramParts;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 use super::errors::CrossFileError;
 use super::interface::CrossFileServicePort;
@@ -36,12 +44,10 @@ use crate::spread::interface::{DispatchServicePort, SpreadServicePort};
 use crate::spread::types::{CrossFileJobs, JobAnswers};
 
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
-use crate::scan::types::{CarriedInput, CutFrontier};
 use crate::scan::types::{BindingPlace, RuleAnswer};
+use crate::scan::types::{CarriedInput, CutFrontier};
 
 use super::concepts::population::interface::{PopulationReadServicePort, PopulationServicePort};
-use super::concepts::population::types::PopulationParts;
-use super::concepts::population::types::ProjectSourceParts;
 use crate::completeness::types::CompletenessParts;
 use crate::host_tables::types::HostValue;
 use crate::scan::errors::FileRefusal;
@@ -51,19 +57,6 @@ use crate::scan::types::{BindingLayout, FileBytes, RequestPlace, ScanBinding};
 use instrumentation::Instruments;
 use instrumentation::Off;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
-use ryo_language::author::types::DependencyFingerprint;
-use ryo_language::author::types::EntryObservation;
-use ryo_language::author::types::FilePath;
-use ryo_language::author::types::GivenProjectInventory;
-use ryo_language::author::types::ObservedEntries;
-use ryo_language::author::types::ObservedEntryState;
-use ryo_language::author::types::ProjectDependency;
-use ryo_language::author::types::ProjectDependencyState;
-use ryo_language::author::types::ProjectEntries;
-use ryo_language::author::types::ProjectSearchScope;
-use ryo_language::author::types::RootPath;
-use ryo_language::author::types::SourcePath;
-use ryo_language::author::types::ToolMessage;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::errors::LanguageError;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
@@ -261,7 +254,34 @@ impl<T: PopulationServicePort, O: FileProject> PopulationReadServicePort<T::Popu
             .build_project_population(programs, selected, inputs)
     }
 }
+
+struct RecordingLayout<L>(L);
+impl<'a, T: PopulationServicePort, O: FileProject, S: Tables>
+    From<(&'a RecordingBuilder<T>, (&'a O, &'a mut S))> for RecordingLayout<T::Layout<'a, O, S>>
+{
+    fn from((owner, state): (&'a RecordingBuilder<T>, (&'a O, &'a mut S))) -> Self {
+        Self(T::Layout::from((&owner.inner, state)))
+    }
+}
+impl<S: Tables, L: PopulationLayoutServicePort<S>> PopulationLayoutServicePort<S>
+    for RecordingLayout<L>
+{
+    fn evaluate_relation_set(
+        self,
+        inputs: &ProjectInputs<'_>,
+        rels: &[Relation],
+        build: &mut PopulationBuild<S::Packed>,
+    ) -> ProjectReach {
+        self.0.evaluate_relation_set(inputs, rels, build)
+    }
+}
 impl<T: PopulationServicePort> PopulationServicePort for RecordingBuilder<T> {
+    type Layout<'a, O, S>
+        = RecordingLayout<T::Layout<'a, O, S>>
+    where
+        Self: 'a,
+        O: FileProject + 'a,
+        S: Tables + 'a;
     type Sources = T::Sources;
     fn sources(&self) -> &Self::Sources {
         self.inner.sources()

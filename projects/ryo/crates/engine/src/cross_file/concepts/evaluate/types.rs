@@ -50,28 +50,29 @@ pub enum RepeatSeeded {
 }
 
 /// Pure request inputs for evaluating one ready cross-file work entry.
+#[derive(Debug)]
 pub struct ReadyEntryInput<'a, S, H, O>
 where
     S: Tables,
 {
     /// Coordinator-joined handovers holding per-file frontiers.
-    pub(crate) joined: &'a JoinedHandovers<S>,
+    pub(super) joined: &'a JoinedHandovers<S>,
     /// Work entry being evaluated.
-    pub(crate) entry: &'a WorkEntry,
+    pub(super) entry: &'a WorkEntry,
     /// Cross-file request owning the rule and files.
-    pub(crate) req: &'a CrossFileRequest<'a, H, O>,
+    pub(super) req: &'a CrossFileRequest<'a, H, O>,
     /// Canonical binding descriptor.
-    pub(crate) binding: &'a ScanBinding,
+    pub(super) binding: &'a ScanBinding,
     /// Rule cut classification.
-    pub(crate) cut: &'a RuleCut,
+    pub(super) cut: &'a RuleCut,
     /// Optional closed project population collected for this request.
-    pub(crate) population: Option<&'a CollectedPopulation<S::Packed>>,
+    pub(super) population: Option<&'a CollectedPopulation<S::Packed>>,
     /// Sorted syntax-rejected file paths excluded from evaluation.
-    pub(crate) skipped: &'a [FilePath],
+    pub(super) skipped: &'a [FilePath],
     /// Plan-node incomplete reads fed to `restrict_uncertain`.
-    pub(crate) incomplete: &'a [IncompleteRead],
+    pub(super) incomplete: &'a [IncompleteRead],
     /// Whether readiness reported any partial reads.
-    pub(crate) partial_presence: PartialPresence,
+    pub(super) partial_presence: PartialPresence,
 }
 
 /// Parameters passed to [`super::service::EvaluateService::publish_emit_answer`] for locating,
@@ -92,7 +93,7 @@ where
     /// Reserved absent word identity.
     pub(crate) absent_word: AbsentWord,
     /// Whether the emit output should be offered to the repeat memo.
-    pub(crate) admit_memo: MemoAdmissionGate,
+    pub(super) admit_memo: MemoAdmissionGate,
     /// Repeat scope key.
     pub(crate) scope: WorkScope,
     /// Carried frontier tables in `InputNumber` order.
@@ -126,11 +127,4 @@ pub struct EvaluationServices<F, Frame, Readers, Validation, Reuse, Answers> {
     pub readiness: Validation,
     /// Repeat analysis.
     pub repeats: Reuse,
-}
-
-impl<S: Tables, H, O> std::fmt::Debug for ReadyEntryInput<'_, S, H, O> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct(stringify!(ReadyEntryInput))
-            .finish_non_exhaustive()
-    }
 }

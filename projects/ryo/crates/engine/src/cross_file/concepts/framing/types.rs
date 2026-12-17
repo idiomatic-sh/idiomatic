@@ -187,6 +187,7 @@ where
 }
 
 /// Per-program-group repeat and intermediate-node reuse memos.
+#[derive(Debug)]
 pub struct GroupMemos<S>
 where
     S: Tables,
@@ -289,11 +290,4 @@ where
     pub(crate) hosted_for_memo: Vec<HostedMemoTable<S::Table>>,
     /// Resident bytes or deferred disk paths keyed by joined `FileId`.
     pub(crate) file_sources: FxHashMap<FileId, FileSource<'a>>,
-}
-
-impl<S: Tables> std::fmt::Debug for GroupMemos<S> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct(stringify!(GroupMemos))
-            .finish_non_exhaustive()
-    }
 }

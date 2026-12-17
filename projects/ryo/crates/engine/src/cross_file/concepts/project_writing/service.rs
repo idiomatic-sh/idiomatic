@@ -18,8 +18,7 @@ use crate::cross_file::constants::{
 use crate::cross_file::constants::{MSG_NOT_IN_INVENTORY_SUFFIX, MSG_RECEIPT_DIFFERS};
 use crate::cross_file::types::PartialPlace;
 use crate::project_tables::types::ProjectFileRead;
-use crate::scan::errors::FileRefusal;
-use crate::scan::errors::ProjectRefusal;
+use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::types::FileLanguage;
 use crate::scan::types::PartialRead;
 use instrumentation::Instruments;
@@ -35,27 +34,18 @@ use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::errors::ProjectError;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
-use ryo_relations::catalog::types::NameRef;
-use ryo_relations::catalog::types::Relation;
+use ryo_relations::catalog::types::{NameRef, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::form::interface::FormServicePort;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_symbols::lookup::types::TextBytes;
-use ryo_symbols::lookup::types::TextId;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::ColumnName;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::PackedColumn;
-use ryo_table::table::types::RowCount;
-use ryo_table::table::types::RowNumber;
-use ryo_table::table::types::ShapeColumn;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, Count, PackedColumn, RowCount, RowNumber, ShapeColumn,
+};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -167,7 +157,7 @@ where
     I: Instruments + Clone,
 {
     type Kit = I;
-    fn observer(&self) -> &I {
+    fn writing_observer(&self) -> &I {
         &self.binding
     }
     type Slice<'a, K: StoredRead + 'a, W: TableFill + 'a>
@@ -453,7 +443,7 @@ where
     I: Instruments + Clone,
 {
     fn open(&mut self, wanted: &[Relation]) {
-        let start = ProjectWritingServicePort::observer(self.policy)
+        let start = ProjectWritingServicePort::writing_observer(self.policy)
             .enter(concat!(module_path!(), stringify!(::open)).into());
         let store = &mut *self.binding.0;
         for &relation in wanted {
@@ -468,7 +458,7 @@ where
                 },
             );
         }
-        ProjectWritingServicePort::observer(self.policy).leave(start, &[]);
+        ProjectWritingServicePort::writing_observer(self.policy).leave(start, &[]);
     }
     fn drain_into_writers(
         &mut self,
@@ -554,7 +544,10 @@ where
             }
         }
     }
-    fn pack(mut self, wanted: &[Relation]) -> Result<BTreeMap<Relation, S::Packed>, FileRefusal> {
+    fn pack_relations(
+        mut self,
+        wanted: &[Relation],
+    ) -> Result<BTreeMap<Relation, S::Packed>, FileRefusal> {
         let mut packed_tables = BTreeMap::new();
         for &rel in wanted {
             if let Some(entry) = self.binding.1.remove(&rel) {
