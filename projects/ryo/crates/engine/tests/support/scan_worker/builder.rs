@@ -32,16 +32,16 @@ pub(crate) struct Resources<D, A, T> {
 }
 struct Family<O, H, P, C, L> {
     openers: O,
-    host: PhantomData<H>,
-    project: PhantomData<P>,
+    host: PhantomData<fn() -> H>,
+    project: PhantomData<fn() -> P>,
     counter: PhantomData<C>,
     locate: PhantomData<L>,
 }
 impl<O, H, P, C, L> ScanFamilyServicePort for Family<O, H, P, C, L>
 where
     O: WholeFileOpenersServicePort + Send + Sync,
-    H: HostTablesServicePort + Send,
-    P: ProjectTablesServicePort<O::Instruments> + Send + Sync,
+    H: HostTablesServicePort,
+    P: ProjectTablesServicePort<O::Instruments>,
     C: CrossingCounter + 'static,
     L: LocateServicePort,
 {
@@ -55,7 +55,7 @@ where
         &self.openers
     }
 }
-/// Construct both the host-only and language-backed evaluation paths with one measurement policy.
+/// Construct both the host-only and language-backed evaluation paths with the selected scan observer.
 pub(crate) fn assemble<I, C, H, P, D, A, T, Exec>(
     kit: I,
     stores: Store<C>,
@@ -68,8 +68,8 @@ pub(crate) fn assemble<I, C, H, P, D, A, T, Exec>(
 where
     I: Instruments,
     C: CrossingCounter + 'static,
-    H: HostTablesServicePort + Send,
-    P: ProjectTablesServicePort<I> + Send + Sync,
+    H: HostTablesServicePort,
+    P: ProjectTablesServicePort<I>,
     D: InternServicePort<Instruments = I>,
     A: TableServicePort,
     T: TreesServicePort,

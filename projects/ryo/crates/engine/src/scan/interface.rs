@@ -3,14 +3,13 @@ use super::types::FileAnswers;
 use super::types::OpenCounters;
 use super::types::ScanResult;
 use super::types::{JobRules, RequestPlace, ScanFile, ScanInputs};
-use crate::scan::types::{CarrySource,CarryTable};
-use ryo_table::table::errors::TableError;
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::CutFrontier;
 #[cfg(test)]
 use crate::scan::types::FileLanguage;
+use crate::scan::types::{CarrySource, CarryTable};
 use instrumentation::Instruments;
 use ryo_language::author::types::Bytes;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
@@ -18,6 +17,7 @@ use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::manifest::types::ManifestText;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_relations::cells::types::FileId;
+use ryo_table::table::errors::TableError;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -70,8 +70,7 @@ pub trait ScanWorkersServicePort {
     type Preparation<'a, 'p>: From<(&'a Self, &'p [Self::Host])>
         + ScanPreparationServicePort<'p, Shared = Self::Shared<'p>>
     where
-        Self: 'p,
-        'p: 'a,
+        Self: 'a,
         Self::Host: 'p;
 
     /// Opens one worker's scratch from shared preparation, taking its pool share and job rules.

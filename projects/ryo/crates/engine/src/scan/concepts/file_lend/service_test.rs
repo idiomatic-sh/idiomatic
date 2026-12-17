@@ -309,13 +309,16 @@ impl EvaluationServicePort<TestStore, Off> for Append {
         Exec: RunServicePort<TestStore> + 'a;
 }
 impl EvaluationSessionServicePort<TestStore, Off> for Append {
-    fn evaluate_file_body<F: FactSource>(
+    fn evaluate_file_body<F>(
         self,
         file: &ScanFile<'_>,
         _: &FileDemand,
         lent: Option<LentFile<'_, F>>,
         findings: &mut FileAnswers<TestStore>,
-    ) -> ScanResult {
+    ) -> ScanResult
+    where
+        F: FactSource,
+    {
         if let Some(model) = lent {
             assert_eq!(model.facts.fills_are_complete(), FillCompleteness::Complete);
         }
@@ -374,14 +377,16 @@ fn make_test_visit_svc() -> impl FileVisitServicePort<Store> {
         Off,
     )
 }
-fn with_visit<V: FileVisitServicePort<Store>>(
-    visit: V,
+fn with_visit<V>(
+    visit: &V,
     run: impl FnOnce(
         ScanFile<'_>,
         &mut ScanScratch<'_, TestStore, V::Locate, EmptyHost, (), Off, V::Worker>,
         (&[StubProject], &StubObserve),
     ),
-) {
+) where
+    V: FileVisitServicePort<Store>,
+{
     let programs = empty_programs();
     let reqs = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
@@ -403,7 +408,7 @@ fn with_visit<V: FileVisitServicePort<Store>>(
     }];
     let (hosts, paths) = ([EmptyHost; 0], [SourcePath::from("a.src")]);
 
-    let shared = wiring::prepare_visit(&visit, &hosts).share(ScanInputs {
+    let shared = wiring::prepare_visit(visit, &hosts).share(ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &[],
@@ -436,7 +441,7 @@ fn with_visit<V: FileVisitServicePort<Store>>(
 
 #[test]
 fn unavailable_worker_refuses_visit_without_touching_loaned_symbols() {
-    with_visit(make_test_visit_svc(), |file, scratch, policies| {
+    with_visit(&make_test_visit_svc(), |file, scratch, policies| {
         let lend_svc = make_test_lend_svc();
         let mut findings = FileAnswers::default();
         let mut sink = RecordingSink::default();
@@ -478,7 +483,7 @@ fn unavailable_worker_refuses_visit_without_touching_loaned_symbols() {
 
 #[test]
 fn reader_unwind_clears_and_reuses_the_worker_symbol_arena() {
-    with_visit(make_test_visit_svc(), |file, scratch, policies| {
+    with_visit(&make_test_visit_svc(), |file, scratch, policies| {
         let service = make_test_lend_svc();
         let mut findings = FileAnswers::default();
         let mut sink = RecordingSink::default();
@@ -523,7 +528,7 @@ fn reader_unwind_clears_and_reuses_the_worker_symbol_arena() {
 
 #[test]
 fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
-    with_visit(make_test_visit_svc(), |file, scratch, policies| {
+    with_visit(&make_test_visit_svc(), |file, scratch, policies| {
         let lend_svc = make_test_lend_svc();
         let mut findings = FileAnswers::default();
         let mut sink = RecordingSink::default();
@@ -575,7 +580,7 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
 
 #[test]
 fn walk_error_after_delivery_preserves_prior_findings_and_allows_worker_reuse() {
-    with_visit(make_test_visit_svc(), |file, scratch, policies| {
+    with_visit(&make_test_visit_svc(), |file, scratch, policies| {
         let service = make_test_lend_svc();
         let mut sink = RecordingSink::default();
         let prior = BindingPlace(Count::from(1_usize));
@@ -705,10 +710,10 @@ impl TypedReader for TestReader {
         C: NumberedConsumer + 'a;
 }
 impl<C: NumberedConsumer> VisitServicePort for TestVisit<'_, C> {
-    fn visit(&mut self, request: VisitRequest<'_>, symbols: &mut Symbols) -> Result<(), WalkError> {
+    fn visit(&mut self, visit: VisitRequest<'_>, symbols: &mut Symbols) -> Result<(), WalkError> {
         let deliveries = match self.0 {
             TestReader::CheckNotes(expected) => {
-                assert_eq!(*expected, request.notes);
+                assert_eq!(*expected, visit.notes);
                 0_usize
             }
             TestReader::Abort => std::panic::resume_unwind(Box::new(TestReader::Abort)),
@@ -750,8 +755,11 @@ impl<C: NumberedConsumer> VisitServicePort for TestVisit<'_, C> {
 fn selected_reader_controls_delivery_and_the_unclaimed_path_skips_it() {
     check(&make_test_lend_svc());
 }
-fn check<S: FileLendServicePort<TestStore, Off>>(service: &S) {
-    with_visit(make_test_visit_svc(), |file, scratch, policies| {
+fn check<S>(service: &S)
+where
+    S: FileLendServicePort<TestStore, Off>,
+{
+    with_visit(&make_test_visit_svc(), |file, scratch, policies| {
         let demand = FileDemand::default();
         let mut findings = FileAnswers::default();
         let mut sink = RecordingSink::default();

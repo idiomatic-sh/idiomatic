@@ -20,6 +20,7 @@ use crate::scan::types::RuleAnswer;
 use core::fmt::Debug;
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_operators::prepare::types::HostedNumber;
+use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::RelationName;
 use ryo_relations::row_writer::types::Missing;
 use ryo_table::table::types::Count;
@@ -195,7 +196,7 @@ fn borrowed_scan_handles_are_copyable_and_debuggable_without_a_recorder() {
 
 #[test]
 fn partial_read_constructors_and_accessors() {
-    let rel = ryo_relations::catalog::types::Relation::FilesystemLine;
+    let rel = Relation::FilesystemLine;
     let cat = PartialRead::catalog(rel, PartialCause::from("part".to_owned()), Missing::Any);
     assert_eq!(cat.catalog_relation(), Some(rel));
 

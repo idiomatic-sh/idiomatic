@@ -4,7 +4,6 @@ use crate::corpus::FixtureFile;
 use crate::fake_store::{Store, TestTable};
 use crate::graph;
 use instrumentation::{Instruments, Off};
-use ryo_engine::scan::interface::CarryWriterServicePort;
 use ryo_engine::host_tables::interface::HostTablesServicePort;
 use ryo_engine::host_tables::types::HostValue;
 use ryo_engine::project_tables::interface::{
@@ -14,6 +13,7 @@ use ryo_engine::project_tables::types::FileTablesRequest;
 use ryo_engine::project_tables::types::ProjectFileRead;
 use ryo_engine::project_tables::types::WitnessAvailability;
 use ryo_engine::scan::errors::FileRefusal;
+use ryo_engine::scan::interface::CarryWriterServicePort;
 use ryo_engine::scan::interface::CrossFileSinkServicePort;
 use ryo_engine::scan::types::BindingPlace;
 use ryo_engine::scan::types::CarrySource;
@@ -38,11 +38,17 @@ use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort as _, FactsServicePort, FileFactsServicePort,
     WorkerFactsServicePort as _,
 };
+use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
+use ryo_language::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
+use ryo_language::connection::concepts::typed_reader::interface::TypedReaderServicePort as TypedReader;
+use ryo_language::connection::concepts::typed_reader::interface::VisitServicePort;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
 use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
 use ryo_language::connection::concepts::vocabulary::types::WalkKinds;
 use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::VisitRequest;
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
 use ryo_language::walk::concepts::numbered::schema::{CheckedVocabulary, ReaderParts};
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
@@ -711,4 +717,59 @@ where
         catalog,
         description,
     ))
+}
+
+/// Reject a recovered walk in the complete-file corpus before accepting certified rows.
+struct CompleteFile<'a, C>(&'a mut C);
+struct CompleteDelivery<'a, C, F>(&'a mut C, &'a mut F);
+impl<'a, C, F> From<(&'a mut C, &'a mut F)> for CompleteDelivery<'a, C, F> {
+    fn from((receiver, facts): (&'a mut C, &'a mut F)) -> Self {
+        Self(receiver, facts)
+    }
+}
+impl<C: NumberedConsumer> NumberedConsumer for CompleteFile<'_, C> {
+    type Session<'a, F>
+        = CompleteDelivery<'a, Self, F>
+    where
+        Self: 'a,
+        F: FileFactsServicePort + 'a;
+}
+impl<C: NumberedConsumer, F: FileFactsServicePort> ConsumeServicePort
+    for CompleteDelivery<'_, CompleteFile<'_, C>, F>
+{
+    fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
+        let Self(delivery, facts) = self;
+        assert_eq!(file.completeness.syntax, SyntaxCompleteness::Complete);
+        assert_eq!(file.completeness.lexical, SyntaxCompleteness::Complete);
+        C::Session::from((&mut *delivery.0, facts)).consume(file, symbols);
+    }
+}
+
+/// Keep the corpus grammar but open a fresh typed reader for each captured file.
+pub(crate) struct FreshReaderPerFile<'s, N>(pub(crate) &'s N);
+/// One downstream consumer retained across this batch.
+pub(crate) struct FreshVisit<'a, N, C>(&'a N, &'a mut C);
+impl<'a, N, C> From<(&'a mut FreshReaderPerFile<'_, N>, &'a mut C)> for FreshVisit<'a, N, C> {
+    fn from((reader, consumer): (&'a mut FreshReaderPerFile<'_, N>, &'a mut C)) -> Self {
+        Self(reader.0, consumer)
+    }
+}
+impl<N: NumberedServicePort, C: NumberedConsumer> VisitServicePort for FreshVisit<'_, N, C> {
+    fn visit(&mut self, request: VisitRequest<'_>, symbols: &mut Symbols) -> Result<(), WalkError> {
+        let mut reader = self.0.open_typed();
+        let mut complete = CompleteFile(&mut *self.1);
+        let mut visit = <<N::Typed<'_> as TypedReader>::Session<'_, CompleteFile<'_, C>>>::from((
+            &mut reader,
+            &mut complete,
+        ));
+        visit.visit(request, symbols)
+    }
+}
+impl<N: NumberedServicePort> TypedReader for FreshReaderPerFile<'_, N> {
+    fn release_tree(&mut self) {}
+    type Session<'a, C>
+        = FreshVisit<'a, N, C>
+    where
+        Self: 'a,
+        C: NumberedConsumer + 'a;
 }

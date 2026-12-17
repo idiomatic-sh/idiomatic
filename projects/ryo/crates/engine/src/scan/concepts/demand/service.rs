@@ -245,8 +245,10 @@ fn accumulate_binding_demand<H>(
         .map_err(|err| BindingRefusal::from(err.to_string()))?;
     accum.demand.has_plan = Presence::Present;
     if matches!(
-        ryo_programs::bind::types::BoundCutView::from((&group.bound, binding_num)).0,
-        Ok(RuleCut::Split(_))
+        ryo_programs::bind::types::BoundCutView::from((&group.bound, binding_num))
+            .0
+            .map_err(|error| BindingRefusal::from(error.to_string()))?,
+        RuleCut::Split(_)
     ) {
         accum.demand.has_cut = Presence::Present;
     }

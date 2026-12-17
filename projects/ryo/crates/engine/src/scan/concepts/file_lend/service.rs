@@ -12,6 +12,7 @@ use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::errors::ScanError;
 use crate::scan::interface::CrossFileSinkServicePort;
+use crate::scan::types::FileBytes;
 use crate::scan::types::{BindingLayout, EnabledRule, FileRead, ProjectNotes, ScanFile, ScanPoint};
 use crate::scan::types::{FileAnswers, ScanCounters, ScanResult};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
@@ -411,10 +412,7 @@ where
                 status: Err(ScanError::NotDelivered),
             };
         };
-        let source_bytes: &[u8] = match file.read {
-            FileRead::Available { bytes, .. } => bytes.into(),
-            FileRead::Missing(_) | FileRead::Unreadable(_) => &[],
-        };
+        let source_bytes: &[u8] = source_bytes(file.read).into();
         let bindings = core.shared.state().bindings;
         let layout_reads_notes = |enabled: &EnabledRule| {
             let Some(spec) = bindings.get(usize::from(enabled.binding.0)) else {
@@ -506,5 +504,13 @@ where
             counters: eval_result.map_or_else(ScanCounters::default, |result| result.counters),
             status: Err(error),
         }
+    }
+}
+
+/// A missing or unreadable input has no source bytes to lend to the language.
+fn source_bytes(read: FileRead<'_>) -> FileBytes<'_> {
+    match read {
+        FileRead::Available { bytes, .. } => bytes,
+        FileRead::Missing(_) | FileRead::Unreadable(_) => FileBytes::from(&[][..]),
     }
 }

@@ -111,14 +111,14 @@ impl<I: Instruments, N: NumberedServicePort> WholeFileOpenersServicePort for Dem
     }
 }
 /// The host and counter vary independently of the selected language.
-pub(crate) fn for_host<
-    H: HostTablesServicePort + Send,
-    I: Instruments,
-    C: CrossingCounter + 'static,
->(
+pub(crate) fn for_host<H, I, C>(
     kit: I,
     stores: Store<C>,
 ) -> impl ScanServicePort<Instruments = I, Host = H, Project = DemoProjectTables, Store = Store<C>>
+where
+    H: HostTablesServicePort,
+    I: Instruments,
+    C: CrossingCounter + 'static,
 {
     let trees = fake_store::trees(kit.clone());
     let dictionaries = workers::dictionaries(kit.clone());
@@ -143,10 +143,13 @@ pub(crate) fn for_host<
     )
 }
 /// Choose the counter for measuring actual crossing reads.
-pub(crate) fn scan_service_with<I: Instruments, C: CrossingCounter + 'static>(
+pub(crate) fn scan_service_with<I, C>(
     kit: I,
     stores: Store<C>,
 ) -> impl ScanServicePort<Instruments = I, Host = DemoHost, Project = DemoProjectTables, Store = Store<C>>
+where
+    I: Instruments,
+    C: CrossingCounter + 'static,
 {
     for_host::<DemoHost, _, _>(kit, stores)
 }
@@ -214,6 +217,7 @@ pub(crate) struct RecordingSink {
     pub frontiers: usize,
     pub notes: usize,
     pub manifests: usize,
+    pub last_manifest: Option<(FileId, ManifestText)>,
 }
 
 impl<C, K: Instruments> CrossFileSinkServicePort<Store<C>, K> for RecordingSink
@@ -237,7 +241,8 @@ where
     fn notes(&mut self, _file: FileId, _language: LanguageNumber, _notes: Bytes) {
         self.notes += 1_usize;
     }
-    fn manifest(&mut self, _file: FileId, _text: ManifestText) {
+    fn manifest(&mut self, file: FileId, text: ManifestText) {
+        self.last_manifest = Some((file, text));
         self.manifests += 1_usize;
     }
 }
@@ -269,12 +274,9 @@ impl<C: CrossingCounter + 'static, W: WorkerWriteServicePort<Store = Store<C>>>
 }
 
 /// Bind the host choices before sharing a scan over a request.
-pub(crate) fn prepare<'a, 'p, S: ScanServicePort + 'p>(
-    service: &'a S,
-    hosts: &'p [S::Host],
-) -> S::Preparation<'a, 'p>
+pub(crate) fn prepare<'a, 'p, S>(service: &'a S, hosts: &'p [S::Host]) -> S::Preparation<'a, 'p>
 where
-    'p: 'a,
+    S: ScanServicePort + 'a,
 {
     S::Preparation::from((service, hosts))
 }

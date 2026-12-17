@@ -473,6 +473,13 @@ fn scan_host_tables_and_cross_file_carry_streaming() {
             (session.sink.notes, session.sink.manifests),
             (1_usize, 1_usize)
         );
+        let (manifest_file, text) = session
+            .sink
+            .last_manifest
+            .as_ref()
+            .expect("requested manifest");
+        assert_eq!(*manifest_file, FileId::from(0));
+        assert_eq!(text.as_ref(), "fn_a\nfn_b\nfn_c");
 
         assert_eq!(log.pair("execute.rule.frontier"), (1, 1));
         assert_eq!(log.outcomes("execute.rule.carry"), ["complete"]);

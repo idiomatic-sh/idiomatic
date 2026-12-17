@@ -1,12 +1,10 @@
 //! Replay and synthetic growth workloads for [`ryo_engine::scan::interface::ScanServicePort`].
 use crate::fake_store::TestTable;
 use ryo_engine::scan::interface::CarryWriterServicePort;
-use ryo_engine::scan::types::{CarrySource, CarryTable, CutFrontier, ManifestRole, ProjectNotes};
-use ryo_language::author::types::{Bytes, SyntaxCompleteness};
-use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
+use ryo_engine::scan::interface::ScanWorkersServicePort;
+use ryo_engine::scan::types::{CarrySource, CarryTable, CutFrontier};
+use ryo_language::author::types::Bytes;
 use ryo_language::connection::concepts::manifest::types::ManifestText;
-use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
-use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_relations::cells::types::FileId;
 use ryo_table::table::errors::TableError;
@@ -14,7 +12,7 @@ use ryo_table::table::errors::TableError;
 use crate::corpus::{Branch, FixtureFile, ProjectionAnswers, PublishedRows};
 use crate::fake_store::Store;
 use crate::scan_worker::Resources;
-use crate::walk::{CountingSink, EmptyHost};
+use crate::walk::{CountingSink, EmptyHost, FreshReaderPerFile};
 use crate::workers::Workers;
 use crate::{corpus, programs, screening, walk};
 use crate::{graph, scan_worker, worker};
@@ -48,17 +46,11 @@ use ryo_engine::scan::types::SyntaxGate;
 use ryo_engine::screen::interface::ScreenServicePort;
 use ryo_engine::screen::types::ScreenRequirements;
 use ryo_engine::whole_file_openers::interface::WholeFileOpenersServicePort;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::RootPath;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
-use ryo_language::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
-use ryo_language::connection::concepts::typed_reader::interface::TypedReaderServicePort as TypedReader;
-use ryo_language::connection::concepts::typed_reader::interface::VisitServicePort;
-use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::interface::ConnectionServicePort as _;
 use ryo_language::connection::types::LanguageBuild;
-use ryo_language::connection::types::VisitRequest;
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
 use ryo_programs::load::types::ProgramSymbolsView;
 
@@ -85,60 +77,6 @@ use std::sync::Arc;
 
 /// Worker store type used by scan benchmarks.
 type BenchStore = Store;
-/// Reject a recovered walk in the complete-file corpus before accepting certified rows.
-struct CompleteFile<'a, C>(&'a mut C);
-struct CompleteDelivery<'a, C, F>(&'a mut C, &'a mut F);
-impl<'a, C, F> From<(&'a mut C, &'a mut F)> for CompleteDelivery<'a, C, F> {
-    fn from((receiver, facts): (&'a mut C, &'a mut F)) -> Self {
-        Self(receiver, facts)
-    }
-}
-impl<C: NumberedConsumer> NumberedConsumer for CompleteFile<'_, C> {
-    type Session<'a, F>
-        = CompleteDelivery<'a, Self, F>
-    where
-        Self: 'a,
-        F: FileFactsServicePort + 'a;
-}
-impl<C: NumberedConsumer, F: FileFactsServicePort> ConsumeServicePort
-    for CompleteDelivery<'_, CompleteFile<'_, C>, F>
-{
-    fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
-        let Self(delivery, facts) = self;
-        debug_assert_eq!(file.completeness.syntax, SyntaxCompleteness::Complete);
-        debug_assert_eq!(file.completeness.lexical, SyntaxCompleteness::Complete);
-        C::Session::from((&mut *delivery.0, facts)).consume(file, symbols);
-    }
-}
-
-/// Keep the corpus grammar but open a fresh typed reader for each captured file.
-struct FreshReaderPerFile<'s, N>(&'s N);
-/// One downstream consumer retained across this batch.
-struct FreshVisit<'a, N, C>(&'a N, &'a mut C);
-impl<'a, N, C> From<(&'a mut FreshReaderPerFile<'_, N>, &'a mut C)> for FreshVisit<'a, N, C> {
-    fn from((reader, consumer): (&'a mut FreshReaderPerFile<'_, N>, &'a mut C)) -> Self {
-        Self(reader.0, consumer)
-    }
-}
-impl<N: NumberedServicePort, C: NumberedConsumer> VisitServicePort for FreshVisit<'_, N, C> {
-    fn visit(&mut self, request: VisitRequest<'_>, symbols: &mut Symbols) -> Result<(), WalkError> {
-        let mut reader = self.0.open_typed();
-        let mut complete = CompleteFile(&mut *self.1);
-        let mut visit = <<N::Typed<'_> as TypedReader>::Session<'_, CompleteFile<'_, C>>>::from((
-            &mut reader,
-            &mut complete,
-        ));
-        visit.visit(request, symbols)
-    }
-}
-impl<N: NumberedServicePort> TypedReader for FreshReaderPerFile<'_, N> {
-    fn release_tree(&mut self) {}
-    type Session<'a, C>
-        = FreshVisit<'a, N, C>
-    where
-        Self: 'a,
-        C: NumberedConsumer + 'a;
-}
 /// Openers retaining the selected grammar for the batch.
 struct ScanOpeners<I, N>(Arc<N>, PhantomData<I>);
 impl<I: Instruments, N: NumberedServicePort> WholeFileOpenersServicePort for ScanOpeners<I, N> {
@@ -395,9 +333,12 @@ where
         targets: &targets,
         paths: &paths,
     });
-    let mut scratch = state
-        .0
-        .open(&shared, WorkerShare(Count::from(1)), JobRules(&places));
+    let mut scratch = ScanWorkersServicePort::open(
+        &state.0,
+        &shared,
+        WorkerShare(Count::from(1)),
+        JobRules(&places),
+    );
     let _open_counters = scratch.open_counters();
     let out = body(&state.0, &mut scratch);
     scratch.close();
@@ -409,8 +350,9 @@ struct CheckedSink<X, I> {
     sink: X,
     file: FileId,
     frontiers: [usize; 2],
+    extra_requests: usize,
     notes: usize,
-    manifests: Vec<ManifestText>,
+    manifests: usize,
     kit: PhantomData<I>,
 }
 impl<X, I> CheckedSink<X, I> {
@@ -419,8 +361,9 @@ impl<X, I> CheckedSink<X, I> {
             sink,
             file,
             frontiers: [0; 2],
+            extra_requests: 0,
             notes: 0,
-            manifests: Vec::new(),
+            manifests: 0,
             kit: PhantomData,
         }
     }
@@ -441,8 +384,14 @@ impl<X: CrossFileSinkServicePort<BenchStore, I>, I: Instruments>
         part: CutFrontier<'_>,
     ) {
         assert_eq!(file, self.file);
-        let index = usize::try_from(u32::from(request)).expect("dense request index");
-        self.frontiers[index] += 1;
+        if let Some(count) = usize::try_from(u32::from(request))
+            .ok()
+            .and_then(|n| self.frontiers.get_mut(n))
+        {
+            *count += 1;
+        } else {
+            self.extra_requests += 1;
+        }
         CrossFileSinkServicePort::frontier(&mut self.sink, file, binding, request, part);
     }
     fn notes(&mut self, file: FileId, language: LanguageNumber, notes: Bytes) {
@@ -453,7 +402,7 @@ impl<X: CrossFileSinkServicePort<BenchStore, I>, I: Instruments>
     }
     fn manifest(&mut self, file: FileId, text: ManifestText) {
         assert_eq!(file, self.file);
-        self.manifests.push(text.clone());
+        self.manifests += 1;
         CrossFileSinkServicePort::manifest(&mut self.sink, file, text);
     }
 }
@@ -521,25 +470,6 @@ where
     );
     let (left, right) = state.3.split_at_checked(mid).unwrap_or((&state.3, &[]));
     with_session(&state, programs, &[2], |svc, scratch| {
-        if let Some((path, bytes)) = state.3.first() {
-            let mut file = walk::mk_scan_file(0, path, bytes, &enabled, &root);
-            file.project = ProjectNotes::Wanted {
-                manifest: ManifestRole::Manifest,
-            };
-            let mut probe = CheckedSink::new(CountingSink::default(), file.file);
-            session(svc, &obs, &mut probe, scratch)
-                .scan(file, &mut findings)
-                .status
-                .map_err(|error| ReplayError::new(format!("manifest control failed: {error:?}")))?;
-            if probe.notes != 1
-                || probe.manifests.len() != 1
-                || probe.manifests[0].as_ref().as_bytes() != bytes
-            {
-                return Err(ReplayError::new(
-                    "wrong notes or manifest for first captured source",
-                ));
-            }
-        }
         [(0_usize, left), (mid, right)]
             .into_iter()
             .map(|(start_idx, slice)| {
@@ -560,7 +490,11 @@ where
                         .map_err(|error| {
                             ReplayError::new(format!("failed to scan carry input: {error:?}"))
                         })?;
-                    if sink.frontiers != [1, 1] || sink.notes != 0 || !sink.manifests.is_empty() {
+                    if sink.extra_requests != 0
+                        || sink.frontiers != [1, 1]
+                        || sink.notes != 0
+                        || sink.manifests != 0
+                    {
                         return Err(ReplayError::new("unexpected split-rule delivery"));
                     }
                 }

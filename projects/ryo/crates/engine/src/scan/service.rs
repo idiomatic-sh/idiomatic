@@ -15,9 +15,9 @@ use super::constants::{
     WIRE_OUTCOME_NO_TABLE, WIRE_OUTCOME_PARTIAL, WIRE_OUTCOME_PRODUCTIVE, WIRE_OUTCOME_REFUSED,
     WIRE_OUTCOME_REUSED, WIRE_OUTCOME_SKIPPED,
 };
+use crate::scan::interface::ScanServicePort;
 
 use super::concepts::demand::interface::DemandServicePort;
-use super::concepts::file_lend::interface::FileLendServicePort;
 use super::concepts::file_lend::interface::{NoLendServicePort as _, ReaderLendServicePort as _};
 use super::concepts::file_visit::interface::{
     FilePreparationServicePort as _, FileVisitServicePort,
@@ -25,7 +25,7 @@ use super::concepts::file_visit::interface::{
 use super::concepts::file_visit::types::{ScanScratch, ScanScratchCore, SharedScan};
 use super::concepts::outcomes::service as outcomes;
 use super::interface::{
-    CrossFileSinkServicePort, ScanPreparationServicePort, ScanServicePort, ScanSessionServicePort,
+    CrossFileSinkServicePort, ScanPreparationServicePort, ScanSessionServicePort,
     ScanWorkersServicePort, WorkerStateServicePort,
 };
 use super::types::FileAnswers;
@@ -37,6 +37,7 @@ use super::types::{
     FileLanguage, FileRead, JobRules, ProjectNotes, ScanCount, ScanFile, ScanInputs, ScanOutcome,
     ScanPoint,
 };
+use crate::scan::concepts::file_lend::interface::FileLendServicePort;
 use crate::scan::types::CutFrontier;
 use crate::scan::types::{CarrySource, CarryTable, RuleCount};
 use crate::scan::types::{InputReadFailure, PartialRelation, RuleAnswer, ScanLanguage};
@@ -199,8 +200,7 @@ where
     type Preparation<'a, 'p>
         = ScanService<&'a ScanPolicies<E, Demand, Visit, Lend>, &'a E::Instruments, &'p [E::Host]>
     where
-        Self: 'p,
-        'p: 'a,
+        Self: 'a,
         Self::Host: 'p;
     fn open<'s, 'p>(
         &'s self,
@@ -745,8 +745,7 @@ impl<'a, 'p, E, Demand, Visit, Lend> ScanPreparationServicePort<'p>
     for ScanService<&'a ScanPolicies<E, Demand, Visit, Lend>, &'a E::Instruments, &'p [E::Host]>
 where
     E: ScanFamilyServicePort,
-    Visit: FileVisitServicePort<E::Stores, Locate = E::Locate> + 'p,
-    'p: 'a,
+    Visit: FileVisitServicePort<E::Stores, Locate = E::Locate>,
 {
     type Shared =
         SharedScan<'p, E::Host, <<E::Stores as StoreFactory>::Store as PackTables>::Packed>;

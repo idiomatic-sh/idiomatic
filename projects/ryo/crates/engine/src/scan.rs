@@ -2,7 +2,7 @@
 //! lazy/eager relation filling, answer publication, partial completeness, and cross-file carry.
 
 pub mod concepts;
-pub mod constants;
+pub(crate) mod constants;
 pub mod errors;
 #[cfg(test)]
 mod errors_test;

@@ -607,8 +607,8 @@ fn malformed_words_cannot_certify_a_miss() {
     let program = make_program(8_u64, &["^target$"]);
     let mut file = collision_fixture();
     file.words = vec![0, 1];
-    let evaluate = |file: &_| {
-        bound_words(&worker, file).evaluate(
+    let evaluate = |source: &_| {
+        bound_words(&worker, source).evaluate(
             &program,
             FactSlot(0),
             ColumnNumber::from(1),
