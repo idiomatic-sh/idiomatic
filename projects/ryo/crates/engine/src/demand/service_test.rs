@@ -2,7 +2,7 @@
 use super::interface::DemandServicePort;
 use super::service;
 use super::service::demand_covers;
-use crate::scan::concepts::file_visit::types::FrozenScan;
+use crate::file_visit::types::FrozenScan;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::OpenCounters;
@@ -317,7 +317,7 @@ fn check(service: &impl DemandServicePort) {
             .initial_refusals,
         Vec::new()
     );
-    let expected = vec![crate::scan::concepts::file_visit::types::InitialRefusal {
+    let expected = vec![crate::file_visit::types::InitialRefusal {
         rule_index: Count::from(0_usize),
         binding: BindingPlace(Count::from(4_usize)),
         is_cut: Presence::Absent,

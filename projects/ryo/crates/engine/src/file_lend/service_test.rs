@@ -11,11 +11,11 @@ use crate::project_tables::types::WitnessAvailability;
 use crate::scan::concepts::evaluation::interface::{
     EvaluationServicePort, EvaluationSessionServicePort,
 };
-use crate::scan::concepts::file_visit::interface::{
+use crate::file_visit::interface::{
     FilePreparationServicePort as _, FileVisitServicePort,
 };
-use crate::scan::concepts::file_visit::types::GroupPreparation;
-use crate::scan::concepts::file_visit::types::{FileDemand, FilePreparation, ScanScratch};
+use crate::file_visit::types::GroupPreparation;
+use crate::file_visit::types::{FileDemand, FilePreparation, ScanScratch};
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::errors::{FileRefusal, ScanError};
 use crate::scan::interface::CrossFileSinkServicePort;
@@ -361,7 +361,7 @@ fn make_test_visit_svc() -> impl FileVisitServicePort<Store> {
         upfront: crate::scan::concepts::upfront_fill::factory::new(words, Off),
         registrar: crate::scan::concepts::crossing_origins::factory::new(Off),
     };
-    crate::scan::concepts::file_visit::factory::new(
+    crate::file_visit::factory::new(
         FilePreparation {
             stores: Store::default(),
             bind: StubBind,
@@ -688,7 +688,7 @@ impl FactSource for DummyFacts {
     }
 }
 
-pub(in crate::scan) enum TestReader {
+pub(crate) enum TestReader {
     Abort,
     Fail,
     FailAfterDelivery,
@@ -696,7 +696,7 @@ pub(in crate::scan) enum TestReader {
     Deliver(usize),
 }
 
-pub(in crate::scan) struct TestVisit<'a, C>(&'a mut TestReader, &'a mut C);
+pub(crate) struct TestVisit<'a, C>(&'a mut TestReader, &'a mut C);
 impl<'a, C> From<(&'a mut TestReader, &'a mut C)> for TestVisit<'a, C> {
     fn from((reader, consumer): (&'a mut TestReader, &'a mut C)) -> Self {
         Self(reader, consumer)

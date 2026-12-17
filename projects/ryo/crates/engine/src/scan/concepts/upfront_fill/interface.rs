@@ -3,7 +3,7 @@ use super::types::{FillStage, UpfrontFillContext};
 use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::scan::concepts::file_inputs::interface::FileInputsServicePort;
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, LanguageWalkSnapshot};
-use crate::scan::concepts::file_visit::types::{
+use crate::file_visit::types::{
     FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, UpfrontRelationIndex,
 };
 use crate::scan::concepts::screening_pass::types::FileLend;

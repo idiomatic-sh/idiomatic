@@ -1,7 +1,7 @@
 //! Forward the scan policies selected by the caller.
-use crate::scan::concepts::demand::interface::DemandServicePort;
-use crate::scan::concepts::file_lend::interface::FileLendServicePort;
-use crate::scan::concepts::file_visit::interface::FileVisitServicePort;
+use crate::demand::interface::DemandServicePort;
+use crate::file_lend::interface::FileLendServicePort;
+use crate::file_visit::interface::FileVisitServicePort;
 use crate::scan_family::interface::ScanFamilyServicePort;
 use crate::scan::interface::ScanServicePort;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;

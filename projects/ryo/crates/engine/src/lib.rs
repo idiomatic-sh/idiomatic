@@ -6,6 +6,9 @@ pub mod completeness;
 /// Cross-file evaluation: handover transfer, project population joining, last-reader release,
 /// repeat memoization, rule budgets, and shard spreading.
 pub mod cross_file;
+pub mod demand;
+pub mod file_lend;
+pub mod file_visit;
 pub mod factory;
 pub mod rule_budget;
 /// Per-file scanning: call preparation, worker setup, screening pass, lazy fills, answers, and carry.

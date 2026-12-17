@@ -26,7 +26,7 @@ use crate::scan::concepts::file_inputs::types::{
     FileFactCache, FileInputs, FileResources, LentProvider, RunWordsView,
 };
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
-use crate::scan::concepts::file_visit::types::GroupWorkerState;
+use crate::file_visit::types::GroupWorkerState;
 use crate::scan::concepts::screening_pass::types::LentWalk;
 use crate::scan::constants::NULL_WORD;
 use crate::scan::errors::FileRefusal;

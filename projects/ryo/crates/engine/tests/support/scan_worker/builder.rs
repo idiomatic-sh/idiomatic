@@ -5,10 +5,11 @@ use core::marker::PhantomData;
 use instrumentation::{Instruments, Off};
 use ryo_engine::host_tables::interface::HostTablesServicePort;
 use ryo_engine::project_tables::interface::ProjectTablesServicePort;
-use ryo_engine::scan::concepts::file_visit::types::{FilePreparation, GroupPreparation};
+use ryo_engine::file_visit::types::{FilePreparation, GroupPreparation};
+use ryo_engine::{demand,file_lend,file_visit};
 use ryo_engine::scan::concepts::{
-    catalog_snapshot, crossing_origins, demand, evaluation, fact_access, file_inputs, file_lend,
-    file_relations, file_visit, rule_eval, screening_pass, upfront_fill, word_projection,
+    catalog_snapshot, crossing_origins, evaluation, fact_access, file_inputs,
+    file_relations, rule_eval, screening_pass, upfront_fill, word_projection,
 };
 use ryo_engine::scan::interface::ScanServicePort;
 use ryo_engine::scan_family::interface::ScanFamilyServicePort;

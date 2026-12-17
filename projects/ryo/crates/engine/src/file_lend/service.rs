@@ -8,7 +8,7 @@ use crate::scan::concepts::evaluation::interface::{
     EvaluationServicePort, EvaluationSessionServicePort,
 };
 use crate::scan::concepts::fact_access::interface::FactAccessServicePort;
-use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
+use crate::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::errors::ScanError;
 use crate::scan::interface::CrossFileSinkServicePort;

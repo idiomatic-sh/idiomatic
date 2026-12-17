@@ -1,7 +1,7 @@
 //! Per-file lend completeness, field refresh, group partitioning, and position-word projection helpers.
 use super::interface::{FieldWordsServicePort, FileEntryGrouperServicePort};
 use crate::scan::concepts::file_inputs::types::WordSlice;
-use crate::scan::concepts::file_visit::types::{FrozenScan, GroupKey, PreparedGroup};
+use crate::file_visit::types::{FrozenScan, GroupKey, PreparedGroup};
 use crate::scan::concepts::screening_pass::types::{
     FieldVocabulary, FileLend, LendState, WordProjectionMode,
 };

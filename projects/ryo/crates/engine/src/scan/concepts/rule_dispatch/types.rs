@@ -2,7 +2,7 @@
 
 use crate::scan::concepts::crossing_origins::types::CarryBatch;
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, NamedEntry, NamedReadResult};
-use crate::scan::concepts::file_visit::types::{
+use crate::file_visit::types::{
     FrozenScan, GroupKey, GroupWorkerState, PreparedGroup,
 };
 use crate::scan::errors::FileRefusal;

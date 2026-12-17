@@ -1,6 +1,6 @@
 //! Bind worker state to a single file evaluation.
 use crate::project_tables::interface::ProjectTablesServicePort;
-use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
+use crate::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::types::{FileAnswers, ScanResult};
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::interface::CrossFileSinkServicePort;

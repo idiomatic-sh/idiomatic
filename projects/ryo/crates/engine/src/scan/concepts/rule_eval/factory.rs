@@ -5,7 +5,7 @@ use super::types::{LentFile, NodeEvalContext};
 use crate::answers::types::AnswerPlace;
 use crate::scan::concepts::file_inputs::interface::FileInputsServicePort;
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort as _;
-use crate::scan::concepts::file_visit::types::GroupWorkerState;
+use crate::file_visit::types::GroupWorkerState;
 use crate::scan::types::FileBytes;
 use instrumentation::Instruments;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;

@@ -1,5 +1,5 @@
 //! Borrowed `WorkerFile` handle for `TypedReader::visit` delivery.
-use crate::scan::concepts::file_visit::types::FileDemand;
+use crate::file_visit::types::FileDemand;
 use crate::scan::types::FileAnswers;
 use crate::scan::types::ScanFile;
 

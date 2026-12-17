@@ -6,9 +6,9 @@ use crate::answers::types::AnswerText;
 use crate::answers::types::AnswerWord;
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
-use crate::scan::concepts::demand::interface::DemandServicePort as _;
-use crate::scan::concepts::file_visit::interface::FileVisitServicePort;
-use crate::scan::concepts::file_visit::types::FilePreparation;
+use crate::demand::interface::DemandServicePort as _;
+use crate::file_visit::interface::FileVisitServicePort;
+use crate::file_visit::types::FilePreparation;
 use crate::scan::concepts::{
     catalog_snapshot, crossing_origins, file_inputs, file_relations, upfront_fill,
 };
@@ -22,9 +22,8 @@ use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, FileLanguage, HostSource, JobRules, RequestPlace,
     ScanBinding, ScanInputs, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
 };
-use crate::scan::{
-    concepts::file_visit::interface::FilePreparationServicePort, service_test::prepare_visit,
-};
+use crate::file_visit::interface::FilePreparationServicePort;
+use crate::scan::service_test::prepare_visit;
 use crate::screen::interface::{ScreenCleanupServicePort, ScreenSessionServicePort};
 use crate::screen::interface::{ScreenFileServicePort, ScreenServicePort as Screen};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
@@ -179,7 +178,7 @@ fn assert_interned_demand_borrows_without_cloning<S, L, H>(
     };
     let mut common_demands = FxHashMap::default();
     let kit = Recorder::default();
-    let resolver = crate::scan::concepts::demand::factory::new(kit.clone());
+    let resolver = crate::demand::factory::new(kit.clone());
     let first_ptr = core::ptr::from_ref(resolver.resolve_file_demand(
         &mut common_demands,
         core.shared,
@@ -726,7 +725,7 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
     );
     assert!(core.groups.is_empty());
     let mut demands = FxHashMap::default();
-    let _demand = crate::scan::concepts::demand::factory::new(Off).resolve_file_demand(
+    let _demand = crate::demand::factory::new(Off).resolve_file_demand(
         &mut demands,
         core.shared,
         &core.host_refusals,

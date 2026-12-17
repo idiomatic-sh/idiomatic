@@ -3,7 +3,7 @@
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, NamedEntry,
 };
-use crate::scan::concepts::file_visit::types::PreparedGroup;
+use crate::file_visit::types::PreparedGroup;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::PartialRead;
 use crate::scan::types::RowKeeping;

@@ -1,7 +1,7 @@
 //! Unit tests for `WorkerFile` parts round-trip and debug formatting.
 
 use super::types::WorkerFile;
-use crate::scan::concepts::file_visit::types::FileDemand;
+use crate::file_visit::types::FileDemand;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileAnswers;
 use crate::scan::types::{

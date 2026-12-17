@@ -3,7 +3,7 @@ use ryo_operators::run::interface::RunServicePort;
 
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::project_tables::interface::ProjectTablesServicePort;
-use crate::scan::concepts::file_visit::types::{FileDemand, ScanScratch};
+use crate::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::interface::CrossFileSinkServicePort;
 use crate::scan::types::ScanFile;
 use crate::scan::types::{FileAnswers, ScanResult};

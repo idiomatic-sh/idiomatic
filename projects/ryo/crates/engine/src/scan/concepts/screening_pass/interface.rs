@@ -1,7 +1,7 @@
 //! Screen a borrowed file against worker-bound policies.
 use super::types::{FileLend, ScreenedFile, WordProjectionMode};
 use crate::project_tables::interface::ProjectTablesServicePort;
-use crate::scan::concepts::file_visit::types::ScanScratch;
+use crate::file_visit::types::ScanScratch;
 use crate::scan::types::{FileBytes, ScanFile};
 use crate::screen::interface::ScreenServicePort;
 use crate::screen::types::NonAsciiBareWord;

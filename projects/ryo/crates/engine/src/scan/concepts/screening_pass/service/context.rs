@@ -1,7 +1,7 @@
 //! Derive both up-front and surviving-tail fill requests from the same group data.
 use super::super::types::GroupScreenContext;
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
-use crate::scan::concepts::file_visit::types::PreparedGroup;
+use crate::file_visit::types::PreparedGroup;
 use crate::scan::concepts::upfront_fill::types::{GroupRuleEntry, UpfrontFillContext};
 use crate::screen::types::Verdict;
 use ryo_plan::lower::types::BindingNumber;

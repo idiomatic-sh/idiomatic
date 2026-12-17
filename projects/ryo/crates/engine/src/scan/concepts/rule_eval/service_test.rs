@@ -18,7 +18,7 @@ use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
 use crate::scan::concepts::file_relations::types::{
     ExtentBounds, LanguageWalkSnapshot, NamedEntry, WordTranslationCache,
 };
-use crate::scan::concepts::file_visit::types::{
+use crate::file_visit::types::{
     GroupWorkerState, PreparedGroup, ReleaseSchedule, UpfrontRelationIndex,
 };
 use crate::scan::errors::{FileRefusal, PartialCause, ProviderFault};

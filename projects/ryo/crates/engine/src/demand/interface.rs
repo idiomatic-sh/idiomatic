@@ -1,9 +1,7 @@
 //! The `demand` contract.
 
-use crate::scan::{
-    concepts::file_visit::types::{FileDemand, FrozenScan, SelectionKey},
-    types::{EnabledRules, FileLanguage},
-};
+use crate::file_visit::types::{FileDemand, FrozenScan, SelectionKey};
+use crate::scan::types::{EnabledRules, FileLanguage};
 use crate::scan::{errors::FileRefusal, types::HostSource};
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;

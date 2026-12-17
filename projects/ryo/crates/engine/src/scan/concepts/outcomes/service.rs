@@ -6,7 +6,7 @@ use crate::scan::types::PartialRelation;
 use crate::scan::types::RuleAnswer;
 use crate::scan::types::RuleCount;
 use crate::scan::types::{CarriedInput};
-use crate::scan::concepts::file_visit::types::GroupKey;
+use crate::file_visit::types::GroupKey;
 use crate::scan::concepts::rule_dispatch::types::{
     QueuedFrontier, QueuedFrontierKind, RuleOutputs,
 };

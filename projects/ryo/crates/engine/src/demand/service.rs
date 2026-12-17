@@ -6,7 +6,7 @@ use super::interface::DemandServicePort;
 use crate::answers::types::AnswerText;
 use crate::scan::concepts::catalog_snapshot::types::CatalogView;
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
-use crate::scan::concepts::file_visit::types::{
+use crate::file_visit::types::{
     FileDemand, FrozenScan, GroupKey, InitialRefusal, PreparedGroup, SelectionKey,
 };
 use crate::scan::constants::{

@@ -3,7 +3,7 @@ use super::types::{LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext}
 use crate::answers::interface::AnswersServicePort;
 use crate::answers::types::AnswerPlace;
 use crate::completeness::interface::CompletenessServicePort;
-use crate::scan::concepts::file_visit::types::GroupWorkerState;
+use crate::file_visit::types::GroupWorkerState;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::FileBytes;
 use crate::scan::types::PartialRead;

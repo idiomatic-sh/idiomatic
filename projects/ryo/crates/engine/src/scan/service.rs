@@ -17,12 +17,12 @@ use super::constants::{
 };
 use crate::scan::interface::ScanServicePort;
 
-use super::concepts::demand::interface::DemandServicePort;
-use super::concepts::file_lend::interface::{NoLendServicePort as _, ReaderLendServicePort as _};
-use super::concepts::file_visit::interface::{
+use crate::demand::interface::DemandServicePort;
+use crate::file_lend::interface::{NoLendServicePort as _, ReaderLendServicePort as _};
+use crate::file_visit::interface::{
     FilePreparationServicePort as _, FileVisitServicePort,
 };
-use super::concepts::file_visit::types::{ScanScratch, ScanScratchCore, SharedScan};
+use crate::file_visit::types::{ScanScratch, ScanScratchCore, SharedScan};
 use super::concepts::outcomes::service as outcomes;
 use super::interface::{
     CrossFileSinkServicePort, ScanPreparationServicePort, ScanSessionServicePort,
@@ -37,7 +37,7 @@ use super::types::{
     FileLanguage, FileRead, JobRules, ProjectNotes, ScanCount, ScanFile, ScanInputs, ScanOutcome,
     ScanPoint,
 };
-use crate::scan::concepts::file_lend::interface::FileLendServicePort;
+use crate::file_lend::interface::FileLendServicePort;
 use crate::scan::types::CutFrontier;
 use crate::scan::types::{CarrySource, CarryTable, RuleCount};
 use crate::scan::types::{InputReadFailure, PartialRelation, RuleAnswer, ScanLanguage};
