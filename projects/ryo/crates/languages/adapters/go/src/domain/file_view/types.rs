@@ -43,13 +43,11 @@ pub(crate) struct GoFile<'f> {
     pub(crate) scratch: &'f mut GoFillScratch,
 }
 
-/// Walked file lent to `FillersServicePort` for the configured walk, pairing `GoFile` with the injected notes codec.
+/// Walked file lent to `FillersServicePort` for the configured walk.
 #[derive(Debug)]
-pub(crate) struct GoWalkFile<'f, N> {
+pub(crate) struct GoWalkFile<'f> {
     /// Domain view over the walked file tree and reusable fill buffers.
     pub(crate) file: GoFile<'f>,
-    /// Borrowed per-file notes codec composed once at link time.
-    pub(crate) notes: &'f N,
 }
 
 /// The names of a walked file: a text becomes a word of the file, the cell a row holds. Shared, so a lazy answer that holds the file's

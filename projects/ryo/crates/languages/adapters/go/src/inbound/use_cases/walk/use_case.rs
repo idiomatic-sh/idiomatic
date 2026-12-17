@@ -37,6 +37,7 @@ use ryo_language::TableFillServicePort as TableFill;
 use ryo_language::TextCarriage;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::UnknownName;
+use ryo_language::author::types::Bytes;
 use ryo_language::author::types::SourcePath;
 use ryo_language::author::types::SyntaxCompleteness;
 use ryo_language::connection::concepts::fillers::interface::FileNotes;
@@ -78,6 +79,22 @@ impl<P> WalkProviderService<P> {
     #[must_use = "the worker owns its bound ports"]
     pub(super) const fn new(ports: P) -> Self {
         Self { ports }
+    }
+}
+
+impl<S, N, I, L, F, R, K, M, Y, Q> WalkProviderService<WalkPorts<S, N, I, L, F, R, K, M, Y, Q>>
+where
+    I: Instruments,
+    S: SyntaxReadServicePort<I>,
+    N: NotesOutboundPort,
+    F: FactNotesServicePort,
+{
+    /// Extracts and encodes the file's project note into `out` for Go source files.
+    fn write_notes(&self, file: &GoFile<'_>, out: &mut Bytes) {
+        if file.file_kind != GoFileKind::Module {
+            let note = self.ports.notes.facts.noted(&file.tree);
+            self.ports.notes.codec.write(&note, out);
+        }
     }
 }
 
@@ -328,10 +345,7 @@ where
         ));
         provider.ports.instruments.leave(start, &[]);
         let built = view.tree.table;
-        let mut file = GoWalkFile {
-            file: view,
-            notes: &provider.ports.notes,
-        };
+        let mut file = GoWalkFile { file: view };
         self.visit.visit(ParsedFile {
             tree: built,
             request,
@@ -503,7 +517,7 @@ where
         &self.ports.instruments
     }
     type File<'f>
-        = GoWalkFile<'f, WalkNotes<N, F>>
+        = GoWalkFile<'f>
     where
         Self: 'f;
 
@@ -533,11 +547,8 @@ where
 
     /// The packages a source imports; a module's `go.mod` imports none, and leaves no note.
     fn notes(&self) -> FileNotes<Self> {
-        FileNotes::FromFile(|_, file, out| {
-            if file.file.file_kind != GoFileKind::Module {
-                let note = file.notes.facts.noted(&file.file.tree);
-                file.notes.codec.write(&note, out);
-            }
+        FileNotes::FromFile(|worker, file, out| {
+            worker.write_notes(&file.file, out);
         })
     }
 

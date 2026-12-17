@@ -23,6 +23,7 @@ use crate::types::GoManifests;
 use core::marker::PhantomData;
 use ryo_language::AbsenceCause;
 use ryo_language::AnalyzedSource;
+use ryo_language::CatalogMembership;
 use ryo_language::FilePackage;
 use ryo_language::Instruments;
 use ryo_language::ManifestDiagnostic;
@@ -30,6 +31,8 @@ use ryo_language::ModuleIdentity;
 use ryo_language::PackageDependency;
 use ryo_language::PointName;
 use ryo_language::ProjectNamespaceMembership;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort as Rows;
 use ryo_language::SourceDependency;
 use ryo_language::WorkspaceMember;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
@@ -48,9 +51,10 @@ use ryo_language::connection::concepts::manifest::types::ProjectRequest;
 use ryo_language::connection::concepts::manifest::types::Refused;
 use ryo_language::connection::concepts::manifest::types::Resolved;
 use ryo_language::connection::concepts::manifest::types::Support;
+use ryo_language::connection::concepts::manifest_item::interface::ManifestRoute;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::errors::ProjectError;
 use ryo_language::project::concepts::linked::interface::ManifestPlan;
-use ryo_language::project::concepts::linked::types::RegisteredManifest;
 use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
 use ryo_language::project::concepts::provider::interface::PerFileHandle;
 use ryo_language::project::concepts::provider::interface::ProviderServicePort;
@@ -285,6 +289,14 @@ where
     }
 }
 
+impl<R: RelationsItem, D, I> ManifestRoute<R, D, I> for GoManifests
+where
+    CatalogMembership: From<[R; 0]>,
+    ProjectFileRows: Rows<R::Row>,
+{
+    const ROUTE: Option<ManifestReader<R, D, I>> = None;
+}
+
 impl<P, I: ManifestServicePort> ManifestPlan<P, I> for GoManifests
 where
     P: ProviderServicePort<Derived = Linked, PerFile = NoPerFileProject>,
@@ -292,9 +304,9 @@ where
     type AnalyzedSource = AnalyzedSourceItem;
     type FilePackage = FilePackageItem;
     type ManifestDiagnostic = ManifestDiagnosticItem;
-    type ModuleIdentity = RegisteredManifest;
+    type ModuleIdentity = Self;
     type PackageDependency = PackageDependencyItem;
-    type ProjectNamespaceMembership = RegisteredManifest;
+    type ProjectNamespaceMembership = Self;
     type SourceDependency = SourceDependencyItem;
     type WorkspaceMember = WorkspaceMemberItem;
 }
