@@ -13,9 +13,9 @@ use ryo_relations::catalog::types::{
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{LanguageName, RelationName};
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, CellWord, Count, Half, ReservedWords};
+use ryo_table::table::types::{CellKind, Count, Half, ReservedWords};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Classification of the five built-in engine filesystem relations without naming enum variants.
@@ -233,11 +233,3 @@ pub(crate) struct FillWordState<'a> {
     pub word_cache: &'a mut WordTranslationCache,
 }
 
-/// A single host cell before assigning worker-local word IDs.
-#[derive(Clone, Copy, Debug)]
-pub enum HostValue<'a> {
-    /// The supplied value is already a cell word.
-    Word(CellWord),
-    /// The receiving worker assigns the ordinary ID of this spelling.
-    Text(TextBytes<'a>),
-}

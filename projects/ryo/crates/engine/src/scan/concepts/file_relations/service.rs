@@ -2,10 +2,11 @@
 
 //! Catalog snapshot capture, word-translation caching, column extent checks, engine relation
 //! filling, host table loading, and named relation reads.
-use super::interface::HostTablesServicePort;
+use crate::host_tables::interface::HostTablesServicePort;
+use crate::host_tables::types::HostValue;
 use super::types::{
     CatalogFillMeta, CatalogRelationInfo, CatalogSnapshot, EngineFillRequest, EngineFillResult,
-    EngineRelationKind, ExtentBounds, FillWordState, GroupTableCopy, HostValue, NamedEntry,
+    EngineRelationKind, ExtentBounds, FillWordState, GroupTableCopy, NamedEntry,
     NamedReadBuffers, NamedReadContext, NamedReadResult, PackedHostTable, WordTranslationCache,
 };
 use crate::scan::concepts::answers::types::AbsentWord;

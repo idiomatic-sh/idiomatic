@@ -1,6 +1,5 @@
 //! Host tables contract, engine filesystem relations, extent validation, and named relation reads.
 
-pub mod interface;
 pub(crate) mod service;
 #[cfg(test)]
 mod service_test;

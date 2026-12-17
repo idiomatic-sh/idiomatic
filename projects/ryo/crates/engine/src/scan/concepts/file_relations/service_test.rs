@@ -1,12 +1,12 @@
 //! Unit tests for `file_relations`: catalog snapshot, engine classification, extent checks,
 //! host tables, line counting, and named reads.
-use super::interface::HostTablesServicePort;
+use crate::host_tables::interface::HostTablesServicePort;
+use crate::host_tables::types::HostValue;
 use super::service::{RelationWords, check_column_extent, count_lines};
 use super::types::{
     CatalogSnapshot, EngineFillRequest, EngineRelationKind, ExtentBounds, NamedReadBuffers,
     NamedReadContext, WordTranslationCache,
 };
-use crate::scan::concepts::file_relations::types::HostValue;
 use crate::scan::errors::{FileRefusal, ProviderFault};
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{ExecutablePermission, FileBytes, FileRead, HostSource, InputReadFailure};
