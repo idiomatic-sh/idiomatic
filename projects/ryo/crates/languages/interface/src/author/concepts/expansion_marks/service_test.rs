@@ -11,8 +11,7 @@ use crate::author::concepts::element_reads::service::{
     ElementReadsService, origin_at, real_count, source_order,
 };
 use crate::author::concepts::element_reads::types::{Elements, SourceOrder};
-use crate::author::concepts::symbol_table::interface::SymbolTable as _;
-use crate::author::concepts::symbol_table::service::SymbolTableService;
+use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::types::ByteSlice;
 use instrumentation::Off;
@@ -133,7 +132,11 @@ fn embedded_text_and_physical_spans_are_independent() {
         "WholeHost maps end to host end"
     );
     assert_eq!(
-        SymbolTableService.text_of(
+        crate::author::concepts::symbol_table::factory::new(
+            crate::author::service_test::terms::new(Off),
+            Off
+        )
+        .text_of(
             &symbols,
             source,
             ElementReadsService.text_at(&elements, Position::from(3_u32)),
@@ -142,7 +145,11 @@ fn embedded_text_and_physical_spans_are_independent() {
         "embedded token retains logical text"
     );
     assert_eq!(
-        SymbolTableService.text_of(
+        crate::author::concepts::symbol_table::factory::new(
+            crate::author::service_test::terms::new(Off),
+            Off
+        )
+        .text_of(
             &symbols,
             source,
             ElementReadsService.text_at(&elements, Position::from(1_u32)),

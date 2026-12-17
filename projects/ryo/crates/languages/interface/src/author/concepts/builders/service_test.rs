@@ -12,10 +12,8 @@ use crate::author::concepts::element_reads::service::{
     ElementReadsService, has_incomplete_syntax, origin_at, source_order,
 };
 use crate::author::concepts::element_reads::types::{Elements, SourceOrder};
-use crate::author::concepts::names::interface::Names as _;
-use crate::author::concepts::names::service::NamesService;
-use crate::author::concepts::symbol_table::interface::SymbolTable as _;
-use crate::author::concepts::symbol_table::service::SymbolTableService;
+use crate::author::concepts::names::interface::NamesServicePort as _;
+use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::service_test::completion::fixtures;
 use crate::author::service_test::completion::fixtures::LeafLog;
@@ -157,7 +155,11 @@ fn implied_nodes_keep_properties_without_claiming_bytes() {
         "scalar property is preserved on implied node"
     );
     assert_eq!(
-        SymbolTableService.text_of(
+        crate::author::concepts::symbol_table::factory::new(
+            crate::author::service_test::terms::new(Off),
+            Off
+        )
+        .text_of(
             &symbols,
             source,
             ElementReadsService.text_at(&elements, Position::from(1_u32)),
@@ -166,7 +168,11 @@ fn implied_nodes_keep_properties_without_claiming_bytes() {
         "decoded node value is interned as symbol"
     );
     assert_eq!(
-        SymbolTableService.text_of(
+        crate::author::concepts::symbol_table::factory::new(
+            crate::author::service_test::terms::new(Off),
+            Off
+        )
+        .text_of(
             &symbols,
             source,
             ElementReadsService.text_at(&elements, Position::from(2_u32)),
@@ -308,7 +314,16 @@ fn reopening_a_dirty_table_keeps_only_the_new_source_and_its_first_symbol() {
         "old diagnostics cleared"
     );
     assert_eq!(
-        usize::from(NamesService.name_count(&symbols)),
+        usize::from(
+            crate::author::concepts::names::factory::new(
+                crate::author::concepts::symbol_table::factory::new(
+                    crate::author::service_test::terms::new(Off),
+                    Off
+                ),
+                Off
+            )
+            .name_count(&symbols)
+        ),
         1,
         "old symbols cleared"
     );
@@ -319,7 +334,11 @@ fn reopening_a_dirty_table_keeps_only_the_new_source_and_its_first_symbol() {
         "new kind"
     );
     assert_eq!(
-        SymbolTableService.text_of(&symbols, source, ElementReadsService.text_at(&elements, at)),
+        crate::author::concepts::symbol_table::factory::new(
+            crate::author::service_test::terms::new(Off),
+            Off
+        )
+        .text_of(&symbols, source, ElementReadsService.text_at(&elements, at)),
         SymbolText::Text(NameText::from("new")),
         "new spelling"
     );

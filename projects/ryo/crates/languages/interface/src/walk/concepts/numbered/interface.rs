@@ -1,7 +1,7 @@
 //! Registration contract invoked by `link!` before walk erasure.
 use super::schema::NumberedWalk;
-use crate::author::concepts::symbol_table::interface::SymbolTable;
-use crate::connection::concepts::manifest::interface::ProjectEngine;
+use crate::author::concepts::token_words::interface::TokenWordsServicePort;
+use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
 use instrumentation::Instruments;
@@ -26,13 +26,10 @@ pub trait LanguageRegistration<I: Instruments>: Sized {
     /// Selected file storage and read policy.
     fn trees(&self) -> &Self::Trees;
     /// Policy shared by the registered walk and its readers.
-    type Table: SymbolTable + Send + Sync + 'static;
+    type Table: TokenWordsServicePort + Send + Sync + 'static;
 
     /// Select the symbol table for the next language.
     fn symbol_table(&self) -> Self::Table;
-
-    /// Result of registering one language.
-    type Registered;
 
     /// A single registration bound to this caller and these concrete engines.
     type Pending<'a, W, P, D>: From<(
@@ -41,7 +38,7 @@ pub trait LanguageRegistration<I: Instruments>: Sized {
             LanguageBuild,
             NumberedWalk<W, I, D, Self::Table, Self::Trees>,
             P,
-        )> + RegistrationServicePort<Registered = Self::Registered>
+        )> + RegistrationServicePort
     where
         Self: 'a,
         W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,

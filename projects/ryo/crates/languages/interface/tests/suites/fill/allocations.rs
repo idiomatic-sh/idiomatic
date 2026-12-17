@@ -16,8 +16,7 @@ use crate::subject::{
 use dhat::Profiler;
 use instrumentation::Off;
 use ryo_language::{
-    Element, FieldCode, FileColumns, NamedFills, NoSyntaxRenderer, SymbolTableService, TableFill,
-    TreeRead,
+    Element, FieldCode, FileColumns, NamedFills, NoSyntaxRenderer, TableFill, TreeRead,
 };
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -401,7 +400,15 @@ fn measure_fill() {
     let numbered = NumberedWalk::try_from((
         || PooledFillWalk,
         ryo_symbols::factory::new(Off),
-        || SymbolTableService,
+        || {
+            ryo_language::author::concepts::token_words::factory::new(
+                ryo_language::author::concepts::symbol_table::factory::new(
+                    crate::fixture_terms::new(Off),
+                    Off,
+                ),
+                Off,
+            )
+        },
         Off,
         crate::fixture_trees::new(Off),
     ))

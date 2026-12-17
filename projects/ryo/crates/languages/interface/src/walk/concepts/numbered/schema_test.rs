@@ -1,9 +1,9 @@
 //! Registration rejects invalid names before selecting the symbol table.
 use super::schema::NumberedWalk;
 use super::service_test::{DuplicateFixedWalk, EmptyFixedWalk, SpelledWalk};
+use crate::Dictionaries as _;
 use crate::author::errors::FixedNamesError;
 use crate::author::types::FixedWord;
-use crate::{Dictionaries as _, SymbolTableService};
 use instrumentation::Off;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
@@ -21,7 +21,15 @@ fn construction_keeps_the_worker_that_supplied_the_vocabulary() {
     let walk = NumberedWalk::try_from((
         workers,
         ryo_symbols::factory::new(Off),
-        || SymbolTableService,
+        || {
+            crate::author::concepts::token_words::factory::new(
+                crate::author::concepts::symbol_table::factory::new(
+                    crate::author::service_test::terms::new(Off),
+                    Off,
+                ),
+                Off,
+            )
+        },
         Off,
         crate::testing::trees::factory::new(Off),
     ))
@@ -71,7 +79,15 @@ fn a_vocabulary_that_states_a_fixed_name_twice_is_refused_naming_it() {
     let result = NumberedWalk::try_from((
         || DuplicateFixedWalk,
         ryo_symbols::factory::new(Off),
-        || SymbolTableService,
+        || {
+            crate::author::concepts::token_words::factory::new(
+                crate::author::concepts::symbol_table::factory::new(
+                    crate::author::service_test::terms::new(Off),
+                    Off,
+                ),
+                Off,
+            )
+        },
         Off,
         crate::testing::trees::factory::new(Off),
     ));

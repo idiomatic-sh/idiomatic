@@ -9,12 +9,12 @@ use super::concepts::flow::interface::FlowServicePort as _;
 use super::concepts::flow::types::FlowEdgeKind;
 use super::concepts::keys::interface::KeysServicePort as _;
 use super::concepts::keys::types::{KeyWordPush, RetainedKeyIndex, ShapeWord};
-use super::concepts::names::interface::Names as _;
+use super::concepts::names::interface::NamesServicePort as _;
 use super::concepts::notes::interface::NotesServicePort as _;
 use super::concepts::notes::types::Noted;
 use super::concepts::project_context::interface::ProjectContextServicePort as _;
 use super::concepts::shapes::types::{PreparedShapes, ShapeExtent, ShapeIndex, ShapeStep};
-use super::concepts::symbol_table::interface::SymbolTable as _;
+use super::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use super::concepts::symbol_table::types::{SymbolText, Symbols};
 use super::concepts::targets::interface::TargetsServicePort as _;
 use super::concepts::targets::types::{TargetReach, WrittenTarget};
@@ -27,9 +27,8 @@ use super::types::{
 use crate::FrozenDictionary;
 use crate::walk::interface::AuthorServicePort;
 use crate::{
-    BuildersService, Dictionaries as _, ElementReadsService, LosslessTreesService, NamesService,
+    BuildersService, Dictionaries as _, ElementReadsService, LosslessTreesService,
     ProjectInputsServicePort as _, ShapeClassesServicePort as _, ShapesServicePort as _,
-    SymbolTableService,
 };
 use instrumentation::Off;
 use ryo_relations::terms::types::Symbol;
@@ -68,14 +67,39 @@ fn author_components_share_tree_symbols_and_names() {
     );
     let token_sym = ElementReadsService.text_at(&elements, Position::from(1_u32));
     assert_eq!(
-        SymbolTableService.text_of(&symbols, source, token_sym),
+        crate::author::concepts::symbol_table::factory::new(
+            crate::author::service_test::terms::new(Off),
+            Off
+        )
+        .text_of(&symbols, source, token_sym),
         SymbolText::Text(NameText::from("ab")),
         "token text round-trips through SymbolTable"
     );
 
-    let start = NamesService.begin_name(&symbols);
-    NamesService.push_text(&mut symbols, NameText::from("xy"));
-    let _named = NamesService.end_name(&mut symbols, source, start);
+    let start = crate::author::concepts::names::factory::new(
+        crate::author::concepts::symbol_table::factory::new(
+            crate::author::service_test::terms::new(Off),
+            Off,
+        ),
+        Off,
+    )
+    .begin_name(&symbols);
+    crate::author::concepts::names::factory::new(
+        crate::author::concepts::symbol_table::factory::new(
+            crate::author::service_test::terms::new(Off),
+            Off,
+        ),
+        Off,
+    )
+    .push_text(&mut symbols, NameText::from("xy"));
+    let _named = crate::author::concepts::names::factory::new(
+        crate::author::concepts::symbol_table::factory::new(
+            crate::author::service_test::terms::new(Off),
+            Off,
+        ),
+        Off,
+    )
+    .end_name(&mut symbols, source, start);
 
     crate::author::concepts::notes::factory::new(Off)
         .note_word(&mut symbols, CellWord::from(1_u64));
@@ -211,6 +235,8 @@ fn check(service: &impl AuthorServicePort) {
 pub(super) mod completion;
 #[cfg(test)]
 mod flow_table;
+#[path = "../../tests/support/terms/builder.rs"]
+pub(crate) mod terms;
 #[cfg(test)]
 mod words;
 

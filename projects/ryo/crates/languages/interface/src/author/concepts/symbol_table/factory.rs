@@ -1,14 +1,12 @@
-//! Bind a symbol policy to the recorder for one worker.
-
-use super::interface::{SymbolTable, TokenWordsServicePort};
+//! Supply the vocabulary policy for closed terms.
+use super::interface::SymbolTableServicePort;
+use super::service::SymbolTableService;
 use instrumentation::Instruments;
-
-/// Bind the ordered spelling collector to the selected table and kit.
-pub(crate) fn new<'a, S, I, T>(table: &'a S, instruments: &'a I) -> T
-where
-    S: SymbolTable,
-    I: Instruments,
-    T: TokenWordsServicePort + From<(&'a S, &'a I)>,
-{
-    T::from((table, instruments))
+use ryo_relations::terms::interface::TermsServicePort;
+/// Construct the symbol table on one worker.
+pub fn new(
+    terms: impl TermsServicePort + Clone + Send + Sync,
+    instruments: impl Instruments,
+) -> impl SymbolTableServicePort + Clone + Send + Sync {
+    SymbolTableService::new(terms, instruments)
 }

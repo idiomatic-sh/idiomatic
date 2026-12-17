@@ -13,7 +13,7 @@ use super::types::{
 };
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
-use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
+use crate::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
 use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::manifest::types::{
@@ -290,7 +290,7 @@ where
         project: NoProject,
         dictionaries: ryo_symbols::factory::new(instruments.clone()),
         instruments: instruments.clone(),
-        register: &mut crate::OrdinaryRegistration(crate::SymbolTableService,crate::testing::trees::factory::new(instruments.clone())),
+        register: &mut crate::OrdinaryRegistration(crate::author::concepts::token_words::factory::new(crate::author::concepts::symbol_table::factory::new(crate::author::service_test::terms::new(Off),Off),Off),crate::testing::trees::factory::new(instruments.clone())),
     )
     .expect("fake walk must link cleanly")
 }

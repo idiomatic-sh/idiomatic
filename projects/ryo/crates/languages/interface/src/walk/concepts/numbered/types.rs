@@ -1,6 +1,6 @@
 //! Storage types for `NumberedWalk`, its per-worker reader, and internal visit bridges.
 use super::schema::NumberedWalk;
-use crate::author::concepts::symbol_table::interface::{SymbolTable, TokenWordWorkers};
+use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::author::types::Bytes;
 use crate::connection::errors::WalkError;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
@@ -32,7 +32,7 @@ where
 }
 
 /// Per-worker reader opened from `NumberedWalk`, reusing scratch and per-file dictionaries.
-pub struct TypedWalkReader<'a, W, I, D, S: SymbolTable, Trees>
+pub struct TypedWalkReader<'a, W, I, D, S: TokenWordsServicePort, Trees>
 where
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -47,7 +47,7 @@ where
     /// Reusable language scratch allocated once per worker.
     pub(super) scratch: <W::Worker as WalkProviderServicePort>::Scratch,
     /// Spelling policy and recorder retained across all files on this worker.
-    pub(super) tokens: <NumberedWalk<W, I, D, S, Trees> as TokenWordWorkers>::Collector<'a>,
+    pub(super) tokens: &'a S,
     /// Reusable token-word buffer populated when `WordRequest::Wanted` is requested.
     pub(super) words: Vec<Symbol>,
     /// Per-file dictionary layer for catalog fills and concrete renders.
@@ -58,7 +58,7 @@ where
     pub(super) notes: Bytes,
 }
 
-impl<W, I, D, S: SymbolTable, Trees> Debug for TypedWalkReader<'_, W, I, D, S, Trees>
+impl<W, I, D, S: TokenWordsServicePort, Trees> Debug for TypedWalkReader<'_, W, I, D, S, Trees>
 where
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -70,5 +70,16 @@ where
     }
 }
 
-/// Callback supplied by the registry for one numbered visit.
-pub(super) struct ClosureConsumer<'c, C: ?Sized>(pub &'c mut C);
+/// The checked worker and its downstream consumer, borrowed together for the batch.
+pub struct VisitSession<'a, R, C, const CLEAR: bool> {
+    /// Reader owning the file buffers.
+    pub(super) reader: &'a mut R,
+    /// Consumer selected for the batch.
+    pub(super) consumer: &'a mut C,
+}
+
+impl<'a, R, C, const CLEAR: bool> From<(&'a mut R, &'a mut C)> for VisitSession<'a, R, C, CLEAR> {
+    fn from((reader, consumer): (&'a mut R, &'a mut C)) -> Self {
+        Self { reader, consumer }
+    }
+}

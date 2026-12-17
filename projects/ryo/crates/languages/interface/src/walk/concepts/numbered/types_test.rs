@@ -2,7 +2,7 @@
 use super::schema::NumberedWalk;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::SourcePath;
-use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
+use crate::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
@@ -15,7 +15,7 @@ use crate::connection::types::{
 };
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkProviderServicePort, WalkUseCase};
-use crate::{FileNotes, NamedFills, SymbolTableService, TableFill, TreeRead};
+use crate::{FileNotes, NamedFills, TableFill, TreeRead};
 use instrumentation::Off;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
@@ -122,7 +122,15 @@ fn numbered_walk_accessors_and_debug() {
     let numbered = NumberedWalk::try_from((
         || StubWalk,
         ryo_symbols::factory::new(Off),
-        || SymbolTableService,
+        || {
+            crate::author::concepts::token_words::factory::new(
+                crate::author::concepts::symbol_table::factory::new(
+                    crate::author::service_test::terms::new(Off),
+                    Off,
+                ),
+                Off,
+            )
+        },
         Off,
         crate::testing::trees::factory::new(Off),
     ))

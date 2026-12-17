@@ -1,7 +1,7 @@
 //! Bind one checked walk and project to the caller's registration policy.
 
 use super::service::RegistrationService;
-use crate::author::concepts::symbol_table::interface::{SymbolTable, TokenWordWorkers};
+use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::walk::interface::WalkProviderServicePort;
 use crate::{
     Dictionaries, Instruments, LanguageBuild, LanguageConnection, LanguageName,
@@ -21,7 +21,7 @@ pub(crate) fn new<I, W, P, D, S, Trees>(
 where
     I: Instruments,
     Trees: TreesServicePort,
-    S: SymbolTable + Clone + Send + Sync + 'static,
+    S: TokenWordsServicePort + Clone + Send + Sync + 'static,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
@@ -45,7 +45,7 @@ impl<W, I, D, P, S, Trees>
 where
     I: Instruments,
     Trees: TreesServicePort,
-    S: SymbolTable + Clone + Send + Sync + 'static,
+    S: TokenWordsServicePort + Clone + Send + Sync + 'static,
     D: Dictionaries<Instruments = I>,
     P: ProjectEngine + 'static,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -60,17 +60,5 @@ where
         ),
     ) -> Self {
         new(name, build, walk, project).into()
-    }
-}
-
-impl<W, I, D, S: SymbolTable, Trees> NumberedWalk<W, I, D, S, Trees>
-where
-    Trees: TreesServicePort,
-    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    I: Instruments,
-{
-    /// Bind a fresh collector to this registration's original recorder.
-    pub(super) fn token_words(&self) -> <Self as TokenWordWorkers>::Collector<'_> {
-        crate::author::concepts::symbol_table::factory::new(&self.table, &self.instruments)
     }
 }

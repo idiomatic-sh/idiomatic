@@ -5,10 +5,10 @@ use crate::author::types::{
     Bytes, FilePath, GivenProjectInventory, ManifestName, ObservedEntries, PrimaryFileRole,
     ProjectEntries, ProjectSearchScope, Repository, RootPath, SourcePath, ToolMessage,
 };
-use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Refused, Resolved, Support,
 };
+use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
@@ -21,11 +21,11 @@ use crate::{
 };
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_relations::catalog::types::{Relation};
 use ryo_relations::catalog::schema::{WorkspaceMember, WorkspaceMemberRow};
+use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::rows::interface::{RowWriter, RowsServicePort as Rows};
 use ryo_relations::row_writer::types::{Missing, ReportText, RowKind};
+use ryo_relations::rows::interface::{RowWriter, RowsServicePort as Rows};
 use ryo_relations::terms::types::AbsenceCause;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

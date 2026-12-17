@@ -1,8 +1,7 @@
 //! Unit tests for `NotesService` symbol notes and noted word tracking.
 use super::interface::NotesServicePort;
 use super::types::Noted;
-use crate::author::concepts::symbol_table::interface::SymbolTable as _;
-use crate::author::concepts::symbol_table::service::SymbolTableService;
+use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::NameNote;
 use instrumentation::Off;
@@ -31,7 +30,11 @@ fn check(service: &impl NotesServicePort) {
         NameNote::default(),
         "unnoted symbol past end reads default"
     );
-    SymbolTableService.clear_symbols(&mut symbols);
+    crate::author::concepts::symbol_table::factory::new(
+        crate::author::service_test::terms::new(Off),
+        Off,
+    )
+    .clear_symbols(&mut symbols);
     assert_eq!(
         service.note_of(&symbols, Symbol::from(3_u32)),
         NameNote::default(),
@@ -53,7 +56,11 @@ fn a_noted_word_is_seen_until_the_names_are_cleared() {
         Noted::Words,
         "noting a word reports Noted::Words"
     );
-    SymbolTableService.clear_symbols(&mut symbols);
+    crate::author::concepts::symbol_table::factory::new(
+        crate::author::service_test::terms::new(Off),
+        Off,
+    )
+    .clear_symbols(&mut symbols);
     assert_eq!(
         super::factory::new(Off).has_noted_words(&symbols),
         Noted::Nothing,

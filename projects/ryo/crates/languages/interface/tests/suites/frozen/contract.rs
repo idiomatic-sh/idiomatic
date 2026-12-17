@@ -10,7 +10,7 @@ use crate::subject::{
 use crate::walk_fixture::FixtureWalk;
 use crate::{store_table, walk_fixture};
 use instrumentation::Off;
-use ryo_language::{Element, SymbolTableService};
+use ryo_language::Element;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
@@ -187,7 +187,15 @@ fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
     let walk = NumberedWalk::try_from((
         FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
         ryo_symbols::factory::new(kit.clone()),
-        || SymbolTableService,
+        || {
+            ryo_language::author::concepts::token_words::factory::new(
+                ryo_language::author::concepts::symbol_table::factory::new(
+                    crate::fixture_terms::new(Off),
+                    Off,
+                ),
+                Off,
+            )
+        },
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
     ))

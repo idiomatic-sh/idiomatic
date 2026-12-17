@@ -6,12 +6,11 @@ use crate::author::concepts::element_reads::interface::ElementReads as _;
 use crate::author::concepts::element_reads::service as element_reads;
 use crate::author::concepts::element_reads::service::ElementReadsService;
 use crate::author::concepts::element_reads::types::{ElementCompletion, Elements, Tree};
-use crate::author::concepts::names::interface::Names as _;
-use crate::author::concepts::names::service::NamesService;
-use crate::author::concepts::symbol_table::interface::SymbolTable as _;
-use crate::author::concepts::symbol_table::service::SymbolTableService;
+use crate::author::concepts::names::interface::NamesServicePort as _;
+use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, Bytes};
+use instrumentation::Off;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::{NameText, Offset, Position};
@@ -59,7 +58,11 @@ fn a_named_kind_is_found_by_its_number() {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let source = ByteSlice::from(&b"fn"[..]);
     element_reads::clear_elements(&mut elements);
-    SymbolTableService.clear_symbols(&mut symbols);
+    crate::author::concepts::symbol_table::factory::new(
+        crate::author::service_test::terms::new(Off),
+        Off,
+    )
+    .clear_symbols(&mut symbols);
     {
         let mut completing =
             fixtures::completion(&mut elements, &mut symbols, source, FileId::from(0_u32));
@@ -93,7 +96,17 @@ fn a_named_kind_is_found_by_its_number() {
         "unnamed kind 1 stays NO_SYMBOL"
     );
     assert_eq!(
-        <&[u8]>::from(NamesService.derived_of(&symbols).as_slice()),
+        <&[u8]>::from(
+            crate::author::concepts::names::factory::new(
+                crate::author::concepts::symbol_table::factory::new(
+                    crate::author::service_test::terms::new(Off),
+                    Off
+                ),
+                Off
+            )
+            .derived_of(&symbols)
+            .as_slice()
+        ),
         b"nameroot",
         "kind names are deduplicated in derived storage"
     );

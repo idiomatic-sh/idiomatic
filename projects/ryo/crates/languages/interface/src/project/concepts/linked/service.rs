@@ -5,13 +5,13 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
-use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::service::ManifestDemand;
 use crate::connection::concepts::manifest::types::{
     ManifestInput, ManifestReader, PerFileSupport, ProjectRequest, Resolved, SupportAnswer,
     WantedMatch,
 };
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
+use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
@@ -22,8 +22,8 @@ use core::marker::PhantomData;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::catalog::types::{CatalogMembership, Relation};
+use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 

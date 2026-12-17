@@ -5,11 +5,11 @@ use crate::author::concepts::element_reads::service::ElementReadsService;
 use crate::author::concepts::element_reads::types::{
     CompletionEngine, ElementCompletion, Elements, KindSum,
 };
-use crate::author::concepts::symbol_table::interface::SymbolTable as _;
-use crate::author::concepts::symbol_table::service as symbol_table;
-use crate::author::concepts::symbol_table::service::SymbolTableService;
+use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use crate::author::concepts::symbol_table::service_test as symbol_table;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
+use instrumentation::Off;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::Symbol;
@@ -74,7 +74,11 @@ fn intern_decoded_from(
         let Ok(value) = std::str::from_utf8(bytes) else {
             continue;
         };
-        let interned = SymbolTableService.intern_derived(symbols, source, NameText::from(value));
+        let interned = crate::author::concepts::symbol_table::factory::new(
+            crate::author::service_test::terms::new(Off),
+            Off,
+        )
+        .intern_derived(symbols, source, NameText::from(value));
         element_reads::set_number(&mut elements.inner_mut().text, decoded.element, interned);
     }
 }
@@ -87,9 +91,13 @@ pub(super) fn name_kind(
 ) {
     let at = usize::from(u16::from(kind));
     let engine = completion.engine_mut();
-    let symbol = SymbolTableService.vocabulary_symbol(engine.symbols, engine.source, kind, name);
+    let symbol = crate::author::concepts::symbol_table::factory::new(
+        crate::author::service_test::terms::new(Off),
+        Off,
+    )
+    .vocabulary_symbol(engine.symbols, engine.source, kind, name);
     let named =
-        symbol_table::hash_of_symbol(engine.symbols.engine(), symbol).map_or(0_u64, u64::from);
+        symbol_table::hash_of_symbol(engine.symbols.as_ref(), symbol).map_or(0_u64, u64::from);
     let table = &mut engine.elements.inner_mut().engine;
     if table.names.len() <= at {
         table
@@ -115,7 +123,11 @@ pub(super) fn name_field(
 ) {
     let at = usize::from(u16::from(field));
     let engine = completion.engine_mut();
-    let symbol = SymbolTableService.intern_derived(engine.symbols, engine.source, name);
+    let symbol = crate::author::concepts::symbol_table::factory::new(
+        crate::author::service_test::terms::new(Off),
+        Off,
+    )
+    .intern_derived(engine.symbols, engine.source, name);
     let table = &mut engine.elements.inner_mut().engine;
     if table.field_names.len() <= at {
         table

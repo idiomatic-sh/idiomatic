@@ -3,6 +3,7 @@ use crate::connection_fake::ConnProject;
 use crate::language_capture;
 use crate::language_capture::{FixtureEvent, FixtureFile};
 use crate::numbered_fake::BatchWalkFactory;
+use instrumentation::Off;
 use ryo_language::walk::service::FillKeyService;
 use ryo_language::{
     Column, Count, HeapBytes, LanguageConnection, ParseMemoryError, ParseMemoryMultiplier,
@@ -189,7 +190,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
             project: ConnProject,
             dictionaries: ryo_symbols::factory::new(kit.clone()),
             instruments: kit.clone(),
-            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService,crate::fixture_trees::new(kit.clone())),
+            register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(ryo_language::author::concepts::symbol_table::factory::new(crate::fixture_terms::new(Off),Off),Off),crate::fixture_trees::new(kit.clone())),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;
         let expected = std::str::from_utf8(capture.file("report.txt.capture")?)
@@ -285,7 +286,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
             project: ConnProject,
             dictionaries: ryo_symbols::factory::new(kit.clone()),
             instruments: kit.clone(),
-            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService,crate::fixture_trees::new(kit.clone())),
+            register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(ryo_language::author::concepts::symbol_table::factory::new(crate::fixture_terms::new(Off),Off),Off),crate::fixture_trees::new(kit.clone())),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;
         let expected = std::str::from_utf8(capture.file("report.txt.capture")?)

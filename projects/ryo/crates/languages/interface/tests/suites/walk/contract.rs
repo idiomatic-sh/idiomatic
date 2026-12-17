@@ -5,9 +5,8 @@ use crate::subject::{
     ByteSlice, ByteSpan, CellWord, Cells as _, CellsService, ColumnNumber, ColumnRead as _, Demand,
     FactAnswer, FactSource, FieldRequest, FileId, FileRows, FillCompleteness, FillExtent,
     LanguageNaming, Missing, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile,
-    NumberedWalk, Offset, Position, Relation, RowNumber, SourcePath, Symbol, SymbolTable,
-    SymbolTableService, Symbols, TextId, ToolMessage, TypedReader, Value, VisitRequest, WalkError,
-    WalkRequest, WordRequest,
+    NumberedWalk, Offset, Position, Relation, RowNumber, SourcePath, Symbol, SymbolTable, Symbols,
+    TextId, ToolMessage, TypedReader, Value, VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::FixtureWalk;
 use crate::{store_table, walk_fixture};
@@ -316,7 +315,15 @@ fn numbered_adapter_matches_local_expected_rows() {
     let numbered = NumberedWalk::try_from((
         FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
         ryo_symbols::factory::new(kit.clone()),
-        || SymbolTableService,
+        || {
+            ryo_language::author::concepts::token_words::factory::new(
+                ryo_language::author::concepts::symbol_table::factory::new(
+                    crate::fixture_terms::new(Off),
+                    Off,
+                ),
+                Off,
+            )
+        },
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
     ))
@@ -353,7 +360,15 @@ fn walk_refusals_and_partial_fills() {
         let walk = NumberedWalk::try_from((
             FixtureWalk::refusing(error, kit.clone(), ryo_symbols::factory::new(kit.clone())),
             ryo_symbols::factory::new(kit.clone()),
-            || SymbolTableService,
+            || {
+                ryo_language::author::concepts::token_words::factory::new(
+                    ryo_language::author::concepts::symbol_table::factory::new(
+                        crate::fixture_terms::new(Off),
+                        Off,
+                    ),
+                    Off,
+                )
+            },
             kit.clone(),
             crate::fixture_trees::new(kit.clone()),
         ))
@@ -369,7 +384,15 @@ fn walk_refusals_and_partial_fills() {
     let partial = NumberedWalk::try_from((
         FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
         ryo_symbols::factory::new(kit.clone()),
-        || SymbolTableService,
+        || {
+            ryo_language::author::concepts::token_words::factory::new(
+                ryo_language::author::concepts::symbol_table::factory::new(
+                    crate::fixture_terms::new(Off),
+                    Off,
+                ),
+                Off,
+            )
+        },
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
     ))
@@ -439,7 +462,10 @@ fn check_registered_table(table: impl SymbolTable + Clone + Send + Sync + 'stati
 
 #[test]
 fn typed_reader_uses_the_registered_symbol_table_across_files() {
-    check_registered_table(SymbolTableService);
+    check_registered_table(ryo_language::author::concepts::symbol_table::factory::new(
+        crate::fixture_terms::new(Off),
+        Off,
+    ));
     let calls = Arc::new(AtomicUsize::new(0));
     check_registered_table(RecordingTable(Arc::clone(&calls)));
     assert_eq!(calls.load(Ordering::SeqCst), 6);

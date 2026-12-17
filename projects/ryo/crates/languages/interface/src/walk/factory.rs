@@ -1,6 +1,6 @@
 //! Bind the reader's provider and scratch to the output tree and visitor for this file.
 use super::interface::{WalkProviderServicePort, WalkUseCase};
-use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
+use crate::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 /// Borrow the existing provider and buffers without copying file data or allocating.

@@ -6,11 +6,22 @@ use ryo_relations::{
     cells::types::{Name, NamePlace},
     terms::types::Symbol,
 };
-use ryo_table::table::types::NameText;
+use ryo_table::table::types::{Count, NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
 
 /// Per-file symbol interning, derived spellings, vocabulary caching, and place resolution.
-pub trait SymbolTable {
+pub trait SymbolTableServicePort {
+    /// Intern a checked span of the original source.
+    fn intern_source(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        start: Offset,
+        end: Offset,
+    ) -> Symbol;
+    /// Commit the staged suffix or discard it when a symbol already exists.
+    fn commit_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, start: Count) -> Symbol;
+
     /// Empties the symbol table while retaining allocations for the next file.
     fn clear_symbols(&self, symbols: &mut Symbols);
 
@@ -41,24 +52,4 @@ pub trait SymbolTable {
         number: KindBits,
         text: NameText<'_>,
     ) -> Symbol;
-}
-
-/// Intern one spelling per numbered element in the reader's reusable buffer.
-pub(crate) trait TokenWordsServicePort {
-    /// The returned slice borrows the filled buffer, including every omitted slot.
-    fn collect_words<'s, 'out>(
-        &self,
-        symbols: &mut Symbols,
-        source: ByteSlice<'_>,
-        spellings: impl ExactSizeIterator<Item = Option<NameText<'s>>>,
-        words: &'out mut Vec<Symbol>,
-    ) -> &'out [Symbol];
-}
-
-/// Spelling workers associated with the registration, indexed by the recorder lifetime.
-pub(crate) trait TokenWordWorkers {
-    /// The collector may borrow the worker's instruments for its whole lifetime.
-    type Collector<'a>: TokenWordsServicePort
-    where
-        Self: 'a;
 }

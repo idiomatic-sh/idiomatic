@@ -2,9 +2,9 @@
 use super::types::{BaseRoles, ExpansionRoles, FlowRoles, TargetRoles, TextRoles, WalkSelection};
 use crate::{
     BuildersService, ByteSlice, CellsService, DiagnosticRowsService, ElementReadsService,
-    ExpansionMarksService, LosslessTreesService, NameText, Names as _, NamesService,
-    ProjectInputsServicePort as _, SourcePath, SourceTextService, SymbolTableService, Targets as _,
-    Terms, TermsService, Trees as _, WrittenTarget,
+    ExpansionMarksService, LosslessTreesService, NameText, Names as _,
+    ProjectInputsServicePort as _, SourcePath, SourceTextService, Targets as _, Terms,
+    TermsService, Trees as _, WrittenTarget,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -88,8 +88,17 @@ fn expansion_names_start_with_an_empty_symbol_table() {
     let roles = ExpansionRoles {
         elements: ElementReadsService,
         decoded: crate::factory::new(Off).decoded(),
-        symbols: SymbolTableService,
-        names: NamesService,
+        symbols: crate::author::concepts::symbol_table::factory::new(
+            crate::author::service_test::terms::new(Off),
+            Off,
+        ),
+        names: crate::author::concepts::names::factory::new(
+            crate::author::concepts::symbol_table::factory::new(
+                crate::author::service_test::terms::new(Off),
+                Off,
+            ),
+            Off,
+        ),
         builders: BuildersService,
         expansion_marks: ExpansionMarksService,
         shapes: crate::factory::new(Off).shapes(),

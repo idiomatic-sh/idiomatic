@@ -15,7 +15,7 @@ use crate::author::types::{
     ByteSlice, Bytes, FilePath, GivenProjectInventory, ObservedEntries, ProjectSearchScope,
     Repository, RootPath, SourcePath,
 };
-use crate::connection::concepts::language_connection::interface::NumberedReader;
+use crate::connection::concepts::language_connection::interface::NumberedReaderServicePort as NumberedReader;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::manifest::types::{
     ManifestFile, ManifestText, PerFileSupport, ProjectRequest,
@@ -29,12 +29,12 @@ use crate::connection::types::{
 };
 use core::hint;
 use instrumentation::{Instruments, PointName};
-use ryo_operators::operator_catalog::errors::{RenderContext};
+use ryo_operators::operator_catalog::errors::RenderContext;
 use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::FileSummary;
 

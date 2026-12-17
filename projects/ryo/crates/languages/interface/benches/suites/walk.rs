@@ -11,9 +11,9 @@ use ryo_language::{
     FactSource, FieldRequest, FileCompleteness, FileId, FileSummary, FileTrees, HeapBytes,
     LanguageNaming, LanguageRegistration, NoteRequest, NumberedConsumer, NumberedFile,
     NumberedWalk, ParseMemory as _, ParseMemorySample, ParseMemoryService, Position, Relation,
-    ScratchShrinkSample, SourcePath, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
-    Symbols, SyntaxCompleteness, TypedReader as _, VisitRequest, WalkEngine as _, WalkError,
-    WalkRequest, WalkScratch as _, WordRequest,
+    ScratchShrinkSample, SourcePath, Symbol, SymbolTable as _, SymbolText, Symbols,
+    SyntaxCompleteness, TypedReader as _, VisitRequest, WalkEngine as _, WalkError, WalkRequest,
+    WalkScratch as _, WordRequest,
 };
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -297,7 +297,15 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     let Ok(walk) = NumberedWalk::try_from((
         BatchWalkFactory::new(Off, files_map),
         ryo_symbols::factory::new(Off),
-        || SymbolTableService,
+        || {
+            ryo_language::author::concepts::token_words::factory::new(
+                ryo_language::author::concepts::symbol_table::factory::new(
+                    crate::fixture_terms::new(Off),
+                    Off,
+                ),
+                Off,
+            )
+        },
         Off,
         crate::fixture_trees::new(Off),
     )) else {
@@ -488,7 +496,11 @@ impl<D: Dictionaries<Instruments = ComponentKit>, T: FileTrees>
                     "-".to_owned()
                 } else {
                     let SymbolText::Text(text) =
-                        SymbolTableService.text_of(&file.symbols, source, word)
+                        ryo_language::author::concepts::symbol_table::factory::new(
+                            crate::fixture_terms::new(Off),
+                            Off,
+                        )
+                        .text_of(&file.symbols, source, word)
                     else {
                         return Err(ReplayError::new("unreadable token spelling"));
                     };
@@ -552,7 +564,15 @@ impl<D: Dictionaries<Instruments = ComponentKit>, T: FileTrees> SingleVisit<D, T
         let walk = NumberedWalk::try_from((
             BatchWalkFactory::new(kit.clone(), HashMap::from([(0_u32, record)])),
             dictionaries,
-            || SymbolTableService,
+            || {
+                ryo_language::author::concepts::token_words::factory::new(
+                    ryo_language::author::concepts::symbol_table::factory::new(
+                        crate::fixture_terms::new(Off),
+                        Off,
+                    ),
+                    Off,
+                )
+            },
             kit,
             trees,
         ))
@@ -686,7 +706,15 @@ impl<D: Dictionaries<Instruments = ComponentKit>, T: FileTrees>
         let walk = NumberedWalk::try_from((
             factory.clone(),
             dictionaries.clone(),
-            || SymbolTableService,
+            || {
+                ryo_language::author::concepts::token_words::factory::new(
+                    ryo_language::author::concepts::symbol_table::factory::new(
+                        crate::fixture_terms::new(Off),
+                        Off,
+                    ),
+                    Off,
+                )
+            },
             kit.clone(),
             trees.clone(),
         ))

@@ -24,3 +24,6 @@ mod fixture_trees;
 
 #[path = "support/symbol_table/fake.rs"]
 mod recording_table;
+
+#[path = "support/terms/builder.rs"]
+mod fixture_terms;

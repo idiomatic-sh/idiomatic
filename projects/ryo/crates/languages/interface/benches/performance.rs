@@ -11,15 +11,16 @@ use project_requests::{ReceiptReplay, StateReplay};
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, Decoded as _, Dictionaries, Elements, FileTrees,
     FloatBits, FloatBuffer, KindBits, NameText, Offset, OrdinaryRegistration, Position,
-    ProjectInputsServicePort as _, RetainedKeyIndex, ShapeIndex, SourcePath, SymbolTableService,
-    Symbols, Targets as _, WrittenTarget,
+    ProjectInputsServicePort as _, RetainedKeyIndex, ShapeIndex, SourcePath, Symbols, Targets as _,
+    WrittenTarget,
 };
 use ryo_replay::{ReplayError, Suite};
 use std::io::{BufRead, Error as IoError, ErrorKind, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::{hint, io};
-use suites::author::{AuthorReplay, DiagnosticsReplay, KeyReplay, PrefixReplay, ShapeReplay};
+use suites::author::keys::KeyReplay;
+use suites::author::{AuthorReplay, DiagnosticsReplay, PrefixReplay, ShapeReplay};
 use suites::connection::{
     ColumnReplay, ConnectionReplay, FillReplay, LinkedVocabularyReplay, RegistrationReplay,
 };
@@ -152,6 +153,10 @@ fn replay() -> Result<(), ReplayError> {
             .decoded()
         },
     )?;
+    suite.run::<CompleteNameReplay<true>>(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/author/duplicate_name/case.toml"),
+    )?;
     suite.run::<CompleteNameReplay>(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/author/duplicate_name/case.toml"),
@@ -205,7 +210,20 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
     })?;
     suite.run_corpus_matrix_with::<WalkReplay, _>(subject_dir, |kit| {
         let (kit, words, trees) = bindings(kit);
-        (kit, words, OrdinaryRegistration(SymbolTableService, trees))
+        (
+            kit,
+            words,
+            OrdinaryRegistration(
+                ryo_language::author::concepts::token_words::factory::new(
+                    ryo_language::author::concepts::symbol_table::factory::new(
+                        crate::fixture_terms::new(Off),
+                        Off,
+                    ),
+                    Off,
+                ),
+                trees,
+            ),
+        )
     })?;
     suite.run_corpus_matrix_with::<VocabularyReplay, _>(subject_dir, |kit| {
         bindings(kit.at_point("language.vocabulary.freeze"))
@@ -525,3 +543,6 @@ where
     let (kit, words) = symbols(kit);
     (kit, words, trees)
 }
+
+#[path = "../tests/support/terms/builder.rs"]
+mod fixture_terms;

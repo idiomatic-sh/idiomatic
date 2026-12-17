@@ -1,8 +1,9 @@
 //! Record spelling policy calls made by a typed reader.
 use crate::subject::{
-    ByteSlice, KindBits, NameText, PlaceLookup, Symbol, SymbolTable, SymbolTableService,
-    SymbolText, Symbols,
+    ByteSlice, Count, KindBits, NameText, Offset, PlaceLookup, Symbol, SymbolTable, SymbolText,
+    Symbols,
 };
+use instrumentation::Off;
 use ryo_relations::cells::types::{Name, NamePlace};
 use std::sync::{
     Arc,
@@ -13,8 +14,32 @@ use std::sync::{
 pub(crate) struct RecordingTable(pub(crate) Arc<AtomicUsize>);
 
 impl SymbolTable for RecordingTable {
+    fn intern_source(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        start: Offset,
+        end: Offset,
+    ) -> Symbol {
+        ryo_language::author::concepts::symbol_table::factory::new(
+            crate::fixture_terms::new(Off),
+            Off,
+        )
+        .intern_source(symbols, source, start, end)
+    }
+    fn commit_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, start: Count) -> Symbol {
+        ryo_language::author::concepts::symbol_table::factory::new(
+            crate::fixture_terms::new(Off),
+            Off,
+        )
+        .commit_name(symbols, source, start)
+    }
     fn clear_symbols(&self, symbols: &mut Symbols) {
-        SymbolTableService.clear_symbols(symbols);
+        ryo_language::author::concepts::symbol_table::factory::new(
+            crate::fixture_terms::new(Off),
+            Off,
+        )
+        .clear_symbols(symbols);
     }
 
     fn intern_derived(
@@ -24,11 +49,19 @@ impl SymbolTable for RecordingTable {
         text: NameText<'_>,
     ) -> Symbol {
         let _previous = self.0.fetch_add(1, Ordering::SeqCst);
-        SymbolTableService.intern_derived(symbols, source, text)
+        ryo_language::author::concepts::symbol_table::factory::new(
+            crate::fixture_terms::new(Off),
+            Off,
+        )
+        .intern_derived(symbols, source, text)
     }
 
     fn place_of(&self, name: Name, places: &[NamePlace], across: &Symbols) -> PlaceLookup {
-        SymbolTableService.place_of(name, places, across)
+        ryo_language::author::concepts::symbol_table::factory::new(
+            crate::fixture_terms::new(Off),
+            Off,
+        )
+        .place_of(name, places, across)
     }
 
     fn text_of<'a>(
@@ -37,7 +70,11 @@ impl SymbolTable for RecordingTable {
         source: ByteSlice<'a>,
         symbol: Symbol,
     ) -> SymbolText<'a> {
-        SymbolTableService.text_of(symbols, source, symbol)
+        ryo_language::author::concepts::symbol_table::factory::new(
+            crate::fixture_terms::new(Off),
+            Off,
+        )
+        .text_of(symbols, source, symbol)
     }
 
     fn vocabulary_symbol(
@@ -47,6 +84,10 @@ impl SymbolTable for RecordingTable {
         number: KindBits,
         text: NameText<'_>,
     ) -> Symbol {
-        SymbolTableService.vocabulary_symbol(symbols, source, number, text)
+        ryo_language::author::concepts::symbol_table::factory::new(
+            crate::fixture_terms::new(Off),
+            Off,
+        )
+        .vocabulary_symbol(symbols, source, number, text)
     }
 }

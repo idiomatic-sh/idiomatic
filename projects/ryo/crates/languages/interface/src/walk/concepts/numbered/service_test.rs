@@ -21,7 +21,7 @@ use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
 use crate::{
     Dictionaries as _, FactSource, FieldCode, FileNotes, NamedFills, NumberedConsumer,
-    NumberedFile, NumberedReader, SymbolTableService, TableFill, TextBytes, TreeRead, TypedReader,
+    NumberedFile, NumberedReader, TableFill, TextBytes, TreeRead, TypedReader,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -170,7 +170,15 @@ fn a_parser_failure_propagates_library_error_through_numbered_walk() {
     let walk = NumberedWalk::try_from((
         || SpelledWalk,
         ryo_symbols::factory::new(Off),
-        || SymbolTableService,
+        || {
+            crate::author::concepts::token_words::factory::new(
+                crate::author::concepts::symbol_table::factory::new(
+                    crate::author::service_test::terms::new(Off),
+                    Off,
+                ),
+                Off,
+            )
+        },
         Off,
         crate::testing::trees::factory::new(Off),
     ))
@@ -210,7 +218,15 @@ fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
     let walk = NumberedWalk::try_from((
         || ZeroVisitWalk,
         ryo_symbols::factory::new(Off),
-        || SymbolTableService,
+        || {
+            crate::author::concepts::token_words::factory::new(
+                crate::author::concepts::symbol_table::factory::new(
+                    crate::author::service_test::terms::new(Off),
+                    Off,
+                ),
+                Off,
+            )
+        },
         Off,
         crate::testing::trees::factory::new(Off),
     ))
@@ -465,7 +481,15 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
             ..GatedWalk::recorded(&chosen, Metadata::Words)
         },
         ryo_symbols::factory::new(kit.clone()),
-        || SymbolTableService,
+        || {
+            crate::author::concepts::token_words::factory::new(
+                crate::author::concepts::symbol_table::factory::new(
+                    crate::author::service_test::terms::new(Off),
+                    Off,
+                ),
+                Off,
+            )
+        },
         kit.clone(),
         crate::testing::trees::factory::new(kit.clone()),
     ))
@@ -535,7 +559,15 @@ fn each_open_owns_one_worker_and_reuses_it_across_files() {
             }
         },
         ryo_symbols::factory::new(kit.clone()),
-        || SymbolTableService,
+        || {
+            crate::author::concepts::token_words::factory::new(
+                crate::author::concepts::symbol_table::factory::new(
+                    crate::author::service_test::terms::new(Off),
+                    Off,
+                ),
+                Off,
+            )
+        },
         kit.clone(),
         crate::testing::trees::factory::new(kit.clone()),
     ))
@@ -602,7 +634,15 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
                 }
             },
             ryo_symbols::factory::new(kit.clone()),
-            || SymbolTableService,
+            || {
+                crate::author::concepts::token_words::factory::new(
+                    crate::author::concepts::symbol_table::factory::new(
+                        crate::author::service_test::terms::new(Off),
+                        Off,
+                    ),
+                    Off,
+                )
+            },
             kit.clone(),
             crate::testing::trees::factory::new(kit.clone()),
         ))
@@ -630,7 +670,15 @@ fn explicit_vocabulary_reads_still_execute_the_registered_provider() {
     let walk = NumberedWalk::try_from((
         move || GatedWalk::recorded(&chosen, Metadata::Words),
         ryo_symbols::factory::new(kit.clone()),
-        || SymbolTableService,
+        || {
+            crate::author::concepts::token_words::factory::new(
+                crate::author::concepts::symbol_table::factory::new(
+                    crate::author::service_test::terms::new(Off),
+                    Off,
+                ),
+                Off,
+            )
+        },
         kit.clone(),
         crate::testing::trees::factory::new(kit.clone()),
     ))
@@ -651,7 +699,15 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
         NumberedWalk::try_from((
             move || GatedWalk::recorded(&chosen, metadata),
             ryo_symbols::factory::new(kit.clone()),
-            || SymbolTableService,
+            || {
+                crate::author::concepts::token_words::factory::new(
+                    crate::author::concepts::symbol_table::factory::new(
+                        crate::author::service_test::terms::new(Off),
+                        Off,
+                    ),
+                    Off,
+                )
+            },
             kit.clone(),
             crate::testing::trees::factory::new(kit.clone()),
         ))
@@ -721,7 +777,15 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
             ..GatedWalk::recorded(&chosen, Metadata::RecognitionOnly)
         },
         ryo_symbols::factory::new(kit.clone()),
-        || SymbolTableService,
+        || {
+            crate::author::concepts::token_words::factory::new(
+                crate::author::concepts::symbol_table::factory::new(
+                    crate::author::service_test::terms::new(Off),
+                    Off,
+                ),
+                Off,
+            )
+        },
         kit.clone(),
         crate::testing::trees::factory::new(kit.clone()),
     ))

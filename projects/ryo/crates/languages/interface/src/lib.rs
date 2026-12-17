@@ -27,8 +27,8 @@ pub use author::concepts::keys::interface::KeysServicePort as Keys;
 pub use author::concepts::keys::types::{
     InternedKey, KeyBatch, KeyStep, KeyWordPush, RetainedKeyIndex, ShapeWord, StructuralKeySlot,
 };
-pub use author::concepts::names::interface::Names;
-pub use author::concepts::names::service::NamesService;
+pub use author::concepts::names::interface::NamesServicePort as Names;
+
 pub use author::concepts::names::types::NameStart;
 pub use author::concepts::notes::interface::NotesServicePort as Notes;
 pub use author::concepts::notes::types::Noted;
@@ -38,8 +38,8 @@ pub use author::concepts::shapes::interface::ShapesServicePort;
 pub use author::concepts::shapes::types::{
     PreparedShapes, ShapeClass, ShapeClasses, ShapeExtent, ShapeIndex, ShapeKey, ShapeStep,
 };
-pub use author::concepts::symbol_table::interface::SymbolTable;
-pub use author::concepts::symbol_table::service::SymbolTableService;
+pub use author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
+
 pub use author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
 pub use author::concepts::targets::interface::TargetsServicePort as Targets;
 pub use author::concepts::targets::types::{ResolvedTarget, TargetReach, WrittenTarget};

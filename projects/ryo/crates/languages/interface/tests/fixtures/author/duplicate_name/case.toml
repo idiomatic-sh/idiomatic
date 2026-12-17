@@ -6,20 +6,30 @@ workload = "Complete a staged composite spelling already interned after a distin
 producer = "Handwritten author request with independent expected answers."
 
 [components]
+"language.symbol_table.commit" = "src/author/concepts/symbol_table/service.rs"
 "language.names.complete" = "src/author/concepts/names/service.rs"
 
 [entry_clocks]
-"language.names.complete" = "ryo_language::author::concepts::names::service::NameCompletionService.end_name"
+"language.symbol_table.commit" = "ryo_language::author::concepts::symbol_table::service::SymbolTableService.commit_name"
+"language.names.complete" = "ryo_language::author::concepts::names::service::NamesService.end_name"
 
 [operations]
+"language.symbol_table.commit" = 1
 "language.names.complete" = 1
 
 [expected_outputs]
+"language.symbol_table.commit" = ["symbol-and-count","spelling","retained-bytes"]
 "language.names.complete" = ["symbol-and-count", "spelling", "retained-bytes"]
 
 [[points]]
+operation = "language.symbol_table.commit"
+point = "ryo_language::author::concepts::symbol_table::service::SymbolTableService.commit_name"
+calls = 1
+counts = {}
+
+[[points]]
 operation = "language.names.complete"
-point = "ryo_language::author::concepts::names::service::NameCompletionService.end_name"
+point = "ryo_language::author::concepts::names::service::NamesService.end_name"
 calls = 1
 counts = {}
 

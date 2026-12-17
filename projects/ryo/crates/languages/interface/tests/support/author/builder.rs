@@ -5,13 +5,12 @@ use ryo_language::Decoded;
 use ryo_language::author::concepts::builders::service::TableBuilderService;
 use ryo_language::author::concepts::element_reads::service::FirstTokenService;
 use ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService;
-use ryo_language::author::concepts::names::service::NameCompletionService;
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, ElementReads as _, ElementReadsService, Elements,
     ExpansionMarks as _, FirstToken, FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowStepKind,
-    KindBits, NameNote, NameStart, NameText, Names as _, NamesService, Noted, Notes as _, Offset,
-    Position, ReportText, ResolvedTarget, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, Symbols, TableBuilder, Targets as _, WrittenTarget,
+    KindBits, NameNote, NameStart, NameText, Names as _, Noted, Notes as _, Offset, Position,
+    ReportText, ResolvedTarget, SourcePath, Symbol, SymbolTable as _, SymbolText, Symbols,
+    TableBuilder, Targets as _, WrittenTarget,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -209,7 +208,16 @@ impl ReplayCase<RecordingKit> for ReopenReplay {
             Offset::from(3_u32),
         );
         if usize::from(ElementReadsService.diagnostic_count(&elements)) != 1
-            || usize::from(NamesService.name_count(&symbols)) != 3
+            || usize::from(
+                ryo_language::author::concepts::names::factory::new(
+                    ryo_language::author::concepts::symbol_table::factory::new(
+                        crate::fixture_terms::new(Off),
+                        Off,
+                    ),
+                    Off,
+                )
+                .name_count(&symbols),
+            ) != 3
             || ElementReadsService.positions(&elements).count() != 6
         {
             return Err(ReplayError::new(
@@ -261,14 +269,27 @@ impl ReplayCase<RecordingKit> for ReopenReplay {
             (ElementReadsService.positions(elements).count() == usize::from(rows)
                 && usize::from(ElementReadsService.diagnostic_count(elements))
                     == usize::from(diagnostics)
-                && usize::from(NamesService.name_count(symbols)) == usize::from(names)
+                && usize::from(
+                    ryo_language::author::concepts::names::factory::new(
+                        ryo_language::author::concepts::symbol_table::factory::new(
+                            crate::fixture_terms::new(Off),
+                            Off,
+                        ),
+                        Off,
+                    )
+                    .name_count(symbols),
+                ) == usize::from(names)
                 && ElementReadsService.kind_at(elements, at) == KindBits::from(u16::from(kind))
                 && ElementReadsService.start_at(elements, at) == Offset::from(u32::from(start))
                 && ElementReadsService.end_at(elements, at) == Offset::from(u32::from(end)))
             .then_some(())
             .ok_or_else(|| ReplayError::new("unexpected retained state or token columns")),
         );
-        let text = SymbolTableService.text_of(
+        let text = ryo_language::author::concepts::symbol_table::factory::new(
+            crate::fixture_terms::new(Off),
+            Off,
+        )
+        .text_of(
             symbols,
             ByteSlice::from(source),
             ElementReadsService.text_at(elements, at),
@@ -286,10 +307,14 @@ impl ReplayCase<RecordingKit> for ReopenReplay {
 }
 
 /// Complete a staged composite name after two prior internings.
-pub(crate) struct CompleteNameReplay;
+pub(crate) struct CompleteNameReplay<const COMMIT: bool = false>;
 
-impl ReplayCase<RecordingKit> for CompleteNameReplay {
-    const OPERATION: OperationId = OperationId::new("language.names.complete");
+impl<const COMMIT: bool> ReplayCase<RecordingKit> for CompleteNameReplay<COMMIT> {
+    const OPERATION: OperationId = OperationId::new(if COMMIT {
+        "language.symbol_table.commit"
+    } else {
+        "language.names.complete"
+    });
     type Prepared = (Symbols, [u8; 5], NameStart, ComponentKit);
     type Expected = ([u8; 2], Vec<u8>, Vec<u8>);
     type Output<'a> = (Symbol, &'a Symbols, &'a [u8]);
@@ -312,18 +337,49 @@ impl ReplayCase<RecordingKit> for CompleteNameReplay {
         for member in ["prefix.txt.capture", "existing.txt.capture"] {
             let word = std::str::from_utf8(capture.file(member)?)
                 .map_err(|error| ReplayError::new(error.to_string()))?;
-            let _prior =
-                SymbolTableService.intern_derived(&mut symbols, bytes, NameText::from(word));
+            let _prior = ryo_language::author::concepts::symbol_table::factory::new(
+                crate::fixture_terms::new(Off),
+                Off,
+            )
+            .intern_derived(&mut symbols, bytes, NameText::from(word));
         }
-        let from = NamesService.begin_name(&symbols);
-        NamesService.push_span(
+        let from = ryo_language::author::concepts::names::factory::new(
+            ryo_language::author::concepts::symbol_table::factory::new(
+                crate::fixture_terms::new(Off),
+                Off,
+            ),
+            Off,
+        )
+        .begin_name(&symbols);
+        ryo_language::author::concepts::names::factory::new(
+            ryo_language::author::concepts::symbol_table::factory::new(
+                crate::fixture_terms::new(Off),
+                Off,
+            ),
+            Off,
+        )
+        .push_span(
             &mut symbols,
             bytes,
             Offset::from(0_u32),
             Offset::from(2_u32),
         );
-        NamesService.push_text(&mut symbols, NameText::from("."));
-        NamesService.push_span(
+        ryo_language::author::concepts::names::factory::new(
+            ryo_language::author::concepts::symbol_table::factory::new(
+                crate::fixture_terms::new(Off),
+                Off,
+            ),
+            Off,
+        )
+        .push_text(&mut symbols, NameText::from("."));
+        ryo_language::author::concepts::names::factory::new(
+            ryo_language::author::concepts::symbol_table::factory::new(
+                crate::fixture_terms::new(Off),
+                Off,
+            ),
+            Off,
+        )
+        .push_span(
             &mut symbols,
             bytes,
             Offset::from(3_u32),
@@ -333,9 +389,11 @@ impl ReplayCase<RecordingKit> for CompleteNameReplay {
             .file("result.bin")?
             .try_into()
             .map_err(|error| ReplayError::new(format!("symbol and count {error}")))?;
-        let kit = kit.at_point(
-            "ryo_language::author::concepts::names::service::NameCompletionService.end_name",
-        );
+        let kit = kit.at_point(if COMMIT {
+            "ryo_language::author::concepts::symbol_table::service::SymbolTableService.commit_name"
+        } else {
+            "ryo_language::author::concepts::names::service::NamesService.end_name"
+        });
         Ok(Preparation {
             prepared: (symbols, source, from, kit),
             expected: (
@@ -347,11 +405,14 @@ impl ReplayCase<RecordingKit> for CompleteNameReplay {
     }
 
     fn run((symbols, source, from, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let symbol = NameCompletionService::new(kit).end_name(
-            symbols,
-            ByteSlice::from(source.as_slice()),
-            *from,
-        );
+        let symbol = ryo_language::author::concepts::names::factory::new(
+            ryo_language::author::concepts::symbol_table::factory::new(
+                crate::fixture_terms::new(Off),
+                kit.clone(),
+            ),
+            kit.clone(),
+        )
+        .end_name(symbols, ByteSlice::from(source.as_slice()), *from);
         (symbol, symbols, source.as_slice())
     }
     fn verify<'a>(
@@ -365,11 +426,24 @@ impl ReplayCase<RecordingKit> for CompleteNameReplay {
         checks.check(
             "symbol-and-count",
             (symbol == Symbol::from(u32::from(slot))
-                && usize::from(NamesService.name_count(symbols)) == usize::from(count))
+                && usize::from(
+                    ryo_language::author::concepts::names::factory::new(
+                        ryo_language::author::concepts::symbol_table::factory::new(
+                            crate::fixture_terms::new(Off),
+                            Off,
+                        ),
+                        Off,
+                    )
+                    .name_count(symbols),
+                ) == usize::from(count))
             .then_some(())
             .ok_or_else(|| ReplayError::new("duplicate spelling must reuse the second symbol")),
         );
-        let spelling = SymbolTableService.text_of(symbols, ByteSlice::from(source), symbol);
+        let spelling = ryo_language::author::concepts::symbol_table::factory::new(
+            crate::fixture_terms::new(Off),
+            Off,
+        )
+        .text_of(symbols, ByteSlice::from(source), symbol);
         checks.check(
             "spelling",
             matches!(spelling,SymbolText::Text(text) if <&str>::from(text).as_bytes()==expected)
@@ -378,7 +452,17 @@ impl ReplayCase<RecordingKit> for CompleteNameReplay {
         );
         checks.check(
             "retained-bytes",
-            (<&[u8]>::from(NamesService.derived_of(symbols).as_slice()) == retained)
+            (<&[u8]>::from(
+                ryo_language::author::concepts::names::factory::new(
+                    ryo_language::author::concepts::symbol_table::factory::new(
+                        crate::fixture_terms::new(Off),
+                        Off,
+                    ),
+                    Off,
+                )
+                .derived_of(symbols)
+                .as_slice(),
+            ) == retained)
                 .then_some(())
                 .ok_or_else(|| ReplayError::new("staging bytes not restored")),
         );
@@ -489,9 +573,13 @@ impl ReplayCase<RecordingKit> for TokenReplay {
         Self::Prepared: 'a,
     {
         let observed = match token {
-            FirstToken::Text(symbol) => {
-                Some(SymbolTableService.text_of(symbols, ByteSlice::from(source), symbol))
-            }
+            FirstToken::Text(symbol) => Some(
+                ryo_language::author::concepts::symbol_table::factory::new(
+                    crate::fixture_terms::new(Off),
+                    Off,
+                )
+                .text_of(symbols, ByteSlice::from(source), symbol),
+            ),
             FirstToken::NoToken => None,
         };
         checks.check(

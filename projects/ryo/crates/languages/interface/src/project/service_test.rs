@@ -1,8 +1,7 @@
 //! Tests for project entry collection, `absent`, `reads_manifests`, and the `reads!` macro.
 use super::interface::ProjectEntryServicePort;
 use super::service;
-use crate::author::concepts::symbol_table::interface::SymbolTable as _;
-use crate::author::concepts::symbol_table::service::SymbolTableService;
+use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     ByteSlice, GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
@@ -16,8 +15,8 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::catalog::schema::{WorkspaceMember, WorkspaceMemberRow};
 use ryo_relations::cells::types::FileId;
-use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::{AbsenceCause, Symbol};
 use ryo_table::table::types::NameText;
 use std::cell::Cell;
@@ -203,7 +202,11 @@ fn build_model_with_symbols(
     input: &ManifestInput<'_, (FileId, FileId)>,
     symbols: &mut Symbols,
 ) -> InternedModel {
-    let interned = SymbolTableService.intern_derived(
+    let interned = crate::author::concepts::symbol_table::factory::new(
+        crate::author::service_test::terms::new(Off),
+        Off,
+    )
+    .intern_derived(
         symbols,
         ByteSlice::default(),
         NameText::from("model-symbol"),

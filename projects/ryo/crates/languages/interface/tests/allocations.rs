@@ -32,7 +32,7 @@ fn live_bytes() -> usize {
 fn main() -> IoResult<()> {
     ryo_replay::run_allocations(&[
         suites::author::allocations::ALLOCATION_CASES,
-        suites::connection::ALLOCATION_CASES,
+        suites::connection::allocations::ALLOCATION_CASES,
         suites::fill::allocations::ALLOCATION_CASES,
         suites::language::allocations::ALLOCATION_CASES,
     ])
@@ -40,3 +40,6 @@ fn main() -> IoResult<()> {
 
 #[path = "support/trees/builder.rs"]
 mod fixture_trees;
+
+#[path = "support/terms/builder.rs"]
+mod fixture_terms;

@@ -1,5 +1,5 @@
 //! Admit one worker factory and its frozen vocabulary to registration.
-use crate::author::concepts::symbol_table::interface::SymbolTable;
+use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::author::errors::FixedNamesError;
 use crate::author::types::CheckedNames;
 use crate::connection::concepts::points::types::LanguagePoint;
@@ -60,7 +60,7 @@ impl<W, I, D, S, F, Trees> TryFrom<(W, D, F, I, Trees)> for NumberedWalk<W, I, D
 where
     Trees: TreesServicePort,
     F: FnOnce() -> S,
-    S: SymbolTable + Send + Sync + 'static,
+    S: TokenWordsServicePort + Send + Sync + 'static,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: Dictionaries<Instruments = I>,
     I: Instruments,

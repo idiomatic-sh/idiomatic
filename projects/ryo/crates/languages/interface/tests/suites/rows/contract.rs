@@ -7,7 +7,8 @@ use crate::subject::{
     VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::FixtureWalk;
-use ryo_language::{Element, FileSummary, SymbolTableService};
+use instrumentation::Off;
+use ryo_language::{Element, FileSummary};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeSet, HashMap};
 
@@ -60,7 +61,15 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
     let walk = NumberedWalk::try_from((
         factory,
         ryo_symbols::factory::new(kit.clone()),
-        || SymbolTableService,
+        || {
+            ryo_language::author::concepts::token_words::factory::new(
+                ryo_language::author::concepts::symbol_table::factory::new(
+                    crate::fixture_terms::new(Off),
+                    Off,
+                ),
+                Off,
+            )
+        },
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
     ))
