@@ -1,0 +1,25 @@
+description = "Unit tests for the fixture library."
+why = "The test-function rule checks for a test without prescribing the test's name."
+content = '''
+{% if scaffold | default(false) -%}
+#[test]
+fn starts_without_rows_or_reports() {
+    let observed = crate::collect(instrumentation::Off);
+    assert!(observed.rows().is_empty());
+    assert!(observed.partials().is_empty());
+}
+{% endif -%}
+'''
+
+[given]
+file = "src/lib_test.rs"
+
+[[scenarios]]
+id = "proof"
+scenario = "The unit test module has its own place."
+given.files.'src/lib_test.rs' = '#[test] fn writes_a_row() {}'
+
+[[scenarios]]
+id = "missing"
+scenario = "A missing proof module fails placement."
+then.findings = [{ rule = "#count", path = "." }]

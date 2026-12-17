@@ -1,0 +1,24 @@
+description = "The fixture API and its sibling tests."
+why = "Publish an explicit set of helpers and compile the proof only in tests."
+content = '''
+#![doc = include_str!("../README.md")]
+pub use fixtures::{Collect, catalog, cells, collect, description, dictionaries, terms, trees};
+
+mod fixtures;
+#[cfg(test)]
+mod lib_test;
+'''
+
+[given]
+file = "src/lib.rs"
+
+[[scenarios]]
+id = "fixture-library"
+scenario = "The public facade owns a fixture module and its test."
+given.files.'src/lib.rs' = '#![doc = include_str!("../README.md")] pub use fixtures::{Collect, catalog, cells, collect, description, dictionaries, terms, trees}; mod fixtures; #[cfg(test)] mod lib_test;'
+
+[[scenarios]]
+id = "orphaned-test"
+scenario = "The proof must be compiled by the crate."
+given.files.'src/lib.rs' = '#![doc = include_str!("../README.md")] pub use fixtures::{Collect, catalog, cells, collect, description, dictionaries, terms, trees}; mod fixtures;'
+then.findings = [{ rule = "#template", path = "src/lib.rs" }]
