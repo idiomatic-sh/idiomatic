@@ -4,9 +4,9 @@ use crate::author::types::{
     ByteSlice, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries,
     ProjectDependency, ProjectSearchScope, Repository, RootPath, ToolMessage,
 };
-use crate::connection::concepts::declared::types::Manifest;
+
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
-use core::fmt::{Debug, Formatter, Result as FmtResult};
+
 use core::marker::PhantomData;
 use ryo_relations::catalog::types::{CatalogMembership, Relation};
 use ryo_relations::cells::interface::RelationsItem;
@@ -113,22 +113,6 @@ pub struct ManifestInput<'a, D = ()> {
     pub derived: &'a D,
 }
 
-impl<D> Clone for ManifestInput<'_, D> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<D> Copy for ManifestInput<'_, D> {}
-
-impl<D> Debug for ManifestInput<'_, D> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(ManifestInput))
-            .field(stringify!(request), &self.request)
-            .finish_non_exhaustive()
-    }
-}
-
 /// A single emission restricted to the selected relation.
 #[derive(Debug)]
 pub enum ManifestEmission<'a, R: RelationsItem>
@@ -165,37 +149,6 @@ where
     pub relation: PhantomData<fn() -> R>,
 }
 
-impl<R, D, I, Out> Clone for ManifestReader<R, D, I, Out>
-where
-    R: RelationsItem,
-    CatalogMembership: From<[R; 0]>,
-    Out: Rows<R::Row>,
-{
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<R, D, I, Out> Copy for ManifestReader<R, D, I, Out>
-where
-    R: RelationsItem,
-    CatalogMembership: From<[R; 0]>,
-    Out: Rows<R::Row>,
-{
-}
-
-impl<R, D, I, Out> Debug for ManifestReader<R, D, I, Out>
-where
-    R: RelationsItem,
-    CatalogMembership: From<[R; 0]>,
-    Out: Rows<R::Row>,
-{
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(ManifestReader))
-            .finish_non_exhaustive()
-    }
-}
-
 /// Internal representation of whether a language supports a manifest reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SupportAnswer<T> {
@@ -208,13 +161,3 @@ pub(crate) enum SupportAnswer<T> {
 /// Opaque support verdict returned by manifest relation methods on `ProjectUseCase`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Support<T>(pub(super) SupportAnswer<T>);
-
-/// Collection-member item implemented by `reads!` for a manifest relation.
-pub trait ManifestItem<Worker, Out = ProjectFileRows>: Manifest
-where
-    CatalogMembership: From<[Self::Relation; 0]>,
-    Out: Rows<<Self::Relation as RelationsItem>::Row>,
-{
-    /// Reader specialized for the selected worker and concrete sink.
-    const READER: ManifestReader<Self::Relation, Self::Derived, Worker, Out>;
-}

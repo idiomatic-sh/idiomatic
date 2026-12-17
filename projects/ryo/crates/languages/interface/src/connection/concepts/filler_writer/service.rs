@@ -67,10 +67,6 @@ where
 {
     type Relation = R;
     type Producer = P;
-    type Writer<'a, Push>
-        = BufferedColumnWriter<'a, Self, Push>
-    where
-        Push: FnMut(R::Row);
     fn run(self) -> FillResult {
         let Self {
             out,
@@ -98,7 +94,13 @@ where
                     }
                 }
             };
-            let mut writer = Self::Writer::from((push, &mut partial));
+            let mut writer = FillerWriterService::<R, _, _, _, _, WIDTH> {
+                cells,
+                instruments,
+                out: &mut partial,
+                producer: push,
+                relation: PhantomData,
+            };
             P::Session::from((producer, &mut writer)).emit()
         };
         match outcome {
@@ -154,30 +156,19 @@ where
     }
 }
 
-/// Only the anonymous closure borrows the spares during a batch.
-pub(super) struct BufferedColumnWriter<'a, R, P> {
-    push: P,
-    partial: &'a mut Option<PartialRows>,
-    relation: PhantomData<fn() -> R>,
-}
-impl<
-    R: RelationsItem,
-    F: TableFill + ?Sized,
-    E: CellsServicePort,
-    I: Instruments,
-    Source: ProducerServicePort<R>,
-    const WIDTH: usize,
-    P: FnMut(R::Row),
-> Rows<R::Row> for BufferedColumnWriter<'_, FillerWriterService<'_, R, F, E, I, Source, WIDTH>, P>
+/// While emitting, the service writes through the scoped column callback.
+/// Its output slot retains only the first partial report.
+impl<R: RelationsItem, E, I, const WIDTH: usize, Push: FnMut(R::Row)> Rows<R::Row>
+    for FillerWriterService<'_, R, Option<PartialRows>, E, I, Push, WIDTH>
 where
     CatalogMembership: From<[R; 0]>,
 {
     fn write(&mut self, row: R::Row) {
-        (self.push)(row);
+        (self.producer)(row);
     }
     fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-        if self.partial.is_none() {
-            *self.partial = Some(PartialRows {
+        if self.out.is_none() {
+            *self.out = Some(PartialRows {
                 cause: FillerSentence::from(<&str>::from(report).to_owned()),
                 missing,
             });
@@ -185,26 +176,11 @@ where
     }
 
     fn partial_at(&mut self, _file: FileId, report: ReportText<'_>, missing: Missing) {
-        if self.partial.is_none() {
-            *self.partial = Some(PartialRows {
+        if self.out.is_none() {
+            *self.out = Some(PartialRows {
                 cause: FillerSentence::from(<&str>::from(report).to_owned()),
                 missing,
             });
         }
-    }
-}
-
-impl<'a, R, P> BufferedColumnWriter<'a, R, P> {
-    pub(super) fn with(push: P, partial: &'a mut Option<PartialRows>) -> Self {
-        Self {
-            push,
-            partial,
-            relation: PhantomData,
-        }
-    }
-}
-impl<'a, R, P> From<(P, &'a mut Option<PartialRows>)> for BufferedColumnWriter<'a, R, P> {
-    fn from((push, partial): (P, &'a mut Option<PartialRows>)) -> Self {
-        Self::with(push, partial)
     }
 }

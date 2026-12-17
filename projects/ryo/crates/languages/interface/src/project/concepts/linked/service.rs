@@ -1,6 +1,7 @@
 //! `LinkedProject::new` and `ProjectEngine` implementation with manifest dispatch.
 use super::interface::LinkedServicePort;
-use super::types::{ManifestPlan, ManifestRoute, RegisteredManifest};
+use super::interface::ManifestPlan;
+use super::types::RegisteredManifest;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
@@ -10,6 +11,7 @@ use crate::connection::concepts::manifest::interface::ManifestServicePort;
 use crate::connection::concepts::manifest::types::{
     ManifestInput, ManifestReader, PerFileSupport, ProjectRequest, Resolved, SupportAnswer,
 };
+use crate::connection::concepts::manifest_item::interface::ManifestRoute;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
@@ -18,8 +20,9 @@ use crate::project::concepts::project_entry::interface::{
     CollectServicePort, ProjectEntryServicePort,
 };
 use crate::project::concepts::provider::interface::{
-    NoPerFileProject, PerFileHandle, PerFileServicePort, ProviderServicePort as ProjectUseCase,
+    PerFileHandle, PerFileServicePort, ProviderServicePort as ProjectUseCase,
 };
+use crate::project::concepts::provider::types::NoPerFileReader;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
@@ -80,7 +83,7 @@ macro_rules! manifest_readings {
                     let supported=language.project.$module::<I>();
                     if let SupportAnswer::Reads(registered) = <&SupportAnswer<_>>::from(&supported) {
                         let instruments=&language.instruments;
-                        match <D::$variant as ManifestRoute<ryo_relations::catalog::schema::$variant,P::Derived,I>>::READER{
+                        match <D::$variant as ManifestRoute<ryo_relations::catalog::schema::$variant,P::Derived,I>>::ROUTE{
                             None=>(registered.read)(instruments,input,symbols,(&mut *out).into()),
                             Some((name,item))=>{
                                 let start=instruments.enter(PointName::from(name));
@@ -147,7 +150,7 @@ where
     CatalogMembership: From<[R; 0]>,
     ProjectFileRows: Rows<R::Row>,
 {
-    const READER: Option<(&'static str, ManifestReader<R, D, I>)> = None;
+    const ROUTE: Option<(&'static str, ManifestReader<R, D, I>)> = None;
 }
 impl<
     P: ProjectUseCase,
@@ -333,23 +336,28 @@ where
         A::Collector::from((&self.entries, self.project.entry_source())).collect(request, entries);
     }
 }
-impl PerFileServicePort for NoPerFileProject {
+impl PerFileServicePort for NoPerFileReader {
     const SUPPORT: PerFileSupport = PerFileSupport::Unsupported;
     const RELATIONS: &'static [Relation] = &[];
 
-    fn file_entries(&self, _: &ProjectRequest<'_>, _: FileId, _: &Bytes, _: &mut ProjectEntries) {
-        match *self {}
+    fn file_entries(
+        &self,
+        request: &ProjectRequest<'_>,
+        file: FileId,
+        bytes: &Bytes,
+        entries: &mut ProjectEntries,
+    ) {
+        match (request, file, bytes, entries, *self) {}
     }
-
     fn file_rows(
         &self,
-        _: &ProjectRequest<'_>,
-        _: FileId,
-        _: &Bytes,
-        _: &ObservedEntries,
-        _: &mut Symbols,
-        _: &mut ProjectFileRows,
+        request: &ProjectRequest<'_>,
+        file: FileId,
+        bytes: &Bytes,
+        observed: &ObservedEntries,
+        symbols: &mut Symbols,
+        rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
-        match *self {}
+        match (request, file, bytes, observed, symbols, rows, *self) {}
     }
 }

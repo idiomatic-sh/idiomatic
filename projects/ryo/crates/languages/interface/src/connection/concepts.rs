@@ -15,6 +15,7 @@ pub mod keyed_fill_item;
 pub mod language_port;
 pub mod languages;
 pub mod manifest;
+pub mod manifest_item;
 pub mod points;
 pub mod project_rows;
 pub mod source_words;

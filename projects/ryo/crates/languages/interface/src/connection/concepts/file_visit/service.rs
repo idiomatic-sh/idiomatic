@@ -1,12 +1,14 @@
 //! Publish the first parsed model to the typed consumer and count every delivery.
-use crate::connection::errors::WalkError;
-use super::interface::{ParsedVisitServicePort, FileVisitServicePort};
+
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+
+use super::interface::{FileVisitServicePort, ParsedVisitServicePort};
 use super::types::{NumberedVisitState, ParsedFile};
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::author::concepts::token_words::types::TokenSpelling;
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::facts::interface::{
-    FactsFactoryServicePort, FactsServicePort, FileFactsServicePort as _,
+    FactsServicePort, FileFactsServicePort as _, WorkerFactsServicePort,
 };
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
@@ -14,12 +16,13 @@ use crate::connection::concepts::typed_reader::interface::ConsumeServicePort;
 use crate::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::FieldNames;
+use crate::connection::errors::WalkError;
 use crate::connection::types::{NoteRequest, WordRequest};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_operators::run::types::TextCarriage;
-use ryo_table::table::types::{ByteSpan, Count, NameText, Position};
+use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
-use ryo_tree::tree_read::types::{Element, ElementForm, FileSummary, TokenText};
+use ryo_tree::tree_read::types::{Element, ElementForm, FileSummary};
 
 /// Worker-wide fact source and observation kit.
 pub(super) struct FileVisitService<F, I> {
@@ -31,12 +34,14 @@ impl<F, I: Instruments> FileVisitService<F, I> {
         Self { facts, instruments }
     }
 }
-impl<F: FactsFactoryServicePort<I>, I: Instruments> FileVisitServicePort<I>
-    for FileVisitService<F, I>
-{
-    fn validate(&self,visits:Count)->Result<(),WalkError>{
-if usize::from(visits)==1{Ok(())}else{Err(WalkError::Unsupported)}
-}
+impl<F: FactsServicePort<I>, I: Instruments> FileVisitServicePort<I> for FileVisitService<F, I> {
+    fn validate(&self, visits: Count) -> Result<(), WalkError> {
+        if usize::from(visits) == 1 {
+            Ok(())
+        } else {
+            Err(WalkError::Unsupported)
+        }
+    }
     type Session<'a, 'b, W, L, T, C>
         = FileVisitReader<'a, 'b, Self, W, L, T, C>
     where
@@ -59,15 +64,13 @@ pub(super) struct FileVisitReader<'a, 'b, S, W, L, T, C> {
 }
 impl<'a, 'b, S, W, L, T, C> FileVisitReader<'a, 'b, S, W, L, T, C> {
     pub(super) fn with(
-        (owner, worker, fields, state, consume, lookup, tokens): (
-            &'a S,
-            &'a W,
-            &'a FieldNames,
-            &'a mut NumberedVisitState<'b>,
-            &'a mut C,
-            &'a L,
-            &'a T,
-        ),
+        owner: &'a S,
+        worker: &'a W,
+        fields: &'a FieldNames,
+        state: &'a mut NumberedVisitState<'b>,
+        consume: &'a mut C,
+        lookup: &'a L,
+        tokens: &'a T,
     ) -> Self {
         Self {
             owner,
@@ -102,10 +105,11 @@ impl<'a, 'b, S, W, L, T, C>
             &'a T,
         ),
     ) -> Self {
-        Self::with(parts)
+        let (owner, worker, fields, state, consume, lookup, tokens) = parts;
+        Self::with(owner, worker, fields, state, consume, lookup, tokens)
     }
 }
-impl<W, F: FactsFactoryServicePort<I>, I, C, T: TokenWordsServicePort, L> ParsedVisitServicePort<W>
+impl<W, F: FactsServicePort<I>, I, C, T: TokenWordsServicePort, L> ParsedVisitServicePort<W>
     for FileVisitReader<'_, '_, FileVisitService<F, I>, W, L, T, C>
 where
     L: TreeLookupServicePort,
@@ -139,23 +143,21 @@ where
         let words = if self.state.words_request == WordRequest::Wanted {
             let spellings = kinds.iter().enumerate().map(|(index, &kind)| {
                 if provider.spells(kind) == TextCarriage::Omitted {
-                    return None;
+                    return TokenSpelling::Omitted;
                 }
                 let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
                 let element = Element::from((tree, at));
                 if self.lookup.form_of(tree, at) != ElementForm::Token
                     && !element.children.is_empty()
                 {
-                    return None;
+                    return TokenSpelling::Omitted;
                 }
-                token_spelling(self.lookup.decoded_of(tree, at), source, element.span)
+                self.owner
+                    .facts
+                    .spelling(self.lookup.decoded_of(tree, at), source, element.span)
             });
-            self.tokens.collect_words(
-                self.state.symbols,
-                source,
-                spellings.map(TokenSpelling::from),
-                self.state.words,
-            )
+            self.tokens
+                .collect_words(self.state.symbols, source, spellings, self.state.words)
         } else {
             self.state.words.clear();
             &[]
@@ -199,23 +201,29 @@ where
     }
 }
 
-/// Borrows the decoded or as-written spelling of a text-bearing leaf.
-fn token_spelling<'a>(
-    token: TokenText<'a>,
-    source: ByteSlice<'a>,
-    span: ByteSpan,
-) -> Option<NameText<'a>> {
-    match token {
-        TokenText::Decoded(decoded) => Some(decoded),
-        TokenText::AsWritten => {
-            let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
-            let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
-            <&[u8]>::from(source).get(start..end).and_then(|slice| {
-                match core::str::from_utf8(slice) {
-                    Ok(valid) => Some(NameText::from(valid)),
-                    Err(_) => None,
-                }
-            })
-        }
+impl<M> Debug for ParsedFile<'_, M> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(ParsedFile))
+            .field(stringify!(file), &self.request.file)
+            .field(stringify!(path), &self.request.path)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Debug for NumberedVisitState<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(NumberedVisitState))
+            .field(stringify!(visits), &self.visits)
+            .field(stringify!(elements), &self.elements)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Debug for NumberedFile<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(NumberedFile))
+            .field(stringify!(fields), &self.fields)
+            .field(stringify!(completeness), &self.completeness)
+            .finish_non_exhaustive()
     }
 }

@@ -50,6 +50,7 @@ use crate::walk_fixture::{FIXTURE_SKIP, FixtureWalk, NoProject, SECOND_SKIP, SHA
 use crate::{store_table, walk_fixture};
 use instrumentation::PointName;
 use instrumentation::{Off, outcome_literal};
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort as _;
 use ryo_operators::prepare::types::Demand;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
@@ -458,7 +459,7 @@ fn fixed_words_remain_stable_across_files_and_languages() {
     let kit = PointLog::default();
     let provider_a = FixtureWalk::factory(kit.clone(), crate::fixture_symbols::new(kit.clone()));
     let provider_b = SecondWalk::factory(kit.clone());
-    let vocab_a = Fillers::vocabulary(&provider_a());
+    let vocab_a = Fillers::vocabulary(&provider_a.worker());
     let vocab_b = Fillers::vocabulary(&provider_b());
     let first = crate::numbering::new(
         provider_a,

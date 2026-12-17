@@ -17,16 +17,12 @@ impl<I: Instruments> ProjectEntryService<I> {
 }
 impl<I: Instruments> ProjectEntryServicePort for ProjectEntryService<I> {
     type Start = I::Start;
-    fn begin(&self) -> Self::Start {
-        self.instruments
-            .enter(PointName::from(LanguagePoint::ProjectAppend))
-    }
-    fn finish(&self, start: Self::Start, added: usize) {
+    fn finish(&self, start: Self::Start, added: CountAmount) {
         self.instruments.leave(
             start,
             &[MeasurementCount {
                 name: CountName::from(LanguageCount::Entries),
-                value: CountAmount::from(u64::try_from(added).unwrap_or(u64::MAX)),
+                value: added,
             }],
         );
     }
@@ -55,11 +51,17 @@ impl<I: Instruments, P: ?Sized> CollectServicePort
 {
     fn collect(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries) {
         if let ProjectEntrySource::Provider(project, append) = &self.source {
-            let start = self.owner.begin();
+            let start = self
+                .owner
+                .instruments
+                .enter(PointName::from(LanguagePoint::ProjectAppend));
             let before = entries.0.len();
             append(*project, request, entries);
             let added = entries.0.len().saturating_sub(before);
-            self.owner.finish(start, added);
+            self.owner.finish(
+                start,
+                CountAmount::from(u64::try_from(added).unwrap_or(u64::MAX)),
+            );
         }
     }
 }
@@ -84,12 +86,12 @@ macro_rules! reads {
         model $model:ident : $model_type:ty = ($source:expr)
         { $($body:tt)* }
     ) => {
-        impl $crate::connection::concepts::declared::types::Manifest for $item {
+        impl $crate::connection::concepts::manifest_item::interface::Manifest for $item {
             type Relation = $relation;
             type Derived = $derived;
         }
 
-        impl<Worker, Out> $crate::connection::concepts::manifest::types::ManifestItem<Worker, Out> for $item
+        impl<Worker, Out> $crate::connection::concepts::manifest_item::interface::ManifestItemServicePort<Worker, Out> for $item
         where
             Worker: ::instrumentation::Instruments,
             Out: ::ryo_relations::rows::interface::RowsServicePort<<$relation as ::ryo_relations::cells::interface::RelationsItem>::Row>,
@@ -110,10 +112,10 @@ macro_rules! reads {
                 };
         }
 
-        impl<Kit: ::instrumentation::Instruments> $crate::project::concepts::linked::types::ManifestRoute<$relation, $derived, Kit> for $item {
-            const READER: ::core::option::Option<(&'static str,$crate::connection::concepts::manifest::types::ManifestReader<$relation,$derived,Kit>)> =
+        impl<Kit: ::instrumentation::Instruments> $crate::connection::concepts::manifest_item::interface::ManifestRoute<$relation, $derived, Kit> for $item {
+            const ROUTE: ::core::option::Option<(&'static str,$crate::connection::concepts::manifest::types::ManifestReader<$relation,$derived,Kit>)> =
                 ::core::option::Option::Some((concat!(module_path!(), stringify!(::), stringify!($item.read)),
-                <$item as $crate::connection::concepts::manifest::types::ManifestItem<Kit>>::READER));
+                <$item as $crate::connection::concepts::manifest_item::interface::ManifestItemServicePort<Kit>>::READER));
         }
     };
 }

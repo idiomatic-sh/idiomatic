@@ -61,7 +61,7 @@ fn manifest_types_round_trip_and_format() {
         matches!(<&SupportAnswer<_>>::from(&reads), SupportAnswer::Reads(_)),
         "Support::reads stores Reads"
     );
-    let absent = Support::<()>::Support::from(AbsenceCause::NoManifests);
+    let absent = Support::<()>::from(AbsenceCause::NoManifests);
     assert_eq!(
         <&SupportAnswer<_>>::from(&absent),
         &SupportAnswer::NotInThisLanguage(AbsenceCause::NoManifests),

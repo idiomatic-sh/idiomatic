@@ -24,6 +24,9 @@ use ryo_tree::tree_read::types::KindBits;
 pub trait NumberedReaderServicePort {
     /// Releases the last file's syntax storage while keeping parser scratch warm.
     fn release_tree(&mut self);
+    /// Inspect the retained file between requests during worker lifecycle tests.
+    #[cfg(test)]
+    fn retained_kinds(&self) -> &[KindBits];
 
     /// Bind the downstream receiver before the first request.
     type Session<'a, C>: From<(&'a mut Self, &'a mut C)> + VisitServicePort

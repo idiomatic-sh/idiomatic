@@ -54,6 +54,9 @@ impl NumberedReader for StubReader {
     where
         C: NumberedConsumer + 'a;
     fn release_tree(&mut self) {}
+    fn retained_kinds(&self) -> &[KindBits] {
+        &[]
+    }
 }
 impl<C: NumberedConsumer> From<(&mut StubReader, &mut C)> for StubReader {
     fn from(_: (&mut Self, &mut C)) -> Self {

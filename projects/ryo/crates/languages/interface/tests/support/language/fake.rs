@@ -15,7 +15,6 @@ use crate::subject::connection::types::{
 use crate::subject::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use crate::subject::walk::concepts::walk_provider::interface::WalkServicePort;
 use instrumentation::Off;
-use ryo_language::connection::concepts::facts::interface::CatalogFillServicePort as _;
 use ryo_language::connection::concepts::fillers::interface::NamedFills;
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
@@ -124,7 +123,8 @@ impl Fillers for AllocatingLanguage {
 
     compact_methods! {
         fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::filled(&FunctionFiller { instruments: Off }, file, words, demand, rows)
+            let provider=FunctionFiller { instruments: Off };
+            ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::filled(&mut ryo_language::fills!(@bind &provider,rows), file, words, demand)
         }
         fn completeness(&self,_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }

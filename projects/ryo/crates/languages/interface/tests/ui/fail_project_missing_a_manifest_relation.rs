@@ -6,10 +6,10 @@ use ryo_language::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
 use ryo_language::connection::errors::ProjectError;
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
-use ryo_language::project::concepts::provider::interface::NoPerFileProject;
-use ryo_language::project::concepts::provider::interface::PerFileHandle;
 use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::provider::interface::PerFileHandle;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::types::NoPerFileReader;
 use ryo_relations::terms::types::AbsenceCause;
 
 macro_rules! all_but_package_dependency {
@@ -35,10 +35,10 @@ struct Missing;
 impl ProjectUseCase for Missing {
     type Derived = ();
 
-    type PerFile = NoPerFileProject;
+    type PerFile = NoPerFileReader;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
-        observed.as_slice()
+        observed.as_ref()
     }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {

@@ -25,17 +25,16 @@ use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort as NumberedConsumer, VisitServicePort,
 };
-use crate::connection::types::LanguageBuild;
 use crate::connection::concepts::vocabulary::types::{
-    FieldNames,  ParseConfigurationIdentity, SkippedDirectory, WalkKinds,
-    WalkVocabulary,
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
+};
+use crate::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
 };
 use crate::connection::concepts::{languages, project_rows, vocabulary};
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::interface::ConnectionServicePort;
-use crate::connection::concepts::walk_engine::interface::{
-    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
-};
+use crate::connection::types::LanguageBuild;
 use crate::connection::types::LanguageConnection;
 use crate::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
@@ -71,6 +70,9 @@ impl NumberedReader for NoopReader {
     where
         C: NumberedConsumer + 'a;
     fn release_tree(&mut self) {}
+    fn retained_kinds(&self) -> &[KindBits] {
+        &[]
+    }
 }
 impl<C: NumberedConsumer> From<(&mut NoopReader, &mut C)> for NoopReader {
     fn from(_: (&mut Self, &mut C)) -> Self {
@@ -175,7 +177,7 @@ impl ProjectEngine for MockProject {
                         refused: reply.refused.clone(),
                         unlisted: reply.unlisted.clone(),
                         consulted: reply.consulted.clone(),
-                        observed_entries: request.observed_entries.as_slice().to_vec(),
+                        observed_entries: request.observed_entries.as_ref().to_vec(),
                         ..Resolved::default()
                     })
                 }

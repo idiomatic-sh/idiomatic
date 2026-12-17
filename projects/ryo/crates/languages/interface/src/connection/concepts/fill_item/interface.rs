@@ -9,6 +9,8 @@ pub trait FillItemServicePort
 where
     CatalogMembership: From<[Self::Relation; 0]>,
 {
+    /// Provider whose binding produced this reader.
+    type Provider: FillBindingFactory;
     /// Catalog relation filled by this item.
     type Relation: RelationsItem;
 
@@ -19,4 +21,13 @@ where
 
     /// Writes every row of `Self::Relation` for the open file.
     fn fill(&mut self, file: &mut Self::File<'_>, words: &mut Dictionary);
+}
+
+/// Bind a provider's concrete row destination without erasing the reader or the row type.
+pub trait FillBindingFactory {
+    /// Reader holding both the shared provider and the borrowed destination.
+    type Reader<'a, Out>: From<(&'a Self, &'a mut Out)>
+    where
+        Self: 'a,
+        Out: 'a;
 }

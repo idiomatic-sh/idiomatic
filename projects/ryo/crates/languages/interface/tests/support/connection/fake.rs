@@ -6,6 +6,15 @@ use crate::numbered_fake::BatchWalkFactory;
 use core::marker::PhantomData;
 use instrumentation::Instruments;
 use instrumentation::Instruments as RyoLanguageInstruments;
+use instrumentation::Off;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::facts::interface::FactsServicePort;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_relations::cells::interface::CellsServicePort as _;
 
 use ryo_language::author::concepts::token_words;
 use ryo_language::author::types::{
@@ -13,8 +22,8 @@ use ryo_language::author::types::{
 };
 use ryo_language::connection as language_connection;
 use ryo_language::connection::concepts::file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::fillers::interface::SyntaxRenderer;
 use ryo_language::connection::concepts::fillers::interface::SyntaxWriter;
-use ryo_language::connection::concepts::fillers::types::SyntaxRenderer;
 use ryo_language::connection::concepts::languages::types::Languages;
 use ryo_language::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
@@ -33,9 +42,9 @@ use ryo_language::connection::types::{
 };
 use ryo_language::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
-use ryo_language::project::concepts::provider::interface::NoPerFileProject;
 use ryo_language::project::concepts::provider::interface::PerFileHandle;
 use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::types::NoPerFileReader;
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
@@ -112,7 +121,12 @@ pub(crate) struct ConnFileState {
 }
 
 /// Benchmark `Fillers` + `WalkServicePort` exercising `fills!`, `named`, `render`, and `link!`.
-pub(crate) struct ConnWalk<I, D>(pub(crate) I, pub(crate) D);
+pub(crate) struct ConnWalk<I, D>(pub(crate) ConnTokenLinkFill<I>, pub(crate) D);
+impl<I, D> ConnWalk<I, D> {
+    pub(crate) fn new(instruments: I, dictionaries: D) -> Self {
+        Self(ConnTokenLinkFill { instruments }, dictionaries)
+    }
+}
 
 /// Binds the same kit for metadata and each replay worker.
 pub(crate) struct ConnFactory<I, D>(pub(crate) I, pub(crate) D);
@@ -120,18 +134,18 @@ pub(crate) struct ConnFactory<I, D>(pub(crate) I, pub(crate) D);
 impl<I: Instruments, D: Dictionaries> WalkFactoryServicePort for ConnFactory<I, D> {
     type Worker = ConnWalk<I, D>;
     fn worker(&self) -> Self::Worker {
-        ConnWalk(self.0.clone(), self.1.clone())
+        ConnWalk::new(self.0.clone(), self.1.clone())
     }
 }
 
 /// Keyed `TokenLink` filler declared via `ryo_language::fills!`.
-pub(crate) struct ConnTokenLinkFill<'a, I> {
-    /// Recorder borrowed from this connection's worker.
-    pub(crate) instruments: &'a I,
+pub(crate) struct ConnTokenLinkFill<I> {
+    /// Recorder selected for this connection's worker.
+    pub(crate) instruments: I,
 }
 
 ryo_language::fills! {
-    ConnTokenLinkFill<'_, I> => TokenLink, file<'f>(ConnFileState) |file, _words, rows| {
+    ConnTokenLinkFill<I> => TokenLink, file<'f>(ConnFileState) |file, _words, rows| {
         for &(src, dst) in &file.links {
             rows.write(TokenLinkRow {
                 source: connection_builder::cells().node_id(file.file, Position::from(src)),
@@ -261,10 +275,10 @@ pub(crate) struct ConnProject;
 
 impl ProjectUseCase for ConnProject {
     type Derived = ();
-    type PerFile = NoPerFileProject;
+    type PerFile = NoPerFileReader;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
-        observed.as_slice()
+        observed.as_ref()
     }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
@@ -302,7 +316,7 @@ impl ProjectUseCase for ConnProject {
             refused: Vec::new(),
             unlisted: Vec::new(),
             consulted: Vec::new(),
-            observed_entries: request.observed_entries.as_slice().to_vec(),
+            observed_entries: request.observed_entries.as_ref().to_vec(),
             derived: (),
         })
     }
@@ -585,7 +599,7 @@ pub(crate) fn grammar_walk<D: Dictionaries<Instruments = ComponentKit>>(
     crate::numbering::new(
         BatchWalkFactory::new(kit.clone(), HashMap::new()),
         dictionaries,
-        || token_words::factory::new(crate::author_fixture::table(), instrumentation::Off),
+        || token_words::factory::new(crate::author_fixture::table(), Off),
         kit,
         trees,
         connection_builder::cells(),
@@ -601,7 +615,7 @@ pub(crate) fn fact_walk<D: Dictionaries<Instruments = ComponentKit>>(
     crate::numbering::new(
         ConnFactory(kit.clone(), dictionaries.clone()),
         dictionaries,
-        || token_words::factory::new(crate::author_fixture::table(), instrumentation::Off),
+        || token_words::factory::new(crate::author_fixture::table(), Off),
         kit,
         trees,
         connection_builder::cells(),
@@ -748,4 +762,21 @@ pub(crate) fn verify_registration<W: WalkEngine, P: ProjectEngine>(
         .eq(expected.lines())
         .then_some(())
         .ok_or_else(|| ReplayError::new(format!("registration differs: {lines:?}")))
+}
+
+pub(crate) fn bind_facts<'a, W: FillersServicePort, F: FactsServicePort<W::Instruments>>(
+    factory: &'a F,
+    worker: &'a W,
+) -> F::Session<'a, W> {
+    F::Session::from((factory, worker))
+}
+
+/// Verify the metadata transferred to each deferred consumer against its originating provider.
+pub(crate) struct FileMetadata<'a, F>(pub(crate) &'a F, pub(crate) &'a mut usize);
+impl<F: FileFactsServicePort> ConsumeServicePort for FileMetadata<'_, F> {
+    fn consume(self, file: NumberedFile<'_>, _symbols: &mut Symbols) {
+        *self.1 += 1;
+        assert_eq!(file.completeness, self.0.completeness());
+        assert_eq!(ByteSlice::from(file.notes), ByteSlice::from(&b""[..]));
+    }
 }

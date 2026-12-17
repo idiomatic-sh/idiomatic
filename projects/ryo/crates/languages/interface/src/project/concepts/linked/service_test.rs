@@ -13,12 +13,13 @@ use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
 use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
-use crate::project::concepts::linked::types::{ManifestPlan, RegisteredManifest};
+use crate::project::concepts::linked::interface::ManifestPlan;
+use crate::project::concepts::linked::types::RegisteredManifest;
 use crate::project::concepts::project_entry::interface::ProjectEntrySource;
-use crate::project::concepts::provider::interface::NoPerFileProject;
 use crate::project::concepts::provider::interface::PerFileHandle;
 use crate::project::concepts::provider::interface::PerFileServicePort as PerFileProject;
 use crate::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use crate::project::concepts::provider::types::NoPerFileReader;
 use core::marker::PhantomData;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
@@ -116,10 +117,10 @@ macro_rules! absent_readers {
 
 impl ProjectUseCase for MockProjectUseCase {
     type Derived = Vec<MemberPair>;
-    type PerFile = NoPerFileProject;
+    type PerFile = NoPerFileReader;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
-        observed.as_slice()
+        observed.as_ref()
     }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
@@ -188,7 +189,7 @@ impl ProjectUseCase for PerFileMockProjectUseCase {
     type PerFile = Self;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
-        observed.as_slice()
+        observed.as_ref()
     }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {

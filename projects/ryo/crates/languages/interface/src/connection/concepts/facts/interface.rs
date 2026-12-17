@@ -1,4 +1,5 @@
 //! The runtime answers lent to the language consumer.
+use crate::author::concepts::token_words::types::TokenSpelling;
 use crate::author::types::{ByteSlice, Bytes};
 use crate::connection::concepts::fillers::interface::FillersServicePort;
 use crate::connection::errors::WalkError;
@@ -11,20 +12,29 @@ use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::types::ByteSpan;
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::tree_read::types::TokenText;
 
 /// Bind the provider chosen by this registration, without fixing its file lifetime.
-pub trait FactsFactoryServicePort<I: Instruments>: Send + Sync {
+pub trait FactsServicePort<I: Instruments>: Send + Sync {
+    /// Borrow a decoded or as-written token without copying its spelling.
+    fn spelling<'a>(
+        &self,
+        token: TokenText<'a>,
+        source: ByteSlice<'a>,
+        span: ByteSpan,
+    ) -> TokenSpelling<'a>;
     /// Worker-specific deferred evaluation.
-    type Session<'a, W>: From<(&'a Self, &'a W)> + FactsServicePort<Worker = W>
+    type Session<'a, W>: From<(&'a Self, &'a W)> + WorkerFactsServicePort<Worker = W>
     where
         Self: 'a,
         W: FillersServicePort<Instruments = I> + 'a;
 }
 /// Lent per-file view through which the engine fills relations, renders findings, and reads notes.
-pub trait FactsServicePort {
+pub trait WorkerFactsServicePort {
     /// Provider selected by the registration.
     type Worker: FillersServicePort;
     /// A file borrowed only for its visit.

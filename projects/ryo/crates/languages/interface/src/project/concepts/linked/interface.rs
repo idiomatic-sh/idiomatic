@@ -5,9 +5,11 @@ use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
 use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
+use crate::connection::concepts::manifest_item::interface::ManifestRoute;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
+use crate::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 
 /// Linked project engine stored inside `LanguageConnection`.
@@ -69,3 +71,25 @@ pub trait LinkedServicePort: Send + Sync {
     /// Appends candidate entries needed for the whole project read.
     fn project_entries(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries);
 }
+
+/// Require every catalog route to accept the owning project's derived model.
+macro_rules! manifest_plan {
+    (
+        syntax { $( $syntax:tt )* }
+        manifest { $( $variant:ident $module:ident $row:ident $column:ident ; )* }
+        engine { $( $engine:tt )* }
+    ) => {
+        /// A statically checked routing plan for one project implementation.
+        pub trait ManifestPlan<P: ProjectUseCase,I>: Send + Sync {
+            $(
+                #[doc = stringify!($module)]
+                type $variant:ManifestRoute<ryo_relations::catalog::schema::$variant,P::Derived,I>;
+            )*
+        }
+        impl<P:ProjectUseCase,I,D:ManifestPlan<P,I>> ManifestPlan<P,I> for core::marker::PhantomData<D>{
+            $(type $variant=D::$variant;)*
+        }
+    }
+}
+
+ryo_relations::each_relation!(manifest_plan);

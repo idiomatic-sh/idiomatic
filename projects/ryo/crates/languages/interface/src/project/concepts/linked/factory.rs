@@ -1,7 +1,7 @@
 //! Bind one manifest plan to the provider and its recorder.
 use super::interface::LinkedServicePort;
+use super::interface::ManifestPlan;
 use super::service::LinkedService;
-use super::types::ManifestPlan;
 use crate::connection::concepts::manifest::interface::ManifestServicePort;
 use crate::project::concepts::project_entry::interface::ProjectEntryServicePort;
 use crate::project::concepts::provider::interface::ProviderServicePort;

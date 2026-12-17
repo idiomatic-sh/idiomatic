@@ -1,6 +1,6 @@
 //! Stream one relation into a column sink.
 use super::types::FillResult;
-use crate::connection::types::{Fill, PartialRows};
+use crate::connection::types::Fill;
 use ryo_relations::catalog::types::CatalogMembership;
 use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::rows::interface::RowsServicePort;
@@ -31,11 +31,6 @@ where
     type Relation: RelationsItem;
     /// Source of this batch.
     type Producer: ProducerServicePort<Self::Relation>;
-    /// Writer scoped to this batch of column spares.
-    type Writer<'a, Push>: RowsServicePort<<Self::Relation as RelationsItem>::Row>
-        + From<(Push, &'a mut Option<PartialRows>)>
-    where
-        Push: FnMut(<Self::Relation as RelationsItem>::Row);
     /// Publish a completed batch, preserving its first partial report.
     fn run(self) -> FillResult;
 }

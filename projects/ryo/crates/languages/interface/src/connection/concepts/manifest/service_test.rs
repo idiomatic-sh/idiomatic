@@ -15,7 +15,7 @@ fn support_constructs_reads_and_absent() {
         &SupportAnswer::Reads(7_u32),
         "Support::reads stores Reads"
     );
-    let absent = Support::<u32>::Support::from(AbsenceCause::NoManifests);
+    let absent = Support::<u32>::from(AbsenceCause::NoManifests);
     assert_eq!(
         <&SupportAnswer<_>>::from(&absent),
         &SupportAnswer::NotInThisLanguage(AbsenceCause::NoManifests),

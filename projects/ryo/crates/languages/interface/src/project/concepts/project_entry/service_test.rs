@@ -7,9 +7,10 @@ use crate::author::types::{
 };
 use crate::author::types::{FilePath, ProjectEntries};
 use crate::author::types_test::author_fixture;
+use crate::connection::concepts::manifest::types::ManifestSink;
 use crate::connection::concepts::manifest::types::Support;
 use crate::connection::concepts::manifest::types::{ManifestInput, ProjectRequest, SupportAnswer};
-use crate::connection::concepts::manifest::types::{ManifestItem, ManifestSink};
+use crate::connection::concepts::manifest_item::interface::ManifestItemServicePort as ManifestItem;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::project::concepts::project_entry::interface::ProjectEntrySource;
 use core::marker::PhantomData;

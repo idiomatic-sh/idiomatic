@@ -1,6 +1,6 @@
 //! Check the typed visitor and its spelling policy on a real file tree.
-use super::interface::ParsedVisitServicePort;
 use super::interface::FileVisitServicePort;
+use super::interface::ParsedVisitServicePort;
 use super::types::{NumberedVisitState, ParsedFile};
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
@@ -36,7 +36,7 @@ use std::cell::Cell;
 
 struct Sink<'a>(&'a Cell<usize>, &'a [Option<&'a str>]);
 
-impl<'s> NumberedConsumer for Sink<'s> {
+impl NumberedConsumer for Sink<'_> {
     type Session<'a, F>
         = (&'a mut Self, &'a mut F)
     where

@@ -1,11 +1,11 @@
 //! Replays for registering a walk, projecting the vocabulary and resolving checked names.
+
 use crate::connection_builder::Choice;
 use crate::connection_fake::{ConnFileState, ConnWalk, Registration, STATIC_FIXED_NAMES};
-use ryo_language::connection::concepts::facts::interface::FactsFactoryServicePort;
 
 use instrumentation::Off;
 use ryo_language::connection::concepts::facts;
-use ryo_language::connection::concepts::facts::interface::FactsServicePort;
+use ryo_language::connection::concepts::facts::interface::WorkerFactsServicePort;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use ryo_language::connection::concepts::languages::types::Languages;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as WalkEngine;
@@ -240,7 +240,7 @@ impl<D: Dictionaries, T: WorkerTablesServicePort + 'static>
         let mut sink = store.write_filled(shape);
         let encoder = cells::factory::new(Off);
         let policy = facts::factory::new(encoder, selected.instruments().clone());
-        let provider = bind_facts(&policy, &*selected);
+        let provider = connection_fake::bind_facts(&policy, &*selected);
         let mut source = provider.open(file);
         let answer = crate::suites::connection::fill(
             &mut source,
@@ -333,7 +333,7 @@ impl<D: Dictionaries, T: WorkerTablesServicePort + 'static> FillInput<D, T> {
                 state,
                 words,
                 demand,
-                ConnWalk(kit, dictionaries),
+                ConnWalk::new(kit, dictionaries),
                 store,
                 shape,
             ),
@@ -374,11 +374,4 @@ impl<D: Dictionaries, T: WorkerTablesServicePort + 'static>
             expected, actual, checks,
         );
     }
-}
-
-fn bind_facts<'a, W: Fillers, F: FactsFactoryServicePort<W::Instruments>>(
-    factory: &'a F,
-    worker: &'a W,
-) -> F::Session<'a, W> {
-    F::Session::from((factory, worker))
 }

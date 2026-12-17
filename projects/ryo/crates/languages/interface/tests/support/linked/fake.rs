@@ -1,6 +1,6 @@
 //! Captured linked adapter for language interface replays.
 use crate::author_fixture;
-use crate::connection_fake::{ConnFactory, ConnProject};
+use crate::connection_fake::ConnFactory;
 use crate::language_capture::FixtureManifest;
 use core::marker::PhantomData;
 use instrumentation::Instruments;
@@ -181,7 +181,7 @@ impl ProjectUseCase for BenchProject {
     type PerFile = Self;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
-        observed.as_slice()
+        observed.as_ref()
     }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
@@ -412,10 +412,10 @@ pub(crate) fn binding<P: ProjectUseCase + 'static>(
     let dictionaries = crate::fixture_symbols::new(kit.clone());
     let connection=ryo_language::link!(
             name,walk:ConnFactory(kit.clone(),dictionaries.clone()),
-            project:project,dictionaries:dictionaries,cells:crate::connection_builder::cells(),
-            instruments:kit.clone(),
-            register:&mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(
-                ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
+            project:project,dictionaries:dictionaries.clone(),cells:crate::connection_builder::cells(),
+            catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),instruments:kit.clone(),
+            register:&mut ryo_language::walk::concepts::registrar::factory::new(
+                ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone()),kit.clone()),
         ).map_err(|error|ReplayError::new(error.to_string()))?;
     let registry = languages::factory::new(
         Languages(vec![connection]),

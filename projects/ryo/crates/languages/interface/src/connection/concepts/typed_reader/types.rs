@@ -2,7 +2,7 @@
 use crate::author::types::Bytes;
 use crate::connection::concepts::vocabulary::types::FieldNames;
 use crate::connection::types::FileCompleteness;
-use core::fmt::{Debug, Formatter, Result as FmtResult};
+
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_tree::tree_read::types::FileColumns;
@@ -23,13 +23,4 @@ pub struct NumberedFile<'a> {
     pub completeness: FileCompleteness,
     /// Per-file notes written when requested.
     pub notes: &'a Bytes,
-}
-
-impl Debug for NumberedFile<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(NumberedFile))
-            .field(stringify!(fields), &self.fields)
-            .field(stringify!(completeness), &self.completeness)
-            .finish_non_exhaustive()
-    }
 }

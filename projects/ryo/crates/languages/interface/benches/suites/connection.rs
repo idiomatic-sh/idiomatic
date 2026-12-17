@@ -1,6 +1,6 @@
 //! Replay and synthetic growth workloads for `connection`.
 use crate::connection_fake::{
-    ConnFileState, ConnProject, ConnTokenLinkFill, ConnWalk, MANIFEST_NAMES, NAMED_SCHEMA,
+    ConnFileState, ConnProject, ConnWalk, FileMetadata, MANIFEST_NAMES, NAMED_SCHEMA,
     STATIC_FIXED_NAMES, SyntaxErrorCounter,
 };
 use crate::language_capture::LanguageFixture;
@@ -10,6 +10,7 @@ use instrumentation::{Instruments, Off};
 use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::concepts::token_words;
+use ryo_language::author::concepts::token_words::types::TokenSpelling;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::{
     Bytes, FilePath, FixedNames, FixedWord, GivenProjectInventory, ObservedEntries,
@@ -17,10 +18,12 @@ use ryo_language::author::types::{
 };
 use ryo_language::connection as language_connection;
 use ryo_language::connection::concepts::declared::types::WantedMatch;
-use ryo_language::connection::concepts::facts::interface::FactsFactoryServicePort;
 use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort, FactsServicePort, FileFactsServicePort, NamedFillServicePort,
+    WorkerFactsServicePort,
 };
+use ryo_language::connection::concepts::file_visit;
+use ryo_language::connection::concepts::file_visit::interface::FileVisitServicePort;
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort as Fillers, NamedFills,
 };
@@ -33,7 +36,9 @@ use ryo_language::connection::concepts::language_port::types::{
 use ryo_language::connection::concepts::languages::interface::LanguagesServicePort;
 use ryo_language::connection::concepts::languages::types::Languages;
 use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
-use ryo_language::connection::concepts::manifest::types::{ManifestFile, ManifestText};
+use ryo_language::connection::concepts::manifest::types::{
+    ManifestFile, ManifestText, PerFileSupport,
+};
 use ryo_language::connection::concepts::project_rows::interface::ProjectRowsServicePort;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
@@ -54,8 +59,8 @@ use ryo_language::connection::interface::ConnectionServicePort;
 use ryo_language::connection::types::LanguageBuild;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::{
-    Coverage, FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent,
-    NamedRequest, ProjectUse, Recognition,
+    Coverage, FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, NamedRequest,
+    ProjectUse, Recognition,
 };
 use ryo_language::link;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
@@ -74,9 +79,9 @@ use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::AbsenceCause;
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellKind, CellWord, NameText, Position};
+use ryo_table::table::types::{ByteSpan, CellKind, CellWord, Count, NameText, Offset, Position};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
-use ryo_tree::tree_read::types::{DiagnosticRows as FileDiagnostics, KindBits};
+use ryo_tree::tree_read::types::{DiagnosticRows as FileDiagnostics, KindBits, TokenText};
 use ryo_tree::trees::interface::TreesServicePort as FileTrees;
 
 use ryo_replay::{
@@ -107,7 +112,7 @@ macro_rules! conn_no_fillers_except_token_link {
 impl<I: Instruments, D: Dictionaries> Fillers for ConnWalk<I, D> {
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
-        &self.0
+        &self.0.instruments
     }
     type File<'f> = ConnFileState;
     type Renderer = Self;
@@ -122,7 +127,7 @@ impl<I: Instruments, D: Dictionaries> Fillers for ConnWalk<I, D> {
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
         KeyedFillDispatch::filled_keyed(
-            &mut ryo_language::fills!(@bind &ConnTokenLinkFill { instruments: &self.0 },rows),
+            &mut ryo_language::fills!(@bind &self.0,rows),
             file,
             words,
             demand,
@@ -198,15 +203,10 @@ impl<I: Instruments, D: Dictionaries> Fillers for ConnWalk<I, D> {
 
 /// Prepared state for one `ConnectionReplay` iteration.
 pub(crate) struct ConnectionPrepared<I: Instruments, D, T, A> {
-    /// Lookup factory configured by the selected kit.
     trees: T,
-    /// Diagnostic operation bound before measurement.
     diagnostics: A,
-    /// Connection worker and its dictionary operations.
     worker: ConnWalk<I, D>,
-    /// Decoded corpus fixture.
     fixture: LanguageFixture,
-    /// Measuring kit injected into `ConnectionService::file_source`, `link!`, and `linked`.
     kit: I,
 }
 
@@ -288,7 +288,7 @@ impl<
                 trees,
                 fixture,
                 diagnostics,
-                worker: ConnWalk(kit.clone(), dictionaries),
+                worker: ConnWalk::new(kit.clone(), dictionaries),
                 kit,
             },
             expected,
@@ -357,11 +357,21 @@ impl<
 
 /// Verifies `ConnectionService::fixed` across the first `count` static fixed names.
 fn check_fixed_names(count: usize) -> u64 {
+    let facts = facts::factory::new(cells::factory::new(Off), Off);
     let fixed_len = count.min(STATIC_FIXED_NAMES.len());
     let fixed_refs: Vec<NameText<'static>> = STATIC_FIXED_NAMES
         .iter()
         .take(fixed_len)
-        .map(|&name| NameText::from(name))
+        .map(|&name| {
+            let span = ByteSpan {
+                start: Offset::from(0u32),
+                end: Offset::from(u32::try_from(name.len()).expect("fixed name length")),
+            };
+            let spelling =
+                facts.spelling(TokenText::AsWritten, ByteSlice::from(name.as_bytes()), span);
+            assert_eq!(spelling, TokenSpelling::Text(NameText::from(name)));
+            NameText::from(name)
+        })
         .collect();
     let fixed_names = FixedNames(fixed_refs);
     let mut fixed_checked = 0_u64;
@@ -397,6 +407,8 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
         let mut named_words = dictionaries.layer(&FrozenDictionary::default());
         let mut symbols = Symbols::default();
         let mut diag_counter = SyntaxErrorCounter::default();
+        let delivery =
+            file_visit::factory::new(facts::factory::new(cells::factory::new(Off), Off), Off);
 
         for (idx, file) in fixture.files.iter().enumerate() {
             let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
@@ -420,8 +432,8 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
             };
 
             let encoder = cells::factory::new(Off);
-            let policy = facts::factory::new(encoder, self.worker.instruments().clone());
-            let provider = bind_facts(&policy, &self.worker);
+            let policy = facts::factory::new(encoder.clone(), self.worker.instruments().clone());
+            let provider = connection_fake::bind_facts(&policy, &self.worker);
             let mut source = provider.open(&mut state);
             let syntax = FileFactsServicePort::completeness(&source).syntax;
             assert_eq!(syntax, SyntaxCompleteness::Complete);
@@ -434,8 +446,9 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
                 ByteSlice::from(&b""[..]),
                 &mut notes,
             );
+            let mut delivered = 0usize;
             ConsumeServicePort::consume(
-                FileMetadata(&source),
+                FileMetadata(&source, &mut delivered),
                 NumberedFile {
                     tree: tree.as_ref(),
                     words: &[],
@@ -448,6 +461,9 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
                 &mut symbols,
             );
 
+            delivery
+                .validate(Count::from(delivered))
+                .expect("one metadata delivery per file");
             let mut sink = store.write_filled(&link_shape);
             let answer = fill(
                 &mut source,
@@ -551,7 +567,7 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
         let per_file = LinkedServicePort::per_file_support(connection.project.as_ref());
         assert_eq!(
             per_file,
-            ryo_language::connection::concepts::manifest::types::PerFileSupport::Unsupported,
+            PerFileSupport::Unsupported,
             "bench project declares no per-file support"
         );
         let relations = LinkedServicePort::per_file_relations(connection.project.as_ref());
@@ -671,7 +687,7 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
     let dictionaries = crate::fixture_symbols::new(Off);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
     let mut named_words = dictionaries.layer(&FrozenDictionary::default());
-    let selected = ConnWalk(Off, dictionaries.clone());
+    let selected = ConnWalk::new(Off, dictionaries.clone());
     let mut state = ConnFileState {
         file: FileId::from(1_u32),
         links,
@@ -684,7 +700,7 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
 
         let encoder = cells::factory::new(Off);
         let policy = facts::factory::new(encoder, selected.instruments().clone());
-        let provider = bind_facts(&policy, &selected);
+        let provider = connection_fake::bind_facts(&policy, &selected);
         let mut source = provider.open(&mut state);
 
         let mut sink = store.write_filled(&link_shape);
@@ -778,20 +794,4 @@ pub(crate) fn register<W: WalkEngineServicePort, P: LinkedServicePort>(
         name,
         build,
     )
-}
-
-/// Verify the metadata transferred to each deferred consumer against its originating provider.
-struct FileMetadata<'a, F>(&'a F);
-impl<F: FileFactsServicePort> ConsumeServicePort for FileMetadata<'_, F> {
-    fn consume(self, file: NumberedFile<'_>, _symbols: &mut Symbols) {
-        assert_eq!(file.completeness, self.0.completeness());
-        assert_eq!(ByteSlice::from(file.notes), ByteSlice::from(&b""[..]));
-    }
-}
-
-fn bind_facts<'a, W: Fillers, F: FactsFactoryServicePort<W::Instruments>>(
-    factory: &'a F,
-    worker: &'a W,
-) -> F::Session<'a, W> {
-    F::Session::from((factory, worker))
 }

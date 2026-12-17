@@ -1,7 +1,6 @@
 //! Source-word screening guarantee declared by a language.
 use super::interface::IdentifierClassifier;
 use crate::connection::concepts::vocabulary::types::DeclaredColumn;
-use core::fmt::{Debug, Formatter, Result as FmtResult};
 
 /// Source-word screening guarantee declared by a language.
 #[derive(Clone, Copy)]
@@ -15,16 +14,4 @@ pub enum SourceWords {
     },
     /// Language declares no source-word screening metadata.
     Undeclared,
-}
-
-impl Debug for SourceWords {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        match self {
-            Self::Declared { columns, .. } => f
-                .debug_struct(stringify!(Declared))
-                .field(stringify!(columns), columns)
-                .finish_non_exhaustive(),
-            Self::Undeclared => f.write_str(stringify!(Undeclared)),
-        }
-    }
 }

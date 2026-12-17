@@ -1,5 +1,5 @@
 //! Catalog providers and renderer capabilities.
-use super::types::SyntaxRenderer;
+
 use crate::author::types::{ByteSlice, Bytes};
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::errors::WalkError;
@@ -109,3 +109,15 @@ pub type SyntaxWriter<W> = fn(
     RenderRequest<'_>,
     &mut Dictionary,
 ) -> Result<RenderOutcome, WalkError>;
+
+/// Static syntax renderer implemented only by languages that support `render-syntax`.
+///
+/// Non-rendering languages set `type Renderer = NoSyntaxRenderer` on `FillersServicePort`, so the
+/// `ProviderFactSource` wrapper enforces a single uniform `RenderOutcome::Unsupported` response without
+/// per-adapter boilerplate or `NotApplicable`/`Unsupported` drift.
+pub trait SyntaxRenderer<W: ?Sized>: Send + Sync {
+    /// Renderer chosen for this provider’s model.
+    type Callback;
+    /// Provider method, when this worker implements syntax rendering.
+    const RENDER: Option<Self::Callback>;
+}

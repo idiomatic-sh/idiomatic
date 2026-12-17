@@ -1,18 +1,20 @@
 //! `ConnectionService`, `FactsService`, and `link!`.
-use crate::connection::concepts::filler_writer::interface::FillerWriterServicePort as _;
 use super::interface::{
-    CatalogFillServicePort, FactsFactoryServicePort, FactsServicePort, FileFactsServicePort,
-    NamedFillServicePort,
+    CatalogFillServicePort, FactsServicePort, FileFactsServicePort, NamedFillServicePort,
+    WorkerFactsServicePort,
 };
+use crate::author::concepts::token_words::types::TokenSpelling;
 use crate::author::types::{ByteSlice, Bytes};
 use crate::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
 use crate::connection::concepts::fill_item::interface::FillItemServicePort as FillItem;
 use crate::connection::concepts::filler_writer;
+use crate::connection::concepts::filler_writer::interface::FillerWriterServicePort as _;
 use crate::connection::concepts::filler_writer::types::FillResult;
+use crate::connection::concepts::fillers::interface::SyntaxRenderer;
 use crate::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort as Fillers, NamedFills, SyntaxWriter,
 };
-use crate::connection::concepts::fillers::types::{NoSyntaxRenderer, SyntaxRenderer};
+use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
 use crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort as KeyedFillDispatch;
 use crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort as KeyedFillItem;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
@@ -33,9 +35,11 @@ use ryo_relations::cells::interface::CellsServicePort;
 use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::terms::types::AbsenceCause;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::types::{ByteSpan, NameText};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::tree_read::types::TokenText;
 
 impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
     type Callback = SyntaxWriter<W>;
@@ -52,9 +56,15 @@ impl<E, I: Instruments> FactsService<E, I> {
         Self { cells, instruments }
     }
 }
-impl<E: CellsServicePort + Send + Sync, I: Instruments> FactsFactoryServicePort<I>
-    for FactsService<E, I>
-{
+impl<E: CellsServicePort + Send + Sync, I: Instruments> FactsServicePort<I> for FactsService<E, I> {
+    fn spelling<'a>(
+        &self,
+        token: TokenText<'a>,
+        source: ByteSlice<'a>,
+        span: ByteSpan,
+    ) -> TokenSpelling<'a> {
+        TokenSpelling::from(token_spelling(token, source, span))
+    }
     type Session<'a, W>
         = FactsReader<'a, Self, W>
     where
@@ -75,8 +85,8 @@ impl<'a, S, W> From<(&'a S, &'a W)> for FactsReader<'a, S, W> {
         Self::with(policy, worker)
     }
 }
-impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments> FactsServicePort
-    for FactsReader<'_, FactsService<E, I>, W>
+impl<W: Fillers<Instruments = I>, E: CellsServicePort + Send + Sync, I: Instruments>
+    WorkerFactsServicePort for FactsReader<'_, FactsService<E, I>, W>
 {
     type Worker = W;
     type File<'a, 'f>
@@ -96,7 +106,6 @@ impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments> FactsServ
         self.worker.spells(kind)
     }
 }
-
 /// File state is only retained while the provider lends it.
 pub(super) struct FileFactsReader<'a, 'f, W: Fillers, E, I> {
     worker: &'a W,
@@ -104,7 +113,6 @@ pub(super) struct FileFactsReader<'a, 'f, W: Fillers, E, I> {
     cells: &'a E,
     instruments: &'a I,
 }
-
 impl<'a, 'f, W: Fillers, E, I> FileFactsReader<'a, 'f, W, E, I> {
     pub(super) fn with(
         worker: &'a W,
@@ -345,9 +353,11 @@ macro_rules! link {
         let author = $crate::author::factory::new(::core::clone::Clone::clone(&dictionaries),::core::clone::Clone::clone(&instruments));
         let facts = $crate::connection::concepts::facts::factory::new($cells,::core::clone::Clone::clone(&instruments));
         let visits = $crate::connection::concepts::file_visit::factory::new(facts,::core::clone::Clone::clone(&instruments));
-        $crate::walk::concepts::numbered::schema::CheckedVocabulary::try_from(($walk,author,&instruments)).map(|checked| {
+        let workers=$walk;
+        let worker=$crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort::worker(&workers);
+        $crate::walk::concepts::numbered::schema::CheckedVocabulary::try_from((&worker,author,&instruments)).map(|checked| {
             let walk = $crate::walk::concepts::numbered::factory::new(
-                checked,dictionaries,
+                checked,workers,worker,dictionaries,
                 $crate::walk::concepts::registrar::interface::RegistrarServicePort::symbol_table(&*registrar),
                 ::core::clone::Clone::clone(&instruments),
                 ::core::clone::Clone::clone($crate::walk::concepts::registrar::interface::RegistrarServicePort::trees(&*registrar)),
@@ -419,6 +429,26 @@ where
                 self.fill(file, words);
                 Fill::Written(FillExtent::Asked)
             }
+        }
+    }
+}
+/// Borrows the decoded or as-written spelling of a text-bearing leaf.
+fn token_spelling<'a>(
+    token: TokenText<'a>,
+    source: ByteSlice<'a>,
+    span: ByteSpan,
+) -> Option<NameText<'a>> {
+    match token {
+        TokenText::Decoded(decoded) => Some(decoded),
+        TokenText::AsWritten => {
+            let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
+            let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
+            <&[u8]>::from(source).get(start..end).and_then(|slice| {
+                match core::str::from_utf8(slice) {
+                    Ok(valid) => Some(NameText::from(valid)),
+                    Err(_) => None,
+                }
+            })
         }
     }
 }

@@ -5,6 +5,8 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
 use crate::connection::errors::WalkError;
 use crate::connection::types::VisitRequest;
+#[cfg(test)]
+use ryo_tree::tree_read::types::KindBits;
 
 /// Typed consumer receiving a walked `NumberedFile` with a borrowed `FactSource`.
 pub trait NumberedConsumerServicePort {
@@ -25,6 +27,9 @@ pub trait ConsumeServicePort {
 pub trait TypedReaderServicePort {
     /// Release retained syntax storage between batches.
     fn release_tree(&mut self);
+    /// Inspect the retained file between requests during worker lifecycle tests.
+    #[cfg(test)]
+    fn retained_kinds(&self) -> &[KindBits];
     /// Bind the downstream receiver before the first request.
     type Session<'a, C>: From<(&'a mut Self, &'a mut C)> + VisitServicePort
     where

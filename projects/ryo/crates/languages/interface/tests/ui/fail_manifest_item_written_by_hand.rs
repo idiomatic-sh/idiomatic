@@ -1,7 +1,8 @@
 //! A reader requires a manifest declaration for its relation and derived model.
 use core::marker::PhantomData;
 use instrumentation::Instruments;
-use ryo_language::connection::concepts::manifest::types::{ManifestItem, ManifestReader};
+use ryo_language::connection::concepts::manifest::types::ManifestReader;
+use ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort as ManifestItem;
 use ryo_relations::catalog::schema::WorkspaceMember;
 
 struct ByHand;

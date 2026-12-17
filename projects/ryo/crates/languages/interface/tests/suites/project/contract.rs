@@ -122,7 +122,7 @@ fn project_refused_and_readable_manifests_across_languages() {
         cells:crate::connection_builder::cells(),
         catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off),kit.clone()),
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("primary links");
     let second = crate::subject::link!(
@@ -133,7 +133,7 @@ fn project_refused_and_readable_manifests_across_languages() {
         cells:crate::connection_builder::cells(),
         catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off),kit.clone()),
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("secondary links");
 
@@ -221,7 +221,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         cells:crate::connection_builder::cells(),
         catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off),kit.clone()),
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("a links");
     let lang_b = crate::subject::link!(
@@ -232,7 +232,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         cells:crate::connection_builder::cells(),
         catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off),kit.clone()),
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("b links");
     let conflict_port = language_port::factory::new(
@@ -263,7 +263,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         cells:crate::connection_builder::cells(),
         catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off),kit.clone()),
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("tamper links");
     let receipt_port = language_port::factory::new(
@@ -294,7 +294,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         cells:crate::connection_builder::cells(),
         catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off),kit.clone()),
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("failing links");
     let err_port = language_port::factory::new(

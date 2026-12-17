@@ -164,7 +164,7 @@ impl ReplayCase<RecordingKit> for ReceiptReplay {
         let context = fixture_inputs::context(kit.clone());
         let receipt = context.receipt(entries);
         // Only the batch outlives the local service. Require identical address and length.
-        let batch = entries.as_slice();
+        let batch = ObservedEntries::as_ref(entries);
         std::ptr::eq(receipt, batch).then_some(batch)
     }
 
@@ -229,8 +229,7 @@ impl<const SELECT: bool> ReplayCase<RecordingKit> for StateReplay<SELECT> {
     }
 
     fn run((entries, path, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        fixture_inputs::context(kit.clone())
-            .state(entries, path)
+        fixture_inputs::context(kit.clone()).state(entries, path)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

@@ -4,12 +4,14 @@ use super::interface::LanguagesServicePort;
 use super::types::Languages;
 use crate::author::types::SourcePath;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
+use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::interface::VocabularyServicePort;
 use crate::connection::concepts::vocabulary::types::SkippedDirectory;
 use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use crate::connection::types::LanguageConnection;
 use crate::connection::types::Recognition;
 use crate::project::concepts::linked::interface::LinkedServicePort;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::description::types::{KindVocabularies, LanguageName};
 use std::collections::BTreeMap;
@@ -105,5 +107,29 @@ impl<
             }],
         );
         vocabularies
+    }
+}
+
+impl<W, P> Clone for Languages<W, P> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<W, P> Default for Languages<W, P> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl Debug for SourceWords {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        match self {
+            Self::Declared { columns, .. } => f
+                .debug_struct(stringify!(Declared))
+                .field(stringify!(columns), columns)
+                .finish_non_exhaustive(),
+            Self::Undeclared => f.write_str(stringify!(Undeclared)),
+        }
     }
 }

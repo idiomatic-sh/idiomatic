@@ -1,14 +1,14 @@
 //! The provider lends its file data. The engine binds lazy fact access.
 
-use crate::connection::errors::WalkError;
-use ryo_table::table::types::Count;
 use super::types::NumberedVisitState;
 use super::types::ParsedFile;
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
 use crate::connection::concepts::vocabulary::types::FieldNames;
+use crate::connection::errors::WalkError;
 use instrumentation::Instruments;
+use ryo_table::table::types::Count;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 
 /// Receives a borrowed provider model while the parser's file state lives.
@@ -23,7 +23,7 @@ pub trait FileVisitServicePort<I: Instruments>: Send + Sync {
     /// Check the delivery count after a successful parse.
     /// # Errors
     /// Reject providers that failed to deliver exactly one model.
-    fn validate(&self,visits:Count)->Result<(),WalkError>;
+    fn validate(&self, visits: Count) -> Result<(), WalkError>;
     /// Bind all policies and storage before the visitor receives the first file.
     type Session<'a, 'b, W, L, T, C>: From<(
             &'a Self,

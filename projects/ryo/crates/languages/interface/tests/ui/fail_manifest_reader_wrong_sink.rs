@@ -1,6 +1,7 @@
 //! An item cannot be registered with a sink that does not accept its rows.
 use instrumentation::Off;
-use ryo_language::connection::concepts::manifest::types::{ManifestItem, ManifestReader};
+use ryo_language::connection::concepts::manifest::types::ManifestReader;
+use ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort as ManifestItem;
 use ryo_relations::catalog::schema::WorkspaceMember;
 use ryo_relations::cells::types::FileId;
 

@@ -1,5 +1,4 @@
 //! Local `ProjectUseCase` doubles and `RowWriter` sink for `ryo_language` contract suites.
-use crate::subject;
 use crate::subject::author::concepts::symbol_table::types::Symbols;
 use crate::subject::author::types::{
     Bytes, DependencyFingerprint, EntryObservation, FilePath, ManifestName, ObservedEntries,
@@ -79,7 +78,7 @@ macro_rules! project_skip_workspace_member {
     };
     (@one workspace_member WorkspaceMember) => {};
     (@one $module:ident $variant:ident) => {
-        fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
+        fn $module<Worker>(&self) -> Support<ManifestReader<::ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
             Support::from(AbsenceCause::NoManifests)
         }
     };
@@ -184,7 +183,7 @@ impl ProjectUseCase for FixtureProject {
     type PerFile = Self;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
-        observed.as_slice()
+        observed.as_ref()
     }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {

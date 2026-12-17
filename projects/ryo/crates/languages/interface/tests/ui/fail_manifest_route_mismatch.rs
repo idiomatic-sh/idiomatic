@@ -1,6 +1,6 @@
 //! Reject a manifest item bound to a different relation or derived model.
 use instrumentation::Off;
-use ryo_language::project::concepts::linked::types::ManifestRoute;
+use ryo_language::connection::concepts::manifest_item::interface::ManifestRoute;
 use ryo_relations::catalog::schema::{PackageDependency, WorkspaceMember};
 use ryo_relations::cells::types::FileId;
 

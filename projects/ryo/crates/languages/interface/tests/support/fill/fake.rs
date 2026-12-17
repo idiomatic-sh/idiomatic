@@ -79,15 +79,7 @@ ryo_language::fills! {
         }
         if let Some(extra) = file.extra_partials {
             rows.partial(ReportText::from("first partial report"), Missing::Any);
-            let before = crate::blocks();let retained=crate::live_bytes();
-            for step in 0..extra {
-                if step % 2_usize == 0_usize {
-                    rows.partial(ReportText::from("repeated partial"), Missing::Any);
-                } else {
-                    rows.partial_at(file.file, ReportText::from("repeated partial_at"), Missing::Any);
-                }
-            }
-            assert_eq!(crate::live_bytes(),retained);assert_eq!(crate::blocks() - before, 0_u64, "repeated partial calls must allocate zero heap blocks");
+            repeat_partials(rows,file.file,extra);
         }
     }
 }
@@ -168,10 +160,12 @@ impl Fillers for PooledFillWalk {
 
     compact_methods! {
         fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::filled(&PooledFunctionItem { instruments: Off }, file, words, demand, rows)
+            let provider=PooledFunctionItem { instruments: Off };
+            ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::filled(&mut ryo_language::fills!(@bind &provider,rows), file, words, demand)
         }
         fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::filled_keyed(&PooledTokenLinkItem { instruments: Off }, file, words, demand, rows)
+            let provider=PooledTokenLinkItem { instruments: Off };
+            ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::filled_keyed(&mut ryo_language::fills!(@bind &provider,rows), file, words, demand)
         }
         fn completeness(&self,_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
@@ -277,4 +271,23 @@ pub(crate) fn link_keys() -> [Column; 2] {
         Column::TokenLink(TokenLinkColumn::Source),
         Column::TokenLink(TokenLinkColumn::Target),
     ]
+}
+
+/// Check repeated partial reports without counting the first stored report.
+fn repeat_partials(rows: &mut impl Rows<FunctionRow>, file: FileId, extra: usize) {
+    let before = crate::blocks();
+    let retained = crate::live_bytes();
+    for step in 0..extra {
+        if step % 2_usize == 0_usize {
+            rows.partial(ReportText::from("repeated partial"), Missing::Any);
+        } else {
+            rows.partial_at(file, ReportText::from("repeated partial_at"), Missing::Any);
+        }
+    }
+    assert_eq!(crate::live_bytes(), retained);
+    assert_eq!(
+        crate::blocks() - before,
+        0_u64,
+        "repeated partial calls must allocate zero heap blocks"
+    );
 }

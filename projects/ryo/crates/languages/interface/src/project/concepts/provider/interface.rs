@@ -61,14 +61,6 @@ pub trait PerFileServicePort: Send + Sync {
     ) -> Result<Resolved, ProjectError>;
 }
 
-/// Uninhabited [`PerFileServicePort`] marker for languages that only resolve project relations
-/// across the whole repository.
-///
-/// Setting `type PerFile = NoPerFileProject` makes returning [`PerFileHandle::Supported`] from
-/// [`ProviderServicePort::per_file`] statically impossible at compile time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NoPerFileProject {}
-
 /// Static per-file project resolution capability returned by [`ProviderServicePort::per_file`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PerFileHandle<'a, P: ?Sized> {
@@ -83,7 +75,7 @@ pub trait ProviderServicePort: Send + Sync {
     /// Derived manifest state produced by `resolve` and passed to manifest readers for this run.
     type Derived: Send + Sync + 'static;
 
-    /// Per-file project reader, or [`NoPerFileProject`] when this language only resolves
+    /// Per-file project reader, or [`super::types::NoPerFileReader`] when this language only resolves
     /// project relations across all files together.
     type PerFile: PerFileServicePort;
 

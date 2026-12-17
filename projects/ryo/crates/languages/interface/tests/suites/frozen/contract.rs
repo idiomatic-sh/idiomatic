@@ -1,7 +1,6 @@
 //! Frozen-sample, digest-diff, named-corpus, and relation-folder contract tests (`tests.tsv:76-78, 102-103`).
 use crate::author_fixture;
 use crate::recorder::PointLog;
-use crate::subject::CatalogService;
 use crate::subject::author::concepts::symbol_table::types::Symbols;
 use crate::subject::author::types::{ByteSlice, SourcePath};
 use crate::subject::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
@@ -271,10 +270,11 @@ fn resolve_relation_folder(
     walk: &impl WalkProviderServicePort,
 ) -> Result<String, String> {
     let normalized = folder.replace('-', "_");
-    let in_catalog = CatalogService
+    let catalog = crate::fixture_terms::catalog(Off);
+    let in_catalog = catalog
         .all()
         .iter()
-        .any(|&rel| <&str>::from(CatalogService.name(rel)).replace('-', "_") == normalized);
+        .any(|&rel| <&str>::from(catalog.name(rel)).replace('-', "_") == normalized);
     let in_named = walk
         .named_declarations()
         .iter()

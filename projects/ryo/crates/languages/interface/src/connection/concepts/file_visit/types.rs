@@ -2,7 +2,7 @@
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::Bytes;
 use crate::connection::types::{NoteRequest, WalkRequest, WordRequest};
-use core::fmt::{Debug, Formatter, Result as FmtResult};
+
 use instrumentation::CountAmount;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::types::Dictionary;
@@ -17,15 +17,6 @@ pub struct ParsedFile<'file, M> {
     pub request: WalkRequest<'file>,
     /// The provider's typed file state, available for lazy reads during this visit.
     pub model: M,
-}
-
-impl<M> Debug for ParsedFile<'_, M> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(ParsedFile))
-            .field(stringify!(file), &self.request.file)
-            .field(stringify!(path), &self.request.path)
-            .finish_non_exhaustive()
-    }
 }
 
 /// Demand and buffers for this file, plus the counts checked after the walk.

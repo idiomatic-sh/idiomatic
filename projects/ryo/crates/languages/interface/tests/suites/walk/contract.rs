@@ -2,6 +2,7 @@
 use crate::author_fixture;
 use crate::recorder::PointLog;
 use crate::recording_table::RecordingTable;
+use crate::refusal::NeverConsume;
 use crate::subject::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
 use crate::subject::author::concepts::symbol_table::types::Symbols;
 use crate::subject::author::types::{ByteSlice, SourcePath, ToolMessage};
@@ -23,7 +24,7 @@ use instrumentation::{Off, outcome_literal};
 use ryo_language::connection::concepts::facts::interface::CatalogFillServicePort as _;
 use ryo_language::connection::concepts::facts::interface::NamedFillServicePort as _;
 use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
-use ryo_language::walk::concepts::numbered::interface::RegistrarServicePort;
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
 use ryo_operators::prepare::types::Demand;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::interface::CellsServicePort as _;
@@ -291,22 +292,6 @@ impl<T: Tables, F: FactSource> ConsumeServicePort for Bound<'_, OrderedRowVerifi
         receiver.verify_primary_relations(&mut file, facts);
         receiver.verify_token_link_modes(&mut file, facts);
         receiver.verified = true;
-    }
-}
-
-/// No-op consumer for refusal visits that must never invoke `consume`.
-struct NeverConsume;
-impl NumberedConsumer for NeverConsume {
-    type Session<'a, F>
-        = Bound<'a, Self, F>
-    where
-        Self: 'a,
-        F: FactSource + 'a;
-}
-impl<F: FactSource> ConsumeServicePort for Bound<'_, NeverConsume, F> {
-    fn consume(self, _: NumberedFile<'_>, _: &mut Symbols) {
-        let Bound(_, _) = self;
-        panic!("refused walk must not invoke consumer");
     }
 }
 

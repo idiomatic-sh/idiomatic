@@ -1,8 +1,12 @@
 //! Crate-internal constructors and accessors for `Support`.
+use super::types::ManifestInput;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+
 use super::interface::ManifestServicePort;
+use super::types::ManifestReader;
 use super::types::{ManifestEmission, ManifestSink, Support, SupportAnswer};
-use super::types::{ManifestItem, ManifestReader};
 use crate::connection::concepts::declared::types::WantedMatch;
+use crate::connection::concepts::manifest_item::interface::ManifestItemServicePort as ManifestItem;
 use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::types::Coverage;
@@ -108,5 +112,52 @@ where
 {
     fn from(_: PhantomData<(Item, Worker)>) -> Self {
         Self::reads(Item::READER)
+    }
+}
+
+impl<D> Copy for ManifestInput<'_, D> {}
+
+impl<D> Clone for ManifestInput<'_, D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<D> Debug for ManifestInput<'_, D> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(ManifestInput))
+            .field(stringify!(request), &self.request)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<R, D, I, Out> Clone for ManifestReader<R, D, I, Out>
+where
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
+    Out: Rows<R::Row>,
+{
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<R, D, I, Out> Copy for ManifestReader<R, D, I, Out>
+where
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
+    Out: Rows<R::Row>,
+{
+}
+
+impl<R, D, I, Out> Debug for ManifestReader<R, D, I, Out>
+where
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
+    Out: Rows<R::Row>,
+{
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(ManifestReader))
+            .finish_non_exhaustive()
     }
 }

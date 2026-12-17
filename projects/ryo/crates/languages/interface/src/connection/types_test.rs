@@ -131,6 +131,9 @@ impl NumberedReader for StubReader {
     where
         C: NumberedConsumer + 'a;
     fn release_tree(&mut self) {}
+    fn retained_kinds(&self) -> &[KindBits] {
+        &[]
+    }
 }
 impl<C: NumberedConsumer> From<(&mut StubReader, &mut C)> for StubReader {
     fn from(_: (&mut Self, &mut C)) -> Self {
@@ -196,8 +199,8 @@ impl WalkEngine for StubWalk {
     }
 }
 
-struct StubProject;
-impl ProjectEngine for StubProject {
+struct StubLinkedProject;
+impl ProjectEngine for StubLinkedProject {
     fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoManifests)
     }
@@ -243,7 +246,7 @@ fn language_connection_storage_accessors_and_debug() {
         LanguageName::from("alpha".to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
         StubWalk,
-        StubProject,
+        StubLinkedProject,
     );
     let cloned = conn.clone();
     assert_eq!(

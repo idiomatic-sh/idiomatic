@@ -1,6 +1,7 @@
 //! `Rows<R>` implementations and ordered draining for `ProjectFileRows`.
 use super::interface::ProjectRowsServicePort;
-use super::types::{Delivery, ProjectEntry, ProjectFileRows, ProjectRow, ProjectRun};
+use super::schema::{ProjectRow, ProjectRun};
+use super::types::{Delivery, ProjectEntry, ProjectFileRows};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::types::FillerSentence;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};

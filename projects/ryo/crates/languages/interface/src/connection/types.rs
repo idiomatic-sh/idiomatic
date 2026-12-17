@@ -1,7 +1,7 @@
 //! Shared per-file walk, fill, and named-relation request and answer types.
 use crate::author::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, SourcePath, ToolMessage};
-use core::fmt::{Debug, Formatter, Result as FmtResult};
+
 use ryo_relations::catalog::types::NameRef;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
@@ -215,14 +215,6 @@ pub struct NamedRequest<'a, 'w> {
     pub words: &'w mut Dictionary,
 }
 
-impl Debug for NamedRequest<'_, '_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(NamedRequest))
-            .field(stringify!(relations), &self.relations)
-            .finish_non_exhaustive()
-    }
-}
-
 /// Request passed to `TypedReader::visit` and `NumberedReader::visit`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VisitRequest<'a> {
@@ -244,25 +236,6 @@ pub struct LanguageConnection<W, P> {
     pub walk: Arc<W>,
     /// Selected repository project engine.
     pub project: Arc<P>,
-}
-
-impl<W, P> Clone for LanguageConnection<W, P> {
-    fn clone(&self) -> Self {
-        Self {
-            identity: self.identity.clone(),
-            walk: Arc::clone(&self.walk),
-            project: Arc::clone(&self.project),
-        }
-    }
-}
-
-impl<W, P> Debug for LanguageConnection<W, P> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(LanguageConnection))
-            .field(stringify!(name), &self.identity.name)
-            .field(stringify!(build), &self.identity.build)
-            .finish_non_exhaustive()
-    }
 }
 
 /// Language package name and registered build version.

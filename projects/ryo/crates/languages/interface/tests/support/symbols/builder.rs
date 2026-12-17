@@ -3,7 +3,7 @@ use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 
 /// Bind dictionary operations to the recorder chosen by the fixture.
-pub fn new<I>(instruments: I) -> impl Dictionaries<Instruments = I>
+pub(crate) fn new<I>(instruments: I) -> impl Dictionaries<Instruments = I>
 where
     I: Instruments,
 {

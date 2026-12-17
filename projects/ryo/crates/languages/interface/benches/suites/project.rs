@@ -13,9 +13,8 @@ use ryo_language::author::types::{
 use ryo_language::connection::concepts::language_port::errors::LanguageError;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_language::connection::concepts::language_port::types::{FileNote, ProjectAnswer};
-use ryo_language::connection::concepts::manifest::types::{
-    ManifestInput, ManifestItem as _, ManifestSink, Resolved,
-};
+use ryo_language::connection::concepts::manifest::types::{ManifestInput, ManifestSink, Resolved};
+use ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort as _;
 use ryo_language::connection::concepts::project_rows::types::Delivery;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::errors::ProjectError;
@@ -638,7 +637,7 @@ impl<
             input
                 .port
                 .project(&input.request.as_project(&input.notes), symbols, &mut rows);
-        let _delivered = Delivery::from((&mut rows, sink));
+        let _delivered = Delivery::from((&mut rows, &mut *sink));
         (sink, result)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

@@ -8,9 +8,9 @@ use crate::connection::concepts::manifest::types::{
 };
 use crate::connection::errors::ProjectError;
 use crate::project::concepts::project_entry::interface::ProjectEntrySource;
-use crate::project::concepts::provider::interface::NoPerFileProject;
 use crate::project::concepts::provider::interface::PerFileHandle;
 use crate::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use crate::project::concepts::provider::types::NoPerFileReader;
 use instrumentation::{Instruments, Off};
 use ryo_relations::catalog::schema::{
     AnalyzedSource, FilePackage, ManifestDiagnostic, ModuleIdentity, PackageDependency,
@@ -22,9 +22,9 @@ struct EmptyProjectUseCase;
 
 impl ProjectUseCase for EmptyProjectUseCase {
     type Derived = ();
-    type PerFile = NoPerFileProject;
+    type PerFile = NoPerFileReader;
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
-        observed.as_slice()
+        observed.as_ref()
     }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {

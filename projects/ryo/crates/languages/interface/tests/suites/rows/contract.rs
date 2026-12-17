@@ -1,7 +1,6 @@
 //! Spelling-coverage and embedded-segment canonicalization contract tests (`tests.tsv:79-82`).
 use crate::author_fixture;
 use crate::recorder::PointLog;
-use crate::subject::CatalogService;
 use crate::subject::author::concepts::symbol_table::types::Symbols;
 use crate::subject::author::types::{ByteSlice, SourcePath};
 use crate::subject::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
@@ -16,6 +15,7 @@ use crate::visit_fixture::Bound;
 use crate::walk_fixture::FixtureWalk;
 use instrumentation::Off;
 use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort as _;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
@@ -64,7 +64,7 @@ impl<F: FactSource> ConsumeServicePort for Bound<'_, WordCollector<'_>, F> {
 fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BTreeSet<String>) {
     let kit = PointLog::default();
     let factory = FixtureWalk::factory(kit.clone(), crate::fixture_symbols::new(kit.clone()));
-    let provider = factory();
+    let provider = factory.worker();
     let vocab = provider.vocabulary();
     let spelled: BTreeSet<String> = vocab
         .kinds
@@ -167,10 +167,11 @@ fn key_hash(key: (u32, u32, u16)) -> u64 {
 
 /// Canonicalizes `Relation::ExpressionShape` node and representative columns by least key per class.
 fn canonicalize_expression_shapes(rows: &mut [[u64; 4]], key_of: impl Fn(u32) -> (u32, u32, u16)) {
-    let kinds: Vec<CellKind> = CatalogService
+    let catalog = crate::fixture_terms::catalog(Off);
+    let kinds: Vec<CellKind> = catalog
         .columns(Relation::ExpressionShape)
         .iter()
-        .map(|&col| CatalogService.kind(col))
+        .map(|&col| catalog.kind(col))
         .collect();
     assert_eq!(
         kinds,

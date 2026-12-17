@@ -9,9 +9,9 @@ use ryo_language::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
 use ryo_language::connection::errors::ProjectError;
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
-use ryo_language::project::concepts::provider::interface::NoPerFileProject;
 use ryo_language::project::concepts::provider::interface::PerFileHandle;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::types::NoPerFileReader;
 use ryo_relations::catalog::schema::WorkspaceMember;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::Missing;
@@ -71,10 +71,10 @@ struct DeclaredProject;
 impl ProjectUseCase for DeclaredProject {
     type Derived = Vec<MemberEntry>;
 
-    type PerFile = NoPerFileProject;
+    type PerFile = NoPerFileReader;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
-        observed.as_slice()
+        observed.as_ref()
     }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
@@ -99,7 +99,7 @@ impl ProjectUseCase for DeclaredProject {
     where
         Worker: Instruments,
     {
-        Support::from(PhantomData::<(Members,_)>)
+        Support::from(PhantomData::<(Members, _)>)
     }
 
     ryo_relations::each_relation!(all_but_workspace_member);
