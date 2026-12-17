@@ -16,7 +16,7 @@ use ryo_relations::cells::types::{
     FileId, Name, NamePlace, Origin, PlaceNumber, TextHash, WorkerNumber,
 };
 use ryo_relations::terms::interface::TermsServicePort;
-use ryo_relations::terms::types::{Symbol, SymbolMeaning};
+use ryo_relations::terms::types::{Symbol, SymbolMeaning, UnknownReason};
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
 use std::hash::Hasher as _;
@@ -203,6 +203,10 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
             Ok(text) => SymbolText::Text(NameText::from(text)),
             Err(_) => SymbolText::NotUtf8,
         }
+    }
+
+    fn unknown_symbol(&self, reason: UnknownReason) -> Symbol {
+        self.terms.unknown_symbol(reason)
     }
 
     fn vocabulary_symbol(

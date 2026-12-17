@@ -1,0 +1,102 @@
+description = "A private parser pass implements a trait declared in its own module."
+why = "External parser traversals may share one adapter and its retained state. A file of free functions is not a traversal contract."
+query = '''
+let files = select path from "filesystem.file" where glob_any(path,"**/passes/*.rs");
+let tree = select id,kind,file from "syntax-tree";
+let top = select id,file,kind from tree where kind="impl";
+let contracts = select id,name,file from "defines" where kind="trait";
+let functions = select id from tree where kind="fn";
+let members = axis(from=contracts, relation="syntax-child", direction=descendant, domain=functions);
+let behaviors = select l.name as name,l.file as file from contracts as l join members as r on l.id=r.id;
+let parts = select l.id as id, l.file as file, l.kind as parent, r.child as child, r.ordinal as ord from top as l join "syntax-child" as r on l.id = r.parent;
+let headers = select l.id as id, l.file as file, l.parent as parent, l.ord as ord, r.id as child, r.kind as kind from parts as l join tree as r on l.child = r.id;
+let fors = select id, ord from headers where parent = "impl" and kind = "for-kw";
+let types = select l.id as id, l.file as file, l.child as child, l.ord as ord, r.ord as separator from headers as l join fors as r on l.id = r.id where l.kind = "path-type";
+let type-parts = select l.id as id, l.file as file, l.ord as ord, l.separator as separator, r.child as child from types as l join "syntax-child" as r on l.child = r.parent;
+let refs = select occurrence, target from "reference";
+let written = select l.id as id, l.file as file, l.ord as ord, l.separator as separator, r.target as target from type-parts as l join refs as r on l.child = r.occurrence;
+let candidates = select file, name, id from "defines" where kind="struct" and ends_with(name,"Reader") and glob_any(file,"**/passes.rs");
+let roots = select id from tree where kind="source-file";
+let members-at-root = select r.child as id from roots as l join "syntax-child" as r on l.id=r.parent;
+let gated = select declaration as id from "decorates" where glob_any(target,"{cfg,cfg_attr}");
+let live = antijoin(left=members-at-root,right=gated,left-on=["id"],right-on=["id"]);
+let sessions = select l.file as file,l.name as name from candidates as l join live as r on l.id=r.id;
+let declared = replace(from=sessions,text="file",pattern="[.]rs$",replacement="",output="base");
+let targets = select id,file,target from written where ord > separator;
+let bindings = replace(from=targets,text="file",pattern="/[^/]+[.]rs$",replacement="",output="base");
+let matched = select l.id as id,l.file as file,l.target as name from bindings as l join declared as r on l.base=r.base and l.target=r.name;
+let types-here = select file,name,id from "defines" where glob_any(kind,"{struct,enum,type,type-alias,union}");
+let local-types = select l.file as file,l.name as name from types-here as l join members-at-root as r on l.id=r.id;
+let uses = select l.id as id from live as l join tree as r on l.id=r.id where r.kind="use";
+let import-bindings = select occurrence as id from "static-import";
+let leaves = axis(from=uses,relation="syntax-child",direction=descendant,domain=import-bindings);
+let imports = select r.file as file,r.binding as name from leaves as l join "static-import" as r on l.related=r.occurrence where r.target=concat("super::",r.binding);
+let local-readers = select l.file as file,l.id as id,l.name as name from matched as l join imports as r on l.file=r.file and l.name=r.name;
+let owners = antijoin(left=local-readers,right=local-types,left-on=["file","name"],right-on=["file","name"]);
+let selected = select l.file as file,l.target as target from written as l join owners as r on l.id=r.id where l.ord < l.separator;
+let implemented = select l.file as path from behaviors as l join selected as r on l.file=r.file and l.name=r.target;
+let missing = antijoin(left=files, right=implemented, left-on=["path"], right-on=["path"]);
+emit missing subject "path" key("path");
+'''
+[diagnostic]
+primary = "path"
+help = "Declare the local traversal trait and implement it on a reader declared in this adapter’s passes.rs."
+message = "The parser pass must implement its local trait."
+
+[[scenarios]]
+id = "private-traversal"
+scenario = "A parser-specific traversal runs on a shared worker."
+given.files.'passes.rs' = 'pub(super) struct SampleReader;'
+given.files.'passes/scan.rs' = 'use super::SampleReader; pub(super) trait Scan { fn scan(&self); } impl Scan for SampleReader { fn scan(&self) {} }'
+
+[[scenarios]]
+id = "helper"
+scenario = "A helper file has no pass contract."
+given.files.'passes/scan.rs' = 'fn helper() {}'
+then.findings = [{ path = "passes/scan.rs" }]
+
+[[scenarios]]
+id = "unrelated"
+scenario = "A different trait implementation cannot discharge this pass."
+given.files.'passes/scan.rs' = 'trait Scan { fn scan(&self); } impl Different for SampleReader {}'
+then.findings = [{ path = "passes/scan.rs" }]
+
+[[scenarios]]
+id = "empty"
+scenario = "A marker alone supplies no traversal behavior."
+given.files.'passes/read.rs' = 'trait Read {} impl Read for SampleReader {}'
+then.findings = [{ path = "passes/read.rs" }]
+
+[[scenarios]]
+id = "other-owner"
+scenario = "A local helper does not implement a parser traversal on the adapter."
+given.files.'passes/read.rs' = 'trait Read { fn run(&self); } impl Read for State { fn run(&self) {} }'
+then.findings = [{ path = "passes/read.rs" }]
+
+[[scenarios]]
+id = "wrong-reader"
+scenario = "An identically named reader under another adapter cannot own this traversal."
+given.files.'other/passes.rs' = 'pub(super) struct OtherReader;'
+given.files.'parser/passes/read.rs' = 'trait Visit { fn run(&self); } struct OtherReader; impl Visit for OtherReader { fn run(&self) {} }'
+then.findings = [{ path = "parser/passes/read.rs" }]
+
+[[scenarios]]
+id = "shadow-reader"
+scenario = "An identically named local type cannot replace the borrowed parser session."
+given.files.'parser/passes.rs' = 'pub(super) struct SharedReader;'
+given.files.'parser/passes/read.rs' = 'struct SharedReader; trait Visit { fn run(&self); } impl Visit for SharedReader { fn run(&self) {} }'
+then.findings = [{ path = "parser/passes/read.rs" }]
+
+[[scenarios]]
+id = "imported-reader"
+scenario = "A reader imported from outside this parser does not implement the local contract."
+given.files.'parser/passes.rs' = 'pub(super) struct SharedReader;'
+given.files.'parser/passes/read.rs' = 'use crate::another::SharedReader; trait Visit { fn run(&self); } impl Visit for SharedReader { fn run(&self) {} }'
+then.findings = [{ path = "parser/passes/read.rs" }]
+
+[[scenarios]]
+id = "unrelated-import"
+scenario = "An unrelated local import cannot satisfy a module-level implementation."
+given.files.'parser/passes.rs' = 'pub(super) struct SharedReader;'
+given.files.'parser/passes/read.rs' = 'use crate::another::SharedReader; fn helper() { use super::SharedReader; } trait Visit { fn run(&self); } impl Visit for SharedReader { fn run(&self) {} }'
+then.findings = [{ path = "parser/passes/read.rs" }]

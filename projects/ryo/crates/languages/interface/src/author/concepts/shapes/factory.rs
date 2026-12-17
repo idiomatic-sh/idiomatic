@@ -6,7 +6,7 @@ use instrumentation::Instruments;
 /// Retain both key policy and recorder for the worker.
 pub fn new(
     instruments: impl Instruments,
-    keys: impl KeysServicePort + Send + Sync + 'static,
-) -> impl ShapesServicePort + Send + Sync + 'static {
+    keys: impl KeysServicePort + Clone + Send + Sync + 'static,
+) -> impl ShapesServicePort + Clone + Send + Sync + 'static {
     ShapesService::new(instruments, keys)
 }

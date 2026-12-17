@@ -6,6 +6,7 @@ use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort as Fillers, NamedFills,
 };
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::keyed_fill_binding::interface::KeyedFillBindingServicePort;
 use ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort as KeyedFillDispatch;
 use ryo_language::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort as KeyedFillItem;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
@@ -144,8 +145,14 @@ where
     );
 }
 
+fn selected() -> impl for<'f> KeyedFillBindingServicePort<Instruments = Off, Relation = TokenLink, File<'f> = KeyedFile> {
+    Links { instruments: Off }
+}
+
 fn main() {
-    let reader = Links { instruments: Off };
+    let reader = selected();
+    assert_eq!(reader.key_columns(), &[Column::TokenLink(TokenLinkColumn::Source), Column::TokenLink(TokenLinkColumn::Target)]);
+    let selector = ryo_language::walk::factory::new(Off);
     let mut file = KeyedFile {
         file: FileId::from(1_u32),
         count: 3_u32,
@@ -158,10 +165,11 @@ fn main() {
     .layer(&base);
 
     let mut whole = Kept::default();
-    let mut bound =
-        ryo_language::fills!(@bind &reader,&mut whole,ryo_language::walk::factory::new(&Off));
-    check_keys(&bound);
-    let fill = KeyedFillDispatch::filled_keyed(&mut bound, &mut file, &mut words, &Demand::Exists);
+    let fill = {
+        let mut bound = ryo_language::fills!(@bind_keyed &reader,&mut whole,&selector);
+        check_keys(&bound);
+        KeyedFillDispatch::filled_keyed(&mut bound, &mut file, &mut words, &Demand::Exists)
+    };
     assert_eq!(fill, Fill::Written(FillExtent::Asked));
     assert_eq!(whole.0.len(), 3_usize);
 
@@ -170,7 +178,7 @@ fn main() {
         cells::factory::new(Off).node_id(FileId::from(1_u32), Position::from(1_u32)),
     ));
     let fill = KeyedFillDispatch::filled_keyed(
-        &mut ryo_language::fills!(@bind &reader,&mut by_source,ryo_language::walk::factory::new(&Off)),
+        &mut ryo_language::fills!(@bind_keyed &reader,&mut by_source,&selector),
         &mut file,
         &mut words,
         &Demand::Key {

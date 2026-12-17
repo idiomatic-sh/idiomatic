@@ -1,0 +1,22 @@
+description = "Independent expected values for one fixture family."
+why = "The caller compares these values with the production result."
+match = "declarations"
+content = '''
+pub(super) fn tree_of(source: &str) -> Option<Piece> {
+    compile_error!("TM: supply independent expected values")
+}
+'''
+
+[given]
+file = "src/outbound/syntax/fixtures/trees/{case}.rs"
+count = { min = 1 }
+
+[[scenarios]]
+id = "defines-expectation"
+scenario = "The fixture supplies the required contract."
+given.files."src/outbound/syntax/fixtures/trees/sample.rs" = "pub(super) fn tree_of(source: &str) -> Option<Piece> { todo_result() }"
+
+[[scenarios]]
+id = "missing"
+scenario = "A selected collection requires fixture declarations."
+then.findings = [{ rule = "tree-oracle#count", path = "." }]
