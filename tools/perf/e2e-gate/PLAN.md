@@ -1,20 +1,6 @@
-# Ryo enforcement and performance plan
+# Ryo enforcement and performance archive
 
-The stack stays open. Open one ready PR per crate and check it against its parent. Keep its implementation, tests, documentation, evidence and review fixes together as commits on that PR. Keep all fixes to that crate on its PR. Do not merge. The coordinating agent owns this checklist, integration, review findings and remote results. Update the evidence whenever a workstream changes. Keep local results, remote verdicts and remaining scope separate.
-
-For each PR, give Claude Code Opus and Agy Neon the same revision for independent adversarial review. Keep their findings separate until both respond. Use a fresh session for each reviewer. Retry failed reviews on the same revision. The coordinator verifies claims against source and focused reproductions, resolves disagreements and records the revision, decisions, fixes and remaining gaps. Send changes to behavior, interfaces or checks back to both reviewers. Keep the PR open and mark review incomplete until both respond and blocking findings are resolved.
-
-Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool or template defect or a recurring manual step. Fix bugs immediately and save usability improvements for after Ryo.
-
-## Current handoff · 2026-12-17
-
-Resume with the [Engine handoff](HANDOFF.md) on [refactor/ryo-engine-worker-bindings](https://github.com/idiomatic-sh/idiomatic/tree/refactor/ryo-engine-worker-bindings). This is a pushed checkpoint. Open the Engine PR against [#1164](https://github.com/idiomatic-sh/idiomatic/pull/1164) once ready.
-
-| Scope | Evidence | Remaining |
-|---|---|---|
-| Full TM 0.1.10 | `c6ff44139` to `8189150f1` went from 2,767 to 2,479 active and 12 to 9 suppressed. Engine fell from 1,233 to 836. | Rescan after the later session and screening changes. Check three single findings outside Engine and the Query increase. |
-| Engine local | `690178d64` passed 279 unit, 13 allocation and 32 contract tests, 50 component selections and 200 replay captures with wrong-answer controls. Four manifests now follow the split screening entry. Formatting passed at `9cda0f241`. | No workflows selected. Strict Clippy, final dual review and branch CI remain open. |
-| Remote | [#1164 Ryo job](https://github.com/idiomatic-sh/idiomatic/actions/runs/50038604536/job/154254780744) failed with Engine compilation errors. The separate [TM pin PR #1130](https://github.com/idiomatic-sh/idiomatic/pull/1130) passed CI and remains open. | Finish Engine here. Then migrate Query, Validate, CLI and SDK in separate PRs. |
+> Use [HANDOFF.md](HANDOFF.md) for current status, stack policy and next steps. The material below records earlier decisions and measurements. Keep new history in PR descriptions.
 
 ## Exit criteria before performance work
 
