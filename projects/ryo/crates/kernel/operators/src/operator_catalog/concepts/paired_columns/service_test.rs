@@ -136,7 +136,7 @@ fn resolves_named_picked_and_sided_columns() {
 #[test]
 fn copy_matching_accepts_hits_in_input_order() {
     let kit = Recorder::default();
-    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let owner = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), kit.clone());
     let shape = Shape::from(vec![ShapeColumn {
         name: "value".to_owned().into(),
         kind: CellKind::Number,
@@ -174,7 +174,7 @@ impl StoredRead for Overflow {
 }
 #[test]
 fn copy_matching_compares_every_reordered_column_and_preserves_first_misses() {
-    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let owner = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let shape = crate::test_dispatch::numeric_shape(2);
     let left = TestTable::from_rows(&shape, &[&[3, 9], &[3, 8], &[2, 9], &[3, 8], &[1, 4]]);
     let right = TestTable::from_rows(&shape, &[&[9, 3], &[4, 1], &[3, 8]]);
@@ -196,7 +196,7 @@ impl TableColumnsServicePort for Overflow {
 #[test]
 fn copy_matching_rejects_unaddressable_rows_before_filtering() {
     let kit = Recorder::default();
-    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let owner = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), kit.clone());
     let shape = Shape::from(Vec::new());
     let table = TestTable::from_rows(&shape, &[]);
     let reader = table.reader();
@@ -271,7 +271,7 @@ impl<M: OrderedPairServicePort> OrderedPairServicePort for Earlier<M> {
 #[test]
 fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
     let kit = Recorder::default();
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), kit.clone());
     let shape = crate::test_dispatch::numeric_shape(2);
     let output = crate::test_dispatch::numeric_shape(1);
     let left = TestTable::from_rows(&shape, &[&[1, 4]]);

@@ -115,17 +115,17 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     builder.emit(&mut logical, 0.into(), n2, 0.into());
 
     let mut context = Context {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::kernel_fixture::symbols(Off),
         rendered: BTreeMap::new(),
-        dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        dictionary: crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default()),
         bytes: Vec::new(),
     };
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
     let plan = crate::builder::planner(
         kernels.clone(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], context.symbols())
@@ -219,9 +219,9 @@ where
     builder.emit(&mut logical, 0.into(), n2, 0.into());
     let plan = crate::builder::planner(
         kernels,
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], context.symbols())
@@ -241,12 +241,12 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     let large_table = TestTable::from_rows(&shape, &large_refs);
 
     let mut context = Context {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::kernel_fixture::symbols(Off),
         rendered: BTreeMap::new(),
-        dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        dictionary: crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default()),
         bytes: Vec::new(),
     };
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
     let (plan, [n0, n1, n2]) = prepare_cross_file_chain(&shape, kernels.clone(), &mut context);
     let tree = crate::builder::empty_tree();
     let stops = stop_policy(&tree, kernels.selected_functions().clone());

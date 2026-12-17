@@ -83,7 +83,7 @@ fn execute(
         &edge_shape,
         &lattice_shape,
     ])?);
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let root_table = TestTable::from_rows(&root_shape, roots);
     let edge_table = TestTable::from_rows(&edge_shape, edges);
     let bound_table = TestTable::from_rows(&lattice_shape, lattice);
@@ -167,7 +167,7 @@ fn domain_physical_plan_collections_kernels_queued_walk_item_test_succeeds() {
 
 #[test]
 fn canonical_text_state_joins_with_its_original_name() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let least = u64::from(u32::from(
         fixture_words.intern(&mut dict, b"least".as_slice().into()),

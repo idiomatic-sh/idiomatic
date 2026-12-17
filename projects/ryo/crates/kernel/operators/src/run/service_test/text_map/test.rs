@@ -86,7 +86,7 @@ fn work(
     impl InternServicePort + use<>,
     impl RunServicePort<Store> + use<>,
 > {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let shape: Shape = [
         ("text", CellKind::Symbol),
         ("span", CellKind::Span),
@@ -115,7 +115,7 @@ fn work(
     );
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         steps,
         &[shape],
         vec![table],

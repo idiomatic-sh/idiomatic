@@ -44,7 +44,7 @@ const SCAN: &str = "ryo_operators::kernels::concepts::selection_scan::service::s
 #[test]
 fn worker_selection_projects_the_bound_source_in_encounter_order() {
     let kit = Recorder::default();
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), kit.clone());
     check_general(worker.selection());
     assert_eq!(kit, Calls(SCAN, 1));
 }
@@ -111,7 +111,7 @@ where
         reaches: [KeyReach::EveryPiece; 2],
     };
     let paths_policy = crate::kernels::concepts::selection_paths::factory::new(Off);
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let state = &mut work.worker.frame_mut().scratch;
     let scratch = SelectScratch::from(&mut *state);
 
@@ -171,7 +171,7 @@ where
     let shape = test_dispatch::numeric_shape(1);
     let table = TestTable::from_rows(&shape, &[&[8], &[2], &[8]]);
     let paths_policy = crate::kernels::concepts::selection_paths::factory::new(Off);
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let state = &mut work.worker.frame_mut().scratch;
     // A second, nonempty source must dispatch to the selected pair worker.
     let partner = TestTable::from_rows(&shape, &[&[5], &[7]]);
@@ -332,7 +332,7 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
     let mut refused = TestWriter::new(&test_dispatch::numeric_shape(2));
     let kit = Recorder::default();
     let paths_policy = crate::kernels::concepts::selection_paths::factory::new(Off);
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let service = super::factory::new(
         ScanRecorder {
             scope: "selection",

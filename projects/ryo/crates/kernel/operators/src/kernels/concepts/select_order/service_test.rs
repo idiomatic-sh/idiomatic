@@ -145,7 +145,7 @@ fn unfilled_join()
     let tree_cols = [0.into(), 1.into()];
     test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&semantic_base, &[PlanInput::Relation(0.into())]),
             (

@@ -45,8 +45,6 @@ use instrumentation::{Instruments, Off};
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextCount};
-use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
@@ -139,12 +137,12 @@ fn sample_filter_call() -> OperatorCall {
 
 #[test]
 fn prepared_program_round_trips_pools_and_select_recipes() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let prepare = crate::builder::planner(
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        ryo_symbols::factory::new(Off),
+        crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     );
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
@@ -786,7 +784,6 @@ fn check(service: &impl SnapshotServicePort) {
 
 /// Use the same worker configuration for the graph and both codec directions.
 fn plan_snapshots(kit: impl Instruments) -> impl SnapshotServicePort + Clone + Send + Sync {
-    let tables = ryo_table::factory::new(kit.clone(), IndexSpare::default());
-    let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
+    let trees = crate::kernel_fixture::trees(kit.clone());
     crate::builder::worker(kit, trees.lookup().clone()).snapshots()
 }

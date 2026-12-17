@@ -161,7 +161,7 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), Op
     let shape = test_dispatch::numeric_shape(2);
     let mut work = builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&test_streams::project(&["1"]), &[source])],
         &[shape],
         vec![],
@@ -216,7 +216,7 @@ fn failed_native_projection_returns_its_partial_writer() -> Result<(), OperatorF
     });
     let mut work = test_worker::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&OperatorCall::Base(0.into()), &[input])],
         &[test_dispatch::numeric_shape(2)],
         vec![],
@@ -263,7 +263,7 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
             let address = Arc::as_ptr(source.as_ref()).addr();
             let mut work = test_worker::restore_graph(
                 builder::empty_tree(),
-                ryo_symbols::factory::new(Off),
+                crate::kernel_fixture::symbols(Off),
                 &[
                     (
                         &OperatorCall::Base(0.into()),
@@ -278,7 +278,7 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
             let mut inputs = Inputs::<_, true>::from(work.input);
             let mut worker = test_dispatch::traced(&work.worker, Off);
             let _previous = PORTS.replace(Some(Vec::new()));
-            let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+            let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
             let stops = Proceed(
                 builder::prefix(Off, &builder::empty_tree()),
                 kernels.selected_functions().clone(),
@@ -347,7 +347,7 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), OperatorFault
     });
     let mut work = test_worker::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&test_streams::project(&["0", "1"]), &[source]),
             (&combination, &[source, PlanInput::Node(0.into())]),

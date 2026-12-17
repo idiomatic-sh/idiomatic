@@ -188,7 +188,7 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
     ] {
         let native = super::factory::new(
             Off,
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             crate::kernels::concepts::graph_index_binding::factory::new(
                 Off,
@@ -244,7 +244,7 @@ fn projection_gathers_only_rows_returned_by_the_installed_grouping_policy() {
     let kit = Recorder::default();
     let selected = super::factory::new(
         kit.clone(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         grouping,
         crate::kernels::concepts::graph_index_binding::factory::new(
             kit.clone(),
@@ -271,7 +271,7 @@ fn aggregate_partitions_use_the_installed_grouping_policy() {
     let (grouping, calls) = grouping::traced(Projection::All);
     let selected = super::factory::new(
         Off,
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         grouping,
         crate::kernels::concepts::graph_index_binding::factory::new(
             Off,
@@ -329,7 +329,7 @@ fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
         let kit = Recorder::default();
         let unary = super::factory::new(
             kit.clone(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             crate::kernels::concepts::graph_index_binding::factory::new(
                 kit.clone(),
@@ -461,7 +461,7 @@ fn graph_observer_capture_traversal_and_occurrence_sink_are_independent() {
     check(
         &super::factory::new(
             scan.clone(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             crate::run::concepts::row_groups::factory::new(
                 ScanRecorder {
                     scope: "group keys",
@@ -546,7 +546,7 @@ fn native_unary_dispatch_propagates_the_selected_graph_readers_error_once() {
         let calls = Arc::new(AtomicUsize::default());
         let unary = super::factory::new(
             Off,
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             crate::kernels::concepts::graph_index_binding::factory::new(
                 Off,
@@ -593,8 +593,8 @@ where
 fn unary_literals_use_the_selected_interner_across_dictionary_layers() {
     let words = Recorder::default();
     let scan = Recorder::default();
-    let selected = worker(ryo_symbols::factory::new(words.clone()), scan.clone());
-    let seed = ryo_symbols::factory::new(Off);
+    let selected = worker(crate::kernel_fixture::symbols(words.clone()), scan.clone());
+    let seed = crate::kernel_fixture::symbols(Off);
     let mut base = seed.layer(&FrozenDictionary::default());
     let inherited = b"base".as_slice().into();
     assert_eq!(seed.intern(&mut base, inherited), 0.into());
@@ -611,7 +611,7 @@ fn selected_projection_can_refuse_before_grouping() {
     let (groups, calls) = grouping::traced(Projection::Refuse);
     let worker = super::factory::new(
         Off,
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         groups,
         crate::kernels::concepts::graph_index_binding::factory::new(
             Off,
@@ -756,7 +756,7 @@ fn capture_policies_keep_their_independent_recorders_across_dispatch() {
     let emissions = Recorder::default();
     let unary = super::factory::new(
         Off,
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
         crate::kernels::concepts::graph_index_binding::factory::new(
             Off,

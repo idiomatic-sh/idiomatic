@@ -70,7 +70,7 @@ fn walk(
         &crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(Off),
         OrderedLoan::from((
             pairs::open(
-                &crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
+                &crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off),
                 &TestTable::from_rows(&roots_shape, roots).reader(),
                 &TestTable::from_rows(&edges_shape, edges).reader(),
                 [],
@@ -135,7 +135,7 @@ fn refuses() {
 
 #[test]
 fn domain_physical_plan_collections_kernels_ordered_walk_item_test_succeeds() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     crate::cases::check(
         WALK,
         "a_union_does_not_run_it",
@@ -305,7 +305,7 @@ fn partitioned_walk_binds_columns_once_across_sort_visits_and_emission() {
                 &crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(Off),
                 OrderedLoan::from((
                     pairs::open(
-                        &crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
+                        &crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off),
                         &store.read(&roots),
                         &store.read(&edges),
                         [],
@@ -376,7 +376,7 @@ fn aliased_walk_arguments_open_each_physical_column_once() {
         &crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(Off),
         OrderedLoan::from((
             pairs::open(
-                &crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
+                &crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off),
                 &store.read(&roots),
                 &store.read(&edges),
                 [],

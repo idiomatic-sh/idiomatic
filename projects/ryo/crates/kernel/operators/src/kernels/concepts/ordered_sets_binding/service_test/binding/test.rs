@@ -29,7 +29,7 @@ use std::cell::OnceCell;
 #[test]
 fn binding_retries_on_the_same_frame() {
     let mut work = test_operations::workload(OperatorName::Rows, 4, Off).expect("literal workload");
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let step = worker
         .prepare(
             &work.plan,
@@ -140,7 +140,7 @@ where
 #[test]
 fn binding_and_publication_use_their_own_observers() {
     let mut work = test_operations::workload(OperatorName::Rows, 4, Off).unwrap();
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let step = worker
         .prepare(
             &work.plan,

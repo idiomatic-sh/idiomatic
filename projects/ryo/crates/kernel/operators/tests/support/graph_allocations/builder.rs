@@ -160,7 +160,7 @@ pub(crate) fn seeded_closure(chains: u32, materialize: bool) -> u64 {
     let (closure, select) = seeded_join();
     let mut work = builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&closure, &[PlanInput::Relation(1.into())]),
             (

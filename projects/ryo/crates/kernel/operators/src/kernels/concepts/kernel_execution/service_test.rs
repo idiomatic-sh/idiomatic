@@ -51,7 +51,7 @@ fn projection(
     let (shape, project, _) = service_test::unary();
     test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &project,
         [PlanInput::Relation(0.into())],
         std::slice::from_ref(&shape),
@@ -65,7 +65,7 @@ fn projection(
 fn execution_reports_to_the_selected_binding_even_when_the_worker_has_its_own_recorder() {
     let worker_kit = Recorder::default();
     let execution_kit = Recorder::default();
-    let worker = service_test::worker(ryo_symbols::factory::new(Off), worker_kit.clone());
+    let worker = service_test::worker(crate::kernel_fixture::symbols(Off), worker_kit.clone());
     let binding = super::factory::new(execution_kit.clone());
     let mut missing = projection(&[&[42]]);
     let slots = [const { OnceCell::new() }; 2];
@@ -92,7 +92,7 @@ fn only_the_prepared_worker_publishes_its_rows() {
     );
     let missing_slots = [const { OnceCell::new() }; 2];
     let mut second = evaluation(&mut missing, &missing_slots);
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let owner = service_test::worker(words, Off);
     check(
         super::interface_test::open(&owner, &mut first),

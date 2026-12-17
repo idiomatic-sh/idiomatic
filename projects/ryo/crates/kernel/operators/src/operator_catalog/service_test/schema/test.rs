@@ -148,7 +148,7 @@ fn missing_hosted_source() {
     let shape = test_operations::schema();
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &call,
         [PlanInput::Hosted(0.into())],
         &[shape],

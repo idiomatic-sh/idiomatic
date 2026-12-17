@@ -16,7 +16,7 @@ fn projection_retains_only_the_four_selected_ordinals() {
     )) {
         return;
     }
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let kernels = builder::kernels(words.clone(), Off);
     let source = row_allocations::shape(&["id", "parent", "file", "line", "start", "end"]);
     let call = OperatorCall::Project(ProjectArguments {

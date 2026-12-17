@@ -16,7 +16,7 @@ use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::Froz
 #[test]
 fn projection_uses_written_column_order_and_keeps_first_distinct_rows() {
     let recorder = Recorder::default();
-    let kernels = builder::kernels(ryo_symbols::factory::new(Off), recorder.clone());
+    let kernels = builder::kernels(crate::kernel_fixture::symbols(Off), recorder.clone());
     project(kernels);
     let report = recorder.snapshot().expect("kernel completed");
     let points = &report.threads[&std::thread::current().id()].points;
@@ -31,7 +31,7 @@ fn project(
     kernels: impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync>,
 ) {
     let tree = builder::empty_tree();
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let dictionary = words.layer(&FrozenDictionary::default());
     let driver = ryo_operators::run::factory::new(
         ryo_operators::run_driver::factory::new(

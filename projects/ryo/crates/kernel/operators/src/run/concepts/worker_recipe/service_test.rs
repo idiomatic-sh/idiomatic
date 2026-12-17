@@ -53,7 +53,7 @@ where
     prepared::edit_graph(&mut work.plan).nodes[NodeAddress::from(id).0].binding = None;
     let node = &work.plan.as_ref()[id];
     let shapes = node.source_shapes.iter().collect::<Vec<_>>();
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
     let step = kernels
         .prepare(&work.plan, id, &shapes, &[], &mut work.context.dictionary)
         .unwrap();
@@ -247,7 +247,7 @@ fn selected_recipe_policy_can_refuse_a_projection_without_poisoning_the_frame()
         worker: super::factory::new(Off, crate::run::concepts::writers::factory::new(Off)),
         events: Arc::clone(&events),
     };
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
     let functions = kernels.selected_functions().clone();
     let driver = crate::run_driver::factory::new(
         kernels,

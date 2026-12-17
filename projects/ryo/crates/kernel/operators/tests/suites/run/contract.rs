@@ -110,7 +110,7 @@ fn observe(kit: &impl Instruments) {
     let relation = PlanInput::Relation;
     let mut seed = builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&graph, &[relation(1.into())]),
             (
@@ -147,7 +147,7 @@ fn observe(kit: &impl Instruments) {
     );
     let mut probed = builder::restore(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &probed,
         [relation(0.into()), relation(1.into())],
         &inputs,
@@ -171,7 +171,7 @@ fn observe(kit: &impl Instruments) {
     });
     let mut anti = builder::restore(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &anti,
         [relation(0.into()), relation(1.into())],
         &inputs,
@@ -201,7 +201,7 @@ fn observe_render(kit: &impl Instruments, tables: Vec<TestTable>) {
     });
     let mut render = builder::restore(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &render,
         [PlanInput::Relation(0.into())],
         &inputs,
@@ -296,7 +296,7 @@ fn run_enters_its_points() {
     let relation = PlanInput::Relation;
     let mut work = builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&graph, &[relation(1.into())]),
             (
@@ -464,7 +464,7 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
             builder::evaluation(scalar_selection::factory::new(Off), &Off),
             Off,
         );
-        let kernel_words = ryo_symbols::factory::new(Off);
+        let kernel_words = crate::kernel_fixture::symbols(Off);
         ryo_operators::kernels::factory::new::<Store, _, _, _>(
             Off,
             ryo_operators::kernels::concepts::recipe_binding::factory::new(
@@ -530,10 +530,10 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     );
 
     let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
-    let primary = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let primary = builder::kernels(crate::kernel_fixture::symbols(Off), Off);
     let functions = primary.selected_functions().clone();
     let compare = ryo_operators::compare::factory::new(builder::evaluation(functions, &Off), Off);
-    let kernel_words = ryo_symbols::factory::new(Off);
+    let kernel_words = crate::kernel_fixture::symbols(Off);
     let kernels = ryo_operators::kernels::factory::new(
         Off,
         ryo_operators::kernels::concepts::recipe_binding::factory::new(
@@ -557,9 +557,9 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     );
     let prepare = builder::planner(
         swapped,
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         builder::relation_catalog(Off),
-        builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     );
     let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
@@ -733,7 +733,7 @@ where
         + Sync,
     E::Selection: ScalarSelectionServicePort + Clone + Send + Sync,
 {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let condition = PlanExpression::Call(FunctionCall {
         function,
         arguments: vec![subject, right],
@@ -761,7 +761,7 @@ where
     let tree = builder::empty_tree();
     let prefix = builder::prefix(Off, &tree);
     builder::with_evaluation(
-        (tree, ryo_symbols::factory::new(Off), prefix),
+        (tree, crate::kernel_fixture::symbols(Off), prefix),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![table],
@@ -865,7 +865,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     let mut work = scalar_work(column(), literal("Z"), items.clone());
     let compare =
         ryo_operators::compare::factory::new(builder::evaluation(items.clone(), &Off), Off);
-    let kernel_words = ryo_symbols::factory::new(Off);
+    let kernel_words = crate::kernel_fixture::symbols(Off);
     let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _>(
         Off,
         ryo_operators::kernels::concepts::recipe_binding::factory::new(

@@ -10,7 +10,7 @@ use ryo_operators::{
 fn replacement_binds_only_its_named_operation_and_propagates_faults() {
     let primary = Recorder::default();
     let selected = Recorder::default();
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let router = ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
         builder::kernels(words.clone(), primary.clone()),
         OperatorName::Project,

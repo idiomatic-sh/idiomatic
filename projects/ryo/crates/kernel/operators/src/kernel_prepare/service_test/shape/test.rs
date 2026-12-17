@@ -12,9 +12,9 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 fn shape_routing_observes_the_replacement_and_fallback() {
     let recorder = Recorder::default();
     check(&super::super::super::factory::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
         OperatorName::Project,
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
         recorder.clone(),
     ));
     let report = recorder.snapshot().expect("shape calls finished");

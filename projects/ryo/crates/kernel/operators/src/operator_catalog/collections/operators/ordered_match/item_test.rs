@@ -105,7 +105,7 @@ fn ordered_match_succeeds() {
 }
 
 fn signed_orders() {
-    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
 
     crate::cases::check(
         "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/ordered_match/test.rs",
@@ -186,7 +186,7 @@ fn signed_orders() {
 }
 
 fn grouped_orders() {
-    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     crate::cases::check(
         "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/ordered_match/test.rs",
         "input_permutation_has_no_effect",
@@ -263,7 +263,7 @@ fn grouped_orders() {
 
 #[test]
 fn ordered_match_refuses() {
-    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
 
     crate::cases::check(
         "crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case_test/ordered_match/test.rs",
@@ -338,7 +338,7 @@ fn distinct_ordinals(
         },
     };
     let mut writer = TestWriter::new(&columns(&[(output_name.as_ref(), CellKind::Number)]));
-    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     {
         let bindings = crate::builder::paired_columns(Off);
         let left_reader = lhs.reader();

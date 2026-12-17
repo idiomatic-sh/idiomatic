@@ -74,7 +74,7 @@ fn execute(call: &OperatorCall, input: &[[u64; 3]]) -> Result<Vec<Vec<u64>>, Ope
     };
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         call,
         sources,
         &[schema()],
@@ -191,7 +191,7 @@ fn refuses() {
     );
 }
 fn two_walks() -> Result<Vec<u64>, OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let [string, integer] = ["string", "integer"].map(|word| {
         u64::from(u32::from(
@@ -204,7 +204,7 @@ fn two_walks() -> Result<Vec<u64>, OperatorFault> {
     let first = walk("field", "field", "field", "ordinal");
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 &first,
@@ -271,7 +271,7 @@ fn extrema() -> Result<Vec<Vec<u64>>, OperatorFault> {
         }));
         let mut work = test_worker::restore_graph(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &[
                 (&join, &[base, base]),
                 (&select, &[test_streams::node(0)]),

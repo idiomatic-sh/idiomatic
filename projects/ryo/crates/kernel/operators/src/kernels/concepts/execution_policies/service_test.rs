@@ -360,7 +360,7 @@ fn execute(
         hierarchy,
         crate::kernels::concepts::unary_binding::factory::new(
             Off,
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             crate::kernels::concepts::graph_index_binding::factory::new(
                 Off,
@@ -439,7 +439,7 @@ fn execute_with_bindings(
 ) -> Result<NodeTable<TestTable>, OperatorFault> {
     let unary = crate::kernels::concepts::unary_binding::factory::new(
         Off,
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
         crate::kernels::concepts::graph_index_binding::factory::new(
             Off,
@@ -523,7 +523,10 @@ pub(crate) fn run_configured(
         crate::kernels::concepts::recipe_binding::factory::new(
             &builder::operator_catalog(Off),
             crate::compare::factory::new(builder::native_evaluation(&Off), Off),
-            crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
+            crate::compare::concepts::binding::factory::new(
+                Off,
+                crate::kernel_fixture::symbols(Off),
+            ),
             Off,
             SelectionPolicies {
                 planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
@@ -618,7 +621,7 @@ fn policies(
             },
             crate::kernels::concepts::unary_binding::factory::new(
                 Off,
-                ryo_symbols::factory::new(Off),
+                crate::kernel_fixture::symbols(Off),
                 grouping,
                 crate::kernels::concepts::graph_index_binding::factory::new(
                     Off,
@@ -816,7 +819,7 @@ impl<T: RowWriteServicePort> RowWriteServicePort for CountedOutput<T> {
 
 #[test]
 fn projection_and_selection_use_the_injected_output_policy() {
-    let policies = builder::execution(Off, ryo_symbols::factory::new(Off));
+    let policies = builder::execution(Off, crate::kernel_fixture::symbols(Off));
     let calls = Arc::new(AtomicUsize::new(0));
     let writers = CountingOutputs {
         sessions: Arc::default(),
@@ -949,7 +952,7 @@ fn selected_order_changes_the_default_and_respects_explicit_probe_sides() {
             scope: "scanning",
             events: scanning.clone(),
         },
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
     );
     check(&super::factory::new(
         Off,

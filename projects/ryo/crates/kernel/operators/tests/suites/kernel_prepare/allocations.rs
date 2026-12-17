@@ -20,7 +20,7 @@ fn selected_projection_rejects_missing_input_without_allocating() {
         return;
     }
     let tree = builder::empty_tree();
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let router = ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
         builder::kernels(words.clone(), Off),
         OperatorName::Project,

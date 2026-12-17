@@ -57,7 +57,7 @@ fn kind_and_field_words_come_from_plan_inputs() {
         };
         let mut work = builder::restore_graph(
             builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &[(&OperatorCall::Base(0.into()), &[PlanInput::Tree(source)])],
             &[shape],
             vec![table],
@@ -129,7 +129,7 @@ fn places_respect_the_requested_file_extent() -> Result<(), OperatorFault> {
     });
     let mut work = builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&OperatorCall::Base(0.into()), &[input])],
         &[locations],
         vec![],
@@ -205,7 +205,7 @@ fn file_tree_order_and_roots() -> Result<(), OperatorFault> {
     let edges = test_streams::project(&["child"]);
     let mut work = builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&words, &[input(0_u32, TreeForm::Elements)]),
             (&edges, &[input(1_u32, TreeForm::Edges)]),
@@ -291,7 +291,7 @@ fn children_of_the_native_relation() -> Result<(), OperatorFault> {
     let sentinel = TestTable::from_rows(&edge, &[&[1, 99]]);
     let mut work = builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&call, &inputs), (&anti, &inputs)],
         &shapes,
         vec![TestTable::from_rows(&driver, &[]), sentinel.clone()],

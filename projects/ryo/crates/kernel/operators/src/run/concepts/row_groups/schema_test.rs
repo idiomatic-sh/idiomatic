@@ -17,7 +17,6 @@ use instrumentation::Off;
 use rustc_hash::FxHasher;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::row_lookup::interface::RowLookupServicePort as _;
-use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::CellKind;
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
@@ -83,7 +82,7 @@ fn absent_column_is_refused() {
     let projection = test_streams::project(&["4"]);
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &projection,
         [PlanInput::Relation(0.into())],
         std::slice::from_ref(&shape),
@@ -110,7 +109,7 @@ fn word_keys() -> Result<(), OperatorFault> {
     let table = TestTable::from_rows(&shape, &[&[1]]);
     let mut worker = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &test_streams::extend(vec![("signed", test_streams::number(-1))]),
         [PlanInput::Relation(0.into())],
         &[shape],
@@ -174,7 +173,7 @@ fn word_keys() -> Result<(), OperatorFault> {
     // A zero-width key has no words. A present all-ones word remains distinct from zero.
     let empty = &all.as_ref()[..0];
 
-    let lookup = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
+    let lookup = crate::kernel_fixture::tables(Off).row_lookup();
     let zero = lookup.key_of(std::iter::empty());
     assert_ne!(
         u64::from(zero),

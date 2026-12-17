@@ -94,8 +94,6 @@ use ryo_relations::terms::collections::vocabularies;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
-use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
@@ -884,8 +882,7 @@ where
 
 /// Select the same unmeasured file storage for every operator fixture.
 pub(crate) fn empty_tree() -> impl TreeReadServicePort {
-    let lookup = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
-    ryo_tree::factory::new(Off, lookup).empty()
+    crate::kernel_fixture::trees(Off).empty()
 }
 
 /// Bind the recorder and the lookup belonging to this fixture's file.

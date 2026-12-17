@@ -175,7 +175,7 @@ fn successful_indexes_select_publication_for_both_native_graph_operators() {
         let calls = Arc::new(AtomicUsize::default());
         let unary = unary_binding::factory::new(
             Off,
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             Alternate(Arc::clone(&calls), Some(42_u64.into())),
             capture_dictionary::factory::new(Off, capture_walk::factory::new(Off)),
@@ -269,7 +269,7 @@ fn selected_index_and_edge_loans_control_native_dispatch() {
         let calls = Arc::new(AtomicUsize::default());
         let unary = unary_binding::factory::new(
             Off,
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             Alternate(Arc::clone(&calls), None),
             capture_dictionary::factory::new(Off, capture_walk::factory::new(Off)),

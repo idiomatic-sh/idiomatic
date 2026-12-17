@@ -134,7 +134,7 @@ fn source_and_transition_columns_keep_their_declared_roles() {
     let left = TestTable::from_rows(&roots, &[&[10, 3, 7]]);
     let right = TestTable::from_rows(&edges, &[&[4, 3, 1, 20, 10, 8]]);
     let mut writer = TestWriter::new(&test_dispatch::numeric_shape(7));
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let events = Recorder::default();
     check(
         &super::factory::new(ScanRecorder {

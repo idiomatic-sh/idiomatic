@@ -62,8 +62,8 @@ fn maps_identity_and_binds_items() {
         .into(),
     );
     assert_eq!(OperatorName::from(&call), OperatorName::Rows);
-    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let kernels = worker(ryo_symbols::factory::new(Off), Off);
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
+    let kernels = worker(crate::kernel_fixture::symbols(Off), Off);
     let bound = kernels
         .bind_item(&call, &[], &mut symbols)
         .expect("empty rows bind");
@@ -81,7 +81,7 @@ fn prepare_reports_missing_input_and_unknown_column_before_recovering() {
         crate::compare::factory::new(crate::builder::native_evaluation(&kit), kit.clone()),
         crate::compare::concepts::binding::factory::new(
             kit.clone(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
         ),
         kit.clone(),
         SelectionPolicies {
@@ -143,7 +143,7 @@ fn check(service: &impl RecipeBindingServicePort) {
 fn worker_records_selection_vocabulary() {
     let mut work = crate::test_operations::workload(OperatorName::Select, 1, Off).unwrap();
     let kit = Recorder::default();
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), kit.clone());
     let shapes = &Index::index(work.plan.as_ref(), work.node).source_shapes;
     let inputs: Vec<_> = shapes.iter().collect();
     let step = worker

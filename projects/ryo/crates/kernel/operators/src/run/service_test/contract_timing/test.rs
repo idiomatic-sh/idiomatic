@@ -72,7 +72,7 @@ fn projected(name: &str, short: bool) -> Answer {
     };
     evaluate(test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &test_streams::project(&[name]),
         [PlanInput::Relation(0.into())],
         &[shape],
@@ -116,7 +116,7 @@ fn walked(
     // Authored positional field requests on Axis moved to the input projection in the named DSL.
     let result = evaluate(test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 &test_streams::project(&[root_column]),
@@ -247,7 +247,7 @@ fn stored_prefix_admission() -> Result<(), OperatorFault> {
         let observe = Recorder::default();
         let mut work = test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &test_streams::project(&[column]),
             [PlanInput::Relation(0.into())],
             std::slice::from_ref(&shape),

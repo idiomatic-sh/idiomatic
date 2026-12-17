@@ -60,7 +60,7 @@ fn run(
     shadow: PlanExpression,
     files: usize,
 ) -> Result<Vec<Result<Vec<String>, String>>, OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let ids = subject
         .iter()
@@ -81,7 +81,7 @@ fn run(
     let shadow = test_streams::select(shadow);
     let mut worker = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (primary, &[PlanInput::Relation(0.into())]),
             (&shadow, &[PlanInput::Node(0.into())]),

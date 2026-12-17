@@ -43,7 +43,7 @@ pub(super) fn projection(
     ];
     builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &steps[..=usize::from(recursive)],
         &[shape],
         vec![table],

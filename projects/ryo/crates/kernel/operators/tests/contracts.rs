@@ -7,6 +7,8 @@ mod builder;
 mod file_loans;
 #[path = "support/function_file/builder.rs"]
 mod function_file;
+#[path = "support/kernel/builder.rs"]
+mod kernel_fixture;
 #[path = "support/operations/builder.rs"]
 mod operations;
 #[path = "support/operator_catalog/builder.rs"]

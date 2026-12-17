@@ -14,6 +14,8 @@ mod builder;
 mod file_loans;
 #[path = "support/graph_allocations/builder.rs"]
 mod graph_allocations;
+#[path = "support/kernel/builder.rs"]
+mod kernel_fixture;
 #[path = "support/producer/builder.rs"]
 mod producer;
 #[path = "support/row_allocations/builder.rs"]

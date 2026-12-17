@@ -158,7 +158,7 @@ fn cycles_succeeds() {
         let shape = shape();
         let mut work = test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &OperatorCall::Cycles(arguments()),
             [PlanInput::Hosted(0.into())],
             std::slice::from_ref(&shape),
@@ -185,7 +185,7 @@ fn cycles_succeeds() {
 fn cycles_refuses() {
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &OperatorCall::Cycles(arguments()),
         [PlanInput::Relation(0.into())],
         &[shape()],

@@ -73,7 +73,7 @@ pub(crate) fn rounds(
         (0..shapes.len()).map(|index| PlanInput::Relation(u32::try_from(index).unwrap().into()));
     let mut work = builder::restore(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         op,
         inputs,
         shapes,
@@ -88,7 +88,7 @@ pub(crate) fn rounds(
 }
 
 pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let (schema, data, mut dictionary) = defines(size, false);
     let n1 = u64::from(u32::from(
         fixture_words.intern(&mut dictionary, b"n1".as_slice().into()),
@@ -117,7 +117,7 @@ pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
     let input = [PlanInput::Relation(0.into())];
     let mut work = builder::using_dictionary(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&select, &input), (&select, &input)],
         &[schema],
         vec![data.clone()],
@@ -175,7 +175,7 @@ pub(crate) fn keyed(size: usize, answering: bool) -> u64 {
 }
 /// Reproduce the original seven-column Defines relation and its load dictionary.
 fn defines(size: usize, repeat: bool) -> (Shape, TestTable, Dictionary) {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let schema = [
         ("node", CellKind::Node),
         ("kind", CellKind::Symbol),
@@ -282,7 +282,7 @@ pub(crate) fn sets(size: usize, answering: bool) -> u64 {
     let both = [one[0], one[0]];
     let mut work = builder::using_dictionary(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&union, &both), (&intersect, &both), (&project, &one)],
         &[schema],
         vec![data.clone()],
@@ -341,7 +341,7 @@ pub(crate) fn intervals(size: usize, words: bool) -> u64 {
     };
     let mut work = builder::using_dictionary(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &[schema],
         vec![data.clone()],

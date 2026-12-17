@@ -18,7 +18,7 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
 fn capture_resident_dictionary() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let shape: Shape = vec![ShapeColumn {
         name: "path".to_owned().into(),
         kind: CellKind::Symbol,
@@ -50,7 +50,7 @@ fn capture_resident_dictionary() {
     });
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![data],

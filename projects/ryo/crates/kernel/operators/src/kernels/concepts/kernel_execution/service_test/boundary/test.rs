@@ -29,7 +29,7 @@ fn select_over_open_readers() {
     let nodes = [work.node];
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::evaluation(&mut work, &slots);
-    let owner = service_test::worker(ryo_symbols::factory::new(Off), Off);
+    let owner = service_test::worker(crate::kernel_fixture::symbols(Off), Off);
     check(
         &mut super::super::super::interface_test::open(&owner, &mut frame),
         &source,

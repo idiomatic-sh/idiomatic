@@ -17,7 +17,6 @@ use crate::worker_write::interface::WorkerWriteServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
-use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::Shape;
@@ -218,7 +217,7 @@ fn check_dictionary(service: &mut impl FrameOwnerServicePort<Store = Store, Kit 
     let WordBindingSlot::Vacant(bind) = service.word_slot(&slot) else {
         panic!("dropping the first loan must leave the word slot vacant")
     };
-    let tables = ryo_table::factory::new(Off, IndexSpare::default());
+    let tables = crate::kernel_fixture::tables(Off);
     bind(tables.word_map(
         WordRenumbering(&[29.into(), 53.into()]),
         tables.reserved_words(CellWord::from(99)),

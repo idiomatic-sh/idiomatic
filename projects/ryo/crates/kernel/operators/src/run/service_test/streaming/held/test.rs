@@ -23,7 +23,7 @@ fn succeeds() {
     let names = ["abc", "ab", "xab", "abab"];
     let mut work = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (test_streams::capture(), vec![relation()]),
             (test_streams::equals("a", "a"), vec![node(0)]),
@@ -67,7 +67,7 @@ fn succeeds() {
     );
     let mut emitted = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (test_streams::capture(), vec![relation()]),
             (test_streams::equals("a", "a"), vec![node(0)]),
@@ -238,7 +238,7 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
         .collect::<Vec<_>>();
     let mut work = test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 &union,

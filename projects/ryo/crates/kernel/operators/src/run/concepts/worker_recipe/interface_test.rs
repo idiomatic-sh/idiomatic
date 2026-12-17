@@ -26,7 +26,7 @@ where
     W: WorkerRecipeServicePort,
 {
     let mut work = test_operations::workload(OperatorName::Rows, 2, Off).unwrap();
-    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let step = worker
         .prepare(
             &work.plan,

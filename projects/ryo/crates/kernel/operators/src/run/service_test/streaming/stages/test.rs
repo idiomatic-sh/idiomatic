@@ -42,7 +42,7 @@ fn columns_and_order() {
     ];
     let mut w = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &["abc", "ab", "xab", "abab", "a", "b"],
         names.map(|spelling| (spelling, 0)),
@@ -95,7 +95,7 @@ fn consecutive_extensions_keep_values() {
     ];
     let mut w = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &["abc", "ab", "xab", "abab", "a", "b"],
         names.map(|spelling| (spelling, 0)),
@@ -129,7 +129,7 @@ fn duplicates_across_original_chunks() {
     let names = ["a", "b", "ab"];
     let mut w = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (test_streams::between(), vec![relation()]),
             (
@@ -168,7 +168,7 @@ fn expression_refusal_on_reached_extend() {
     let marker = |text: &str| PlanConstant::Text(text.to_owned().into());
     let mut w = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 test_streams::extend(vec![
@@ -210,7 +210,7 @@ fn expression_refusal_on_reached_extend() {
     );
     let mut empty = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (test_streams::equals("name", "b"), vec![relation()]),
             (
@@ -235,7 +235,7 @@ fn expression_refusal_on_reached_extend() {
     );
     let mut invalid_span = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (test_streams::between(), vec![relation()]),
             (
@@ -261,7 +261,7 @@ fn schema_admission_before_row_binding() {
     let names = ["abc", "ab", "xab", "abab"];
     let mut w = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 test_streams::extend(vec![("missing", PlanConstant::Absent)]),
@@ -306,7 +306,7 @@ fn tokens_are_split_after_the_native_tree_is_read() {
     ];
     let mut w = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         std::slice::from_ref(&shape),
         vec![TestTable::from_rows(&shape, &[])],

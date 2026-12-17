@@ -30,7 +30,7 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 
 #[test]
 fn equal_reserved_spellings_are_one_key_and_do_not_hide_a_duplicate() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut words = fixture_words.layer(&FrozenDictionary::default());
     let first = i64::from(u32::from(
         fixture_words.intern(&mut words, b"same".as_slice().into()),
@@ -118,7 +118,7 @@ fn check(
     );
     let order: ColumnName = "order".to_owned().into();
     let keys = ["major", "minor"].map(|name| name.to_owned().into());
-    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let left_reader = table.reader();
     let right_reader = right.reader();
     let left = Input {
@@ -192,7 +192,7 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         kit.clone(),
         crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone()),
     );
-    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let key: ColumnName = "key".to_owned().into();
     let order: ColumnName = "order".to_owned().into();
     let shape = Shape::from(vec![
@@ -374,7 +374,7 @@ fn selected_merger_controls_the_rows_written_from_the_bound_pair() {
         side,
         column: "1".to_owned().into(),
     });
-    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let kit = Recorder::default();
     let keys = crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone());
     let owner = super::factory::new(Off, FirstMatch(keys));

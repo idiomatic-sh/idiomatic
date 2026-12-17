@@ -25,7 +25,7 @@ use ryo_table::table::{
 
 #[test]
 fn binding_resolves_qualified_names_and_preserves_literal_ids() {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let mut base = dictionaries.layer(&FrozenDictionary::default());
     let known = dictionaries.intern(&mut base, b"shared".as_slice().into());
     let frozen = dictionaries.freeze(base);

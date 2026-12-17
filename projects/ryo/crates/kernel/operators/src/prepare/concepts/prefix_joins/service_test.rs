@@ -79,10 +79,10 @@ fn connectivity_requires_link_between_all_registers() {
 fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() {
     let kit = Recorder::default();
     let owner = crate::builder::planner(
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
-        ryo_symbols::factory::new(kit.clone()),
+        crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), kit.clone()),
+        crate::kernel_fixture::symbols(kit.clone()),
         crate::builder::relation_catalog(kit.clone()),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(kit.clone()), kit.clone()),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(kit.clone()), kit.clone()),
         kit.clone(),
     );
     let alias = |name: &str| SourceAlias::Written(name.to_owned().into());
@@ -140,7 +140,7 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
         },
     );
     builder.emit(&mut logical, 0.into(), node, 0.into());
-    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let prepared = owner.prepare(&logical, &[], &mut dictionary).unwrap();
     assert!(PreparedOverview::from(&prepared).refused.is_empty());
     let recording = kit.snapshot().unwrap();
@@ -153,7 +153,7 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
 fn pair_join_preserves_the_kept_identifier_only_for_matching_probes() {
     let patterns = prefix_patterns::factory::new(
         Off,
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         prefix_predicates::factory::new(Off),
         prefix_fields::factory::new(Off),
     );
@@ -194,7 +194,7 @@ fn check(service: &impl PrefixJoinsServicePort) {
     };
     let work = crate::test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &OperatorCall::Select(args.clone()),
         [source, source],
         &[shape],

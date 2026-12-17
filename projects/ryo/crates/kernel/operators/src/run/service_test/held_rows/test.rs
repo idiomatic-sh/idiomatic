@@ -118,7 +118,7 @@ fn hosted_rows() {
     let plain = test_streams::all_selected();
     let mut worker = test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&plain, &[PlanInput::Hosted(0.into())]),
             (&plain, &[test_streams::node(0)]),
@@ -159,7 +159,7 @@ fn frontier(held: HeldRows<TestTable>, shape: &Shape) -> Result<Vec<Vec<u64>>, O
     };
     let mut worker = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &test_streams::all_selected(),
         [PlanInput::Frontier(place)],
         std::slice::from_ref(shape),
@@ -249,7 +249,7 @@ fn rows_by_key() {
     let literal = OperatorCall::Rows(shared);
     let mut worker = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &literal,
         [],
         &[],
@@ -315,7 +315,7 @@ fn scans_only_the_requested_source() -> Result<(), OperatorFault> {
     ] {
         let mut worker = test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &scan,
             [source],
             std::slice::from_ref(&shape),
@@ -366,7 +366,7 @@ fn verify_seeded(
     for (call, expected) in [(&scan, rows), (&append, vec![vec![5, 8], vec![2, 8]])] {
         let mut worker = test_worker::restore_graph(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &[
                 (&scan, &[PlanInput::Relation(0.into())]),
                 (call, &[test_streams::node(0)]),

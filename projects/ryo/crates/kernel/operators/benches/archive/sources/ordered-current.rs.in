@@ -18,7 +18,7 @@ use std::io;
 
 /// Restore the same three exact byte strings in both runs.
 fn dictionary() -> (Dictionary, [u64; 3]) {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let mut words = dictionaries.layer(&ryo_symbols::lookup::types::FrozenDictionary::default());
     let ids = SPELLINGS
         .map(|spelling| u64::from(u32::from(dictionaries.intern(&mut words, spelling.into()))));
@@ -73,7 +73,7 @@ pub(super) fn study(study: &Study) -> io::Result<()> {
         assert_eq!(symbols, ids, "preparation changed symbol identities");
         builder::using_dictionary(
             builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &[(&call, &inputs)],
             &[shape.clone(), shape.clone()],
             vec![source.clone(), source.clone()],

@@ -14,7 +14,7 @@ fn observed<I>(kit: I) -> ([(u64, u64); 2], Vec<usize>)
 where
     I: Instruments,
 {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let [kind, first, second, name_a, name_b, _never] =
         ["kind", "r1", "r2", "a", "b", "zzz"].map(|word| {
@@ -35,7 +35,7 @@ where
     ];
     let mut w = test_streams::with_definitions(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &physical,
         kit,

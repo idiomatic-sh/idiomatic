@@ -56,7 +56,7 @@ fn kernel_run_roundtrip_preserves_driver_and_selected_result() {
     let frame_slots = [const { OnceCell::new() }; 2];
     let TestFrame { driver, buffers } = work.worker.split_frame();
     let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
     let original = std::ptr::from_ref(driver).cast::<()>();
     let mut run = KernelRun {
         program: &work.plan,

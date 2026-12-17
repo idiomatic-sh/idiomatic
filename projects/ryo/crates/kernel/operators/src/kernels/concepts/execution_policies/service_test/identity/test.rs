@@ -30,14 +30,14 @@ fn independent_policy_sets_keep_their_own_installations_and_probes() {
             scope: "first",
             events: first.clone(),
         },
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
     );
     let second_scans = builder::execution(
         ScanRecorder {
             scope: "second",
             events: second.clone(),
         },
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
     );
     let left = factory::new(
         Off,

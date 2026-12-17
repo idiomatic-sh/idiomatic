@@ -175,7 +175,7 @@ fn large_file_then_small_file() {
     ];
     let mut w = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &names,
         (0..100_000).map(|i| (names[i % 10], 1)),
@@ -184,7 +184,7 @@ fn large_file_then_small_file() {
     .unwrap();
     let mut next = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &names,
         (0..3).map(|i| (names[i], 1)),

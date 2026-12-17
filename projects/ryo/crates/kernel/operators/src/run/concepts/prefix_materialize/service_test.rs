@@ -77,9 +77,9 @@ fn try_materialize_declines_suspended_and_unbound_nodes() {
         extent: NativeExtent::Own,
     };
     let resources = Context {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::kernel_fixture::symbols(Off),
         rendered: BTreeMap::new(),
-        dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        dictionary: crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default()),
         bytes: Vec::new(),
     };
     let owner = builder::prefix(Off, &inputs.tree);
@@ -113,7 +113,7 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
     let kit = Recorder::default();
     let mut work = builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
             &[PlanInput::Relation(0.into())],
@@ -216,7 +216,7 @@ fn check(service: &impl PrefixMaterializeServicePort<Kit = Recorder>) {
     assert_eq!(service.observer(), &Recording(Snapshot::default()));
     let mut work = builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
             &[PlanInput::Relation(0.into())],
@@ -374,9 +374,9 @@ fn bound_prefix_writer_retains_the_observer_and_distinct_policy() {
         let kit = Recorder::default();
         let mut frame = FileBuffers::from(Store::<false>::default());
         let mut file = Context {
-            dictionaries: ryo_symbols::factory::new(Off),
+            dictionaries: crate::kernel_fixture::symbols(Off),
             rendered: BTreeMap::new(),
-            dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+            dictionary: crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default()),
             bytes: Vec::new(),
         };
         let (groups, calls) = grouping::traced(choice);
@@ -490,9 +490,9 @@ fn refusing_projection_releases_the_source_and_unpublished_destination() {
     );
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let mut file = Context {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::kernel_fixture::symbols(Off),
         rendered: BTreeMap::new(),
-        dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        dictionary: crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default()),
         bytes: Vec::new(),
     };
     let spec = WriteSpec {

@@ -71,7 +71,7 @@ fn replacement_owns_the_compiled_pattern_before_workers_start() {
     });
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![input],
@@ -140,8 +140,8 @@ fn bad_shared_pattern_is_reported_only_by_workers_that_reach_it() {
 fn regex_and_glob_bindings_repeat_across_files_and_remain_separate() {
     let build = |function: Function, pattern: &str| {
         let (words, ids) = test::dictionary(&["é\u{2003}雪", "a.rs"]);
-        let base = ryo_symbols::factory::new(Off).freeze(words);
-        let layered = ryo_symbols::factory::new(Off).layer(&base);
+        let base = crate::kernel_fixture::symbols(Off).freeze(words);
+        let layered = crate::kernel_fixture::symbols(Off).layer(&base);
         let shape = Shape::from(vec![ShapeColumn {
             name: String::from("text").into(),
             kind: CellKind::Symbol,
@@ -172,7 +172,7 @@ fn regex_and_glob_bindings_repeat_across_files_and_remain_separate() {
         });
         test_worker::using_dictionary(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &[(&call, &[PlanInput::Relation(0.into())])],
             &[shape],
             vec![table],
@@ -260,7 +260,7 @@ fn text_glob_polarity_and_regex_family_keep_their_own_meanings() {
     });
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&negative, &[PlanInput::Relation(0.into())])],
         &[text],
         vec![source],
@@ -378,7 +378,7 @@ fn axis_reads_the_domain_filtered_by_its_prepared_regex() {
     });
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&filter, &[PlanInput::Relation(2.into())]),
             (

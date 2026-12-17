@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Construct the complete file worker driver.
 pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
-    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = builder::kernels(crate::kernel_fixture::symbols(Off), Off);
     let stops = ryo_operators::stops::factory::new(
         ryo_operators::stops::concepts::decision::factory::new(
             builder::evaluation(kernels.selected_functions().clone(), &Off),

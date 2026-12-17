@@ -39,7 +39,7 @@ use std::ops::Index;
 #[test]
 fn csr_dispatch_indexes_each_matching_kind() {
     let kit = Off;
-    let words = ryo_symbols::factory::new(kit);
+    let words = crate::kernel_fixture::symbols(kit);
     let dictionary = words.layer(&FrozenDictionary::default());
     let empty = crate::builder::prefix_compiler(words, kit).compile_program(
         &BoundGraph::default(),
@@ -100,7 +100,7 @@ fn csr_dispatch_indexes_each_matching_kind() {
 #[test]
 fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
     let kit = Off;
-    let words = ryo_symbols::factory::new(kit);
+    let words = crate::kernel_fixture::symbols(kit);
     let patterns = prefix_patterns::factory::new(
         kit,
         words.clone(),
@@ -124,7 +124,7 @@ fn distinct_projection_can_cross_a_fused_union_but_all_cannot() {
 
 fn check(compiler: &impl PrefixCompilationServicePort) {
     let kit = Off;
-    let words = ryo_symbols::factory::new(kit);
+    let words = crate::kernel_fixture::symbols(kit);
     let shape = Shape::from(vec![ShapeColumn {
         name: "id".to_owned().into(),
         kind: CellKind::Node,
@@ -254,7 +254,7 @@ fn kind_filter(args: SelectArguments) -> (PreparedProgram, Dictionary) {
     });
     let trees = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&OperatorCall::Base(0.into()), &[tree]),
             (&filtered, &[PlanInput::Node(0.into())]),

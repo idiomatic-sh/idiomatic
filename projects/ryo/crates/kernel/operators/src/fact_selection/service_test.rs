@@ -111,13 +111,13 @@ fn check<'p>(
     let table = TestTable::from_rows(&shape, &[&[17]]);
     let mut work = test_worker::restore_graph(
         test_worker::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         steps,
         &[shape],
         vec![table],
         Off,
     )?;
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
     let functions = kernels.selected_functions().clone();
     let kit = selection.observer().clone();
     assert_eq!(selection.observer(), &Calls("operators.fill", 0));

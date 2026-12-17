@@ -55,7 +55,7 @@ fn file_end_releases_only_produced_outputs() {
         ]);
         let mut work = test_streams::file(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &calls,
             &["n0", "n1", "n2"],
             [("n0", 1), ("n1", 1), ("n2", 1)],
@@ -120,7 +120,7 @@ fn real_large_then_small() {
     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
     let mut big = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &names,
         names.iter().copied().map(|word| (word, 1)),
@@ -211,7 +211,7 @@ fn prepared_outputs_reuse_worker_storage() {
         let calls = [(prefix("n"), vec![test_streams::relation()]), stage];
         let mut w = test_streams::file(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &calls,
             &["n0", "n1", "n2"],
             [("n0", 1), ("n1", 1), ("n2", 1)],
@@ -259,7 +259,7 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
             let address = Arc::as_ptr(provider_table.as_ref()).addr();
             let mut work = test_worker::restore(
                 crate::builder::empty_tree(),
-                ryo_symbols::factory::new(Off),
+                crate::kernel_fixture::symbols(Off),
                 &OperatorCall::Base(0.into()),
                 [source],
                 std::slice::from_ref(&shape),
@@ -307,7 +307,7 @@ fn base_recycles_a_synthesized_empty_input_once() -> Result<(), OperatorFault> {
     let base = OperatorCall::Base(0.into());
     let mut work = test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&base, &[PlanInput::Hosted(0.into())]),
             (&base, &[test_streams::node(0)]),

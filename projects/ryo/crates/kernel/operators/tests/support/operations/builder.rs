@@ -377,7 +377,7 @@ pub(crate) fn workload<I>(
 where
     I: Instruments,
 {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let catalog = ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let mut call = calls()
         .into_iter()
@@ -430,7 +430,7 @@ where
         .collect::<Vec<_>>();
     builder::using_dictionary(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&call, &sources)],
         &schemas,
         tables,

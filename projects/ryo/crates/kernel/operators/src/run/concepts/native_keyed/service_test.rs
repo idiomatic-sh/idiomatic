@@ -51,7 +51,7 @@ fn bucket_worker()
     });
     builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&OperatorCall::Base(0.into()), &[source])],
         std::slice::from_ref(&shape),
         Vec::new(),
@@ -267,7 +267,7 @@ fn projected_file_and_span_reads_preserve_duplicate_drivers_and_exact_endpoints(
         let recorder = Recorder::default();
         let mut work = builder::restore_graph(
             builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &[(&call, &[PlanInput::Supplied(0.into()), source])],
             &[driver.clone(), projected.clone()],
             vec![table.clone(), fallback.clone()],
@@ -342,7 +342,7 @@ fn native_join(
     let driving = TestTable::from_rows(&driver, wanted);
     let mut work = builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Supplied(0.into()), source])],
         &[driver, projected.clone()],
         vec![driving],
@@ -475,7 +475,7 @@ fn no_match_preserves_projection_and_grammar_refusals() {
 
 #[test]
 fn decoded_spelling_ids_include_unmatched_preceding_tree_rows() -> Result<(), OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut expected = fixture_words.layer(&FrozenDictionary::default());
     let _root = fixture_words.intern(&mut expected, b"".as_slice().into());
     let _discarded = fixture_words.intern(&mut expected, b"discarded".as_slice().into());
@@ -505,7 +505,7 @@ fn decoded_spelling_ids_include_unmatched_preceding_tree_rows() -> Result<(), Op
 
 #[test]
 fn native_kind_bucket_scan_reads_only_matching_elements() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let kind_words = ["root", "fn", "id", "call", "lit"]
@@ -542,7 +542,7 @@ fn native_kind_bucket_scan_reads_only_matching_elements() {
     let recorder = Recorder::default();
     let mut work = builder::using_dictionary(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &elem_call,
             &[PlanInput::Tree(TreeInput {
@@ -589,7 +589,7 @@ fn native_kind_bucket_scan_reads_only_matching_elements() {
 
 #[test]
 fn native_field_bucket_scan_reads_only_matching_edges() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let edge_shape = shape(&[
         ("parent", CellKind::Node),
         ("child", CellKind::Node),
@@ -630,7 +630,7 @@ fn native_field_bucket_scan_reads_only_matching_edges() {
     let recorder = Recorder::default();
     let mut work = builder::using_dictionary(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &edge_call,
             &[PlanInput::Tree(TreeInput {
@@ -673,7 +673,7 @@ fn native_field_bucket_scan_reads_only_matching_edges() {
 
 #[test]
 fn native_keyed_projects_kind_and_field_under_multi_conjunct_predicate() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let kind_words = ["root", "fn", "id"]
         .iter()
@@ -703,7 +703,7 @@ fn native_keyed_projects_kind_and_field_under_multi_conjunct_predicate() {
     let recorder = Recorder::default();
     let mut work = builder::using_dictionary(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &call,
             &[
@@ -749,7 +749,7 @@ fn native_keyed_projects_kind_and_field_under_multi_conjunct_predicate() {
 
 #[test]
 fn base_wrapped_tree_select_uses_bucket_without_materializing_base() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let kind_words = ["root", "fn", "id", "call", "lit"]
@@ -794,7 +794,7 @@ fn base_wrapped_tree_select_uses_bucket_without_materializing_base() {
     let recorder = Recorder::default();
     let mut work = builder::using_dictionary(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 &base_call,
@@ -858,7 +858,7 @@ fn base_wrapped_tree_partner_join_fires_without_materializing_base() {
     let recorder = Recorder::default();
     let mut work = builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 &base_call,
@@ -910,7 +910,7 @@ fn base_wrapped_tree_partner_join_fires_without_materializing_base() {
 
 #[test]
 fn folded_28_leaf_or_over_base_tree_triggers_select_bucket() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let elem_shape = shape(&[("id", CellKind::Node), ("kind", CellKind::Symbol)]);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let mut kind_words = Vec::with_capacity(30);
@@ -953,7 +953,7 @@ fn folded_28_leaf_or_over_base_tree_triggers_select_bucket() {
     let recorder = Recorder::default();
     let mut work = builder::using_dictionary(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 &base_call,

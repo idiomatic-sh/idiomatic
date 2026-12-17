@@ -56,7 +56,7 @@ fn check_order(
     });
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&order, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![table],
@@ -86,14 +86,14 @@ fn ranks_stably_by_signed_value_and_measures_change_in_position_order() -> Resul
         [1, 1, (-2_i64).cast_unsigned()],
     ];
     check_order(
-        ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default()),
         CellKind::Number,
         [(OrderKind::Number, Ascending)],
         &rows,
         &[[2, 2], [1, 2], [1, 2], [0, 0], [0, 0]],
     )?;
     check_order(
-        ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default()),
         CellKind::Number,
         [],
         &rows,
@@ -103,7 +103,7 @@ fn ranks_stably_by_signed_value_and_measures_change_in_position_order() -> Resul
 
 #[test]
 fn text_natural_and_folded_comparisons_retain_distinct_tie_rules() -> Result<(), OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     for (mode, direction, expected) in [
         (OrderKind::Text, Ascending, [[2, 2], [0, 0], [3, 2], [1, 0]]),
         (

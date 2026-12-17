@@ -121,7 +121,7 @@ fn unfilled_base(sets: impl SetsBindingServicePort + Clone) -> StopAnswer {
     let shape = crate::operator_catalog::node_shape("id");
     let mut work = crate::builder::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &OperatorCall::Base(0.into()),
         [PlanInput::Relation(0.into())],
         &[shape],

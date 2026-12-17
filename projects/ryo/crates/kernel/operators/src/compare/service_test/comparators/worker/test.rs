@@ -39,7 +39,7 @@ const ORIGINAL: &str =
 
 /// Insert names in their file's order and retain the genuine symbol words.
 pub(in super::super) fn dictionary(names: &[&str]) -> (Dictionary, Vec<u64>) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = crate::kernel_fixture::symbols(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
     let ids = names
         .iter()
@@ -143,7 +143,7 @@ where
     });
     test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&call, &inputs)],
         &shapes,
         tables,
@@ -202,7 +202,7 @@ fn decides_once_for_each_distinct_name() {
 }
 #[test]
 fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = crate::kernel_fixture::symbols(Off);
     let mut base = symbols.layer(&FrozenDictionary::default());
     let intern = |words: &mut _, name: &str| {
         u64::from(u32::from(symbols.intern(words, name.as_bytes().into())))
@@ -243,7 +243,7 @@ fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() 
     });
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         std::slice::from_ref(&source),
         vec![table_one],

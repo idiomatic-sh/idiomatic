@@ -53,7 +53,7 @@ fn matching_files(
     impl InternServicePort + use<>,
     impl RunServicePort<Store> + use<>,
 > {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let select = matching_select(pattern);
     let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let first = u64::from(u32::from(
@@ -69,7 +69,7 @@ fn matching_files(
     let source = TestTable::from_rows(&shape, &[&[first], &[second]]);
     builder::using_dictionary(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Select(select),
             &[PlanInput::Relation(0.into())],
@@ -158,7 +158,7 @@ fn binds_once_per_worker_at_first_ask() {
 
 #[test]
 fn keyed_and_whole_reads_share_one_matcher_per_worker() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let recorded = Recorder::default();
     let mut words = fixture_words.layer(&FrozenDictionary::default());
     let [ash, pine, oak] = [b"ash".as_slice(), b"pine".as_slice(), b"oak".as_slice()]
@@ -178,7 +178,7 @@ fn keyed_and_whole_reads_share_one_matcher_per_worker() {
     });
     let mut work = builder::using_dictionary(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&selected, &[PlanInput::Relation(1.into())]),
             (

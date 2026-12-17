@@ -32,7 +32,7 @@ fn glob(column: &str, pattern: &str) -> PlanExpression {
 }
 #[test]
 fn same_column_glob_disjunction_retains_the_original_literals() {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let binder = crate::prepare::concepts::demands::factory::new(dictionaries, Off);
     let shape = Shape::from(
         ["file", "name"]
@@ -63,7 +63,7 @@ fn same_column_glob_disjunction_retains_the_original_literals() {
             probe: ProbeMark::Unmarked,
             count: CountMark::Unmarked,
         });
-        let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+        let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
         let summary = binder.describe(&select, &[&shape], &shape, StepScope::PerFile, &mut symbols);
         if expected {
             let [test] = &*summary.tests else {
@@ -86,7 +86,7 @@ fn same_column_glob_disjunction_retains_the_original_literals() {
 
 #[test]
 fn projection_and_exclusion_keep_only_proven_column_origins() {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let binder = crate::prepare::concepts::demands::factory::new(dictionaries, Off);
     let shape = Shape::from(
         ["first", "second"]
@@ -97,7 +97,7 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
             .to_vec(),
     );
     let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["second".to_owned().into(), "first".to_owned().into()],

@@ -34,7 +34,7 @@ fn replace_input(
     replacement: &str,
     input_cell: impl FnOnce(TextId) -> u64,
 ) -> Result<Vec<u8>, OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let shape = Shape::from(vec![ShapeColumn {
         name: "original".to_owned().into(),
         kind: CellKind::Symbol,
@@ -52,7 +52,7 @@ fn replace_input(
     });
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![source],

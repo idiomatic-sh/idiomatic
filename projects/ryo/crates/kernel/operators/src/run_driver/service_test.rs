@@ -32,7 +32,7 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
     let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
     let kit = Recorder::default();
     let facts = Recorder::default();
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
     let functions = kernels.selected_functions().clone();
     check(
         &super::factory::new(
