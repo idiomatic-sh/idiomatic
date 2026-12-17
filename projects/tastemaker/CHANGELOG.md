@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.11](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.10...idiomatic-sh-tastemaker-v0.1.11) - 2026-12-17
+
+### Bug fixes
+
+- *(tastemaker)* make check.store portable across worktrees and document cache reuse ([#1172](https://github.com/idiomatic-sh/idiomatic/pull/1172))
+
 ## [0.1.10](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.9...idiomatic-sh-tastemaker-v0.1.10) - 2026-12-17
 
 ### Bug fixes
