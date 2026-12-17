@@ -45,7 +45,7 @@ rules = [
   { rule = "idiomatic.arch/schema-shape@0.1.0", include = ["src/domain/*/schema.rs", "src/domain/*/concepts/*/schema.rs"], description = "A domain schema.rs defines at least one type and holds no free functions or inherent impl blocks." },
   { rule = "idiomatic.arch/types-shape@0.1.1", include = ["src/**/types.rs"], exclude = ["**/*_test.rs"], description = "A types.rs holds data definitions and trait impls only." },
   { rule = "idiomatic.arch/no-adapter-dependencies@0.1.1", include = ["Cargo.toml"], params = { adapter-packages = { param = "adapter-packages" } }, description = "A core crate never depends on concrete adapter packages." },
-  { rule = "idiomatic.arch/replay-covers-interface-methods@0.1.2", include = ["Cargo.toml", "src/**/*.rs", "benches/**/*.rs"], description = "In any core crate with `benches/`, every method of a service trait is exercised in `benches/**/*.rs`." },
+  { rule = "idiomatic.arch/replay-covers-interface-methods@0.1.3", include = ["Cargo.toml", "src/**/*.rs", "benches/**/*.rs"], description = "In any core crate with `benches/`, every method of a service trait is exercised in `benches/**/*.rs`." },
 ]
 
 [params]
