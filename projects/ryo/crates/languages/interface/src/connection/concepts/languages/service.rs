@@ -3,11 +3,11 @@
 use super::interface::LanguagesServicePort;
 use super::types::Languages;
 use crate::author::types::SourcePath;
-use crate::connection::concepts::language_connection::interface::WalkEngineServicePort;
-use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::concepts::vocabulary::interface::VocabularyServicePort;
 use crate::connection::concepts::vocabulary::types::SkippedDirectory;
+use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use crate::connection::types::LanguageConnection;
 use crate::connection::types::Recognition;
 use crate::project::concepts::linked::interface::LinkedServicePort;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};

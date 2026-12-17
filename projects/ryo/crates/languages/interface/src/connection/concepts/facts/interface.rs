@@ -5,6 +5,7 @@ use crate::connection::errors::WalkError;
 use crate::connection::types::{
     FactAnswer, FileCompleteness, FileRows, FillCompleteness, NamedRequest,
 };
+use instrumentation::Instruments;
 use ryo_operators::prepare::types::Demand;
 use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
 use ryo_operators::run::types::TextCarriage;
@@ -14,6 +15,14 @@ use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::tree_read::types::KindBits;
 
+/// Bind the provider chosen by this registration, without fixing its file lifetime.
+pub trait FactsFactoryServicePort<I: Instruments>: Send + Sync {
+    /// Worker-specific deferred evaluation.
+    type Session<'a, W>: From<(&'a Self, &'a W)> + FactsServicePort<Worker = W>
+    where
+        Self: 'a,
+        W: FillersServicePort<Instruments = I> + 'a;
+}
 /// Lent per-file view through which the engine fills relations, renders findings, and reads notes.
 pub trait FactsServicePort {
     /// Provider selected by the registration.

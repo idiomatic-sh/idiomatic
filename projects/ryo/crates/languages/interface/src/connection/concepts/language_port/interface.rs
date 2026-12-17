@@ -1,14 +1,14 @@
 //! Outbound `LanguagePort` trait consumed by engine project, lint, and validation paths.
-use crate::connection::concepts::language_connection::interface::WalkEngineServicePort;
+use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use crate::project::concepts::linked::interface::LinkedServicePort;
 
 use super::errors::LanguageError;
 use super::types::{ManifestReading, ProjectAnswer, ProjectToRead};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{FilePath, ProjectEntries};
-use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
+use crate::connection::types::LanguageConnection;
 use instrumentation::Instruments;
 use ryo_relations::description::types::KindVocabularies;
 

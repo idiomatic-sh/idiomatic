@@ -15,7 +15,9 @@ use ryo_language::author::types::{
     Bytes, FilePath, FixedNames, FixedWord, GivenProjectInventory, ObservedEntries,
     PrimaryFileRole, ProjectSearchScope, Repository, RootPath, SourcePath, SyntaxCompleteness,
 };
+use ryo_language::connection as language_connection;
 use ryo_language::connection::concepts::declared::types::WantedMatch;
+use ryo_language::connection::concepts::facts::interface::FactsFactoryServicePort;
 use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort, FactsServicePort, FileFactsServicePort, NamedFillServicePort,
 };
@@ -24,12 +26,6 @@ use ryo_language::connection::concepts::fillers::interface::{
 };
 use ryo_language::connection::concepts::fixed::interface::FixedServicePort;
 use ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort as KeyedFillDispatch;
-use ryo_language::connection::concepts::language_connection;
-use ryo_language::connection::concepts::language_connection::interface::LanguageConnectionServicePort;
-use ryo_language::connection::concepts::language_connection::interface::{
-    NumberedReaderServicePort, WalkEngineServicePort,
-};
-use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_language::connection::concepts::language_port::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectToRead,
@@ -40,22 +36,30 @@ use ryo_language::connection::concepts::manifest::interface::ManifestServicePort
 use ryo_language::connection::concepts::manifest::types::{ManifestFile, ManifestText};
 use ryo_language::connection::concepts::project_rows::interface::ProjectRowsServicePort;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
 use ryo_language::connection::concepts::typed_reader::interface::TypedReaderServicePort;
-use ryo_language::connection::concepts::vocabulary::types::LanguageBuild;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use ryo_language::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, WalkVocabulary,
+};
+use ryo_language::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort, WalkEngineServicePort,
 };
 use ryo_language::connection::concepts::{
     facts, fixed, language_port, languages, manifest, project_rows, vocabulary,
 };
 use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::interface::ConnectionServicePort;
+use ryo_language::connection::types::LanguageBuild;
+use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::{
     Coverage, FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent,
     NamedRequest, ProjectUse, Recognition,
 };
 use ryo_language::link;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
-use ryo_language::walk::concepts::numbered::types::OrdinaryRegistration;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort as _;
 use ryo_operators::operator_catalog::errors::RenderContext;
 use ryo_operators::prepare::types::{ColumnSet, Demand};
 use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
@@ -416,7 +420,8 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
             };
 
             let encoder = cells::factory::new(Off);
-            let provider = facts::factory::new(&self.worker, &encoder, self.worker.instruments());
+            let policy = facts::factory::new(encoder, self.worker.instruments().clone());
+            let provider = bind_facts(&policy, &self.worker);
             let mut source = provider.open(&mut state);
             let syntax = FileFactsServicePort::completeness(&source).syntax;
             assert_eq!(syntax, SyntaxCompleteness::Complete);
@@ -429,7 +434,19 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
                 ByteSlice::from(&b""[..]),
                 &mut notes,
             );
-            assert_eq!(ByteSlice::from(&notes), ByteSlice::from(&b""[..]));
+            ConsumeServicePort::consume(
+                FileMetadata(&source),
+                NumberedFile {
+                    tree: tree.as_ref(),
+                    words: &[],
+                    fact_words: &mut words,
+                    named_words: &mut named_words,
+                    fields: &FieldNames::default(),
+                    completeness: source.completeness(),
+                    notes: &notes,
+                },
+                &mut symbols,
+            );
 
             let mut sink = store.write_filled(&link_shape);
             let answer = fill(
@@ -519,8 +536,9 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
             project: ConnProject,
             dictionaries: self.worker.1.clone(),
             cells: cells::factory::new(kit.clone()),
+            catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
             instruments: kit.clone(),
-            register: &mut OrdinaryRegistration(token_words::factory::new(crate::author_fixture::table(),Off),self.trees.clone()),
+            register: &mut ryo_language::walk::concepts::registrar::factory::new(token_words::factory::new(crate::author_fixture::table(),Off),self.trees.clone(),kit.clone()),
         ) else {
             return (0_u64, false);
         };
@@ -665,7 +683,8 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
         dictionaries.clear(&mut named_words);
 
         let encoder = cells::factory::new(Off);
-        let provider = facts::factory::new(&selected, &encoder, selected.instruments());
+        let policy = facts::factory::new(encoder, selected.instruments().clone());
+        let provider = bind_facts(&policy, &selected);
         let mut source = provider.open(&mut state);
 
         let mut sink = store.write_filled(&link_shape);
@@ -754,9 +773,25 @@ pub(crate) fn register<W: WalkEngineServicePort, P: LinkedServicePort>(
     walk: W,
     project: P,
 ) -> LanguageConnection<W, P> {
-    LanguageConnectionServicePort::connect(
+    ConnectionServicePort::connect(
         language_connection::factory::new(walk, project, kit),
         name,
         build,
     )
+}
+
+/// Verify the metadata transferred to each deferred consumer against its originating provider.
+struct FileMetadata<'a, F>(&'a F);
+impl<F: FileFactsServicePort> ConsumeServicePort for FileMetadata<'_, F> {
+    fn consume(self, file: NumberedFile<'_>, _symbols: &mut Symbols) {
+        assert_eq!(file.completeness, self.0.completeness());
+        assert_eq!(ByteSlice::from(file.notes), ByteSlice::from(&b""[..]));
+    }
+}
+
+fn bind_facts<'a, W: Fillers, F: FactsFactoryServicePort<W::Instruments>>(
+    factory: &'a F,
+    worker: &'a W,
+) -> F::Session<'a, W> {
+    F::Session::from((factory, worker))
 }

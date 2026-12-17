@@ -11,7 +11,7 @@ pub mod fillers;
 pub mod fixed;
 pub mod keyed_fill_dispatch;
 pub mod keyed_fill_item;
-pub mod language_connection;
+
 pub mod language_port;
 pub mod languages;
 pub mod manifest;
@@ -20,3 +20,4 @@ pub mod project_rows;
 pub mod source_words;
 pub mod typed_reader;
 pub mod vocabulary;
+pub mod walk_engine;

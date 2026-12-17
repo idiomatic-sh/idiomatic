@@ -4,10 +4,12 @@ use crate::author::types::{ByteSlice, SourcePath, ToolMessage};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_relations::catalog::types::NameRef;
 use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::LanguageName;
 use ryo_relations::row_writer::types::Missing;
 use ryo_relations::terms::types::AbsenceCause;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::CellKind;
+use std::sync::Arc;
 
 /// Explanatory sentence attached to a partial fill report.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -232,4 +234,67 @@ pub struct VisitRequest<'a> {
     pub notes: NoteRequest,
     /// Whether the caller wants per-element token words populated.
     pub words: WordRequest,
+}
+
+/// A single linked language carrying its name, build, walk engine, and project engine.
+pub struct LanguageConnection<W, P> {
+    /// Identity shared by both registered engines.
+    pub identity: LanguageIdentity,
+    /// Selected per-file walk engine.
+    pub walk: Arc<W>,
+    /// Selected repository project engine.
+    pub project: Arc<P>,
+}
+
+impl<W, P> Clone for LanguageConnection<W, P> {
+    fn clone(&self) -> Self {
+        Self {
+            identity: self.identity.clone(),
+            walk: Arc::clone(&self.walk),
+            project: Arc::clone(&self.project),
+        }
+    }
+}
+
+impl<W, P> Debug for LanguageConnection<W, P> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(LanguageConnection))
+            .field(stringify!(name), &self.identity.name)
+            .field(stringify!(build), &self.identity.build)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Language package name and registered build version.
+#[derive(Clone, Debug)]
+pub struct LanguageIdentity {
+    /// Language selected by the caller.
+    pub name: LanguageName,
+    /// Version of its implementation.
+    pub build: LanguageBuild,
+}
+
+/// Which build of a language crate is linked (its package version).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct LanguageBuild(String);
+
+impl AsRef<str> for LanguageBuild {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for LanguageBuild {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<LanguageBuild> for String {
+    #[inline]
+    fn from(value: LanguageBuild) -> Self {
+        value.0
+    }
 }

@@ -1,19 +1,18 @@
 //! Typed `WalkEngine` contract and its `NumberedReader` handle.
 
-use super::types::LanguageConnection;
 use crate::author::types::SourcePath;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort, VisitServicePort,
 };
-use crate::connection::concepts::vocabulary::types::LanguageBuild;
+
 use crate::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::types::{Coverage, FileRelation, ProjectUse, Recognition, RenderSupport};
-use crate::project::concepts::linked::interface::LinkedServicePort;
+
 use ryo_operators::run::types::TextCarriage;
-use ryo_relations::description::types::LanguageName;
+
 use ryo_relations::{
     catalog::types::{Expansions, OptionalCapability, Relation},
     terms::types::UnknownName,
@@ -87,18 +86,4 @@ pub trait WalkEngineServicePort: Send + Sync {
 
     /// Static grammar kinds, fields, and fixed names of the language.
     fn vocabulary(&self) -> WalkVocabulary;
-}
-
-/// Bind the two selected engines to a checked language identity.
-pub trait LanguageConnectionServicePort {
-    /// Worker engine selected for this registration.
-    type Walk: WalkEngineServicePort;
-    /// Project implementation from the same registration.
-    type Project: LinkedServicePort;
-    /// Retain shared engine ownership for the lifetime of the registration.
-    fn connect(
-        self,
-        name: LanguageName,
-        build: LanguageBuild,
-    ) -> LanguageConnection<Self::Walk, Self::Project>;
 }

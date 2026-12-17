@@ -1,16 +1,15 @@
 //! Replays for registering a walk, projecting the vocabulary and resolving checked names.
 use crate::connection_builder::Choice;
-use crate::connection_fake::{
-    ConnFactory, ConnFileState, ConnWalk, Registration, STATIC_FIXED_NAMES,
-};
-use crate::numbered_fake::BatchWalkFactory;
+use crate::connection_fake::{ConnFileState, ConnWalk, Registration, STATIC_FIXED_NAMES};
+use ryo_language::connection::concepts::facts::interface::FactsFactoryServicePort;
+
 use instrumentation::Off;
 use ryo_language::connection::concepts::facts;
 use ryo_language::connection::concepts::facts::interface::FactsServicePort;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use ryo_language::connection::concepts::languages::types::Languages;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as WalkEngine;
 use ryo_language::connection::types::{FactAnswer, FillExtent};
-use ryo_language::walk::concepts::numbered::schema::NumberedWalk;
 use ryo_operators::prepare::types::{ColumnSet, Demand};
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells;
@@ -26,14 +25,12 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::sync::Arc;
 
 use crate::{connection_fake, language_capture};
-use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
 use ryo_language::author::types::{FixedNames, FixedWord};
 use ryo_language::connection::concepts::fixed::interface::FixedServicePort;
-use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as _;
 use ryo_language::connection::concepts::{language_port, languages, project_rows, vocabulary};
+use ryo_language::connection::types::LanguageConnection;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
-use ryo_relations::cells::interface::CellsServicePort as Cells;
 use ryo_relations::description::types::KindVocabularies;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -41,43 +38,37 @@ use ryo_replay::{
 };
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_table::table::types::NameText;
-use ryo_tree::trees::interface::TreesServicePort as FileTrees;
-type RegisteredWalk<D, T, S, E> =
-    NumberedWalk<ConnFactory<ComponentKit, D>, ComponentKit, D, S, T, E>;
-type TreeWalk<D, T, S, E> = NumberedWalk<BatchWalkFactory<ComponentKit>, ComponentKit, D, S, T, E>;
-type Registry<D, T, S, E, P> =
-    Languages<Choice<Arc<TreeWalk<D, T, S, E>>, Arc<RegisteredWalk<D, T, S, E>>>, P>;
-
+type Registry<T, W, P> = Languages<Choice<Arc<T>, Arc<W>>, P>;
 /// Export the linked grammars once for a pinned registration, independent of file contents.
 pub(crate) struct LinkedVocabularyReplay<const SINGLE: bool>;
 impl<
     const SINGLE: bool,
-    D: Dictionaries<Instruments = ComponentKit>,
-    T: FileTrees,
-    S: TokenWordsServicePort + Clone + Send + Sync + 'static,
-    E: Cells + Clone + Send + Sync + 'static,
+    T: WalkEngine + 'static,
+    W: WalkEngine + 'static,
+    A: FnOnce() -> Result<T, ReplayError>,
+    B: FnOnce() -> Result<W, ReplayError>,
     P: LinkedServicePort + 'static,
     F: Fn() -> P,
-> ReplayCase<RecordingKit, (ComponentKit, D, T, S, E, F)> for LinkedVocabularyReplay<SINGLE>
+> ReplayCase<RecordingKit, (ComponentKit, A, B, F)> for LinkedVocabularyReplay<SINGLE>
 {
     const OPERATION: OperationId = OperationId::new(if SINGLE {
         "language.vocabulary.project"
     } else {
         "language.linked_vocabularies"
     });
-    type Prepared = (Registry<D, T, S, E, P>, ComponentKit);
+    type Prepared = (Registry<T, W, P>, ComponentKit);
     type Expected = String;
     type Output<'a> = KindVocabularies;
     fn prepare(
         capture: &Capture,
-        inputs: (ComponentKit, D, T, S, E, F),
+        inputs: (ComponentKit, A, B, F),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         language_capture::check_operation_count(
             capture,
-            <Self as ReplayCase<RecordingKit, (ComponentKit, D, T, S, E, F)>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, (ComponentKit, A, B, F)>>::OPERATION,
             1,
         )?;
-        connection_fake::linked_grammars::<SINGLE, _, _, _, _, _>(capture, inputs)
+        connection_fake::linked_grammars::<SINGLE, _, _, _>(capture, inputs)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let (registry, kit) = state;
@@ -113,28 +104,28 @@ impl<
 /// Install one numbered walk and its project engine before any file is opened.
 pub(crate) struct RegistrationReplay;
 impl<
-    D: Dictionaries<Instruments = ComponentKit>,
-    T: FileTrees,
-    S: TokenWordsServicePort + Clone + Send + Sync + 'static,
-    E: Cells + Clone + Send + Sync + 'static,
+    T: WalkEngine + 'static,
+    W: WalkEngine + 'static,
+    A: FnOnce() -> Result<T, ReplayError>,
+    B: FnOnce() -> Result<W, ReplayError>,
     P: LinkedServicePort + 'static,
     F: Fn() -> P,
-> ReplayCase<RecordingKit, (ComponentKit, D, T, S, E, F)> for RegistrationReplay
+> ReplayCase<RecordingKit, (ComponentKit, A, B, F)> for RegistrationReplay
 {
     const OPERATION: OperationId = OperationId::new("language.connection.register");
-    type Prepared = Option<Registration<D, T, S, E, P>>;
+    type Prepared = Option<Registration<W, P>>;
     type Expected = String;
-    type Output<'a> = Option<LanguageConnection<RegisteredWalk<D, T, S, E>, P>>;
+    type Output<'a> = Option<LanguageConnection<W, P>>;
     fn prepare(
         capture: &Capture,
-        inputs: (ComponentKit, D, T, S, E, F),
+        inputs: (ComponentKit, A, B, F),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         language_capture::check_operation_count(
             capture,
-            <Self as ReplayCase<RecordingKit, (ComponentKit, D, T, S, E, F)>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, (ComponentKit, A, B, F)>>::OPERATION,
             1,
         )?;
-        connection_fake::registration(capture, inputs)
+        connection_fake::registration(capture, (inputs.0, inputs.2, inputs.3))
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let (kit, name, build, walk, project) = state.take()?;
@@ -248,7 +239,8 @@ impl<D: Dictionaries, T: WorkerTablesServicePort + 'static>
         let FillInput(file, words, demand, selected, store, shape) = state;
         let mut sink = store.write_filled(shape);
         let encoder = cells::factory::new(Off);
-        let provider = facts::factory::new(&*selected, &encoder, selected.instruments());
+        let policy = facts::factory::new(encoder, selected.instruments().clone());
+        let provider = bind_facts(&policy, &*selected);
         let mut source = provider.open(file);
         let answer = crate::suites::connection::fill(
             &mut source,
@@ -382,4 +374,11 @@ impl<D: Dictionaries, T: WorkerTablesServicePort + 'static>
             expected, actual, checks,
         );
     }
+}
+
+fn bind_facts<'a, W: Fillers, F: FactsFactoryServicePort<W::Instruments>>(
+    factory: &'a F,
+    worker: &'a W,
+) -> F::Session<'a, W> {
+    F::Session::from((factory, worker))
 }

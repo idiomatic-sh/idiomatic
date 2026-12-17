@@ -33,7 +33,7 @@ use ryo_relations::rows::interface::RowsServicePort as Rows;
 pub(super) struct LinkedService<P, I, D, M, A> {
     project: P,
     instruments: I,
-    _plan: D,
+    plan: D,
     demand: M,
     entries: A,
 }
@@ -42,15 +42,16 @@ impl<P, I: Instruments, D, M, A> LinkedService<P, I, D, M, A> {
         Self {
             project,
             instruments,
-            _plan: plan,
+            plan,
             demand,
             entries,
         }
     }
 }
-impl<P, I, D, M, A> Debug for LinkedService<P, I, D, M, A> {
+impl<P, I, D: Debug, M, A> Debug for LinkedService<P, I, D, M, A> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(LinkedService))
+            .field(stringify!(plan), &self.plan)
             .finish_non_exhaustive()
     }
 }

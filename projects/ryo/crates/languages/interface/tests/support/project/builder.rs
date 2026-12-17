@@ -11,7 +11,6 @@ use ryo_language::connection::concepts::language_port::types::{FileNote, Project
 use ryo_language::connection::concepts::manifest::types::{
     ManifestFile, ManifestText, ProjectRequest,
 };
-use ryo_language::project::concepts::inputs::interface::InputsServicePort as _;
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -162,7 +161,7 @@ impl ReplayCase<RecordingKit> for ReceiptReplay {
     }
 
     fn run((entries, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let context = fixture_inputs::new(kit.clone()).context();
+        let context = fixture_inputs::context(kit.clone());
         let receipt = context.receipt(entries);
         // Only the batch outlives the local service. Require identical address and length.
         let batch = entries.as_slice();
@@ -219,7 +218,7 @@ impl<const SELECT: bool> ReplayCase<RecordingKit> for StateReplay<SELECT> {
             .filter(|path| !path.is_empty() && !path.contains('\n'))
             .ok_or_else(|| ReplayError::new("expected one observation path"))?;
         let kit = kit.at_point(if SELECT {
-            "ryo_language::project::concepts::inputs::service::ProjectInputsService.context"
+            "ryo_language::author::concepts::project_context::service::ProjectContextService.new"
         } else {
             "ryo_language::author::concepts::project_context::service::ProjectContextService.state"
         });
@@ -230,8 +229,7 @@ impl<const SELECT: bool> ReplayCase<RecordingKit> for StateReplay<SELECT> {
     }
 
     fn run((entries, path, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        fixture_inputs::new(kit.clone())
-            .context()
+        fixture_inputs::context(kit.clone())
             .state(entries, path)
     }
 

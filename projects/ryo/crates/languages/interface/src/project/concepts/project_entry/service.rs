@@ -16,40 +16,50 @@ impl<I: Instruments> ProjectEntryService<I> {
     }
 }
 impl<I: Instruments> ProjectEntryServicePort for ProjectEntryService<I> {
+    type Start = I::Start;
+    fn begin(&self) -> Self::Start {
+        self.instruments
+            .enter(PointName::from(LanguagePoint::ProjectAppend))
+    }
+    fn finish(&self, start: Self::Start, added: usize) {
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CountName::from(LanguageCount::Entries),
+                value: CountAmount::from(u64::try_from(added).unwrap_or(u64::MAX)),
+            }],
+        );
+    }
     type Collector<'a, P>
-        = ProjectCollector<'a, Self, P>
+        = ProjectEntryReader<'a, Self, P>
     where
         Self: 'a,
         P: ?Sized + 'a;
 }
-pub(super) struct ProjectCollector<'a, S, P: ?Sized> {
+pub(super) struct ProjectEntryReader<'a, S, P: ?Sized> {
     owner: &'a S,
     source: ProjectEntrySource<'a, P>,
 }
-impl<'a, S, P: ?Sized> From<(&'a S, ProjectEntrySource<'a, P>)> for ProjectCollector<'a, S, P> {
-    fn from((owner, source): (&'a S, ProjectEntrySource<'a, P>)) -> Self {
+impl<'a, S, P: ?Sized> ProjectEntryReader<'a, S, P> {
+    pub(super) fn with(owner: &'a S, source: ProjectEntrySource<'a, P>) -> Self {
         Self { owner, source }
     }
 }
+impl<'a, S, P: ?Sized> From<(&'a S, ProjectEntrySource<'a, P>)> for ProjectEntryReader<'a, S, P> {
+    fn from((owner, source): (&'a S, ProjectEntrySource<'a, P>)) -> Self {
+        Self::with(owner, source)
+    }
+}
 impl<I: Instruments, P: ?Sized> CollectServicePort
-    for ProjectCollector<'_, ProjectEntryService<I>, P>
+    for ProjectEntryReader<'_, ProjectEntryService<I>, P>
 {
     fn collect(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries) {
         if let ProjectEntrySource::Provider(project, append) = &self.source {
-            let start = self
-                .owner
-                .instruments
-                .enter(PointName::from(LanguagePoint::ProjectAppend));
+            let start = self.owner.begin();
             let before = entries.0.len();
             append(*project, request, entries);
             let added = entries.0.len().saturating_sub(before);
-            self.owner.instruments.leave(
-                start,
-                &[MeasurementCount {
-                    name: CountName::from(LanguageCount::Entries),
-                    value: CountAmount::from(u64::try_from(added).unwrap_or(u64::MAX)),
-                }],
-            );
+            self.owner.finish(start, added);
         }
     }
 }

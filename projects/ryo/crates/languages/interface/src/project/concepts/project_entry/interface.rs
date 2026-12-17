@@ -15,6 +15,12 @@ pub enum ProjectEntrySource<'p, P: ?Sized> {
 
 /// Append the selected provider's observation paths to the shared buffer.
 pub trait ProjectEntryServicePort: Send + Sync {
+    /// Measurement token for the selected writer.
+    type Start;
+    /// Start measuring provider work only when a writer is present.
+    fn begin(&self) -> Self::Start;
+    /// Record paths added by one writer, before deduplication.
+    fn finish(&self, start: Self::Start, added: usize);
     /// Bind a borrowed provider for the duration of a repository request.
     type Collector<'a, P>: From<(&'a Self, ProjectEntrySource<'a, P>)> + CollectServicePort
     where

@@ -1,6 +1,7 @@
 //! Unit tests for vocabulary value types and literal constructors.
+use crate::connection::types::LanguageBuild;
 use super::types::{
-    DeclaredColumn, LanguageBuild, LinkedName, ParseConfigurationIdentity, SegmentSeparator,
+    DeclaredColumn, LinkedName, ParseConfigurationIdentity, SegmentSeparator,
     SkippedDirectory, Spelling, WordForm,
 };
 use ryo_relations::catalog::types::NameRef;

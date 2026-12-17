@@ -39,3 +39,9 @@ mod fixture_symbols;
 
 #[path = "support/inputs/builder.rs"]
 pub(crate) mod fixture_inputs;
+
+#[path = "support/visit/builder.rs"]
+mod visit_fixture;
+
+#[path="support/numbering/builder.rs"]
+mod numbering;

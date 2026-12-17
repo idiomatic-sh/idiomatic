@@ -369,3 +369,17 @@ macro_rules! sink_impls {
 }
 
 ryo_relations::each_relation!(sink_impls);
+
+/// Rows from the two readable fixture manifests, in link order.
+pub(crate) fn expected_members() -> [WorkspaceMemberRow; 2] {
+    [
+        WorkspaceMemberRow {
+            workspace: FileId::from(1_u32),
+            package: FileId::from(11_u32),
+        },
+        WorkspaceMemberRow {
+            workspace: FileId::from(2_u32),
+            package: FileId::from(22_u32),
+        },
+    ]
+}

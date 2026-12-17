@@ -550,6 +550,7 @@ fn unrelated_wanted_relations_short_circuit_before_resolve() {
     }
 }
 
+#[derive(Debug)]
 struct MemberPlan;
 
 impl<I: Instruments> ManifestPlan<MockProjectUseCase, I> for MemberPlan {

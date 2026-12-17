@@ -5,26 +5,26 @@ use crate::subject::CatalogService;
 use crate::subject::author::concepts::symbol_table::types::Symbols;
 use crate::subject::author::types::{ByteSlice, SourcePath};
 use crate::subject::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
-use crate::subject::connection::concepts::typed_reader::interface::{
-    NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as _,
-};
+use crate::subject::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
 use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
 use crate::subject::connection::types::{
     FieldRequest, FileRows, LanguageNaming, NamedRequest, NoteRequest, VisitRequest, WalkRequest,
     WordRequest,
 };
-use crate::subject::walk::concepts::numbered::schema::NumberedWalk;
-use crate::subject::walk::interface::WalkProviderServicePort;
+use crate::subject::walk::concepts::numbered::interface::NumberedServicePort as _;
+use crate::subject::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use crate::visit_fixture::Bound;
 use crate::walk_fixture::FixtureWalk;
 use crate::{store_table, walk_fixture};
 use instrumentation::Off;
+use ryo_language::connection::concepts::facts::interface::NamedFillServicePort as _;
+use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{Position, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -159,24 +159,29 @@ impl<T> NumberedConsumer for NamedRecorder<'_, T>
 where
     T: Tables,
 {
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, _symbols: &mut Symbols)
+    type Session<'a, F>
+        = Bound<'a, Self, F>
     where
-        F: FactSource + ?Sized + 'file,
-    {
-        let mut writer = self.store.write_filled(self.shape);
+        Self: 'a,
+        F: FactSource + 'a;
+}
+impl<T: Tables, F: FactSource> ConsumeServicePort for Bound<'_, NamedRecorder<'_, T>, F> {
+    fn consume(self, file: NumberedFile<'_>, _symbols: &mut Symbols) {
+        let Bound(receiver, facts) = self;
+        let mut writer = receiver.store.write_filled(receiver.shape);
         let req = NamedRequest {
             relations: &[walk_fixture::fixture_tag()],
             words: file.named_words,
         };
         assert_eq!(
-            file.facts.named(req, &mut [&mut writer]),
+            F::Named::from((&mut *facts, &mut [&mut writer][..])).named(req),
             vec![Ok(FileRows::Complete)],
             "named fill complete",
         );
         let slot = writer.filled().expect("valid named fill");
-        let view = self.store.raw(&slot);
-        let nodes = view.column(ColumnNumber::from(0_u32));
-        let labels = view.column(ColumnNumber::from(1_u32));
+        let view = receiver.store.raw(&slot);
+        let nodes = view.column(0_u32.into());
+        let labels = view.column(1_u32.into());
         for idx in 0..usize::from(view.rows()) {
             let row = RowNumber::from(u32::try_from(idx).expect("row fits u32"));
             let pos = u32::try_from(u64::from(nodes.at(row)) & 0xffff_ffff).expect("pos fits u32");
@@ -184,27 +189,28 @@ where
             let sym = u32::try_from(u64::from(labels.at(row))).expect("sym fits u32");
             let bytes = &file.named_words[TextId::from(sym)];
             let label = std::str::from_utf8(bytes).expect("utf8 label");
-            self.rows.push(format!(
+            receiver.rows.push(format!(
                 "{}..{}\t{label}",
                 u32::from(span.start),
                 u32::from(span.end),
             ));
         }
-        let tbl = self.store.bound(&slot);
-        self.store.release(tbl);
+        let tbl = receiver.store.bound(&slot);
+        receiver.store.release(tbl);
     }
 }
 
 /// Renders sorted SHA-256 digests of `fixture_tag` named rows across `samples` in canonical path order.
 fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
     let kit = PointLog::default();
-    let walk = NumberedWalk::try_from((
+    let walk = crate::numbering::new(
         FixtureWalk::factory(kit.clone(), crate::fixture_symbols::new(kit.clone())),
         crate::fixture_symbols::new(kit.clone()),
         || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
-    ))
+        crate::visit_fixture::cells(),
+    )
     .expect("links");
     let (mut reader, mut store) = (walk.open_typed(), store_table::open_worker(Off));
     let tag = walk_fixture::fixture_tag();
@@ -223,18 +229,18 @@ fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
             shape: &tag_shape,
             rows: Vec::new(),
         };
-        reader
-            .visit(
-                VisitRequest {
-                    request,
-                    naming: LanguageNaming::Detected,
-                    notes: NoteRequest::Unwanted,
-                    words: WordRequest::Unwanted,
-                },
-                &mut symbols,
-                &mut recorder,
-            )
-            .expect("named walk ok");
+        crate::visit_fixture::visit(
+            &mut reader,
+            VisitRequest {
+                request,
+                naming: LanguageNaming::Detected,
+                notes: NoteRequest::Unwanted,
+                words: WordRequest::Unwanted,
+            },
+            &mut symbols,
+            &mut recorder,
+        )
+        .expect("named walk ok");
         recorder.rows.sort_unstable();
         let mut hasher = Sha256::new();
         for row in &recorder.rows {

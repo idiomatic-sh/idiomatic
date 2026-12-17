@@ -33,8 +33,10 @@ fn main() -> IoResult<()> {
     ryo_replay::run_allocations(&[
         suites::author::allocations::ALLOCATION_CASES,
         suites::connection::allocations::ALLOCATION_CASES,
-        suites::fill::allocations::ALLOCATION_CASES,
-        suites::language::allocations::ALLOCATION_CASES,
+        suites::rows::allocations::ALLOCATION_CASES,
+        suites::frozen::allocations::ALLOCATION_CASES,
+        suites::project::allocations::ALLOCATION_CASES,
+        suites::walk::allocations::ALLOCATION_CASES,
     ])
 }
 
@@ -55,3 +57,15 @@ mod sample_rows;
 
 #[path = "support/inputs/builder.rs"]
 pub(crate) mod fixture_inputs;
+
+#[path = "support/visit/builder.rs"]
+mod visit_fixture;
+
+#[path = "support/fill/fake.rs"]
+mod fill_fixture;
+
+#[path = "support/language/fake.rs"]
+mod language_fixture;
+
+#[path="support/numbering/builder.rs"]
+mod numbering;

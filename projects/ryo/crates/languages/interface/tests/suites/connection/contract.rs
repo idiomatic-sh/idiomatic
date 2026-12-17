@@ -15,10 +15,6 @@ use crate::subject::connection::concepts::facts::interface::{
 };
 use crate::subject::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::subject::connection::concepts::fixed::interface::FixedServicePort;
-use crate::subject::connection::concepts::language_connection::interface::{
-    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
-};
-use crate::subject::connection::concepts::language_connection::types::LanguageConnection;
 use crate::subject::connection::concepts::language_port::interface::LanguagePortServicePort as _;
 use crate::subject::connection::concepts::language_port::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectToRead,
@@ -37,15 +33,19 @@ use crate::subject::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as TypedReader,
 };
 use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
+use crate::subject::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
+};
 use crate::subject::connection::concepts::{
     fixed, language_port, languages, project_rows, vocabulary,
 };
+use crate::subject::connection::types::LanguageConnection;
 use crate::subject::connection::types::{
     FactAnswer, FieldRequest, FileRows, FillExtent, LanguageNaming, NamedRequest, NoteRequest,
     Recognition, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::subject::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
-use crate::subject::walk::concepts::numbered::schema::NumberedWalk;
+use crate::subject::walk::concepts::numbered::interface::NumberedServicePort as _;
 use crate::walk_fixture::{FIXTURE_SKIP, FixtureWalk, NoProject, SECOND_SKIP, SHARED_SKIP};
 use crate::{store_table, walk_fixture};
 use instrumentation::PointName;
@@ -283,8 +283,9 @@ fn language_enters_every_point() {
         project: FixtureProject::primary(ProjectMode::Normal),
         dictionaries: crate::fixture_symbols::new(kit.clone()),
         cells: connection_builder::cells(),
+        catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
-        register: &mut crate::subject::walk::concepts::numbered::types::OrdinaryRegistration(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off)),
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("fixture language links");
 
@@ -322,8 +323,9 @@ fn multi_language_linking_and_shared_skips() {
         project: FixtureProject::primary(ProjectMode::Normal),
         dictionaries: crate::fixture_symbols::new(kit.clone()),
         cells: connection_builder::cells(),
+        catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
-        register: &mut crate::subject::walk::concepts::numbered::types::OrdinaryRegistration(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off)),
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("alpha links");
     let second = crate::subject::link!(
@@ -332,8 +334,9 @@ fn multi_language_linking_and_shared_skips() {
         project: FixtureProject::secondary(ProjectMode::Normal),
         dictionaries: crate::fixture_symbols::new(kit.clone()),
         cells: connection_builder::cells(),
+        catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
-        register: &mut crate::subject::walk::concepts::numbered::types::OrdinaryRegistration(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off)),
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("beta links");
 
@@ -457,23 +460,23 @@ fn fixed_words_remain_stable_across_files_and_languages() {
     let provider_b = SecondWalk::factory(kit.clone());
     let vocab_a = Fillers::vocabulary(&provider_a());
     let vocab_b = Fillers::vocabulary(&provider_b());
-    let first = NumberedWalk::try_from((
+    let first = crate::numbering::new(
         provider_a,
         crate::fixture_symbols::new(kit.clone()),
         || token_words::factory::new(crate::author_fixture::table(), kit.clone()),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
         connection_builder::cells(),
-    ))
+    )
     .expect("first");
-    let second = NumberedWalk::try_from((
+    let second = crate::numbering::new(
         provider_b,
         crate::fixture_symbols::new(kit.clone()),
         || token_words::factory::new(crate::author_fixture::table(), kit.clone()),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
         connection_builder::cells(),
-    ))
+    )
     .expect("second");
 
     let pub_a = fixed::factory::new(Off).fixed(&vocab_a.fixed, FixedWord::from(0_u32));

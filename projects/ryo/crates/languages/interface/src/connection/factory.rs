@@ -1,6 +1,7 @@
 //! Register a typed language pair.
-use super::interface::{LanguageConnectionServicePort, WalkEngineServicePort};
-use super::service::LanguageConnectionService;
+use super::interface::ConnectionServicePort;
+use super::service::ConnectionService;
+use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use crate::project::concepts::linked::interface::LinkedServicePort;
 use instrumentation::Instruments;
 
@@ -9,6 +10,6 @@ pub fn new<W: WalkEngineServicePort, P: LinkedServicePort, I: Instruments>(
     walk: W,
     project: P,
     instruments: I,
-) -> impl LanguageConnectionServicePort<Walk = W, Project = P> {
-    LanguageConnectionService::new(walk, project, instruments)
+) -> impl ConnectionServicePort<Walk = W, Project = P> {
+    ConnectionService::new(walk, project, instruments)
 }

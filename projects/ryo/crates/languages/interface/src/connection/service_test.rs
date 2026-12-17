@@ -1,15 +1,11 @@
 //! Unit tests for `LanguageConnection`.
 
-use super::interface::{
-    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
-};
 use super::types::LanguageConnection;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
-use crate::connection::concepts::language_connection;
-use crate::connection::concepts::language_connection::interface::LanguageConnectionServicePort;
+use crate::connection as language_connection;
 use crate::connection::concepts::languages::interface::LanguagesServicePort;
 use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
@@ -19,10 +15,15 @@ use crate::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort as NumberedConsumer, VisitServicePort,
 };
 use crate::connection::concepts::vocabulary::types::{
-    LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+};
+use crate::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
 };
 use crate::connection::concepts::{languages, vocabulary};
 use crate::connection::errors::{ProjectError, WalkError};
+use crate::connection::interface::ConnectionServicePort;
+use crate::connection::types::LanguageBuild;
 use crate::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
@@ -286,7 +287,7 @@ fn registration_preserves_identity() {
     ));
 }
 
-fn check(service: impl LanguageConnectionServicePort) {
+fn check(service: impl ConnectionServicePort) {
     let connection = service.connect(
         LanguageName::from("one".to_owned()),
         LanguageBuild::from("two".to_owned()),

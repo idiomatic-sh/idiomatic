@@ -1,4 +1,5 @@
 //! Check the typed visitor and its spelling policy on a real file tree.
+use super::interface::ParsedVisitServicePort;
 use super::interface::FileVisitServicePort;
 use super::types::{NumberedVisitState, ParsedFile};
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
@@ -26,6 +27,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::types::{Count, NameText, Offset};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::KindBits;
 use ryo_tree::tree_read::types::{FieldCode, FileColumns};
@@ -71,7 +73,7 @@ impl<F: FactSource> ConsumeServicePort for (&mut Sink<'_>, &mut F) {
 }
 
 fn check(
-    service: &mut impl FileVisitServicePort<SpelledWalk>,
+    service: &mut impl ParsedVisitServicePort<SpelledWalk>,
     seen: &Cell<usize>,
     tree: &FileColumns,
 ) {
@@ -159,14 +161,13 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
     };
     let probe = Cell::new(0_usize);
     check(
-        &mut super::factory::new(
-            facts::factory::new(&SpelledWalk, &cells::factory::new(Off), &Off),
+        &mut session(
+            &super::factory::new(facts::factory::new(cells::factory::new(Off), Off), Off),
             &FieldNames(vec![NameText::from("child")]),
             &mut state,
             &mut Sink(&probe, &[None, Some("one")]),
             crate::author::types_test::fixture_trees::new(Off).lookup(),
             collector,
-            &Off,
         ),
         &probe,
         finished,
@@ -178,14 +179,13 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
     state.visits = Count::from(0_usize);
     probe.set(0);
     check(
-        &mut super::factory::new(
-            facts::factory::new(&SpelledWalk, &cells::factory::new(Off), &Off),
+        &mut session(
+            &super::factory::new(facts::factory::new(cells::factory::new(Off), Off), Off),
             &FieldNames(vec![NameText::from("child")]),
             &mut state,
             &mut Sink(&probe, &[]),
             crate::author::types_test::fixture_trees::new(Off).lookup(),
             collector,
-            &Off,
         ),
         &probe,
         finished,
@@ -248,19 +248,44 @@ fn only_text_bearing_leaves_publish_spellings() {
     };
     let probe = Cell::new(0_usize);
     check(
-        &mut super::factory::new(
-            facts::factory::new(&SpelledWalk, &cells::factory::new(Off), &Off),
+        &mut session(
+            &super::factory::new(facts::factory::new(cells::factory::new(Off), Off), Off),
             &FieldNames(vec![NameText::from("child")]),
             &mut state,
             // Nodes precede tokens. The empty group carries text, the omitted token does not.
             &mut Sink(&probe, &[None, None, Some("one"), None, Some("one")]),
             crate::author::types_test::fixture_trees::new(Off).lookup(),
             &collector(),
-            &Off,
         ),
         &probe,
         finished,
     );
     assert_eq!(state.visits, Count::from(2_usize));
     assert_eq!(state.elements, CountAmount::from(5_u64));
+}
+
+fn session<
+    'a,
+    'b: 'a,
+    F: FileVisitServicePort<Off>,
+    L: TreeLookupServicePort,
+    T: TokenWordsServicePort,
+    C: NumberedConsumer,
+>(
+    factory: &'a F,
+    fields: &'a FieldNames,
+    state: &'a mut NumberedVisitState<'b>,
+    consumer: &'a mut C,
+    lookup: &'a L,
+    tokens: &'a T,
+) -> F::Session<'a, 'b, SpelledWalk, L, T, C> {
+    F::Session::from((
+        factory,
+        &SpelledWalk,
+        fields,
+        state,
+        consumer,
+        lookup,
+        tokens,
+    ))
 }

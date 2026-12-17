@@ -16,25 +16,13 @@ use ryo_relations::{
 };
 use ryo_table::{table::types::CellWord, table_fill::interface::TableFillServicePort as TableFill};
 
-/// Buffer the relation at its catalog width, taking spares only when needed.
-/// A writer family selected by this component's constructor.
-pub(super) trait WriterPolicy<R: RelationsItem>
-where
-    CatalogMembership: From<[R; 0]>,
-{
-    type Writer<'a, P>: Rows<R::Row> + From<(P, &'a mut Option<PartialRows>)>
-    where
-        P: FnMut(R::Row);
-}
-
 /// Buffer one relation directly into the column spares.
-pub(super) struct FillerWriterService<'o, R, F: ?Sized, E, I, P, B, const WIDTH: usize> {
+pub(super) struct FillerWriterService<'o, R, F: ?Sized, E, I, P, const WIDTH: usize> {
     cells: &'o E,
     instruments: &'o I,
     out: &'o mut F,
     producer: P,
     relation: PhantomData<fn() -> R>,
-    policy: PhantomData<fn() -> B>,
 }
 
 impl<
@@ -44,9 +32,8 @@ impl<
     E: CellsServicePort,
     I: Instruments,
     P: ProducerServicePort<R>,
-    B: WriterPolicy<R>,
     const WIDTH: usize,
-> FillerWriterService<'o, R, F, E, I, P, B, WIDTH>
+> FillerWriterService<'o, R, F, E, I, P, WIDTH>
 where
     CatalogMembership: From<[R; 0]>,
 {
@@ -63,7 +50,6 @@ where
             out,
             producer,
             relation: PhantomData,
-            policy: PhantomData,
         }
     }
 }
@@ -74,14 +60,17 @@ impl<
     E: CellsServicePort,
     I: Instruments,
     P: ProducerServicePort<R>,
-    B: WriterPolicy<R>,
     const WIDTH: usize,
-> FillerWriterServicePort for FillerWriterService<'_, R, F, E, I, P, B, WIDTH>
+> FillerWriterServicePort for FillerWriterService<'_, R, F, E, I, P, WIDTH>
 where
     CatalogMembership: From<[R; 0]>,
 {
     type Relation = R;
     type Producer = P;
+    type Writer<'a, Push>
+        = BufferedColumnWriter<'a, Self, Push>
+    where
+        Push: FnMut(R::Row);
     fn run(self) -> FillResult {
         let Self {
             out,
@@ -109,7 +98,7 @@ where
                     }
                 }
             };
-            let mut writer = B::Writer::from((push, &mut partial));
+            let mut writer = Self::Writer::from((push, &mut partial));
             P::Session::from((producer, &mut writer)).emit()
         };
         match outcome {
@@ -171,7 +160,15 @@ pub(super) struct BufferedColumnWriter<'a, R, P> {
     partial: &'a mut Option<PartialRows>,
     relation: PhantomData<fn() -> R>,
 }
-impl<R: RelationsItem, P: FnMut(R::Row)> Rows<R::Row> for BufferedColumnWriter<'_, R, P>
+impl<
+    R: RelationsItem,
+    F: TableFill + ?Sized,
+    E: CellsServicePort,
+    I: Instruments,
+    Source: ProducerServicePort<R>,
+    const WIDTH: usize,
+    P: FnMut(R::Row),
+> Rows<R::Row> for BufferedColumnWriter<'_, FillerWriterService<'_, R, F, E, I, Source, WIDTH>, P>
 where
     CatalogMembership: From<[R; 0]>,
 {
@@ -197,12 +194,17 @@ where
     }
 }
 
-impl<'a, R, P> From<(P, &'a mut Option<PartialRows>)> for BufferedColumnWriter<'a, R, P> {
-    fn from((push, partial): (P, &'a mut Option<PartialRows>)) -> Self {
+impl<'a, R, P> BufferedColumnWriter<'a, R, P> {
+    pub(super) fn with(push: P, partial: &'a mut Option<PartialRows>) -> Self {
         Self {
             push,
             partial,
             relation: PhantomData,
         }
+    }
+}
+impl<'a, R, P> From<(P, &'a mut Option<PartialRows>)> for BufferedColumnWriter<'a, R, P> {
+    fn from((push, partial): (P, &'a mut Option<PartialRows>)) -> Self {
+        Self::with(push, partial)
     }
 }

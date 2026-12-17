@@ -4,12 +4,7 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
-use crate::connection::concepts::language_connection;
-use crate::connection::concepts::language_connection::interface::LanguageConnectionServicePort;
-use crate::connection::concepts::language_connection::interface::{
-    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
-};
-use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection as language_connection;
 use crate::connection::concepts::language_port::factory as port_factory;
 use crate::connection::concepts::language_port::interface::LanguagePortServicePort as _;
 use crate::connection::concepts::languages::interface::LanguagesServicePort;
@@ -19,11 +14,17 @@ use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort as NumberedConsumer, VisitServicePort,
 };
+use crate::connection::types::LanguageBuild;
 use crate::connection::concepts::vocabulary::types::{
-    LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
+     ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
 };
 use crate::connection::concepts::{project_rows, vocabulary};
 use crate::connection::errors::{ProjectError, WalkError};
+use crate::connection::interface::ConnectionServicePort;
+use crate::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
+};
+use crate::connection::types::LanguageConnection;
 use crate::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };

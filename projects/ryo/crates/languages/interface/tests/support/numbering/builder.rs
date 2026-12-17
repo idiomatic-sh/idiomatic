@@ -1,0 +1,49 @@
+//! Select worker dependencies at the fixture boundary.
+use instrumentation::Instruments;
+use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::connection::concepts::{facts, file_visit};
+use ryo_language::walk::concepts::numbered;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::walk::concepts::numbered::schema::CheckedVocabulary;
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_relations::cells::interface::CellsServicePort;
+use ryo_relations::description;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_tree::trees::interface::TreesServicePort;
+pub(crate) fn new<I, W, D, S>(
+    workers: W,
+    dictionaries: D,
+    select_table: impl FnOnce() -> S,
+    kit: I,
+    trees: impl TreesServicePort,
+    cells: impl CellsServicePort + Send + Sync + 'static,
+) -> Result<impl NumberedServicePort<Worker = W::Worker> + core::fmt::Debug, FixedNamesError>
+where
+    I: Instruments,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    D: InternServicePort<Instruments = I>,
+    S: TokenWordsServicePort + Send + Sync + 'static,
+{
+    let author = ryo_language::author::factory::new(dictionaries.clone(), kit.clone());
+    let checked = CheckedVocabulary::try_from((workers, author, &kit))?;
+    let visits = file_visit::factory::new(facts::factory::new(cells, kit.clone()), kit.clone());
+    let catalog = crate::fixture_terms::catalog(kit.clone());
+    let description = description::factory::new(kit.clone());
+    Ok(numbered::factory::new(
+        checked,
+        dictionaries,
+        select_table(),
+        kit,
+        trees,
+        visits,
+        catalog,
+        description,
+    ))
+}
+pub(crate) fn description(
+    kit: impl Instruments,
+) -> impl ryo_relations::description::interface::DescriptionServicePort + Send + Sync + 'static {
+    description::factory::new(kit)
+}

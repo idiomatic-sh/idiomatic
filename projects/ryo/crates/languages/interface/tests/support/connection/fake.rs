@@ -6,27 +6,28 @@ use crate::numbered_fake::BatchWalkFactory;
 use core::marker::PhantomData;
 use instrumentation::Instruments;
 use instrumentation::Instruments as RyoLanguageInstruments;
-use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
+
+use ryo_language::author::concepts::token_words;
 use ryo_language::author::types::{
     EntryObservation, FilePath, ManifestName, ObservedEntries, PrimaryFileRole, SourcePath,
 };
-use ryo_language::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+use ryo_language::connection as language_connection;
+use ryo_language::connection::concepts::file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::fillers::interface::SyntaxWriter;
 use ryo_language::connection::concepts::fillers::types::SyntaxRenderer;
-use ryo_language::connection::concepts::language_connection;
-use ryo_language::connection::concepts::language_connection::interface::LanguageConnectionServicePort;
-use ryo_language::connection::concepts::language_connection::interface::WalkEngineServicePort as WalkEngine;
-use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
 use ryo_language::connection::concepts::languages::types::Languages;
 use ryo_language::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
 use ryo_language::connection::concepts::source_words::types::SourceWords;
-use ryo_language::connection::concepts::vocabulary::types::LanguageBuild;
 use ryo_language::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory,
 };
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as WalkEngine;
 use ryo_language::connection::errors::{ProjectError, WalkError};
+use ryo_language::connection::interface::ConnectionServicePort;
+use ryo_language::connection::types::LanguageBuild;
+use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::{
     FileColumn, FileRelation, ProjectUse, Recognition, WalkRequest,
 };
@@ -35,7 +36,6 @@ use ryo_language::project::concepts::project_entry::interface::ProjectEntrySourc
 use ryo_language::project::concepts::provider::interface::NoPerFileProject;
 use ryo_language::project::concepts::provider::interface::PerFileHandle;
 use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
-use ryo_language::walk::concepts::numbered::schema::NumberedWalk;
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
@@ -49,7 +49,7 @@ use ryo_relations::catalog::schema::{
 };
 use ryo_relations::catalog::types::NameRef;
 use ryo_relations::catalog::types::{Column, Expansions, OptionalCapability, Relation};
-use ryo_relations::cells::interface::CellsServicePort as Cells;
+
 use ryo_relations::cells::types::{FileId, NodeId};
 use ryo_relations::description::types::KindVocabularies;
 use ryo_relations::description::types::LanguageName;
@@ -576,23 +576,54 @@ where
     Ok((tree, id, expected))
 }
 
-type RegisteredWalk<D, T, S, E> =
-    NumberedWalk<ConnFactory<ComponentKit, D>, ComponentKit, D, S, T, E>;
-type TreeWalk<D, T, S, E> = NumberedWalk<BatchWalkFactory<ComponentKit>, ComponentKit, D, S, T, E>;
-type Registry<D, T, S, E, P> =
-    Languages<Choice<Arc<TreeWalk<D, T, S, E>>, Arc<RegisteredWalk<D, T, S, E>>>, P>;
-
+/// Check the tree grammar before the vocabulary projection starts.
+pub(crate) fn grammar_walk<D: Dictionaries<Instruments = ComponentKit>>(
+    kit: ComponentKit,
+    dictionaries: D,
+    trees: impl FileTrees,
+) -> Result<impl WalkEngine, ReplayError> {
+    crate::numbering::new(
+        BatchWalkFactory::new(kit.clone(), HashMap::new()),
+        dictionaries,
+        || token_words::factory::new(crate::author_fixture::table(), instrumentation::Off),
+        kit,
+        trees,
+        connection_builder::cells(),
+    )
+    .map_err(|e| ReplayError::new(e.to_string()))
+}
+/// Check the fact grammar independently from registration.
+pub(crate) fn fact_walk<D: Dictionaries<Instruments = ComponentKit>>(
+    kit: ComponentKit,
+    dictionaries: D,
+    trees: impl FileTrees,
+) -> Result<impl WalkEngine, ReplayError> {
+    crate::numbering::new(
+        ConnFactory(kit.clone(), dictionaries.clone()),
+        dictionaries,
+        || token_words::factory::new(crate::author_fixture::table(), instrumentation::Off),
+        kit,
+        trees,
+        connection_builder::cells(),
+    )
+    .map_err(|e| ReplayError::new(e.to_string()))
+}
+type Registry<T, W, P> = Languages<Choice<Arc<T>, Arc<W>>, P>;
 /// Restore the tree alone for one projection or both registrations for the complete export.
-pub(crate) fn linked_grammars<const SINGLE: bool, D, T, S, E, P: ProjectEngine>(
+pub(crate) fn linked_grammars<
+    const SINGLE: bool,
+    T: WalkEngine,
+    W: WalkEngine,
+    P: ProjectEngine,
+>(
     capture: &Capture,
-    (kit, dictionaries, trees, tokens, cells, select): (ComponentKit, D, T, S, E, impl Fn() -> P),
-) -> Result<Preparation<(Registry<D, T, S, E, P>, ComponentKit), String>, ReplayError>
-where
-    D: Dictionaries<Instruments = ComponentKit>,
-    T: FileTrees,
-    S: TokenWordsServicePort + Clone + Send + Sync + 'static,
-    E: Cells + Clone + Send + Sync + 'static,
-{
+    (kit, tree_walk, fact_walk, select): (
+        ComponentKit,
+        impl FnOnce() -> Result<T, ReplayError>,
+        impl FnOnce() -> Result<W, ReplayError>,
+        impl Fn() -> P,
+    ),
+) -> Result<Preparation<(Registry<T, W, P>, ComponentKit), String>, ReplayError> {
     let names = str::from_utf8(capture.file("registrations.txt")?)
         .map_err(|error| ReplayError::new(error.to_string()))?
         .lines()
@@ -606,28 +637,12 @@ where
             ));
         }
     };
-    let tree_walk = NumberedWalk::try_from((
-        BatchWalkFactory::new(kit.clone(), HashMap::new()),
-        dictionaries.clone(),
-        || tokens.clone(),
-        kit.clone(),
-        trees.clone(),
-        cells.clone(),
-    ))
-    .map_err(|e| ReplayError::new(e.to_string()))?;
+    let tree_walk = tree_walk()?;
     let build = || LanguageBuild::from(env!("CARGO_PKG_VERSION").to_owned());
     let numbered = language_connection::factory::new(tree_walk, select(), kit.clone())
         .connect(LanguageName::from((*tree).to_owned()), build());
     let languages = if let Some(facts) = facts {
-        let walk = NumberedWalk::try_from((
-            ConnFactory(kit.clone(), dictionaries.clone()),
-            dictionaries,
-            || tokens,
-            kit.clone(),
-            trees,
-            cells,
-        ))
-        .map_err(|e| ReplayError::new(e.to_string()))?;
+        let walk = fact_walk()?;
         let connection = language_connection::factory::new(walk, select(), kit.clone())
             .connect(LanguageName::from((*facts).to_owned()), build());
         connection_builder::paired(numbered, connection)
@@ -667,35 +682,23 @@ pub(crate) fn grammar_lines(actual: KindVocabularies) -> Vec<String> {
 }
 
 /// Checked inputs consumed once by the ordinary registration boundary.
-pub(crate) type Registration<D, T, S, E, P> = (
-    ComponentKit,
-    LanguageName,
-    LanguageBuild,
-    RegisteredWalk<D, T, S, E>,
-    P,
-);
-
+pub(crate) type Registration<W, P> = (ComponentKit, LanguageName, LanguageBuild, W, P);
 /// Prepare the checked engines before timing their shared registration.
-pub(crate) fn registration<D, T, S, E, P: ProjectEngine>(
+pub(crate) fn registration<W: WalkEngine, P: ProjectEngine>(
     capture: &Capture,
-    (kit, dictionaries, trees, tokens, cells, select): (ComponentKit, D, T, S, E, impl Fn() -> P),
-) -> Result<Preparation<Option<Registration<D, T, S, E, P>>, String>, ReplayError>
-where
-    D: Dictionaries<Instruments = ComponentKit>,
-    T: FileTrees,
-    S: TokenWordsServicePort + Clone + Send + Sync + 'static,
-    E: Cells + Clone + Send + Sync + 'static,
-{
+    (kit, fact_walk, select): (
+        ComponentKit,
+        impl FnOnce() -> Result<W, ReplayError>,
+        impl Fn() -> P,
+    ),
+) -> Result<Preparation<Option<Registration<W, P>>, String>, ReplayError> {
     let request = str::from_utf8(capture.file("request.txt")?)
         .map_err(|error| ReplayError::new(error.to_string()))?;
     let mut fields = request.lines();
     let (Some(name), Some(build), None) = (fields.next(), fields.next(), fields.next()) else {
         return Err(ReplayError::new("expected registration name and build"));
     };
-    let factory = ConnFactory(kit.clone(), dictionaries.clone());
-    let walk =
-        NumberedWalk::try_from((factory, dictionaries, || tokens, kit.clone(), trees, cells))
-            .map_err(|error| ReplayError::new(error.to_string()))?;
+    let walk = fact_walk()?;
     let project = select();
     let expected = str::from_utf8(capture.file("connection.txt")?)
         .map_err(|error| ReplayError::new(error.to_string()))?

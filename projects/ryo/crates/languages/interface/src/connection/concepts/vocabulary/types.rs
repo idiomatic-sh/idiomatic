@@ -4,31 +4,6 @@ use crate::author::types::FixedNames;
 use ryo_relations::{catalog::types::NameRef, terms::types::UnknownName};
 use ryo_table::table::types::NameText;
 
-/// Which build of a language crate is linked (its package version).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct LanguageBuild(String);
-
-impl AsRef<str> for LanguageBuild {
-    #[inline]
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl From<String> for LanguageBuild {
-    #[inline]
-    fn from(value: String) -> Self {
-        Self(value)
-    }
-}
-
-impl From<LanguageBuild> for String {
-    #[inline]
-    fn from(value: LanguageBuild) -> Self {
-        value.0
-    }
-}
-
 /// Display name of a linked language together with its build.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct LinkedName(String);

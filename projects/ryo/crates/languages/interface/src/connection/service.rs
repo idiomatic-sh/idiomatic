@@ -1,24 +1,23 @@
 //! Constructor and accessors for `LanguageConnection`.
 
-use super::interface::{LanguageConnectionServicePort, WalkEngineServicePort};
+use super::interface::ConnectionServicePort;
 use super::types::{LanguageConnection, LanguageIdentity};
 use crate::connection::concepts::points::types::LanguagePoint;
-use crate::connection::concepts::vocabulary::types::LanguageBuild;
+use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use crate::connection::types::LanguageBuild;
 use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use instrumentation::{Instruments, PointName};
 use ryo_relations::description::types::LanguageName;
 use std::sync::Arc;
 
 /// Builds shared language registrations on the requesting worker.
-pub(super) struct LanguageConnectionService<W, P, I> {
+pub(super) struct ConnectionService<W, P, I> {
     walk: W,
     project: P,
     instruments: I,
 }
 
-impl<W: WalkEngineServicePort, P: ProjectEngine, I: Instruments>
-    LanguageConnectionService<W, P, I>
-{
+impl<W: WalkEngineServicePort, P: ProjectEngine, I: Instruments> ConnectionService<W, P, I> {
     pub(super) fn new(walk: W, project: P, instruments: I) -> Self {
         Self {
             walk,
@@ -28,8 +27,8 @@ impl<W: WalkEngineServicePort, P: ProjectEngine, I: Instruments>
     }
 }
 
-impl<W: WalkEngineServicePort, P: ProjectEngine, I: Instruments> LanguageConnectionServicePort
-    for LanguageConnectionService<W, P, I>
+impl<W: WalkEngineServicePort, P: ProjectEngine, I: Instruments> ConnectionServicePort
+    for ConnectionService<W, P, I>
 {
     type Walk = W;
     type Project = P;

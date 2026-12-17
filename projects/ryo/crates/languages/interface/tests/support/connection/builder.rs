@@ -2,10 +2,6 @@
 use instrumentation::Off;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::concepts::language_connection::interface::{
-    NumberedReaderServicePort, WalkEngineServicePort,
-};
-use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
 use ryo_language::connection::concepts::languages::types::Languages;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::typed_reader::interface::{
@@ -14,7 +10,11 @@ use ryo_language::connection::concepts::typed_reader::interface::{
 use ryo_language::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
+use ryo_language::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort, WalkEngineServicePort,
+};
 use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };

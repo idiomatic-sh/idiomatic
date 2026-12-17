@@ -1,10 +1,13 @@
 //! Publish the first parsed model to the typed consumer and count every delivery.
-use super::interface::FileVisitServicePort;
+use crate::connection::errors::WalkError;
+use super::interface::{ParsedVisitServicePort, FileVisitServicePort};
 use super::types::{NumberedVisitState, ParsedFile};
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::author::concepts::token_words::types::TokenSpelling;
 use crate::author::types::ByteSlice;
-use crate::connection::concepts::facts::interface::{FactsServicePort, FileFactsServicePort as _};
+use crate::connection::concepts::facts::interface::{
+    FactsFactoryServicePort, FactsServicePort, FileFactsServicePort as _,
+};
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::concepts::typed_reader::interface::ConsumeServicePort;
@@ -18,55 +21,92 @@ use ryo_table::table::types::{ByteSpan, Count, NameText, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::{Element, ElementForm, FileSummary, TokenText};
 
-/// Bridge a provider's parsed model to a numbered file.
-pub(super) struct FileVisitService<'a, 'buffers, F, I, C, T, L> {
-    /// Registration provider that classifies text-bearing token kinds.
-    provider: F,
-    /// Field vocabulary checked at registration.
-    fields: &'a FieldNames,
-    /// Reader storage and callback counts.
-    state: &'a mut NumberedVisitState<'buffers>,
-    /// Downstream typed consumer.
-    consume: &'a mut C,
-    /// Spelling collector bound before this visit.
-    tokens: &'a T,
-    /// Read policy selected by the worker.
-    lookup: &'a L,
-    /// Recorder selected at registration.
-    instruments: &'a I,
+/// Worker-wide fact source and observation kit.
+pub(super) struct FileVisitService<F, I> {
+    facts: F,
+    instruments: I,
 }
-
-impl<'a, 'buffers, F, I, C, T, L> FileVisitService<'a, 'buffers, F, I, C, T, L>
-where
-    L: TreeLookupServicePort,
-    F: FactsServicePort,
-    C: NumberedConsumer,
-    I: Instruments,
+impl<F, I: Instruments> FileVisitService<F, I> {
+    pub(super) fn new(facts: F, instruments: I) -> Self {
+        Self { facts, instruments }
+    }
+}
+impl<F: FactsFactoryServicePort<I>, I: Instruments> FileVisitServicePort<I>
+    for FileVisitService<F, I>
 {
-    /// Bind the borrowed worker state for one file.
-    pub(super) fn new(
-        provider: F,
-        fields: &'a FieldNames,
-        state: &'a mut NumberedVisitState<'buffers>,
-        consume: &'a mut C,
-        lookup: &'a L,
-        tokens: &'a T,
-        instruments: &'a I,
+    fn validate(&self,visits:Count)->Result<(),WalkError>{
+if usize::from(visits)==1{Ok(())}else{Err(WalkError::Unsupported)}
+}
+    type Session<'a, 'b, W, L, T, C>
+        = FileVisitReader<'a, 'b, Self, W, L, T, C>
+    where
+        Self: 'a,
+        'b: 'a,
+        W: Fillers<Instruments = I> + 'a,
+        L: TreeLookupServicePort + 'a,
+        T: TokenWordsServicePort + 'a,
+        C: NumberedConsumer + 'a;
+}
+/// Borrow one parser's storage only for the duration of the request.
+pub(super) struct FileVisitReader<'a, 'b, S, W, L, T, C> {
+    owner: &'a S,
+    worker: &'a W,
+    fields: &'a FieldNames,
+    state: &'a mut NumberedVisitState<'b>,
+    consume: &'a mut C,
+    lookup: &'a L,
+    tokens: &'a T,
+}
+impl<'a, 'b, S, W, L, T, C> FileVisitReader<'a, 'b, S, W, L, T, C> {
+    pub(super) fn with(
+        (owner, worker, fields, state, consume, lookup, tokens): (
+            &'a S,
+            &'a W,
+            &'a FieldNames,
+            &'a mut NumberedVisitState<'b>,
+            &'a mut C,
+            &'a L,
+            &'a T,
+        ),
     ) -> Self {
         Self {
-            provider,
+            owner,
+            worker,
             fields,
             state,
             consume,
-            tokens,
             lookup,
-            instruments,
+            tokens,
         }
     }
 }
-
-impl<W, F: FactsServicePort<Worker = W>, I, C, T: TokenWordsServicePort, L> FileVisitServicePort<W>
-    for FileVisitService<'_, '_, F, I, C, T, L>
+impl<'a, 'b, S, W, L, T, C>
+    From<(
+        &'a S,
+        &'a W,
+        &'a FieldNames,
+        &'a mut NumberedVisitState<'b>,
+        &'a mut C,
+        &'a L,
+        &'a T,
+    )> for FileVisitReader<'a, 'b, S, W, L, T, C>
+{
+    fn from(
+        parts: (
+            &'a S,
+            &'a W,
+            &'a FieldNames,
+            &'a mut NumberedVisitState<'b>,
+            &'a mut C,
+            &'a L,
+            &'a T,
+        ),
+    ) -> Self {
+        Self::with(parts)
+    }
+}
+impl<W, F: FactsFactoryServicePort<I>, I, C, T: TokenWordsServicePort, L> ParsedVisitServicePort<W>
+    for FileVisitReader<'_, '_, FileVisitService<F, I>, W, L, T, C>
 where
     L: TreeLookupServicePort,
     W: Fillers<Instruments = I>,
@@ -77,7 +117,8 @@ where
     where
         W: 'file,
     {
-        let instruments = self.instruments;
+        let instruments = &self.owner.instruments;
+        let provider = F::Session::from((&self.owner.facts, self.worker));
         let visit_start = instruments.enter(PointName::from(LanguagePoint::NumberedVisit));
         self.state.visits = Count::from(usize::from(self.state.visits).saturating_add(1_usize));
         // Reject the walk after the callback returns. Never publish a second model.
@@ -91,13 +132,13 @@ where
             model,
         } = file;
         let source = request.source;
-        let mut facts = self.provider.open(model);
+        let mut facts = provider.open(model);
         let completeness = facts.completeness();
         let kinds = FileSummary::from(tree).kinds;
         self.state.elements = CountAmount::from(u64::try_from(kinds.len()).unwrap_or(u64::MAX));
         let words = if self.state.words_request == WordRequest::Wanted {
             let spellings = kinds.iter().enumerate().map(|(index, &kind)| {
-                if self.provider.spells(kind) == TextCarriage::Omitted {
+                if provider.spells(kind) == TextCarriage::Omitted {
                     return None;
                 }
                 let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));

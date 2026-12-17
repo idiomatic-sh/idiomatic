@@ -9,15 +9,15 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     ByteSlice, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
 };
-use crate::connection::concepts::language_connection::interface::WalkEngineServicePort;
-use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::languages::interface::LanguagesServicePort;
 use crate::connection::concepts::manifest::types::ProjectRequest;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::concepts::project_rows::interface::ProjectRowsServicePort;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, UnknownReasons};
+use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use crate::connection::types::Coverage;
+use crate::connection::types::LanguageConnection;
 use crate::project::concepts::linked::interface::LinkedServicePort;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::catalog::types::Relation;
@@ -181,7 +181,7 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
                     });
                 }
             };
-            if resolved.observed_entries.as_slice() != request.observed_entries.as_slice() {
+            if resolved.observed_entries.as_slice() != request.observed_entries.as_ref() {
                 return Err(LanguageError::Manifest {
                     reason: ToolMessage::from(OBSERVATION_RECEIPT_DIFFERS.to_owned()),
                 });
@@ -223,7 +223,7 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
             unlisted,
             consulted,
             observed_entries: verified_receipt
-                .unwrap_or_else(|| project.observed_entries.as_slice().to_vec()),
+                .unwrap_or_else(|| project.observed_entries.as_ref().to_vec()),
         })
     }
 }

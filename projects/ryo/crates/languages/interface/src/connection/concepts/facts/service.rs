@@ -1,6 +1,8 @@
 //! `ConnectionService`, `FactsService`, and `link!`.
+use crate::connection::concepts::filler_writer::interface::FillerWriterServicePort as _;
 use super::interface::{
-    CatalogFillServicePort, FactsServicePort, FileFactsServicePort, NamedFillServicePort,
+    CatalogFillServicePort, FactsFactoryServicePort, FactsServicePort, FileFactsServicePort,
+    NamedFillServicePort,
 };
 use crate::author::types::{ByteSlice, Bytes};
 use crate::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
@@ -40,26 +42,41 @@ impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
     const RENDER: Option<SyntaxWriter<W>> = None;
 }
 
-/// Worker and policies shared across all its files.
-pub(super) struct FactsService<'a, W, E, I> {
-    worker: &'a W,
-    cells: &'a E,
-    instruments: &'a I,
+/// Encoding and measurement policy shared by the worker sessions.
+pub(super) struct FactsService<E, I> {
+    cells: E,
+    instruments: I,
 }
-impl<'a, W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments>
-    FactsService<'a, W, E, I>
-{
-    pub(super) fn new(worker: &'a W, cells: &'a E, instruments: &'a I) -> Self {
-        Self {
-            worker,
-            cells,
-            instruments,
-        }
+impl<E, I: Instruments> FactsService<E, I> {
+    pub(super) fn new(cells: E, instruments: I) -> Self {
+        Self { cells, instruments }
     }
 }
-
+impl<E: CellsServicePort + Send + Sync, I: Instruments> FactsFactoryServicePort<I>
+    for FactsService<E, I>
+{
+    type Session<'a, W>
+        = FactsReader<'a, Self, W>
+    where
+        Self: 'a,
+        W: Fillers<Instruments = I> + 'a;
+}
+pub(super) struct FactsReader<'a, S, W> {
+    policy: &'a S,
+    worker: &'a W,
+}
+impl<'a, S, W> FactsReader<'a, S, W> {
+    pub(super) fn with(policy: &'a S, worker: &'a W) -> Self {
+        Self { policy, worker }
+    }
+}
+impl<'a, S, W> From<(&'a S, &'a W)> for FactsReader<'a, S, W> {
+    fn from((policy, worker): (&'a S, &'a W)) -> Self {
+        Self::with(policy, worker)
+    }
+}
 impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments> FactsServicePort
-    for FactsService<'_, W, E, I>
+    for FactsReader<'_, FactsService<E, I>, W>
 {
     type Worker = W;
     type File<'a, 'f>
@@ -68,12 +85,12 @@ impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments> FactsServ
         Self: 'a,
         'f: 'a;
     fn open<'a, 'f: 'a>(&'a self, file: &'a mut W::File<'f>) -> Self::File<'a, 'f> {
-        Self::File {
-            worker: self.worker,
+        Self::File::with(
+            self.worker,
             file,
-            cells: self.cells,
-            instruments: self.instruments,
-        }
+            &self.policy.cells,
+            &self.policy.instruments,
+        )
     }
     fn spells(&self, kind: KindBits) -> TextCarriage {
         self.worker.spells(kind)
@@ -88,14 +105,34 @@ pub(super) struct FileFactsReader<'a, 'f, W: Fillers, E, I> {
     instruments: &'a I,
 }
 
+impl<'a, 'f, W: Fillers, E, I> FileFactsReader<'a, 'f, W, E, I> {
+    pub(super) fn with(
+        worker: &'a W,
+        file: &'a mut W::File<'f>,
+        cells: &'a E,
+        instruments: &'a I,
+    ) -> Self {
+        Self {
+            worker,
+            file,
+            cells,
+            instruments,
+        }
+    }
+}
 /// Output lifetimes stay independent from the provider's file lifetime.
 pub(super) struct FactsWriter<'a, F, T: ?Sized> {
     facts: &'a mut F,
     output: &'a mut T,
 }
+impl<'a, F, T: ?Sized> FactsWriter<'a, F, T> {
+    pub(super) fn with(facts: &'a mut F, output: &'a mut T) -> Self {
+        Self { facts, output }
+    }
+}
 impl<'a, F, T: ?Sized> From<(&'a mut F, &'a mut T)> for FactsWriter<'a, F, T> {
     fn from((facts, output): (&'a mut F, &'a mut T)) -> Self {
-        Self { facts, output }
+        Self::with(facts, output)
     }
 }
 
@@ -105,9 +142,14 @@ pub(super) struct NamedBatchWriter<'a, 'b, F, T> {
     output: &'a mut [&'b mut T],
 }
 
+impl<'a, 'b, F, T> NamedBatchWriter<'a, 'b, F, T> {
+    pub(super) fn with(facts: &'a mut F, output: &'a mut [&'b mut T]) -> Self {
+        Self { facts, output }
+    }
+}
 impl<'a, 'b, F, T> From<(&'a mut F, &'a mut [&'b mut T])> for NamedBatchWriter<'a, 'b, F, T> {
     fn from((facts, output): (&'a mut F, &'a mut [&'b mut T])) -> Self {
-        Self { facts, output }
+        Self::with(facts, output)
     }
 }
 
@@ -296,73 +338,45 @@ macro_rules! link {
             $crate::project::concepts::project_entry::factory::new(kit)
         )
     }};
-    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, cells: $cells:expr, instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
-        {
-            // Infer the caller's registrar from its borrow before selecting its pending type.
-            // Keep the item out of the scope of all caller expressions.
-            let prepare = {
-                fn prepare<I, R, W, P, D,E>(
-                    registrar: &mut R,
-                    name: ::ryo_relations::description::types::LanguageName,
-                    build: $crate::connection::concepts::vocabulary::types::LanguageBuild,
-                    walk: $crate::walk::concepts::numbered::schema::NumberedWalk<W, I, D, <R as $crate::walk::concepts::numbered::interface::LanguageRegistration<I>>::Table, <R as $crate::walk::concepts::numbered::interface::LanguageRegistration<I>>::Trees,E>,
-                    project: P,
-                ) -> <R as $crate::walk::concepts::numbered::interface::LanguageRegistration<I>>::Pending<'_, W, P, D,E>
-                where
-                    I: ::instrumentation::Instruments,
-                    R: $crate::walk::concepts::numbered::interface::LanguageRegistration<I>,
-                    E: ::ryo_relations::cells::interface::CellsServicePort + Send + Sync + 'static,
-                    W: $crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort<Worker: $crate::walk::concepts::walk_provider::interface::WalkProviderServicePort<Instruments=I>>,
-                    D: ::ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-                    P: $crate::project::concepts::linked::interface::LinkedServicePort + 'static,
-                {
-                    ::core::convert::From::from((registrar, name, build, walk, project))
-                }
-                prepare
-            };
-            let dictionaries = $dictionaries;
-            let instruments = $instruments;
-            let registrar = &mut *$registrar;
-            <$crate::walk::concepts::numbered::schema::NumberedWalk<_, _, _, _, _,_> as ::core::convert::TryFrom<_>>::try_from((
-                $walk,
-                dictionaries,
-                || {
-                    fn select_table<I, R>(registrar: &R, _: &I) -> <R as $crate::walk::concepts::numbered::interface::LanguageRegistration<I>>::Table
-                    where
-                        I: ::instrumentation::Instruments,
-                        R: $crate::walk::concepts::numbered::interface::LanguageRegistration<I>,
-                    {
-                        $crate::walk::concepts::numbered::interface::LanguageRegistration::<I>::symbol_table(registrar)
-                    }
-                    select_table(&*registrar, &instruments)
-                },
-                ::core::clone::Clone::clone(&instruments),
-                {
-                    fn select_trees<I, R>(registrar: &R, _: &I) -> <R as $crate::walk::concepts::numbered::interface::LanguageRegistration<I>>::Trees
-                    where
-                        I: ::instrumentation::Instruments,
-                        R: $crate::walk::concepts::numbered::interface::LanguageRegistration<I>,
-                    {
-                        ::core::clone::Clone::clone($crate::walk::concepts::numbered::interface::LanguageRegistration::<I>::trees(registrar))
-                    }
-                    select_trees(&*registrar, &instruments)
-                },
-                $cells,
-            )).map(
-                |walk| {
-                    $crate::walk::concepts::numbered::interface::RegistrationServicePort::register(prepare(
-                        registrar,
-                        ::ryo_relations::description::types::LanguageName::from(::std::string::ToString::to_string(&$name)),
-                        $crate::connection::concepts::vocabulary::types::LanguageBuild::from(::std::string::ToString::to_string(
-                            $crate::language_crate_version!(),
-                        )),
-                        walk,
-                        $crate::link!(@project $project, instruments $(, $plan)?),
-                    ))
-                },
-            )
-        }
-    };
+    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, cells: $cells:expr, catalog: $catalog:expr, description: $description:expr, instruments: $instruments:expr, register: $registrar:expr $(,)?) => {{
+        let prepare = {
+            fn prepare<R,C>(
+                registrar: &mut R,
+                name: ::ryo_relations::description::types::LanguageName,
+                build: $crate::connection::types::LanguageBuild,
+                connection: C,
+            ) -> R::Pending<'_, C>
+            where
+                R: $crate::walk::concepts::numbered::interface::RegistrarServicePort,
+                C: $crate::connection::interface::ConnectionServicePort,
+            {
+                ::core::convert::From::from((registrar,name,build,connection))
+            }
+            prepare
+        };
+        let dictionaries = $dictionaries;
+        let instruments = $instruments;
+        let registrar = &mut *$registrar;
+        let author = $crate::author::factory::new(::core::clone::Clone::clone(&dictionaries),::core::clone::Clone::clone(&instruments));
+        let facts = $crate::connection::concepts::facts::factory::new($cells,::core::clone::Clone::clone(&instruments));
+        let visits = $crate::connection::concepts::file_visit::factory::new(facts,::core::clone::Clone::clone(&instruments));
+        $crate::walk::concepts::numbered::factory::new(
+            $walk,dictionaries,
+            || $crate::walk::concepts::numbered::interface::RegistrarServicePort::symbol_table(&*registrar),
+            ::core::clone::Clone::clone(&instruments),
+            ::core::clone::Clone::clone($crate::walk::concepts::numbered::interface::RegistrarServicePort::trees(&*registrar)),
+            visits,author,$catalog,$description,
+        ).map(|walk| {
+            let project = $crate::link!(@project $project, ::core::clone::Clone::clone(&instruments) $(, $plan)?);
+            let connection = $crate::connection::factory::new(walk,project,instruments);
+            $crate::walk::concepts::numbered::interface::RegistrationServicePort::register(prepare(
+                registrar,
+                ::ryo_relations::description::types::LanguageName::from(::std::string::ToString::to_string(&$name)),
+                $crate::connection::types::LanguageBuild::from(::std::string::ToString::to_string($crate::language_crate_version!())),
+                connection,
+            ))
+        })
+    }};
 }
 
 impl<T: FillItem> FillDispatch for T

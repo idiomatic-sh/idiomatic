@@ -2,8 +2,8 @@
 use super::interface::LanguagesServicePort;
 use super::service::LanguagesService;
 use super::types::Languages;
-use crate::connection::concepts::language_connection::interface::WalkEngineServicePort;
 use crate::connection::concepts::vocabulary::interface::VocabularyServicePort;
+use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use crate::project::concepts::linked::interface::LinkedServicePort;
 use instrumentation::Instruments;
 
