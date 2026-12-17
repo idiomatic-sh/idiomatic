@@ -440,30 +440,41 @@ fn a_step_of_65536_columns_is_refused_naming_what_was_counted() {
 fn classify_load_candidates_preserves_early_refusals_and_dense_worker_order() {
     let kit = Recorder::default();
     let service = super::factory::new(crate::graph::relations(Off), kit.clone());
-    let ids = [0_u32, 1, 2, 3, 4, 5].map(RuleOrdinal::from);
+    let ids = [0_u32, 1, 2, 3, 4, 5, 6].map(RuleOrdinal::from);
     let mut unwritten = cases::simple_rule(ids[2], 0, RuleCut::FileLocal);
     unwritten.emit = RuleEmit::Unwritten;
     let plan = cases::make_plan(
         Vec::new(),
-        vec![unwritten, cases::simple_rule(ids[3], 0, RuleCut::FileLocal)],
+        vec![
+            unwritten,
+            cases::simple_rule(ids[3], 0, RuleCut::FileLocal),
+            cases::simple_rule(ids[6], 0, RuleCut::FileLocal),
+        ],
         vec![
             unknown_kind(ids[1], "absent"),
             unknown_kind(ids[5], "later"),
         ],
     );
-    let order = ids.map(|ordinal| RuleOrderEntry {
-        ordinal,
-        role: if ordinal == ids[0] {
-            RuleRole::Observed
-        } else {
-            RuleRole::Emits
-        },
-    });
+    // Request order differs from both ordinal and plan order.
+    let order =
+        [ids[0], ids[6], ids[1], ids[2], ids[3], ids[4], ids[5]].map(|ordinal| RuleOrderEntry {
+            ordinal,
+            role: if ordinal == ids[0] {
+                RuleRole::Observed
+            } else {
+                RuleRole::Emits
+            },
+        });
     let refused = HashMap::from([(ids[5], RuleRefusal::NoEngineSchema)]);
     let classified = service.classify_load_candidates(&plan, &order, &refused);
-    assert_eq!(classified.workers.len(), 1);
-    assert_eq!(classified.workers[0].rule, ids[3]);
-    let [missing_kind, no_emit, ready, absent, early] = classified.slots.as_slice() else {
+    let [first_worker, second_worker] = classified.workers.as_slice() else {
+        panic!("expected two accepted workers");
+    };
+    assert_eq!(first_worker.rule, ids[6]);
+    assert_eq!(usize::from(first_worker.binding.0), 0);
+    assert_eq!(second_worker.rule, ids[3]);
+    assert_eq!(usize::from(second_worker.binding.0), 1);
+    let [first, missing_kind, no_emit, second, absent, early] = classified.slots.as_slice() else {
         panic!("expected one result per emitting rule");
     };
     assert!(matches!(missing_kind, CandidateSlot::Refused {
@@ -474,8 +485,14 @@ fn classify_load_candidates_preserves_early_refusals_and_dense_worker_order() {
             rule, refusal: RuleRefusal::Plan(PlanError::MissingEmit)
         } if *rule == expected));
     }
-    assert!(matches!(ready, CandidateSlot::Ready { rule, dense, .. }
-        if *rule == ids[3] && usize::from(*dense) == 0));
+    assert!(
+        matches!(first, CandidateSlot::Ready { rule, dense, plan_pos }
+        if *rule == ids[6] && usize::from(*dense) == 0 && usize::from(*plan_pos) == 2)
+    );
+    assert!(
+        matches!(second, CandidateSlot::Ready { rule, dense, plan_pos }
+        if *rule == ids[3] && usize::from(*dense) == 1 && usize::from(*plan_pos) == 1)
+    );
     assert!(matches!(early, CandidateSlot::Refused {
         rule, refusal: RuleRefusal::NoEngineSchema
     } if *rule == ids[5]));
