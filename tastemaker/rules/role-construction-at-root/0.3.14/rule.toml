@@ -704,7 +704,15 @@ let recursive = axis(from=typed, relation="syntax-child", direction=ancestor, do
 let own-types = select l.id as id, r.name as leaf from recursive as l join definitions as r on l.related = r.id;
 let own = union(left=local, right=own-types);
 let session-names = select l.path as id,l.file as file,l.alias as alias,r.target as leaf from session-paths as l join type-refs as r on l.path=r.id;
-let session-slots = select l.id as id,l.alias as alias,l.leaf as leaf from session-names as l join adjacent-types as r on l.file=r.file and l.leaf=r.binding;
+let candidate-records = select id,file,name from "defines" where kind="struct";
+let session-fields = select id from nodes where glob_any(kind,"{record-field,tuple-field}");
+let ref-nodes = select r.id as id from session-fields as l join children-of as r on l.id=r.parent where r.kind="ref-type";
+let borrowed-records = axis(from=candidate-records,relation="syntax-child",direction=descendant,domain=ref-nodes);
+let session-structs = select l.file as file,l.leaf as leaf from declared-types as l join borrowed-records as r on l.file=r.file and l.leaf=r.name;
+let record-modules = capture(from=session-structs,path="file",pattern="{*folder}/{unit}.rs",captures=["folder","unit"]);
+let available-records = select l.file as file,r.unit as unit,r.leaf as leaf from eligible-factories as l join record-modules as r on l.scope=r.folder;
+let imported-records = select l.file as file,l.binding as binding from adjacent-types as l join available-records as r on l.file=r.file where l.target=concat("super::",r.unit,"::",r.leaf);
+let session-slots = select l.id as id,l.alias as alias,l.leaf as leaf from session-names as l join imported-records as r on l.file=r.file and l.leaf=r.binding;
 let lifetime-slots = select l.id as id,l.leaf as leaf,r.name as name from session-slots as l join lifetime-params as r on l.alias=r.item;
 let session-maps = select l.id as id,l.leaf as leaf from lifetime-slots as l join lifetime-words as r on l.id=r.path and l.name=r.name;
 let local-sites = union(left=own,right=session-maps);
@@ -4143,3 +4151,16 @@ mod other {
 }
 '''
 then.findings = [{path="crates/sample/src/local/factory.rs",line=7}]
+
+[[scenarios]]
+id = "factory-phantom-lifetime"
+scenario = "A lifetime in a marker does not borrow working storage."
+given.files.'crates/sample/src/local/adapter.rs' = 'pub(super) struct Owner; impl EnginePort for Owner {}'
+given.files.'crates/sample/src/local/session.rs' = "pub(super) struct View<'a>(std::marker::PhantomData<&'a Data>); impl ReadPort for View<'_> {}"
+given.files.'crates/sample/src/local/factory.rs' = '''
+use super::adapter::Owner;
+use super::session::View;
+pub(crate) fn new(data: Data) -> impl EnginePort { super::adapter::Owner::new(data) }
+impl Views for Owner { type Output<'a> = View<'a>; }
+'''
+then.findings = [{path="crates/sample/src/local/factory.rs",line=4}]
