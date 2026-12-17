@@ -3,11 +3,11 @@ engine_revision = "typed-path"
 [[files]]
 path = "input.txt"
 roles = ["input"]
-sha256 = "2873f79a86c0d8b3335cd7731b0ecf7dd4301eb19a82ef7a1cba7589b5252261"
+sha256 = "8bf50172b962773a2d84ff1fb98b73d53615ccea71fc3511786230fa8c8d4346"
 [[files]]
 path = "expected.txt"
 roles = ["expected"]
-sha256 = "41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d"
+sha256 = "b8bb034f9b63bd0254fbc7c157cae746c75853f4643d6cea844dc48ddb57f522"
 [[points]]
 operation = "classify"
 point = "reader.classify"
