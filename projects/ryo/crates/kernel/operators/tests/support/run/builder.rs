@@ -162,17 +162,23 @@ pub(crate) fn unary_with(
     )
 }
 /// Select each execution collaborator before binding the worker.
-pub(crate) fn execution<I: Instruments>(
+pub(crate) fn execution<I>(
     kit: I,
     words: impl InternServicePort,
-) -> impl ExecutionPoliciesServicePort<Execution: ExecutionBindingServicePort<Kit = I>> {
+) -> impl ExecutionPoliciesServicePort<Execution: ExecutionBindingServicePort<Kit = I>>
+where
+    I: Instruments,
+{
     execution_with_unary(kit.clone(), unary(kit, words))
 }
 /// Retain every native scan choice outside the selected unary worker.
-fn execution_with_unary<I: Instruments>(
+fn execution_with_unary<I>(
     kit: I,
     unary: impl UnaryBindingServicePort + Clone + Send + Sync,
-) -> impl ExecutionPoliciesServicePort<Execution: ExecutionBindingServicePort<Kit = I>> {
+) -> impl ExecutionPoliciesServicePort<Execution: ExecutionBindingServicePort<Kit = I>>
+where
+    I: Instruments,
+{
     execution_with_scans(
         kit.clone(),
         unary,
@@ -189,14 +195,17 @@ fn execution_with_unary<I: Instruments>(
     )
 }
 /// Bind the same worker with caller-supplied scan and output policies.
-pub(crate) fn execution_with_scans<I: Instruments>(
+pub(crate) fn execution_with_scans<I>(
     kit: I,
     unary: impl UnaryBindingServicePort + Clone + Send + Sync,
     writers: impl WritersServicePort + Clone + Send + Sync,
     paired: impl PairedBindingServicePort + Clone + Send + Sync,
     axis: impl AxisBindingServicePort + Clone + Send + Sync,
     selection: impl SelectionBindingServicePort + Clone + Send + Sync,
-) -> impl ExecutionPoliciesServicePort<Execution: ExecutionBindingServicePort<Kit = I>> {
+) -> impl ExecutionPoliciesServicePort<Execution: ExecutionBindingServicePort<Kit = I>>
+where
+    I: Instruments,
+{
     let tables = ops::run::concepts::native_tables::factory::new(kit.clone(), writers.clone());
     ops::kernels::concepts::execution_policies::factory::new(
         kit.clone(),

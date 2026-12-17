@@ -1,10 +1,10 @@
 //! Verify one command per fresh output, exact rollback and reuse.
 use super::super::super::interface::WritersServicePort;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
+use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use crate::test_dispatch;
 use crate::test_tables::{Store, TestTable};
 use instrumentation::Off;

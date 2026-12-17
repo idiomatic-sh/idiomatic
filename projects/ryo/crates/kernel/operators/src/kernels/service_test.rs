@@ -1,5 +1,4 @@
 //! Run the real dispatch boundary with one swapped operation.
-use super::concepts::paired_binding::interface::PairedBindingServicePort;
 use super::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use super::service::KernelsService;
 use crate::active_kernel::interface::ActiveKernelSessionServicePort;
@@ -96,7 +95,6 @@ pub(crate) fn worker<I, Words>(
     kit: I,
 ) -> impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync>
 + KernelsServicePort<Store<true>>
-+ PairedBindingServicePort
 + OrderedSetsBindingServicePort
 + WorkerPoliciesServicePort<
     Policies: ExecutionPoliciesServicePort<Execution: ExecutionBindingServicePort<Kit = I>>,

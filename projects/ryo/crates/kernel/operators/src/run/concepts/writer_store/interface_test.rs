@@ -1,5 +1,5 @@
 //! Probe ordering and null handling must agree with the caller's join policy.
-use super::interface::WriterStoreServicePort;
+use super::interface::WriterStoreServicePort as _;
 use crate::operands::types::NullKeyPolicy;
 use crate::run::concepts::writers::{
     factory, interface::WriterSessionServicePort as _, service_test,

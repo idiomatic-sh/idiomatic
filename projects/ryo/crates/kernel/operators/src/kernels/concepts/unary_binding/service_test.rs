@@ -34,7 +34,7 @@ use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::SourceMatchesArguments;
 use crate::operator_catalog::types::{OperatorCall, OperatorName, RenderSyntaxArguments};
-use crate::run::concepts::group_keys::interface::GroupKeysServicePort;
+use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
@@ -359,25 +359,9 @@ fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
     }
 }
 
-fn check(
-    service: &(
-         impl UnaryBindingServicePort<
-        Kit = Recorder,
-        Graph: GraphIndexBindingServicePort<Kit = Recorder>,
-        Groups: RowGroupsServicePort<Kit = ScanRecorder>,
-        Dictionary: CaptureDictionary<Traversal = Skip>,
-        Occurrences = Reject,
-    > + Clone
-         + Send
-         + Sync
-     ),
-    walks: &Arc<AtomicUsize>,
-    matches: &Arc<AtomicUsize>,
+fn check_row_groups(
+    service: &impl GroupWorkerServicePort<Groups: RowGroupsServicePort<Kit = ScanRecorder>>,
 ) {
-    const CLOSURE: &str =
-        "ryo_operators::operator_catalog::collections::operators::closure::item::run";
-    const INDEX: &str = "operators.kernel.closure.adjacency";
-    assert_eq!(service.graph_reads().observer(), &Calls(INDEX, 0));
     assert_eq!(
         service.row_groups().operation_observer().scope,
         "group keys"
@@ -413,6 +397,28 @@ fn check(
         [RowNumber::from(1), RowNumber::from(2)]
     );
     assert_eq!(events, &Calls(first_rows, 1));
+}
+
+fn check(
+    service: &(
+         impl UnaryBindingServicePort<
+        Kit = Recorder,
+        Graph: GraphIndexBindingServicePort<Kit = Recorder>,
+        Groups: RowGroupsServicePort<Kit = ScanRecorder>,
+        Dictionary: CaptureDictionary<Traversal = Skip>,
+        Occurrences = Reject,
+    > + Clone
+         + Send
+         + Sync
+     ),
+    walks: &Arc<AtomicUsize>,
+    matches: &Arc<AtomicUsize>,
+) {
+    const CLOSURE: &str =
+        "ryo_operators::operator_catalog::collections::operators::closure::item::run";
+    const INDEX: &str = "operators.kernel.closure.adjacency";
+    assert_eq!(service.graph_reads().observer(), &Calls(INDEX, 0));
+    check_row_groups(service);
     assert_eq!(service.operation_observer(), &Calls(CLOSURE, 0));
     let NodeTable::Materialized(output) = run(OperatorName::Closure, service.clone()).unwrap()
     else {

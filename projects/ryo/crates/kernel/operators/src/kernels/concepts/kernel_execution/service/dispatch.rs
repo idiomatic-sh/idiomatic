@@ -1,5 +1,5 @@
 //! Advance the active operator or roll back its incomplete work.
-use super::super::interface::KernelExecutionServicePort;
+use super::super::interface::KernelExecutionServicePort as _;
 use super::GraphReads;
 use super::KernelExecutionService;
 use super::Keyed;
@@ -13,16 +13,16 @@ use crate::kernels::concepts::execute::schema::{
 use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
-use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
-use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort;
+use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort as _;
+use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort as _;
 use crate::kernels::concepts::ordered_sets::types::RightAccess;
-use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort;
+use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort as _;
 use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
 use crate::kernels::concepts::restricted_binding::interface::RestrictedBindingServicePort;
-use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
 use crate::kernels::concepts::seeded_projection_binding::interface::SeededProjectionBindingServicePort;
 use crate::kernels::concepts::step_policies::interface::StepPoliciesServicePort;
-use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort as _;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::output_binding::interface::BaseOutput;

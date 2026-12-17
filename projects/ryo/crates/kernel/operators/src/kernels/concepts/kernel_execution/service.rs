@@ -8,7 +8,7 @@ use crate::kernels::concepts::execute::interface::ExecuteSessionServicePort as _
 use crate::kernels::concepts::execute::schema::{KernelProgress, KernelState, PrimaryCount};
 use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
-use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
+use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort as _;
 use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::step_policies::interface::StepPoliciesServicePort;

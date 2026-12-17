@@ -17,7 +17,7 @@ use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
-use crate::operator_catalog::types::AntijoinArguments;
+use crate::operator_catalog::types::{AntijoinArguments, AsOfArguments, OrderedMatchArguments};
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
@@ -680,12 +680,7 @@ fn check_session<'scope, 'frame, Session>(
     let near = &nearest.as_ref()[first];
     let pair = &matched.as_ref()[first];
     let args = antijoin_args(excluded);
-    let OperatorCall::AsOf(as_of) = &near.call else {
-        panic!("nearest arguments")
-    };
-    let OperatorCall::OrderedMatch(ordered) = &pair.call else {
-        panic!("ordered arguments")
-    };
+    let (as_of, ordered) = pair_arguments(near, pair);
     let merged = combined.binding.as_deref().unwrap();
     let membership = common.binding.as_deref().unwrap();
     let text = TestTable::from_rows(shape, &[]);
@@ -818,12 +813,7 @@ where
     let near = &nearest.as_ref()[first];
     let pair = &matched.as_ref()[first];
     let args = antijoin_args(excluded);
-    let OperatorCall::AsOf(as_of) = &near.call else {
-        panic!("nearest arguments")
-    };
-    let OperatorCall::OrderedMatch(ordered) = &pair.call else {
-        panic!("ordered arguments")
-    };
+    let (as_of, ordered) = pair_arguments(near, pair);
     let merged = combined.binding.as_deref().unwrap();
     let membership = common.binding.as_deref().unwrap();
     let text = TestTable::from_rows(shape, &[]);
@@ -891,9 +881,7 @@ where
         Err(OperatorFault::WrongOperation)
     );
     assert_eq!(service.run_paired(pair, &source, &source), Ok(()));
-    assert_eq!(service.rows(rows), Ok(()));
-    assert_eq!(service.rows(merged), Err(OperatorFault::Unbound));
-    assert_eq!(service.rows(rows), Ok(()));
+    check_rows_recovery(&mut service, rows, merged);
     drop(service);
     assert_eq!(worker.outputs(), &Loans(2));
     assert!(matches!(frame.output, NodeTable::Empty));
@@ -916,4 +904,27 @@ fn antijoin_args(node: &BoundNode) -> &AntijoinArguments {
         panic!("antijoin arguments")
     };
     args
+}
+
+fn pair_arguments<'a>(
+    near: &'a BoundNode,
+    pair: &'a BoundNode,
+) -> (&'a AsOfArguments, &'a OrderedMatchArguments) {
+    let OperatorCall::AsOf(as_of) = &near.call else {
+        panic!("nearest arguments")
+    };
+    let OperatorCall::OrderedMatch(ordered) = &pair.call else {
+        panic!("ordered arguments")
+    };
+    (as_of, ordered)
+}
+
+fn check_rows_recovery<'scope, 'frame>(
+    service: &mut impl OrderedSetsServicePort<'scope, 'frame, Store>,
+    rows: &PreparedStep,
+    merged: &PreparedStep,
+) {
+    assert_eq!(service.rows(rows), Ok(()));
+    assert_eq!(service.rows(merged), Err(OperatorFault::Unbound));
+    assert_eq!(service.rows(rows), Ok(()));
 }

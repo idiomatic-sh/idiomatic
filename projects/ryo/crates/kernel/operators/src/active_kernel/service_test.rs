@@ -1,5 +1,5 @@
 //! Verify refused requests leave no output and complete both recorder spans.
-use super::interface::{ActiveKernelServicePort, ActiveKernelSessionServicePort};
+use super::interface::{ActiveKernelServicePort, ActiveKernelSessionServicePort as _};
 use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::service_test;
 use crate::kernels::types::KernelOutcome;
@@ -44,7 +44,10 @@ impl PartialEq<ExpectedKernel> for KernelOutcome<TestTable> {
     }
 }
 
-fn check<W: ActiveKernelServicePort<Kit = Recorder>>(worker: &W) {
+fn check<W>(worker: &W)
+where
+    W: ActiveKernelServicePort<Kit = Recorder>,
+{
     let point = "ryo_operators::active_kernel::service::kernel";
     assert_eq!(worker.observer(), &Calls(point, 0));
     let (shape, _, _) = service_test::unary();

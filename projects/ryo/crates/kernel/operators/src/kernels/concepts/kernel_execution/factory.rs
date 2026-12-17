@@ -4,6 +4,9 @@ use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServ
 use instrumentation::Instruments;
 
 /// Measure each handoff with the selected observer.
-pub fn new<I: Instruments>(kit: I) -> impl ExecutionBindingServicePort<Kit = I> {
+pub fn new<I>(kit: I) -> impl ExecutionBindingServicePort<Kit = I>
+where
+    I: Instruments,
+{
     KernelExecutionService::new(kit)
 }

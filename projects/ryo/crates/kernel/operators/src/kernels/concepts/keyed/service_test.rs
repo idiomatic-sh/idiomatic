@@ -1,5 +1,5 @@
 //! Verify keyed antijoin probes and restricted as-of evaluation.
-use super::interface::{KeyedProbeServicePort, KeyedServicePort};
+use super::interface::{KeyedProbeServicePort as _, KeyedServicePort};
 use super::schema::{Form, PairEquijoinColumns, ProbeEligibility, ProbePlan};
 use crate::compare::types::Scalar;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};

@@ -151,7 +151,10 @@ fn last_words(table: &TestTable) -> Vec<u64> {
         .collect()
 }
 
-fn check_other_kinds<V: TraversalServicePort>(policy: &V) {
+fn check_other_kinds<V>(policy: &V)
+where
+    V: TraversalServicePort,
+{
     let physical = crate::builder::execution(Off, ryo_symbols::factory::new(Off));
     for (kind, expected) in [
         (OperatorName::SubtreeClass, vec![0, 0, 0, 0]),

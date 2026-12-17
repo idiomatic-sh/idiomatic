@@ -256,7 +256,7 @@ fn missing_second_projection_discards_the_partial_pair_in_both_modes() {
 }
 
 /// Exercise the same selected session constructor as the kernel worker.
-pub(crate) fn open<'a, O, B, S, W, R, T: SelectionPathsBindingServicePort>(
+pub(crate) fn open<'a, O, B, S, W, R, T>(
     policy: &'a T,
     owner: &'a O,
     policies: &'a B,
@@ -266,6 +266,7 @@ pub(crate) fn open<'a, O, B, S, W, R, T: SelectionPathsBindingServicePort>(
     scratch: SelectScratch<'a>,
 ) -> T::Session<'a, O, B, S, W, R>
 where
+    T: SelectionPathsBindingServicePort,
     O: EvaluationBindingServicePort + GroupWorkerServicePort + 'a,
     B: SelectionBindingServicePort + 'a,
     S: TableRead + 'a,

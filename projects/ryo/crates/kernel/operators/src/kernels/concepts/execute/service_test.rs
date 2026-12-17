@@ -323,7 +323,10 @@ fn ordered_dispatch_uses_the_traversal_observer_instead_of_the_unary_observer() 
     assert_eq!(unary, Calls(ordered, 0));
 }
 
-fn check_walk<E: ExecuteServicePort>(worker: &E) {
+fn check_walk<E>(worker: &E)
+where
+    E: ExecuteServicePort,
+{
     let physical = crate::builder::execution(Off, ryo_symbols::factory::new(Off));
     let mut work = test_operations::workload(OperatorName::OrderedDfs, 4, Off).unwrap();
     let tables = work.input.tables.clone();

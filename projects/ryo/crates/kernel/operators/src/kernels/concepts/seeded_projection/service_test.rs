@@ -110,7 +110,7 @@ fn check(
 }
 
 /// Exercise the same selected session constructor as the kernel worker.
-pub(crate) fn open<'a, D, G, C, S, T: SeededProjectionBindingServicePort>(
+pub(crate) fn open<'a, D, G, C, S, T>(
     policy: &'a T,
     driver: &'a D,
     graph: &'a G,
@@ -120,6 +120,7 @@ pub(crate) fn open<'a, D, G, C, S, T: SeededProjectionBindingServicePort>(
     writer: S::Writer,
 ) -> T::Session<'a, D, G, C, S>
 where
+    T: SeededProjectionBindingServicePort,
     D: TableColumnsServicePort + 'a,
     G: GraphIndexBindingServicePort + 'a,
     C: ColumnReadServicePort + 'a,

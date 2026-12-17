@@ -4,6 +4,9 @@ use crate::kernels::concepts::restricted_binding::interface::RestrictedBindingSe
 use instrumentation::Instruments;
 
 /// Supply the recorder before any file or table is borrowed.
-pub fn new<I: Instruments>(kit: I) -> impl RestrictedBindingServicePort<Kit = I> {
+pub fn new<I>(kit: I) -> impl RestrictedBindingServicePort<Kit = I>
+where
+    I: Instruments,
+{
     RestrictedService::new(kit)
 }

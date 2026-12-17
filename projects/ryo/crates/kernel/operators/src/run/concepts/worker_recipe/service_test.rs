@@ -112,7 +112,7 @@ where
     assert_eq!(buffers.scratch.temporaries[0].rows_as_words(), [[5], [9]]);
     assert_eq!(buffers.store.pooled_tables(), 1);
     W::Session::from((worker, FrameLoan(&mut buffers))).release_temporaries(0.into());
-    assert!(buffers.scratch.temporaries.is_empty());
+    assert_eq!(buffers.scratch.temporaries.len(), 0);
     assert_eq!(buffers.store.pooled_tables(), 2);
     let events = &worker.observer().events;
     assert_eq!(

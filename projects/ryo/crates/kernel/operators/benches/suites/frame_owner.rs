@@ -4,7 +4,7 @@ use crate::fixtures::{Invocation, Oracle};
 use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
-use instrumentation::{Instruments, MeasurementCount, Off};
+use instrumentation::{Instruments as _, MeasurementCount, Off};
 use ryo_operators::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort as _;
 use ryo_operators::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use ryo_operators::operator_catalog::errors::OperatorFault;

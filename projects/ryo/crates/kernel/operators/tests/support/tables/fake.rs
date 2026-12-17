@@ -82,7 +82,7 @@ impl PartialEq for Contents {
 }
 // Row-major literals describe numeric columns named by their zero-based position.
 impl<const HEIGHT: usize, const WIDTH: usize> PartialEq<[[u64; WIDTH]; HEIGHT]> for TestTable {
-    fn eq(&self, expected: &[[u64; WIDTH]; HEIGHT]) -> bool {
+    fn eq(&self, other: &[[u64; WIDTH]; HEIGHT]) -> bool {
         self.0.rows == HEIGHT
             && self.0.shape.as_ref().len() == WIDTH
             && self
@@ -100,7 +100,7 @@ impl<const HEIGHT: usize, const WIDTH: usize> PartialEq<[[u64; WIDTH]; HEIGHT]> 
                 column.len() == HEIGHT
                     && column
                         .iter()
-                        .zip(expected)
+                        .zip(other)
                         .all(|(&cell, row)| row.get(index).copied() == Some(u64::from(cell)))
             })
     }

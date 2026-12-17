@@ -9,12 +9,12 @@ use crate::kernels::concepts::execute::schema::{
     KernelProgress, KernelState, PairDescent, PairPartner, PairProbeOutcome, PairProbeState,
     RestrictedSelectFrame, SubgraphDescent,
 };
-use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
-use crate::kernels::concepts::partner_descent::interface::PartnerDescentServicePort;
+use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort as _;
+use crate::kernels::concepts::partner_descent::interface::PartnerDescentServicePort as _;
 use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort;
 use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
 use crate::kernels::concepts::restricted_binding::interface::RestrictedBindingServicePort;
-use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
 use crate::kernels::concepts::selection_paths_binding::interface::SelectionPathsBindingServicePort;
 use crate::kernels::concepts::step_policies::interface::StepPoliciesServicePort;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;

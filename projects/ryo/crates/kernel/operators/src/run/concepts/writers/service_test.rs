@@ -1,5 +1,5 @@
 //! Verify temporary table writers and empty source allocation.
-use super::interface::{WriterSessionServicePort, WritersServicePort};
+use super::interface::{WriterSessionServicePort as _, WritersServicePort};
 use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::operands::types::NullKeyPolicy;
@@ -37,11 +37,14 @@ where
 }
 
 /// Prepare the fixture output before testing the consuming kernel.
-pub(crate) fn prepare<S: Tables>(
+pub(crate) fn prepare<S>(
     buffers: &mut FileBuffers<S>,
     slot: WriterSlot,
     shape: &Shape,
-) -> PreparedShapeId {
+) -> PreparedShapeId
+where
+    S: Tables,
+{
     session(&super::factory::new(Off), buffers).ensure_output_slot(slot, shape)
 }
 
@@ -225,8 +228,9 @@ pub(crate) fn check_prepared(writers: &impl WritersServicePort) {
     );
 }
 
-fn check_store<W: WritersServicePort, S>(writers: &W, buffers: &mut FileBuffers<S>)
+fn check_store<W, S>(writers: &W, buffers: &mut FileBuffers<S>)
 where
+    W: WritersServicePort,
     S: WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
 {
     let shape = test_dispatch::numeric_shape(2);
@@ -269,12 +273,13 @@ where
     check_store_publication(writers, buffers, &shape);
 }
 
-fn check_gathered_rows<W: WritersServicePort, S>(
+fn check_gathered_rows<W, S>(
     writers: &W,
     buffers: &mut FileBuffers<S>,
     shape: &Shape,
     source: &TestTable,
 ) where
+    W: WritersServicePort,
     S: WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
 {
     let reader = buffers.store.read(source);
@@ -349,11 +354,9 @@ fn check_gathered_rows<W: WritersServicePort, S>(
     );
 }
 
-fn check_store_publication<W: WritersServicePort, S>(
-    writers: &W,
-    buffers: &mut FileBuffers<S>,
-    shape: &Shape,
-) where
+fn check_store_publication<W, S>(writers: &W, buffers: &mut FileBuffers<S>, shape: &Shape)
+where
+    W: WritersServicePort,
     S: WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
 {
     let node = 2.into();
@@ -377,14 +380,17 @@ fn check_store_publication<W: WritersServicePort, S>(
         .writer(node, 1.into())
         .unwrap();
     TableWriteServicePort::row(&mut retry, &[17.into(), 4.into()]);
-    let prior = PORTS.replace(Some(Vec::new()));
+    let before_retry = PORTS.replace(Some(Vec::new()));
     let completed = buffers.store.finish_output(retry, Ok(())).unwrap();
     let NodeTable::Materialized(TableHandle::Owned(published)) =
         buffers.store.publish_output(Some(completed))
     else {
         panic!("the retry must publish an owned table");
     };
-    assert_eq!(PORTS.replace(prior).unwrap(), [PortCall::Read(recycled)]);
+    assert_eq!(
+        PORTS.replace(before_retry).unwrap(),
+        [PortCall::Read(recycled)]
+    );
     assert_eq!(Arc::as_ptr(published.as_ref()).addr(), recycled);
     assert_eq!(published, TestTable::from_rows(shape, &[&[17, 4]]));
     let temp = W::Session::from((writers, FrameLoan(&mut *buffers)))
@@ -417,6 +423,14 @@ fn check_store_publication<W: WritersServicePort, S>(
         buffers.scratch.temporaries[0].as_ref()
     ));
 
+    check_stale_slot(writers, buffers, shape);
+}
+
+fn check_stale_slot<W, S>(writers: &W, buffers: &mut FileBuffers<S>, shape: &Shape)
+where
+    W: WritersServicePort,
+    S: WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
+{
     // A stale output slot cannot publish a table or retain a partial source.
     let stale = 3.into();
     assert_eq!(
@@ -572,12 +586,14 @@ where
     assert_eq!(cancelled_store.pooled_tables(), 1);
 }
 
-fn check_reuse<W: WritersServicePort>(
+fn check_reuse<W>(
     service: &W,
     buffers: &mut FileBuffers<Store<true>>,
     parent: &Shape,
     symbol: &Shape,
-) {
+) where
+    W: WritersServicePort,
+{
     let third = WriterSlot::Output(9.into());
     let same_symbol = Shape::from(symbol.as_ref().to_vec());
     let mut next = W::Session::from((service, FrameLoan(&mut *buffers)));

@@ -1061,11 +1061,35 @@ where
     );
 }
 
-fn write_pair<W: WritersServicePort>(writers: &W, store: &mut Store, shape: &Shape) -> TestTable {
+fn write_pair<W>(writers: &W, store: &mut Store, shape: &Shape) -> TestTable
+where
+    W: WritersServicePort,
+{
     let mut writer = W::Writer::from((writers, store, shape, 2.into()));
     writer.row(&[13.into(), 17.into()]);
     writer.row(&[23.into(), 29.into()]);
     writer.finish_lazy_table(Ok(())).unwrap()
+}
+
+fn check_writers<S>(service: &S, store: &mut Store, finish: &'static str) -> TestTable
+where
+    S: ExecutionPoliciesServicePort,
+    S::Writers: WritersServicePort<Kit = Recorder> + PartialEq<Loans> + Debug,
+{
+    let shape = crate::test_dispatch::numeric_shape(2);
+    assert_eq!(service.writers(), &Loans(0));
+    let empty = <S::Writers as WritersServicePort>::Writer::from((
+        service.writers(),
+        &mut *store,
+        &shape,
+        2.into(),
+    ));
+    assert!(matches!(empty.finish_lazy(Ok(())), Ok(WrittenTable::Empty)));
+    assert_eq!(service.writers().observer(), &Calls(finish, 1));
+    let table = write_pair(service.writers(), store, &shape);
+    assert_eq!(table.rows_as_words(), [[13, 17], [23, 29]]);
+    assert_eq!(service.writers(), &Loans(2));
+    table
 }
 
 fn check<S>(service: &S)
@@ -1126,19 +1150,7 @@ where
     ));
 
     assert_eq!(service.native().observer(), &Calls(probe, 1));
-    let shape = crate::test_dispatch::numeric_shape(2);
-    assert_eq!(service.writers(), &Loans(0));
-    let empty = <S::Writers as WritersServicePort>::Writer::from((
-        service.writers(),
-        &mut run.buffers.store,
-        &shape,
-        2.into(),
-    ));
-    assert!(matches!(empty.finish_lazy(Ok(())), Ok(WrittenTable::Empty)));
-    assert_eq!(service.writers().observer(), &Calls(finish, 1));
-    let table = write_pair(service.writers(), &mut run.buffers.store, &shape);
-    assert_eq!(table.rows_as_words(), [[13, 17], [23, 29]]);
-    assert_eq!(service.writers(), &Loans(2));
+    let table = check_writers(service, &mut run.buffers.store, finish);
     assert_eq!(service.scans(), &Loans(0));
     let publication = Publication(NodeTable::Materialized(TableHandle::Owned(table)));
     assert_eq!(

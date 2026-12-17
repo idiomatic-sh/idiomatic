@@ -1,5 +1,5 @@
 //! Bind a worker to its catalog, selection and execution policies.
-use super::concepts::kernel_execution::interface::KernelExecutionServicePort;
+use super::concepts::kernel_execution::interface::KernelExecutionServicePort as _;
 use super::concepts::recipe_binding::interface::RecipeBindingServicePort;
 use super::interface::KernelsServicePort;
 use super::types::{DispatchFrame, KernelOutcome, KernelRun};
@@ -284,6 +284,8 @@ where
     R: FileResourcesServicePort,
 {
     fn kernel(self, step: &PreparedStep) -> KernelOutcome<S::Table> {
+        type Activation<K> =
+            <<K as WorkerPoliciesServicePort>::Policies as StepPoliciesServicePort>::Activation;
         let worker = self.worker;
         let loan = self.frame;
         let run = loan.run;
@@ -314,8 +316,6 @@ where
                 output: frame.output,
             }
         };
-        type Activation<K> =
-            <<K as WorkerPoliciesServicePort>::Policies as StepPoliciesServicePort>::Activation;
         <Activation<K> as ActiveKernelServicePort>::Session::<'_, S, _>::from((policy, operation))
             .kernel(step)
     }

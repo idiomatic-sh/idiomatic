@@ -7,11 +7,11 @@ use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::execute::schema::{
     PairDescent, PairProbeOutcome, PairProbeState, RestrictedSelectFrame,
 };
-use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
+use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort as _;
 use crate::kernels::concepts::partner_descent::interface::PartnerDescentServicePort;
 use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
 use crate::kernels::concepts::restricted_binding::interface::RestrictedBindingServicePort;
-use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
 use crate::kernels::concepts::selection_paths_binding::interface::SelectionPathsBindingServicePort;
 use crate::kernels::concepts::step_policies::interface::StepPoliciesServicePort;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
@@ -243,10 +243,11 @@ where
             });
             return Ok(None);
         }
-        let eq_next = if let (Some(step), Some(Producer::Node(other_id))) = (
+        let next_phase = if let (Some(step), Some(Producer::Node(other_id))) = (
             target_node.binding.as_ref(),
             target_node.producers.get(usize::from(other_ord)),
-        ) && let BoundOperation::Select(inner_sel) = &step.as_ref().as_ref().data
+        ) && let BoundOperation::Select(inner_sel) =
+            &step.as_ref().as_ref().data
             && let ProbePlan::Keyed(eq_cols) = <Keyed<O> as KeyedServicePort>::Probe::from((
                 self.owner.policies().scans().keyed(),
                 &*self.run.buffers,
@@ -270,14 +271,15 @@ where
                 filtered_rows,
             )? == ProbeEligibility::Eligible
         {
-            let next_keys = self
-                .run
-                .buffers
-                .store
-                .each_key(&filtered_source, eq_cols.kept);
-            Some((*other_id, eq_cols.partner, next_keys))
+            let store = &self.run.buffers.store;
+            PairProbePhase::Descend {
+                target_id: *other_id,
+                target_col: eq_cols.partner,
+                keys: store.each_key(&filtered_source, eq_cols.kept),
+                policy: NullKeyPolicy::SkipNull,
+            }
         } else {
-            None
+            PairProbePhase::Unwind { current: None }
         };
         probe.stack.push(PendingPairFrame::Select {
             id: target_id,
@@ -286,15 +288,7 @@ where
             other_source: other_ord,
             filtered_source,
         });
-        probe.phase = Some(match eq_next {
-            Some((next_id, next_col, next_keys)) => PairProbePhase::Descend {
-                target_id: next_id,
-                target_col: next_col,
-                keys: next_keys,
-                policy: NullKeyPolicy::SkipNull,
-            },
-            None => PairProbePhase::Unwind { current: None },
-        });
+        probe.phase = Some(next_phase);
         Ok(None)
     }
 

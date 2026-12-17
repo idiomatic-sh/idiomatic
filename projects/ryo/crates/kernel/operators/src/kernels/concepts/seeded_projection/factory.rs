@@ -4,6 +4,9 @@ use crate::kernels::concepts::seeded_projection_binding::interface::SeededProjec
 use instrumentation::Instruments;
 
 /// Supply the recorder before any file or table is borrowed.
-pub fn new<I: Instruments>(kit: I) -> impl SeededProjectionBindingServicePort<Kit = I> {
+pub fn new<I>(kit: I) -> impl SeededProjectionBindingServicePort<Kit = I>
+where
+    I: Instruments,
+{
     SeededProjectionService::new(kit)
 }

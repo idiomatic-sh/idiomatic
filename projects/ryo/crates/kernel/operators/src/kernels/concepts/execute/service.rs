@@ -497,6 +497,10 @@ where
                 } else {
                     FileDomain::General
                 };
+                let unary = UnaryStep {
+                    operation: &node.call,
+                    recipe: step,
+                };
                 let mode = writer_mode(&node.call);
                 if mode != UnaryWriterMode::LazyRows {
                     let mut out = if mode == UnaryWriterMode::EagerColumnar {
@@ -527,13 +531,7 @@ where
                         &mut out,
                         UnaryScratch::from(&mut run.buffers.scratch),
                     ))
-                    .columns(
-                        UnaryStep {
-                            operation: &node.call,
-                            recipe: step,
-                        },
-                        shape,
-                    )?;
+                    .columns(unary, shape)?;
                     let result = TableWriteServicePort::finish(out);
                     run.output = run.buffers.store.publish_output(Some(result));
                     return Ok(());
@@ -567,13 +565,7 @@ where
                         &mut out,
                         scratch,
                     ))
-                    .rows(
-                        UnaryStep {
-                            operation: &node.call,
-                            recipe: step,
-                        },
-                        &ctx,
-                    );
+                    .rows(unary, &ctx);
                     out.finish_lazy(outcome)?.into()
                 };
                 run.output = run.buffers.store.publish_output(result);

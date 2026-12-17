@@ -397,7 +397,7 @@ where
         rejected_walk.reachable_from(&wrong_width, origin),
         Err(GraphFault::ShapeMismatch)
     );
-    assert!(values.is_empty());
+    assert_eq!(values.len(), 0);
     let walk = W::Walk::from((worker, &columns, &mut scratch, |word: CellWord| {
         values.push(u64::from(word));
     }));
@@ -444,7 +444,7 @@ fn check_publication<W, C>(
         damaged.write_graph(Destinations::Reachable),
         Err(GraphFault::ShapeMismatch)
     );
-    assert!(rejected.finish().rows_as_words().is_empty());
+    assert_eq!(rejected.finish().rows_as_words().len(), 0);
     scratch.edges.outgoing = outgoing;
 
     let mut recovered = TestWriter::new(shape);
@@ -456,7 +456,7 @@ fn check_publication<W, C>(
     let mut fixed_points = TestWriter::new(shape);
     let fixed = W::Publish::from((worker, columns, scratch, &mut fixed_points));
     assert_eq!(fixed.write_graph(Destinations::Fixed), Ok(()));
-    assert!(fixed_points.finish().rows_as_words().is_empty());
+    assert_eq!(fixed_points.finish().rows_as_words().len(), 0);
 }
 
 #[test]

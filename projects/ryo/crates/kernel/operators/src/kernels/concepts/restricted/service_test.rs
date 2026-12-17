@@ -186,13 +186,14 @@ fn check(service: &mut impl RestrictedServicePort<Store>) {
 mod union;
 
 /// Exercise the same selected session constructor as the kernel worker.
-pub(crate) fn open<'a, 'input, O, S, T: RestrictedBindingServicePort>(
+pub(crate) fn open<'a, 'input, O, S, T>(
     policy: &'a T,
     owner: &'a O,
     buffers: &'a mut FileBuffers<S>,
     inputs: &'a [S::Reader<'input>],
 ) -> T::Session<'a, 'input, O, S>
 where
+    T: RestrictedBindingServicePort,
     'input: 'a,
     O: PairedBindingServicePort
         + OutputBindingServicePort

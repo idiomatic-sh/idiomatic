@@ -46,5 +46,8 @@ pub trait KernelExecutionServicePort<'scope, 'frame> {
         'scope: 'active,
         'frame: 'active;
     /// Resolve the prepared step and balance any outstanding probes on failure.
+    ///
+    /// # Errors
+    /// Returns the operator fault if resolving or running the prepared step fails.
     fn execute(self, step: &PreparedStep) -> Result<(), OperatorFault>;
 }
