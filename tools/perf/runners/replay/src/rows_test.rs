@@ -1,28 +1,34 @@
 //! The generic row oracle must compare decoded values even when the shape and counts agree.
 use crate::{
-    ComponentKit, OperationId, OracleChecks, ReplayCase as _, ReplayError,
-    rows::{CapturedRows, RowProvider, RowSelection},
+    OperationId, OracleChecks, ReplayCase as _, ReplayError,
+    rows::{CapturedRows, RowOracle, RowProvider, RowSelection},
 };
 
+#[derive(Default)]
 struct Columns;
-impl RowProvider for Columns {
+impl RowOracle for Columns {
     type Selection = ();
-    type Port = ();
+
     type Cell = u8;
 
-    fn open(_kit: ComponentKit) -> Result<(), ReplayError> {
-        Ok(())
-    }
     fn expected((): (), _file: Option<&str>) -> Result<Vec<Vec<u8>>, ReplayError> {
         Ok(vec![vec![1, 2]])
     }
-    fn read((): &(), (): (), _shown: &str, bytes: &[u8]) -> Result<Vec<Vec<u8>>, ReplayError> {
+}
+
+impl RowProvider<crate::ComponentKit> for Columns {
+    fn read(
+        _: &crate::ComponentKit,
+        (): (),
+        _shown: &str,
+        bytes: &[u8],
+    ) -> Result<Vec<Vec<u8>>, ReplayError> {
         Ok(vec![bytes.to_vec()])
     }
 }
 
 struct ReadColumns;
-impl RowSelection for ReadColumns {
+impl RowSelection<crate::ComponentKit> for ReadColumns {
     type Provider = Columns;
     const OPERATION: OperationId = OperationId::new("columns");
     const SELECTION: () = ();
@@ -34,10 +40,10 @@ impl RowSelection for ReadColumns {
 #[test]
 fn changing_one_cell_fails_even_when_all_rows_and_widths_match() {
     let expected = Columns::expected((), None).expect("authored rows");
-    let mut state = ((), vec![1, 3]);
-    let actual = CapturedRows::<ReadColumns>::run(&mut state);
+    let mut state = (crate::RecordingKit::default().lending(), vec![1, 3]);
+    let actual = CapturedRows::<ReadColumns, crate::ComponentKit>::run(&mut state);
     let mut checks = OracleChecks::default();
-    CapturedRows::<ReadColumns>::verify(&expected, actual, &mut checks);
+    CapturedRows::<ReadColumns, crate::ComponentKit>::verify(&expected, actual, &mut checks);
     assert!(
         checks.finish().is_err(),
         "the changed second cell must fail"
@@ -58,7 +64,7 @@ fn an_empty_registry_fails_before_loading_inputs() {
         Vec::new(),
         env!("CARGO_MANIFEST_DIR"),
         |(): ()| ("missing", (), vec![vec![0]]),
-        Columns::open,
+        Ok::<_, ReplayError>,
         Columns::read,
         Columns::expected,
     )
@@ -102,24 +108,32 @@ fn selecting_a_nested_point_preserves_its_source_and_counts() {
 }
 
 struct Classify;
-impl super::rows::PathQuery for Classify {
+impl super::rows::PathQuery<crate::ComponentKit> for Classify {
     type Provider = Columns;
     const OPERATION: OperationId = OperationId::new("classify");
     const POINT: &'static str = "reader.classify";
     const REFERENCE: &'static str = "expected.txt";
 
-    fn classify((): &(), _path: &str) -> &'static str {
-        "source"
+    fn classify(port: &crate::ComponentKit, _path: &str) -> &'static str {
+        use instrumentation::Instruments as _;
+        port.measure(Self::POINT.into(), || "source")
     }
 }
 
 #[test]
 fn a_successful_path_query_with_the_wrong_role_fails() {
     use super::rows::CapturedPath;
-    let mut state = ((), "nested/manifest".to_owned());
-    let actual = CapturedPath::<Classify>::run(&mut state);
+    let mut state = (
+        crate::RecordingKit::default().at_point("reader.classify"),
+        "nested/manifest".to_owned(),
+    );
+    let actual = CapturedPath::<Classify, crate::ComponentKit>::run(&mut state);
     let mut checks = OracleChecks::default();
-    CapturedPath::<Classify>::verify(&"configuration".to_owned(), actual, &mut checks);
+    CapturedPath::<Classify, crate::ComponentKit>::verify(
+        &"configuration".to_owned(),
+        actual,
+        &mut checks,
+    );
     assert!(checks.finish().is_err());
 }
 
@@ -274,7 +288,7 @@ fn leaf_does_not_consume_the_enclosing_component_dispatch() {
 fn only_the_dispatched_fill_owns_the_worker_dictionary_calls() {
     use instrumentation::Instruments as _;
     // A child uses ordinary measurement even when setup and the fill share the same kit.
-    struct Dictionary(ComponentKit);
+    struct Dictionary(crate::ComponentKit);
     impl Dictionary {
         fn find(&self, spelling: &[u8]) -> Option<usize> {
             self.0.measure("symbols.find".into(), || {
@@ -318,4 +332,31 @@ fn only_the_dispatched_fill_owns_the_worker_dictionary_calls() {
         panic!("duplicate fill accepted");
     };
     assert!(failure.to_string().contains("observed 2"), "{failure}");
+}
+
+#[test]
+fn typed_provider_setup_cannot_supply_the_measured_query() {
+    use super::rows::{CapturedPath, bind};
+    use instrumentation::Instruments as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static OPENED: AtomicUsize = AtomicUsize::new(0);
+    let before = OPENED.load(Ordering::Relaxed);
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/typed-path/case.toml");
+    let mut output = Vec::new();
+    let mut suite = crate::Suite::from_args(["--samples", "2"], &mut output).expect("suite");
+    let bind_port = bind(|Columns, kit| {
+        let _before = OPENED.fetch_add(1, Ordering::Relaxed);
+        // The same selected point occurs during preparation and once in the
+        // query. Recording setup would violate the exact single-call reference.
+        kit.measure("reader.classify".into(), || ());
+        Ok(kit)
+    });
+    suite
+        .run_with::<CapturedPath<Classify, _>, _>(&manifest, bind_port)
+        .expect("run typed path");
+    suite
+        .finish()
+        .expect("only the query contributes a measurement");
+    assert_eq!(OPENED.load(Ordering::Relaxed) - before, 2);
 }

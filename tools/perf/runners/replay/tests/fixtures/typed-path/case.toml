@@ -1,0 +1,21 @@
+corpus_revision = "typed-path"
+engine_revision = "typed-path"
+[[files]]
+path = "input.txt"
+roles = ["input"]
+sha256 = "2873f79a86c0d8b3335cd7731b0ecf7dd4301eb19a82ef7a1cba7589b5252261"
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d"
+[[points]]
+operation = "classify"
+point = "reader.classify"
+calls = 1
+counts = {}
+[operations]
+classify = 1
+[components]
+classify = "src/rows_test.rs"
+[expected_outputs]
+classify = ["path-classification"]
