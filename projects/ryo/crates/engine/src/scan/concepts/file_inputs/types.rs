@@ -7,7 +7,7 @@ use crate::scan::types::PartialRead;
 use crate::scan::types::{FileBytes, FileLanguage, HostSource};
 use crate::screen::types::{Completeness, ParseRecovery};
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
+
 use ryo_operators::prepare::types::Demand;
 use ryo_operators::run::types::TextCarriage;
 use ryo_operators::run::types::TraversalFieldWords as FieldWords;
@@ -84,15 +84,15 @@ where
     S: Tables,
 {
     /// One slot per catalog relation ordinal.
-    pub slots: Vec<OnceCell<RelationSlot<S::Table>>>,
+    pub(super) slots: Vec<OnceCell<RelationSlot<S::Table>>>,
     /// Relations whose rows were read only in part in this file.
-    pub partial_relations: RefCell<Vec<Relation>>,
+    pub(super) partial_relations: RefCell<Vec<Relation>>,
     /// Full partial-read records accumulated for this file.
-    pub partials: RefCell<Vec<PartialRead>>,
+    pub(super) partials: RefCell<Vec<PartialRead>>,
     /// Relations whose lazy first-use fill suffered a hard validation or provider failure.
-    pub lazy_failed_relations: RefCell<Vec<Relation>>,
+    pub(super) lazy_failed_relations: RefCell<Vec<Relation>>,
     /// Set if a lazy first-use fill failed validation or violated provider invariants.
-    pub lazy_state: Cell<LazyFillState>,
+    pub(super) lazy_state: Cell<LazyFillState>,
 }
 
 /// Bundled read-only parameters for [`super::interface::CatalogFillServicePort::fill_catalog_relation`].
@@ -116,9 +116,9 @@ where
 /// during synchronous fill or render calls.
 pub struct LentProvider<'a, 'f, F> {
     /// Lent concrete fact source.
-    pub facts: &'a RefCell<&'f mut F>,
+    pub(crate) facts: &'a RefCell<&'f mut F>,
     /// Lent per-file catalog dictionary.
-    pub file_words: &'a RefCell<&'f mut Dictionary>,
+    pub(crate) file_words: &'a RefCell<&'f mut Dictionary>,
     /// Producing language name for provider diagnostics.
     pub language: &'a LanguageName,
     /// Valid file extent bounds.
@@ -126,17 +126,14 @@ pub struct LentProvider<'a, 'f, F> {
     /// Reserved symbol-to-run translations for this language.
     pub reserved: &'a ReservedWords,
     /// Worker word translation cache shared across fills of this file.
-    pub word_cache: &'a RefCell<WordTranslationCache>,
+    pub(crate) word_cache: &'a RefCell<WordTranslationCache>,
 }
 
 /// Read-only metadata and borrowed per-file tables exposed to both `ScreenFileServicePort` and `PlanInputs`.
-pub struct FileInputsReader<'a, 'f, S, F, Words, W = ()>
+pub struct FileInputs<'a, 'f, S, F, W = ()>
 where
     S: Tables,
-    F: FactAccess,
 {
-    /// Translate and resolve catalog word values.
-    pub catalog_words: &'a Words,
     /// Visited file identifier.
     pub file: FileId,
     /// Repository-relative file path.
@@ -150,7 +147,7 @@ where
     /// Projection completeness flags for contents screening.
     pub completeness: Completeness,
     /// Projected per-position token words (empty when not projected).
-    pub position_words: Option<&'a [TextId]>,
+    pub(crate) position_words: Option<&'a [TextId]>,
     /// Static grammar kind words indexed by `KindBits`.
     pub kind_words: &'a [CellWord],
     /// Grammar field words (fixed or per-file).
@@ -166,7 +163,7 @@ where
     /// Shared per-file catalog relation cache.
     pub cache: &'a FileFactCache<S>,
     /// Optional lent provider for claimed files with available reads.
-    pub provider: Option<LentProvider<'a, 'f, F>>,
+    pub(crate) provider: Option<LentProvider<'a, 'f, F>>,
     /// Host tables populated at worker open for the active group, keyed by [`HostSource`].
     pub hosted: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
     /// Host sources bound to the active rule, resolving each [`ryo_operators::prepare::types::HostedNumber`] to its supplier.
@@ -180,22 +177,20 @@ where
     /// Borrowed or interior-mutable run dictionary view for `ScreenFileServicePort::find` and `word_text`.
     pub run_words_view: RunWordsView<'a>,
     /// Scoped mutable handles for lazy fills triggered inside `ScreenFileServicePort::facts`.
-    pub lazy_buffers: Option<&'a RefCell<W>>,
+    pub(crate) lazy_buffers: Option<&'a RefCell<W>>,
     /// Optional out-slot capturing typed `FileRefusal` across the `OperatorFault` boundary.
-    pub refusal_out: Option<&'a RefCell<Option<FileRefusal>>>,
+    pub(crate) refusal_out: Option<&'a RefCell<Option<FileRefusal>>>,
     /// Static per-language walk metadata (expansion inclusion and absent coverage).
     pub walk: &'a LanguageWalkSnapshot,
     /// Language classification of the visited file (`Unclaimed` vs `Claimed`).
     pub file_language: FileLanguage,
     /// Catalog relations actually demanded through `PlanInputs::fill` or `PlanInputs::facts`.
-    pub demanded_catalog: RefCell<Vec<Relation>>,
+    pub(crate) demanded_catalog: RefCell<Vec<Relation>>,
 }
 
 /// Worker-side resources view owning the mutable run dictionary for operator evaluation and
 /// constructing step-scoped syntax renderers.
-pub struct FileResourcesReader<'a, 'f, F, I> {
-    /// Worker word operations.
-    pub dictionaries: &'a I,
+pub struct FileResources<'a, 'f, F> {
     /// Mutable run dictionary owned/lent exclusively through `FileResourcesReader`.
     pub symbols: &'a mut Dictionary,
     /// Run-wide repository paths for file cell path lookup and capture paths.
@@ -205,7 +200,11 @@ pub struct FileResourcesReader<'a, 'f, F, I> {
     /// Open file raw bytes.
     pub source: FileBytes<'a>,
     /// Optional scoped provider borrow for `RenderRows`.
-    pub facts: Option<&'a RefCell<&'f mut F>>,
+    pub(crate) facts: Option<&'a RefCell<&'f mut F>>,
     /// Optional scoped file dictionary borrow for `RenderRows`.
-    pub file_words: Option<&'a RefCell<&'f mut Dictionary>>,
+    pub(crate) file_words: Option<&'a RefCell<&'f mut Dictionary>>,
 }
+
+/// The catalog relations with a hard failure in the current file.
+#[derive(Debug)]
+pub(crate) struct FailedRelations(pub Vec<Relation>);

@@ -1,4 +1,5 @@
 //! Borrow each worker resource for the duration of a single file or group operation.
+use super::types::ExtentBounds;
 use super::types::{
     CatalogFillMeta, CatalogSnapshot, EngineFillRequest, EngineFillResult, FillWordState,
     GroupTableCopy, NamedReadBuffers, NamedReadContext, NamedReadResult, PackedHostTable,
@@ -7,13 +8,17 @@ use super::types::{
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
 use crate::scan::errors::FileRefusal;
+use crate::scan::errors::ProviderFault;
+use crate::scan::types::FileBytes;
 use crate::scan::types::HostSource;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
 use ryo_language::connection::types::FileRelation;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
+use ryo_relations::catalog::types::NameRef;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, CellWord, Count};
 use ryo_table::table::types::{ReservedWords, WordMap};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -21,6 +26,18 @@ use std::collections::BTreeMap;
 
 /// Worker-level policy for table fills and translation.
 pub trait FileRelationsServicePort {
+    /// Count complete lines and an optional unterminated last line.
+    fn count_lines(&self, bytes: FileBytes<'_>) -> Count;
+    /// Validate the current file and its node and byte limits.
+    /// # Errors
+    /// Returns the first malformed cell in row order.
+    fn check_column_extent(
+        &self,
+        kind: CellKind,
+        name: NameRef<'_>,
+        cells: impl Iterator<Item = CellWord>,
+        bounds: ExtentBounds,
+    ) -> Result<(), ProviderFault>;
     /// The scan dictionary implementation.
     type Dictionaries: InternServicePort;
     /// The selected operations for source words.

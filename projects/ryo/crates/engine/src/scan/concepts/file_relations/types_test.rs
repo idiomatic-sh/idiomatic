@@ -1,6 +1,6 @@
 //! Unit tests for `WordTranslationCache`, `ExtentBounds`, and `NamedReadResult`.
 use super::types::{ExtentBounds, NamedReadResult, WordTranslationCache};
-use crate::scan::service_test::dictionaries;
+use crate::scan::service_test;
 use instrumentation::Off;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -10,21 +10,21 @@ use ryo_table::table::types::{CellWord, Count};
 
 #[test]
 fn word_translation_cache_retains_base_and_clears_file_suffix() {
-    let base_builder_service = dictionaries(Off);
+    let base_builder_service = service_test::dictionaries(Off);
     let mut base_builder = base_builder_service.layer(&FrozenDictionary::default());
     let _b0 = base_builder_service.intern(&mut base_builder, TextBytes::from(&b"base0"[..]));
     let frozen_base = base_builder_service.freeze(base_builder);
 
-    let file_dict_service = dictionaries(Off);
+    let file_dict_service = service_test::dictionaries(Off);
     let mut file_dict = file_dict_service.layer(&frozen_base);
     let _own0 = file_dict_service.intern(&mut file_dict, TextBytes::from(&b"own0"[..]));
-    let mut run_dict = dictionaries(Off).layer(&FrozenDictionary::default());
+    let mut run_dict = service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let reserved =
         crate::scan::service_test::fake_store::table(Off).reserved_words(CellWord::from(0_u64));
 
     let mut cache = WordTranslationCache::default();
     let relations = super::factory::new(
-        dictionaries(Off),
+        service_test::dictionaries(Off),
         crate::scan::service_test::fake_store::table(Off),
         Off,
     );

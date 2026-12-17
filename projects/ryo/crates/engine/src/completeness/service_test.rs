@@ -4,10 +4,8 @@ use super::service;
 use super::service::EmptinessProof;
 use super::types::{IncompleteRead, IncompleteScope};
 use crate::completeness::types::CompletenessParts;
+use crate::scan::service_test;
 use crate::scan::service_test::fake_store::{Store, TestTable};
-use crate::scan::service_test::{
-    dictionaries as test_dictionary, runner, test_catalog, test_prepare,
-};
 use instrumentation::Off;
 use ryo_operators::completeness::types::AbsenceSensitivity;
 use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
@@ -286,8 +284,8 @@ fn two_input_program(
             scope,
         },
     );
-    let prepare = test_prepare();
-    let mut dict = test_dictionary(Off).layer(&FrozenDictionary::default());
+    let prepare = service_test::test_prepare();
+    let mut dict = service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     (plan, left, right, top)
 }
@@ -306,13 +304,13 @@ fn antijoin_program() -> (PreparedProgram, PlanNodeId, PlanNodeId, PlanNodeId) {
 fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() {
     let (plan, left, right, anti) = antijoin_program();
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let runner = runner(
+    let runner = service_test::runner(
         Store::default().worker(WorkerShare(Count::from(1_usize))),
         Off,
     );
     let mut resources = DummyResources {
-        dictionaries: test_dictionary(Off),
-        dict: test_dictionary(Off).layer(&FrozenDictionary::default()),
+        dictionaries: service_test::dictionaries(Off),
+        dict: service_test::dictionaries(Off).layer(&FrozenDictionary::default()),
         absent: TextId::from(0_u32),
     };
     let incomplete = [IncompleteRead {
@@ -328,7 +326,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
     };
     let mut completeness = CompletenessParts {
         runner,
-        operators: test_catalog(),
+        operators: service_test::test_catalog(),
         classifier: super::factory::new(Off),
     };
     restrict(
@@ -395,7 +393,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
     );
     let reached = service::reachable_partials(&plan, anti, |node| to_proof(node == left));
     assert!(reached.is_empty());
-    let _count = test_dictionary(Off).count(&resources.dict);
+    let _count = service_test::dictionaries(Off).count(&resources.dict);
 }
 
 #[test]
@@ -415,9 +413,9 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         }],
     });
     let (plan, _left, right, as_of_node) = two_input_program(&as_of_call, StepScope::CrossFile);
-    let dict = test_dictionary(Off).layer(&FrozenDictionary::default());
+    let dict = service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let mut runner = runner(
+    let mut runner = service_test::runner(
         Store::default().worker(WorkerShare(Count::from(1_usize))),
         Off,
     );
@@ -430,7 +428,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         ]),
     };
     let mut resources = DummyResources {
-        dictionaries: test_dictionary(Off),
+        dictionaries: service_test::dictionaries(Off),
         dict,
         absent: TextId::from(0_u32),
     };
@@ -440,7 +438,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
     }];
     let mut completeness = CompletenessParts {
         runner,
-        operators: test_catalog(),
+        operators: service_test::test_catalog(),
         classifier: super::factory::new(Off),
     };
     restrict(
@@ -466,13 +464,13 @@ fn restrict_uncertain_excludes_files_on_as_of() {
 #[test]
 fn withholding_avoids_the_runner_but_scoped_filtering_propagates_its_fault() {
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let runner = runner(
+    let runner = service_test::runner(
         Store::default().worker(WorkerShare(Count::from(1_usize))),
         Off,
     );
     let mut completeness = CompletenessParts {
         runner,
-        operators: test_catalog(),
+        operators: service_test::test_catalog(),
         classifier: super::factory::new(Off),
     };
     let (plan, _left, right, anti) = antijoin_program();
@@ -481,7 +479,7 @@ fn withholding_avoids_the_runner_but_scoped_filtering_propagates_its_fault() {
         after_last_file: false,
         supplied: None,
     };
-    let dictionaries = test_dictionary(Off);
+    let dictionaries = service_test::dictionaries(Off);
     let mut resources = DummyResources {
         dict: dictionaries.layer(&FrozenDictionary::default()),
         dictionaries,

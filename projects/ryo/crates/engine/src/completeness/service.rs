@@ -1,11 +1,12 @@
 //! Propagates uncertainty from incomplete inputs, withholds uncertain negative/group outputs,
 //! excludes affected right partitions before `as-of` ranking, and detects covered-empty emits.
-use super::interface::{CompletenessServicePort, RestrictionServicePort};
+use super::interface::{CompletenessServicePort, RestrictionServicePort, SessionServicePort as _};
+use super::types::NamedPartial;
 use super::types::{CompletenessPoint, IncompleteRead, IncompleteScope};
 use crate::scan::constants::NULL_WORD;
 use crate::scan::types::PartialRead;
 use crate::scan::types::ScanPoint;
-use instrumentation::Instruments;
+use instrumentation::{Instruments, PointName};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::completeness::interface::CompletenessServicePort as Classifier;
 use ryo_operators::completeness::types::AbsenceSensitivity;
@@ -15,7 +16,6 @@ use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_programs::bind::types::BoundPrograms;
 use ryo_programs::bind::types::BoundReadsView;
-use ryo_relations::description::types::RelationName;
 
 use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
 use ryo_operators::operator_catalog::errors::OperatorFault;
@@ -112,7 +112,7 @@ impl<I: Instruments> Classifier for CompletenessService<I> {
 
 impl<I: Instruments> CompletenessServicePort for CompletenessService<I> {
     type Restriction<'a, S, R, Op, Input, Context>
-        = RestrictionReader<'a, R, Self, Op, Input, Context>
+        = RestrictionReader<'a, Self, R, Op, Input, Context>
     where
         Self: 'a,
         S: Tables,
@@ -130,14 +130,14 @@ impl<I: Instruments> CompletenessServicePort for CompletenessService<I> {
         bound: &BoundPrograms,
         binding_num: BindingNumber,
         layout_partials: &[PartialRead],
-        named: impl Iterator<Item = (&'a RelationName, &'a PartialRead)>,
+        named: impl Iterator<Item = NamedPartial<'a>>,
     ) -> Vec<PartialRead> {
         let start = self.instruments.enter(ScanPoint::RuleCoverage.into());
         let mut partials = layout_partials.to_vec();
         let mut named = named.peekable();
         if named.peek().is_some() {
             let selected = BoundReadsView::from((bound, binding_num)).0;
-            for (relation, partial) in named {
+            for NamedPartial { relation, partial } in named {
                 if match selected {
                     Ok(reads) => reads.declared.contains(relation),
                     Err(_) => true,
@@ -152,15 +152,15 @@ impl<I: Instruments> CompletenessServicePort for CompletenessService<I> {
 }
 
 /// Exclusive worker frame used during a single restricted evaluation.
-pub(super) struct RestrictionReader<'a, R, P, Op, Input, Context> {
-    runner: &'a mut R,
+pub(super) struct RestrictionReader<'a, P, R, Op, Input, Context> {
+    pub(super) runner: &'a mut R,
     operators: &'a Op,
     classifier: &'a P,
-    inputs: &'a mut Input,
-    resources: &'a mut Context,
+    pub(super) inputs: &'a mut Input,
+    pub(super) resources: &'a mut Context,
 }
 
-impl<'a, R, P, Op, Input, Context> RestrictionReader<'a, R, P, Op, Input, Context> {
+impl<'a, R, P, Op, Input, Context> RestrictionReader<'a, P, R, Op, Input, Context> {
     /// Bind the worker and both file ports as one restriction.
     pub(super) fn with(
         classifier: &'a P,
@@ -180,7 +180,7 @@ impl<'a, R, P, Op, Input, Context> RestrictionReader<'a, R, P, Op, Input, Contex
 }
 
 impl<'a, R, P, Op, Input, Context> From<(&'a P, &'a mut R, &'a Op, &'a mut Input, &'a mut Context)>
-    for RestrictionReader<'a, R, P, Op, Input, Context>
+    for RestrictionReader<'a, P, R, Op, Input, Context>
 {
     fn from(
         (classifier, runner, operators, inputs, resources): (
@@ -195,12 +195,11 @@ impl<'a, R, P, Op, Input, Context> From<(&'a P, &'a mut R, &'a Op, &'a mut Input
     }
 }
 
-impl<R, P, Op, S, Input, Context> RestrictionServicePort<S>
-    for RestrictionReader<'_, R, P, Op, Input, Context>
+impl<R, I: Instruments, Op, S, Input, Context> RestrictionServicePort<S>
+    for RestrictionReader<'_, CompletenessService<I>, R, Op, Input, Context>
 where
     S: Tables,
     R: Run<S>,
-    P: CompletenessServicePort,
     Op: OperatorCatalog,
     Input: PlanInputs<S>,
     Context: Resources,
@@ -210,7 +209,7 @@ where
     /// # Errors
     /// Propagate the runner's error for a failed restricted step.
     fn restrict_uncertain(
-        mut self,
+        &mut self,
         plan: &PreparedProgram,
         root: PlanNodeId,
         incomplete: &[IncompleteRead],
@@ -218,6 +217,81 @@ where
         if incomplete.is_empty() {
             return Ok(());
         }
+        let seed_empty = |runner: &mut R, shape: &Shape, node: PlanNodeId| {
+            let prepared = runner.writes().prepare(shape);
+            let writer = runner.writes().write(&prepared, RowCount::from(0_usize));
+            let empty = writer.finish();
+            runner.seed(node, empty);
+        };
+        let filter = |runner: &mut R,
+                      node: PlanNodeId,
+                      shape: &Shape,
+                      affected_files: &BTreeSet<IncompleteScope>| {
+            let handle = match runner.table(node) {
+                NodeTable::Absent | NodeTable::Empty => {
+                    seed_empty(runner, shape, node);
+                    return;
+                }
+                NodeTable::Materialized(table) => table,
+            };
+            let columns = Shape::as_ref(shape);
+            let file_col = columns
+                .iter()
+                .enumerate()
+                .find(|(_, col)| matches!(col.kind, CellKind::File | CellKind::Node))
+                .map(|(idx, col)| {
+                    (
+                        ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+                        col.kind,
+                    )
+                });
+            let Some((key_col, key_kind)) = file_col else {
+                seed_empty(runner, shape, node);
+                return;
+            };
+            let kept_rows = {
+                let reader = runner.as_ref().read(&handle);
+                let row_count = usize::from(reader.rows());
+                let key_cursor = reader.column(key_col);
+                let mut kept = Vec::with_capacity(row_count);
+                for row_idx in 0_usize..row_count {
+                    let row_num = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                    let raw = u64::from(key_cursor.at(row_num));
+                    if raw == NULL_WORD {
+                        continue;
+                    }
+                    let file_id = match key_kind {
+                        CellKind::Node => u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX),
+                        CellKind::File => u32::try_from(raw).unwrap_or(u32::MAX),
+                        CellKind::Symbol | CellKind::Span | CellKind::Number | CellKind::Flag => {
+                            continue;
+                        }
+                    };
+                    if !affected_files.contains(&IncompleteScope::File(FileId::from(file_id))) {
+                        kept.push(row_num);
+                    }
+                }
+                kept
+            };
+            let all_cols: Vec<ColumnNumber> = (0_usize..columns.len())
+                .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+                .collect();
+            let prepared = runner.writes().prepare(shape);
+            let mut writer = runner
+                .writes()
+                .write(&prepared, RowCount::from(kept_rows.len()));
+            {
+                let reader = runner.as_ref().read(&handle);
+                writer.gather(
+                    all_cols
+                        .iter()
+                        .map(|&col| kept_rows.iter().map(move |&row| reader.cell(row, col))),
+                    RowCount::from(kept_rows.len()),
+                );
+            }
+            let filtered = writer.finish();
+            runner.seed(node, filtered);
+        };
         let mut direct: FxHashMap<PlanNodeId, BTreeSet<IncompleteScope>> = FxHashMap::default();
         for item in incomplete {
             let _inserted = direct.entry(item.input).or_default().insert(item.scope);
@@ -256,7 +330,7 @@ where
                     {
                         let shape = PreparedNode::from((plan, node)).shape;
                         if !after_last_file || src_scopes.contains(&IncompleteScope::Repository) {
-                            self.seed_empty_node::<S>(shape, node);
+                            seed_empty(self.runner, shape, node);
                         } else {
                             let excluded =
                                 Vec::from_iter(src_scopes.iter().filter_map(|scope| match scope {
@@ -265,18 +339,13 @@ where
                                     }
                                     IncompleteScope::Repository => None,
                                 }));
-                            ryo_operators::file_run::factory::new(
-                                &mut *self.runner,
-                                &mut *self.inputs,
-                                &mut *self.resources,
-                            )
-                            .as_of_excluding(plan, node, &excluded)?;
+                            self.session().as_of_excluding(plan, node, &excluded)?;
                             match self.runner.table(node) {
                                 NodeTable::Materialized(table) => {
                                     self.runner.seed(node, table);
                                 }
                                 NodeTable::Absent | NodeTable::Empty => {
-                                    self.seed_empty_node::<S>(shape, node);
+                                    seed_empty(self.runner, shape, node);
                                 }
                             }
                         }
@@ -298,15 +367,10 @@ where
                     {
                         let shape = PreparedNode::from((plan, node)).shape;
                         if !after_last_file || src_scopes.contains(&IncompleteScope::Repository) {
-                            self.seed_empty_node::<S>(shape, node);
+                            seed_empty(self.runner, shape, node);
                         } else {
-                            ryo_operators::file_run::factory::new(
-                                &mut *self.runner,
-                                &mut *self.inputs,
-                                &mut *self.resources,
-                            )
-                            .run(plan, node)?;
-                            self.filter_uncertain_output::<S>(node, shape, src_scopes);
+                            self.session().run(plan, node)?;
+                            filter(self.runner, node, shape, src_scopes);
                         }
                     }
                 }
@@ -338,98 +402,6 @@ fn topological_demanded(plan: &PreparedProgram, root: PlanNodeId) -> Vec<PlanNod
         }
     }
     order
-}
-
-impl<R, P, Op, Input, Context> RestrictionReader<'_, R, P, Op, Input, Context> {
-    /// Constructs an empty table matching `shape` in `buffers` and seeds it at `node`.
-    fn seed_empty_node<S>(&mut self, shape: &Shape, node: PlanNodeId)
-    where
-        S: Tables,
-        R: Run<S>,
-    {
-        let runner = &mut *self.runner;
-        let prepared = runner.writes().prepare(shape);
-        let writer = runner.writes().write(&prepared, RowCount::from(0_usize));
-        let empty = writer.finish();
-        runner.seed(node, empty);
-    }
-
-    /// Filters a materialized output table to rows whose file/node key is outside `affected_files`.
-    fn filter_uncertain_output<S>(
-        &mut self,
-        node: PlanNodeId,
-        shape: &Shape,
-        affected_files: &BTreeSet<IncompleteScope>,
-    ) where
-        S: Tables,
-        R: Run<S>,
-    {
-        let runner = &mut *self.runner;
-        let handle = match runner.table(node) {
-            NodeTable::Absent | NodeTable::Empty => {
-                self.seed_empty_node::<S>(shape, node);
-                return;
-            }
-            NodeTable::Materialized(table) => table,
-        };
-        let columns = Shape::as_ref(shape);
-        let file_col = columns
-            .iter()
-            .enumerate()
-            .find(|(_, col)| matches!(col.kind, CellKind::File | CellKind::Node))
-            .map(|(idx, col)| {
-                (
-                    ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)),
-                    col.kind,
-                )
-            });
-        let Some((key_col, key_kind)) = file_col else {
-            self.seed_empty_node::<S>(shape, node);
-            return;
-        };
-        let kept_rows = {
-            let reader = runner.as_ref().read(&handle);
-            let row_count = usize::from(reader.rows());
-            let key_cursor = reader.column(key_col);
-            let mut kept = Vec::with_capacity(row_count);
-            for row_idx in 0_usize..row_count {
-                let row_num = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
-                let raw = u64::from(key_cursor.at(row_num));
-                if raw == NULL_WORD {
-                    continue;
-                }
-                let file_id = match key_kind {
-                    CellKind::Node => u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX),
-                    CellKind::File => u32::try_from(raw).unwrap_or(u32::MAX),
-                    CellKind::Symbol | CellKind::Span | CellKind::Number | CellKind::Flag => {
-                        continue;
-                    }
-                };
-                if !affected_files.contains(&IncompleteScope::File(FileId::from(file_id))) {
-                    kept.push(row_num);
-                }
-            }
-            kept
-        };
-        let all_cols: Vec<ColumnNumber> = (0_usize..columns.len())
-            .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
-            .collect();
-        let prepared = runner.writes().prepare(shape);
-        let mut writer = runner
-            .writes()
-            .write(&prepared, RowCount::from(kept_rows.len()));
-        {
-            let reader = runner.as_ref().read(&handle);
-            writer.gather(
-                all_cols
-                    .iter()
-                    .map(|&col| kept_rows.iter().map(move |&row| reader.cell(row, col))),
-                RowCount::from(kept_rows.len()),
-            );
-        }
-        let filtered = writer.finish();
-        runner.seed(node, filtered);
-    }
 }
 
 /// Computes the set of plan nodes proved empty from independently complete empty bases.
@@ -511,4 +483,14 @@ pub(crate) fn reachable_partials(
         }
     }
     reached
+}
+
+impl From<CompletenessPoint> for PointName {
+    fn from(point: CompletenessPoint) -> Self {
+        match point {
+            CompletenessPoint::Sensitivity => {
+                const { instrumentation::point_literal(super::constants::POINT_SENSITIVITY) }
+            }
+        }
+    }
 }

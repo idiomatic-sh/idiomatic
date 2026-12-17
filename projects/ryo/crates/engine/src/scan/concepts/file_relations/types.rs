@@ -50,11 +50,11 @@ pub struct CatalogRelationInfo {
     /// Static native tree reading eligibility.
     pub tree_reading: TreeReading,
     /// Effective node extent when macro expansions are included (for `NodeTable` relations).
-    pub extent_included: Option<NodeExtent>,
+    pub(crate) extent_included: Option<NodeExtent>,
     /// Effective node extent when macro expansions are excluded (for `NodeTable` relations).
-    pub extent_excluded: Option<NodeExtent>,
+    pub(crate) extent_excluded: Option<NodeExtent>,
     /// Built-in engine filesystem relation classification, if any.
-    pub engine_kind: Option<EngineRelationKind>,
+    pub(crate) engine_kind: Option<EngineRelationKind>,
     /// Pre-built table [`Shape`] matching `columns`.
     pub shape: Shape,
 }
@@ -113,7 +113,7 @@ pub struct EngineFillResult<T> {
     /// Synthesized store table handle.
     pub table: T,
     /// Optional partial read recorded for missing files or metadata failures.
-    pub partial: Option<PartialRead>,
+    pub(crate) partial: Option<PartialRead>,
 }
 
 /// Caches base-prefix `Half` translations by frozen-dictionary body identity and extends
@@ -121,7 +121,7 @@ pub struct EngineFillResult<T> {
 #[derive(Clone, Debug, Default)]
 pub struct WordTranslationCache {
     /// Last seen frozen base dictionary for the active file dictionary.
-    pub base_snapshot: Option<FrozenDictionary>,
+    pub(crate) base_snapshot: Option<FrozenDictionary>,
     /// Cached run-word IDs for the frozen base prefix (`0..base.count()`).
     pub base_words: Vec<Half>,
     /// File-local run-word IDs for own words (`base.count()..file_dict.count()`), cleared per file.
@@ -213,4 +213,11 @@ pub struct FillWordState<'a> {
     pub run_dict: &'a mut Dictionary,
     /// Worker word translation cache.
     pub word_cache: &'a mut WordTranslationCache,
+}
+
+/// A validated language table needs a map into its worker vocabulary.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum TranslationPoint {
+    /// Construct the map for one table.
+    Snapshot,
 }

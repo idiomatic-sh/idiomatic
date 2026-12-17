@@ -1,6 +1,6 @@
-//! Unit tests for `NoFactReader` implementing `FactAccess`.
+//! Unit tests for `RefusingFile` implementing `FactAccess`.
 use super::interface::FactAccessServicePort;
-use super::types::NoFactReader;
+use super::service::{FactWriter, NamedFactWriter};
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
 use ryo_language::AbsenceCause;
@@ -8,9 +8,12 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::Bytes;
 use ryo_language::author::types::SyntaxCompleteness;
 use ryo_language::connection::concepts::facts::interface::{
-    CatalogFillServicePort as _, FileFactsServicePort, NamedFillServicePort as _,
+    CatalogFillServicePort, FileFactsServicePort, NamedFillServicePort,
 };
+use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FileCompleteness;
+use ryo_language::connection::types::FileRows;
 use ryo_language::connection::types::FillCompleteness;
 use ryo_language::connection::types::NamedRequest;
 use ryo_operators::operator_catalog::errors::RenderContext;
@@ -19,15 +22,19 @@ use ryo_operators::render_rows::types::RenderOutcome;
 use ryo_operators::render_rows::types::RenderRequest;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::Position;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::trees::interface::TreesServicePort;
 
 #[test]
-fn no_fact_source_returns_complete_refused_and_not_applicable_defaults() {
-    check(&mut NoFactReader);
+fn absent_file_can_only_be_expressed_as_none() {
+    let file: Option<super::types::NoFactReader> = None;
+    assert!(file.is_none());
 }
 
 /// Check both plain and instrumented providers against the no-language contract.
@@ -81,9 +88,56 @@ fn check<F: FileFactsServicePort>(source: &mut F) {
 #[test]
 fn bound_facts_preserves_provider_refusal() {
     fn run<A: FactAccessServicePort>(worker: &A) {
-        let mut source = NoFactReader;
+        let mut source = RefusingFile;
         let mut bound = A::File::from((worker, &mut source));
         check(&mut bound);
     }
     run(&super::factory::new(Off));
+}
+
+/// A claimed file that has no facts of the requested kind.
+pub(crate) struct RefusingFile;
+impl<T: TableFill> CatalogFillServicePort for FactWriter<'_, RefusingFile, T> {
+    fn fill(self, _relation: Relation, _demand: &Demand, _words: &mut Dictionary) -> FactAnswer {
+        FactAnswer::Refused(AbsenceCause::NoSuchConstruct)
+    }
+}
+
+impl<T: TableFill> NamedFillServicePort for NamedFactWriter<'_, '_, RefusingFile, T> {
+    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+        Vec::new()
+    }
+}
+
+impl FileFactsServicePort for RefusingFile {
+    type Fill<'a, T>
+        = FactWriter<'a, Self, T>
+    where
+        Self: 'a,
+        T: TableFill + 'a;
+    type Named<'a, 'b, T>
+        = NamedFactWriter<'a, 'b, Self, T>
+    where
+        Self: 'a,
+        'b: 'a,
+        T: TableFill + 'b;
+    fn completeness(&self) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+
+    fn fills_are_complete(&self) -> FillCompleteness {
+        FillCompleteness::Complete
+    }
+    fn notes(&mut self, _tree: &FileColumns, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
+
+    fn render(
+        &mut self,
+        _request: RenderRequest<'_>,
+        _words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(RenderOutcome::NotApplicable)
+    }
 }

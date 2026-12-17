@@ -2,14 +2,14 @@
 use super::interface::CatalogSnapshotServicePort;
 use super::types::CatalogView;
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, EngineRelationKind};
-use crate::scan::service_test::catalog;
+use crate::scan::service_test;
 use instrumentation::Off;
 use ryo_relations::catalog::types::{NameRef, Relation, RelationLookup};
 use ryo_table::table::types::CellKind;
 
 /// Prepare a complete test scan snapshot from the standard catalog.
 pub(crate) fn snapshot() -> CatalogSnapshot {
-    super::factory::new(catalog(Off), Off).capture()
+    super::factory::new(service_test::catalog(Off), Off).capture()
 }
 
 fn check(service: &impl CatalogSnapshotServicePort) {
@@ -25,5 +25,5 @@ fn check(service: &impl CatalogSnapshotServicePort) {
 
 #[test]
 fn captures_filesystem_file() {
-    check(&super::factory::new(catalog(Off), Off));
+    check(&super::factory::new(service_test::catalog(Off), Off));
 }

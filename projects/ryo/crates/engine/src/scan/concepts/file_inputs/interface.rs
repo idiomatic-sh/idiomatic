@@ -1,11 +1,12 @@
 //! Worker file inputs, slot retention and scoped catalog operations.
-use super::types::{
-    CatalogFillRequest, FileFactCache, LazyFillState, LentProvider, RelationCoverage, RelationSlot,
-};
+use super::types::{CatalogFillRequest, FileFactCache, FileInputs, FileResources, LentProvider};
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::PartialRead;
+use crate::screen::interface::ScreenFileServicePort;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
+use ryo_operators::file_resources::interface::FileResourcesServicePort;
+use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::types::Dictionary;
@@ -13,9 +14,56 @@ use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::Presence;
-use std::cell::OnceCell;
+
 /// The worker's syntax lookup and file fill operations.
 pub trait FileInputsServicePort {
+    /// Read a worker's retained plan inputs.
+    type Plan<'a, 'f, S, F>: From<(&'a Self, FileInputs<'a, 'f, S, F>)>
+        + PlanInputsServicePort<S>
+        + FilePlanServicePort
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        F: FactAccess + 'f,
+        'f: 'a;
+    /// Screen the same view with a scoped writer available for first demand.
+    type Screen<'a, 'f, S, F, W>: From<(&'a Self, FileInputs<'a, 'f, S, F, W>)>
+        + ScreenFileServicePort
+        + PlanInputsServicePort<S>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        F: FactAccess + 'f,
+        'f: 'a,
+        W: WorkerWriteServicePort<Store = S> + 'a;
+    /// Translate rendered file words into the same run dictionary.
+    type Resources<'a, 'f, F>: From<(&'a Self, FileResources<'a, 'f, F>)> + FileResourcesServicePort
+    where
+        Self: 'a,
+        F: FactAccess + 'f,
+        'f: 'a;
+
+    /// Records a catalog partial read for this file.
+    fn record_partial<S: Tables>(
+        &self,
+        cache: &FileFactCache<S>,
+        relation: Relation,
+        partial: PartialRead,
+    );
+
+    /// Records a hard lazy fill failure for `relation`.
+    fn record_lazy_failure<S: Tables>(&self, cache: &FileFactCache<S>, relation: Relation);
+
+    /// Records an unavailable-capability catalog partial read for `relation`.
+    fn record_unavailable<S: Tables>(&self, cache: &FileFactCache<S>, relation: Relation);
+
+    /// Appends every recorded partial read for `relation` into `out` (deduplicated).
+    fn extend_partials_for<S: Tables>(
+        &self,
+        cache: &FileFactCache<S>,
+        relation: Relation,
+        out: &mut Vec<PartialRead>,
+    ) -> Presence;
     /// Validate cell extents and translate worker words.
     type Relations: FileRelationsServicePort;
     /// Query syntax for the active file.
@@ -56,36 +104,9 @@ pub trait CacheResetServicePort<S: Tables> {
     /// Release and resize for a fresh file.
     fn reset(&mut self, cache: &mut FileFactCache<S>, catalog_len: Count);
 }
-/// Coverage and partial reads of a file's catalog slots.
-pub trait CacheServicePort<S: Tables> {
-    /// Borrows the slot cell for catalog ordinal `ordinal`.
-    fn slot(&self, ordinal: Count) -> Option<&OnceCell<RelationSlot<S::Table>>>;
 
-    /// Records a catalog partial read for this file.
-    fn record_partial(&self, relation: Relation, partial: PartialRead);
-
-    /// Records a hard lazy fill failure for `relation`.
-    fn record_lazy_failure(&self, relation: Relation);
-
-    /// Returns a snapshot of relations that suffered a hard lazy fill failure on this file.
-    #[must_use = "Scope IncompleteFill refusals to rules reading the failed lazy relations."]
-    fn lazy_failed_snapshot(&self) -> Vec<Relation>;
-
-    /// Reports whether any hard lazy fill failed on this file.
-    #[must_use = "Fail affected job slots when a lazy fill did not complete."]
-    fn lazy_state(&self) -> LazyFillState;
-
-    /// Returns the number of recorded partial reads without cloning.
-    #[must_use = "Compare partial counts before cloning snapshots."]
-    fn partials_len(&self) -> Count;
-
-    /// Checks whether `relation` has been recorded as partial.
-    #[must_use = "Avoid skipping or certifying on partial relations."]
-    fn coverage(&self, relation: Relation) -> RelationCoverage;
-
-    /// Records an unavailable-capability catalog partial read for `relation`.
-    fn record_unavailable(&self, relation: Relation);
-
-    /// Appends every recorded partial read for `relation` into `out` (deduplicated).
-    fn extend_partials_for(&self, relation: Relation, out: &mut Vec<PartialRead>) -> Presence;
+/// Catalog evidence observed by this evaluation.
+pub trait FilePlanServicePort {
+    /// Drain demands before checking for newly partial reads.
+    fn take_demanded_catalog(&self) -> Vec<Relation>;
 }

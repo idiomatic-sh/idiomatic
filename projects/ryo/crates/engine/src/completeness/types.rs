@@ -1,6 +1,8 @@
 //! Types identifying incomplete inputs and their uncertainty scope.
+use crate::scan::types::PartialRead;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::RelationName;
 
 /// One plan input node whose rows were read only in part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -43,4 +45,13 @@ pub struct CompletenessInputs<I> {
 pub(crate) enum CompletenessPoint {
     /// Determine how a step depends on incomplete inputs.
     Sensitivity,
+}
+
+/// One named partial borrowed while computing coverage.
+#[derive(Clone, Copy, Debug)]
+pub struct NamedPartial<'a> {
+    /// Name selected by a provider.
+    pub relation: &'a RelationName,
+    /// The affected input read.
+    pub partial: &'a PartialRead,
 }
