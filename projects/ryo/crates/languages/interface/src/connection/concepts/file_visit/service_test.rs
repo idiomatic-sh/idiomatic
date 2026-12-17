@@ -1,16 +1,20 @@
 //! Check the typed visitor and its spelling policy on a real file tree.
-use super::interface::ParsedVisitServicePort;
+use super::interface::FileVisitServicePort;
 use super::types::{NumberedVisitState, ParsedFile};
-use crate::author::concepts::symbol_table::interface::TokenWordsServicePort;
-use crate::author::concepts::symbol_table::service::TokenWordsService;
+use crate::author::concepts::token_words::interface::TokenWordsServicePort;
+use crate::author::concepts::token_words::types::TokenSpelling;
+use crate::author::concepts::{symbol_table, token_words};
+use crate::author::service_test::terms;
+use crate::connection::concepts::facts;
 use crate::walk::concepts::numbered::service_test::SpelledWalk;
 use crate::{
     ByteSlice, Bytes, Dictionaries as _, FactSource, FieldCode, FieldNames, FieldRequest,
     FileColumns, FileCompleteness, FileId, FileTrees as _, FrozenDictionary, NoteRequest,
-    NumberedConsumer, NumberedFile, SourcePath, SymbolTable as _, SymbolTableService, SymbolText,
-    Symbols, SyntaxCompleteness, TreeRead as _, WalkRequest, WordRequest,
+    NumberedConsumer, NumberedFile, SourcePath, SymbolTable as _, SymbolText, Symbols,
+    SyntaxCompleteness, TreeRead as _, WalkRequest, WordRequest,
 };
 use instrumentation::{CountAmount, Off};
+use ryo_relations::cells;
 use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::{Count, NameText, Offset};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
@@ -30,7 +34,7 @@ impl NumberedConsumer for Sink<'_> {
             if let Some(text) = expected {
                 assert_ne!(word, Symbol::NO_SYMBOL);
                 assert_eq!(
-                    SymbolTableService.text_of(symbols, source, word),
+                    symbol_table::factory::new(terms::new(Off), Off).text_of(symbols, source, word),
                     SymbolText::Text(NameText::from(text))
                 );
             } else {
@@ -50,7 +54,7 @@ impl NumberedConsumer for Sink<'_> {
 }
 
 fn check(
-    service: &mut impl ParsedVisitServicePort<SpelledWalk>,
+    service: &mut impl FileVisitServicePort<SpelledWalk>,
     seen: &Cell<usize>,
     tree: &FileColumns,
 ) {
@@ -83,7 +87,7 @@ impl<T: TokenWordsServicePort> TokenWordsServicePort for Observe<'_, T> {
         &self,
         symbols: &mut Symbols,
         source: ByteSlice<'_>,
-        spellings: impl ExactSizeIterator<Item = Option<NameText<'s>>>,
+        spellings: impl ExactSizeIterator<Item = TokenSpelling<'s>>,
         words: &'out mut Vec<Symbol>,
     ) -> &'out [Symbol] {
         self.0.set(self.0.get() + 1);
@@ -92,10 +96,7 @@ impl<T: TokenWordsServicePort> TokenWordsServicePort for Observe<'_, T> {
 }
 
 fn collector() -> impl TokenWordsServicePort {
-    crate::author::concepts::symbol_table::factory::new::<_, _, TokenWordsService<'_, _, _>>(
-        &SymbolTableService,
-        &Off,
-    )
+    token_words::factory::new(symbol_table::factory::new(terms::new(Off), Off), Off)
 }
 
 #[test]
@@ -142,7 +143,7 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
     let probe = Cell::new(0_usize);
     check(
         &mut super::factory::new(
-            &SpelledWalk,
+            facts::factory::new(&SpelledWalk, &cells::factory::new(Off), &Off),
             &FieldNames(vec![NameText::from("child")]),
             &mut state,
             &mut Sink(&probe, &[None, Some("one")]),
@@ -161,7 +162,7 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
     probe.set(0);
     check(
         &mut super::factory::new(
-            &SpelledWalk,
+            facts::factory::new(&SpelledWalk, &cells::factory::new(Off), &Off),
             &FieldNames(vec![NameText::from("child")]),
             &mut state,
             &mut Sink(&probe, &[]),
@@ -231,7 +232,7 @@ fn only_text_bearing_leaves_publish_spellings() {
     let probe = Cell::new(0_usize);
     check(
         &mut super::factory::new(
-            &SpelledWalk,
+            facts::factory::new(&SpelledWalk, &cells::factory::new(Off), &Off),
             &FieldNames(vec![NameText::from("child")]),
             &mut state,
             // Nodes precede tokens. The empty group carries text, the omitted token does not.

@@ -2,8 +2,9 @@
 
 pub mod constants;
 pub mod errors;
+pub mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

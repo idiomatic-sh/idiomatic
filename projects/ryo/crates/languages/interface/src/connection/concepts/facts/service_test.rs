@@ -1,35 +1,40 @@
 //! Unit tests for `ConnectionService`, `FactSource`, `fixed`, `syntax_error_rows`,
 //! `filled`, `filled_keyed`, `render`, and `named`.
-use super::concepts::vocabulary::types::WalkVocabulary;
-use super::constants::UNRENDERED_LANGUAGE_REASON;
-use super::errors::WalkError;
 use super::interface::{
-    Connection as _, FactSource as _, Fillers, NoSyntaxRenderer, SyntaxRenderer,
-};
-use super::service::ConnectionService;
-use super::types::{
-    Coverage, FactAnswer, FileColumn, FileCompleteness, FileRelation, FileRows, Fill,
-    FillCompleteness, FillExtent, NamedRequest,
+    CatalogFillServicePort, FactsServicePort, FileFactsServicePort, NamedFillServicePort,
 };
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord, ToolMessage};
+use crate::connection::concepts::facts;
+use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use crate::connection::concepts::fillers::types::{NoSyntaxRenderer, SyntaxRenderer};
+use crate::connection::concepts::fixed;
+use crate::connection::concepts::vocabulary::types::WalkVocabulary;
+use crate::connection::constants::UNRENDERED_LANGUAGE_REASON;
+use crate::connection::errors::WalkError;
+use crate::connection::types::{
+    Coverage, FactAnswer, FileColumn, FileCompleteness, FileRelation, FileRows, Fill,
+    FillCompleteness, FillExtent, NamedRequest,
+};
+use crate::connection::types_test::test_tables;
 use crate::{
     DiagnosticRows as _, Dictionaries, FieldCode, FileTrees as _, NamedFills, SyntaxWriter,
     TableFill, TreeRead as _,
 };
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName, point_literal};
-use ryo_operators::prepare::types::{ColumnSet, Demand};
 use ryo_operators::operator_catalog::errors::{RenderContext, RenderReason};
+use ryo_operators::prepare::types::{ColumnSet, Demand};
 use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
-use ryo_operators::run::types::{TextCarriage};
+use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
-use ryo_relations::cells::interface::RelationsItem as _;
-use ryo_relations::catalog::types::{Column, Relation};
 use ryo_relations::catalog::schema::{SyntaxErrorRow, TokenLink, TokenLinkColumn, TokenLinkRow};
+use ryo_relations::catalog::types::{Column, Relation};
+use ryo_relations::cells;
 use ryo_relations::cells::interface::CellsServicePort as _;
+use ryo_relations::cells::interface::RelationsItem as _;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::{AbsenceCause, Symbol};
 use ryo_relations::{CatalogService, CellsService};
 use ryo_symbols::intern::types::Dictionary;
@@ -50,10 +55,6 @@ use ryo_tree::tree_read::types::{
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-
-#[cfg(test)]
-#[path = "../../tests/support/tables/fake.rs"]
-pub(crate) mod test_tables;
 
 macro_rules! compact_methods {
     ($(fn $name:ident($($params:tt)*) $(-> $ret:ty)? { $($body:tt)* })*) => {
@@ -138,25 +139,25 @@ compact_methods! {
         let dictionaries=ryo_symbols::factory::new(Off);
         let (names, frozen) = fixed_setup(&["next-token", "other"]);
         let mut words = dictionaries.layer(&frozen);
-        let first = ConnectionService.fixed(&names, FixedWord::from(0_u32));
+        let first = fixed::factory::new(Off).fixed(&names, FixedWord::from(0_u32));
         assert_eq!(first, TextId::from(1_u32), "first fixed word is place 1");
         assert_eq!(dictionaries.intern(&mut words,TextBytes::from(&b"next-token"[..])), first, "interning matches fixed id");
         dictionaries.clear(&mut words);
-        assert_eq!(ConnectionService.fixed(&names, FixedWord::from(0_u32)), first, "fixed word survives clear");
+        assert_eq!(fixed::factory::new(Off).fixed(&names, FixedWord::from(0_u32)), first, "fixed word survives clear");
     }
     fn verify_fixed_after_empty() {
         let dictionaries=ryo_symbols::factory::new(Off);
         let (names, frozen) = fixed_setup(&["alpha", "beta", "gamma"]);
         let mut words = dictionaries.layer(&frozen);
         assert_eq!(dictionaries.intern(&mut words,TextBytes::from(&b""[..])), TextId::from(0_u32), "empty at 0");
-        for place in 0_u32..3_u32 { assert_eq!(ConnectionService.fixed(&names, FixedWord::from(place)), TextId::from(place + 1_u32), "place + 1"); }
+        for place in 0_u32..3_u32 { assert_eq!(fixed::factory::new(Off).fixed(&names, FixedWord::from(place)), TextId::from(place + 1_u32), "place + 1"); }
     }
     fn verify_fixed_same_cell_every_file() {
         let dictionaries=ryo_symbols::factory::new(Off);
         let (names, frozen) = fixed_setup(&["next-token", "tail"]);
         let (mut file_a, mut file_b) = (dictionaries.layer(&frozen), dictionaries.layer(&frozen));
         let (_a, _b) = (dictionaries.intern(&mut file_a,TextBytes::from(&b"only-in-a"[..])), dictionaries.intern(&mut file_b,TextBytes::from(&b"only-in-b"[..])));
-        let (expected, tail) = (ConnectionService.fixed(&names, FixedWord::from(1_u32)), TextBytes::from(&b"tail"[..]));
+        let (expected, tail) = (fixed::factory::new(Off).fixed(&names, FixedWord::from(1_u32)), TextBytes::from(&b"tail"[..]));
         assert_eq!((dictionaries.intern(&mut file_a,tail), dictionaries.intern(&mut file_b,tail)), (expected, expected), "same fixed cell in every file");
         dictionaries.clear(&mut file_a);
         let _after = dictionaries.intern(&mut file_a,TextBytes::from(&b"file-c-word"[..]));
@@ -167,7 +168,7 @@ compact_methods! {
         let (names, frozen) = fixed_setup(&["first", "second"]);
         let mut words = dictionaries.layer(&frozen);
         for (idx, &entry) in names.0.iter().enumerate() {
-            let fixed_id = ConnectionService.fixed(&names, FixedWord::from(u32::try_from(idx).unwrap_or(0_u32)));
+            let fixed_id = fixed::factory::new(Off).fixed(&names, FixedWord::from(u32::try_from(idx).unwrap_or(0_u32)));
             let bytes = TextBytes::from(<&str>::from(entry).as_bytes());
             assert_eq!((dictionaries.intern(&mut words,bytes), dictionaries.text(&words,fixed_id)), (fixed_id, bytes), "fixed matches intern and spelling");
         }
@@ -195,7 +196,9 @@ compact_methods! {
     fn verify_render_outcomes() {
         let (mut state, mut words, context) = (MockState::new(0_u32), ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()), RenderContext::from("expr".to_owned()));
         let selected = MockWalk(Off,ryo_symbols::factory::new(Off));
-        let mut source = crate::connection::factory::new(&selected, &mut state);
+        let encoder=cells::factory::new(Off);
+let provider=facts::factory::new(&selected,&encoder,selected.instruments());
+let mut source=provider.open(&mut state);
         let mut render = |node: u32| source.render(RenderRequest { node: Position::from(node), context: &context }, &mut words);
         assert!(matches!(render(0_u32), Ok(RenderOutcome::Rendered(_))), "rendered");
         assert!(matches!(render(1_u32), Ok(RenderOutcome::NotApplicable)), "na");
@@ -210,11 +213,13 @@ compact_methods! {
         let prepared = store.prepare(&token_link_shape());
         let (mut state, mut words) = (MockState::new(7_u32), ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()));
         let selected = MockWalk(Off,ryo_symbols::factory::new(Off));
-        let mut source = crate::connection::factory::new(&selected, &mut state);
+        let encoder=cells::factory::new(Off);
+let provider=facts::factory::new(&selected,&encoder,selected.instruments());
+let mut source=provider.open(&mut state);
         for demand in demands {
             probe.reset();
             let mut sink = store.write_filled(&prepared);
-            let answer = source.fill(Relation::TokenLink, demand, &mut words, &mut sink);
+            let answer = fill(&mut source,Relation::TokenLink, demand, &mut words, &mut sink);
             assert_eq!((answer, probe.counts()), (FactAnswer::Answered(FillExtent::Asked), (5_usize, 5_usize)), "asked + 5 cols");
             let Ok(slot) = sink.filled() else { panic!("filled failed"); };
             let reader = store.raw(&slot);
@@ -235,10 +240,12 @@ compact_methods! {
         let storage = instrumentation::recording::Recorder::default();
         let (mut state, mut words) = (MockState::new(4_u32), ryo_symbols::factory::new(storage.clone()).layer(&FrozenDictionary::default()));
         let selected = MockWalk(kit.clone(),ryo_symbols::factory::new(storage.clone()));
-        let mut source = crate::connection::factory::new(&selected, &mut state);
+        let encoder=cells::factory::new(Off);
+let provider=facts::factory::new(&selected,&encoder,selected.instruments());
+let mut source=provider.open(&mut state);
         let mut expect = |rel: Relation, demand: &Demand, want: (FactAnswer, usize)| {
             let mut sink = store.write_filled(&prepared);
-            let answer = source.fill(rel, demand, &mut words, &mut sink);
+            let answer = fill(&mut source,rel, demand, &mut words, &mut sink);
             let rows = if matches!(answer, FactAnswer::Answered(_) | FactAnswer::Partial(_)) {
                 let Ok(slot) = sink.filled() else { panic!("filled failed"); };
                 usize::from(store.raw(&slot).rows())
@@ -288,10 +295,12 @@ compact_methods! {
         let mut named_words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
         let named_worker = MockWalk(Off,ryo_symbols::factory::new(Off));
         let mut run_named = |mock: &mut MockState| {
-            let mut source = crate::connection::factory::new(&named_worker, mock);
+            let encoder=cells::factory::new(Off);
+let provider=facts::factory::new(&named_worker,&encoder,named_worker.instruments());
+let mut source=provider.open(mock);
             let (mut sink_a, mut sink_b) = (store.write_filled(&prepared), store.write_filled(&prepared));
             let req = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut named_words };
-            source.named(req, &mut [&mut sink_a, &mut sink_b])
+            named(&mut source,req,&mut [&mut sink_a, &mut sink_b])
         };
         let replies = run_named(&mut state);
         assert_eq!(replies, vec![Ok(FileRows::Complete), Ok(FileRows::Partial(ToolMessage::from("incomplete named".to_owned())))], "named replies");
@@ -303,17 +312,19 @@ compact_methods! {
         let mut file = ();
         let mut unsupported_words=ryo_symbols::factory::new(kit.clone()).layer(&FrozenDictionary::default());
         let selected = UnrenderedWalk(kit.clone());
-        let mut unsupported = crate::connection::factory::new(&selected, &mut file);
+        let encoder=cells::factory::new(Off);
+let provider=facts::factory::new(&selected,&encoder,selected.instruments());
+let mut unsupported=provider.open(&mut file);
         let mut sink = store.write_filled(&prepared);
         let request = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut unsupported_words };
-        assert_eq!(unsupported.named(request, &mut [&mut sink]), vec![Err(WalkError::Unsupported), Err(WalkError::Unsupported)]);
+        assert_eq!(named(&mut unsupported,request,&mut [&mut sink]), vec![Err(WalkError::Unsupported), Err(WalkError::Unsupported)]);
         assert_eq!(probe.counts(), (0, 0), "unsupported requests leave sinks untouched");
         let snapshot = kit.snapshot().expect("named dispatch completed");
         let point = &snapshot.threads[&std::thread::current().id()].points["language.named"];
         assert_eq!(point.calls, 1);
         assert_eq!(point.counts["relations"], 2);
         let empty = NamedRequest { relations: &[], words: &mut unsupported_words };
-        assert_eq!(unsupported.named(empty, &mut []), Vec::new());
+        assert_eq!(named(&mut unsupported,empty,&mut [&mut sink][..0]), Vec::new());
     }
 }
 
@@ -375,7 +386,7 @@ impl<I: Instruments, D: Dictionaries> Fillers for MockWalk<I, D> {
     type Renderer = Self;
     ryo_relations::each_relation!(no_fillers_except_token_link_group);
 
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
@@ -415,16 +426,16 @@ impl<I: Instruments, D: Dictionaries> Fillers for MockWalk<I, D> {
 
     compact_methods! {
         fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            crate::KeyedFillDispatch::filled_keyed(&TokenLinkFill { instruments: &self.0 }, &mut file.file, words, demand, rows)
+            crate::KeyedFillDispatch::filled_keyed(&mut crate::fills!(@bind &TokenLinkFill { instruments: &self.0 }, rows), &mut file.file, words, demand)
         }
-        fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+        fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
         }
         fn coverage(&self, relation: Relation) -> Coverage {
             if relation == Relation::TokenLink { Coverage::Answers } else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
-        fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
-        fn notes() -> crate::FileNotes<Self> {
+        fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
+        fn notes(&self) -> crate::FileNotes<Self> {
             crate::FileNotes::FromSource(|file, tree, bytes, out| {
 
                 assert_eq!(file.file, FileId::from(7_u32));
@@ -463,7 +474,7 @@ fn a_fixed_word_is_the_word_its_text_interns_to() {
 #[should_panic(expected = "is past the 1 fixed names")]
 fn a_handle_past_the_fixed_names_panics_the_assertion_of_a_test_build() {
     let names = FixedNames(vec![NameText::from("only-one")]);
-    let _id = ConnectionService.fixed(&names, FixedWord::from(1_u32));
+    let _id = fixed::factory::new(Off).fixed(&names, FixedWord::from(1_u32));
 }
 
 #[test]
@@ -499,7 +510,7 @@ impl<I: Instruments> Fillers for UnrenderedWalk<I> {
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
@@ -507,12 +518,12 @@ impl<I: Instruments> Fillers for UnrenderedWalk<I> {
     }
 
     compact_methods! {
-        fn completeness((): &()) -> FileCompleteness {
+        fn completeness(&self, (): &()) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
         }
         fn coverage(&self, _: Relation) -> Coverage { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
-        fn fills_are_complete((): &()) -> FillCompleteness { FillCompleteness::Complete }
-        fn notes() -> crate::FileNotes<Self> {
+        fn fills_are_complete(&self, (): &()) -> FillCompleteness { FillCompleteness::Complete }
+        fn notes(&self) -> crate::FileNotes<Self> {
             crate::FileNotes::Absent
         }
         fn spells(&self, _: KindBits) -> TextCarriage { TextCarriage::Omitted }
@@ -525,7 +536,9 @@ fn unsupported_renderer_returns_canonical_unrendered_outcome() {
     let mut state = ();
     let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let selected = UnrenderedWalk(Off);
-    let mut source = crate::connection::factory::new(&selected, &mut state);
+    let encoder = cells::factory::new(Off);
+    let provider = facts::factory::new(&selected, &encoder, selected.instruments());
+    let mut source = provider.open(&mut state);
     let context = RenderContext::from("expr".to_owned());
     let outcome = source
         .render(
@@ -562,12 +575,55 @@ fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
     let mut output = Bytes::from(b"kept:".to_vec());
     let mut empty = ();
     let unrendered = UnrenderedWalk(Off);
-    let mut absent = crate::connection::factory::new(&unrendered, &mut empty);
+    let encoder = cells::factory::new(Off);
+    let provider = facts::factory::new(&unrendered, &encoder, unrendered.instruments());
+    let mut absent = provider.open(&mut empty);
     absent.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:".to_vec()));
     let mut state = MockState::new(7);
     let selected = MockWalk(Off, ryo_symbols::factory::new(Off));
-    let mut source = crate::connection::factory::new(&selected, &mut state);
+    let encoder = cells::factory::new(Off);
+    let provider = facts::factory::new(&selected, &encoder, selected.instruments());
+    let mut source = provider.open(&mut state);
     source.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:hello".to_vec()));
+}
+
+#[test]
+fn checked_file_reports_lexical_and_syntax_completeness() {
+    let worker = UnrenderedWalk(Off);
+    check(&super::factory::new(
+        &worker,
+        &cells::factory::new(Off),
+        &Off,
+    ));
+}
+fn check(service: &impl FactsServicePort<Worker = UnrenderedWalk<Off>>) {
+    let mut file = ();
+    let service = service.open(&mut file);
+    assert_eq!(
+        service.completeness(),
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete
+        }
+    );
+}
+
+fn fill<F: FileFactsServicePort, T: TableFill>(
+    facts: &mut F,
+    relation: Relation,
+    demand: &Demand,
+    words: &mut Dictionary,
+    writer: &mut T,
+) -> FactAnswer {
+    F::Fill::from((facts, writer)).fill(relation, demand, words)
+}
+
+fn named<F: FileFactsServicePort, T: TableFill>(
+    facts: &mut F,
+    request: NamedRequest<'_, '_>,
+    output: &mut [&mut T],
+) -> Vec<Result<FileRows, WalkError>> {
+    F::Named::from((facts, output)).named(request)
 }

@@ -1,4 +1,7 @@
 //! Outbound `LanguagePort` trait consumed by engine project, lint, and validation paths.
+use crate::connection::concepts::language_connection::interface::WalkEngineServicePort;
+use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort;
+
 use super::errors::LanguageError;
 use super::types::{ManifestReading, ProjectAnswer, ProjectToRead};
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -10,11 +13,15 @@ use instrumentation::Instruments;
 use ryo_relations::description::types::KindVocabularies;
 
 /// Outbound contract exposing all linked languages to the engine.
-pub trait LanguagePort: Send + Sync {
+pub trait LanguagePortServicePort: Send + Sync {
+    /// Walk engine retained for each language.
+    type Walk: WalkEngineServicePort;
+    /// Project engine retained for each language.
+    type Project: ProjectEngineServicePort;
     /// Instruments selected for the worker’s tree and dictionary layers.
     type Instruments: Instruments;
     /// Returns every linked language in link order.
-    fn connections(&self) -> &[LanguageConnection];
+    fn connections(&self) -> &[LanguageConnection<Self::Walk, Self::Project>];
 
     /// Returns the static kind, field, and fixed-name vocabularies of all linked languages.
     fn kind_vocabularies(&self) -> KindVocabularies;

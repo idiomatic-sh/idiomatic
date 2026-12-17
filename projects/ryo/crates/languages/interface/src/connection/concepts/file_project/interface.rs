@@ -4,7 +4,7 @@ use crate::author::types::{FilePath, ObservedEntries, ObservedEntryState, Projec
 use std::path::Path;
 
 /// Borrowed per-visit repository observation bridge handed to file walks and named readers.
-pub trait FileProject: Sync {
+pub trait FileProjectServicePort: Sync {
     /// Observes a single repository-relative path.
     fn entry(&self, path: &Path) -> ObservedEntryState;
 

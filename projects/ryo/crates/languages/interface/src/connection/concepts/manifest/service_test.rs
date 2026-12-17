@@ -1,6 +1,8 @@
 //! Unit tests for `Support` constructors and accessors.
-use super::service::ManifestDemand;
-use super::types::{Support, SupportAnswer, WantedMatch};
+use super::factory;
+use super::interface::ManifestServicePort;
+use super::types::{Support, SupportAnswer};
+use crate::connection::concepts::declared::types::WantedMatch;
 use crate::connection::types::Coverage;
 use instrumentation::Off;
 use ryo_relations::terms::types::AbsenceCause;
@@ -9,13 +11,13 @@ use ryo_relations::terms::types::AbsenceCause;
 fn support_constructs_reads_and_absent() {
     let reads = Support::reads(7_u32);
     assert_eq!(
-        reads.as_answer(),
+        <&SupportAnswer<_>>::from(&reads),
         &SupportAnswer::Reads(7_u32),
         "Support::reads stores Reads"
     );
     let absent = Support::<u32>::absent(AbsenceCause::NoManifests);
     assert_eq!(
-        absent.as_answer(),
+        <&SupportAnswer<_>>::from(&absent),
         &SupportAnswer::NotInThisLanguage(AbsenceCause::NoManifests),
         "Support::absent stores AbsenceCause"
     );
@@ -23,7 +25,10 @@ fn support_constructs_reads_and_absent() {
 
 #[test]
 fn demand_rejects_unsupported_relations_and_stops_at_the_first_answer() {
-    let demand = ManifestDemand::new(&Off);
+    check(&factory::new(Off));
+}
+
+fn check(demand: &impl ManifestServicePort) {
     let absent = Coverage::Absent(AbsenceCause::NoManifests);
     assert_eq!(
         demand.select(core::iter::empty()),

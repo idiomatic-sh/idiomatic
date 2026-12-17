@@ -1,41 +1,43 @@
 //! Storage representation of a linked `LanguageConnection`.
-use super::interface::WalkEngine;
-use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_relations::description::types::LanguageName;
 use std::sync::Arc;
 
 /// A single linked language carrying its name, build, walk engine, and project engine.
-pub struct LanguageConnection {
-    /// Logical language name.
-    pub(super) name: LanguageName,
-    /// Package build version of the linked language crate.
-    pub(super) build: LanguageBuild,
-    /// Erased per-file walk engine.
-    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
-    pub(super) walk: Arc<dyn WalkEngine>,
-    /// Erased repository project engine.
-    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
-    pub(super) project: Arc<dyn ProjectEngine>,
+pub struct LanguageConnection<W, P> {
+    /// Identity shared by both registered engines.
+    pub identity: LanguageIdentity,
+    /// Selected per-file walk engine.
+    pub walk: Arc<W>,
+    /// Selected repository project engine.
+    pub project: Arc<P>,
 }
 
-impl Clone for LanguageConnection {
+impl<W, P> Clone for LanguageConnection<W, P> {
     fn clone(&self) -> Self {
         Self {
-            name: self.name.clone(),
-            build: self.build.clone(),
+            identity: self.identity.clone(),
             walk: Arc::clone(&self.walk),
             project: Arc::clone(&self.project),
         }
     }
 }
 
-impl Debug for LanguageConnection {
+impl<W, P> Debug for LanguageConnection<W, P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(LanguageConnection))
-            .field(stringify!(name), &self.name)
-            .field(stringify!(build), &self.build)
+            .field(stringify!(name), &self.identity.name)
+            .field(stringify!(build), &self.identity.build)
             .finish_non_exhaustive()
     }
+}
+
+/// Language package name and registered build version.
+#[derive(Clone, Debug)]
+pub struct LanguageIdentity {
+    /// Language selected by the caller.
+    pub name: LanguageName,
+    /// Version of its implementation.
+    pub build: LanguageBuild,
 }

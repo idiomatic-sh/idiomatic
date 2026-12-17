@@ -1,0 +1,82 @@
+//! The runtime answers lent to the language consumer.
+use crate::author::types::{ByteSlice, Bytes};
+use crate::connection::concepts::fillers::interface::FillersServicePort;
+use crate::connection::errors::WalkError;
+use crate::connection::types::{
+    FactAnswer, FileCompleteness, FileRows, FillCompleteness, NamedRequest,
+};
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::types::Relation;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::types::FileColumns;
+use ryo_tree::tree_read::types::KindBits;
+
+/// Lent per-file view through which the engine fills relations, renders findings, and reads notes.
+pub trait FactsServicePort {
+    /// Provider selected by the registration.
+    type Worker: FillersServicePort;
+    /// A file borrowed only for its visit.
+    type File<'a, 'f>: FileFactsServicePort
+    where
+        Self: 'a,
+        'f: 'a;
+    /// Lend this worker’s typed file for lazy fact evaluation.
+    fn open<'a, 'f: 'a>(
+        &'a self,
+        file: &'a mut <Self::Worker as FillersServicePort>::File<'f>,
+    ) -> Self::File<'a, 'f>;
+    /// Token classification used by the visit before filling.
+    fn spells(&self, kind: KindBits) -> TextCarriage;
+}
+
+/// Lazy facts for one model. Each output is bound before the corresponding request.
+pub trait FileFactsServicePort {
+    /// A catalog writer selected by the caller.
+    type Fill<'a, T>: From<(&'a mut Self, &'a mut T)> + CatalogFillServicePort
+    where
+        Self: 'a,
+        T: TableFill + 'a;
+    /// Named result writers in request order.
+    type Named<'a, 'b, T>: From<(&'a mut Self, &'a mut [&'b mut T])> + NamedFillServicePort
+    where
+        Self: 'a,
+        'b: 'a,
+        T: TableFill + 'b;
+
+    /// Reports syntax and lexical completeness of the walked file.
+    fn completeness(&self) -> FileCompleteness;
+
+    /// Reports whether file-wide fills are complete without eagerly building deferred semantic models.
+    ///
+    /// Per-relation partiality is reported lazily via `FactAnswer::Partial` when that relation is filled.
+    fn fills_are_complete(&self) -> FillCompleteness;
+
+    /// Writes per-file notes into `out`.
+    fn notes(&mut self, tree: &FileColumns, bytes: ByteSlice<'_>, out: &mut Bytes);
+
+    /// Renders one requested node into `words`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `WalkError` if rendering fails due to a language error.
+    fn render(
+        &mut self,
+        request: RenderRequest<'_>,
+        words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError>;
+}
+
+/// Fill a single selected table.
+pub trait CatalogFillServicePort {
+    /// Answer the requested relation, preserving partial evidence.
+    fn fill(self, relation: Relation, demand: &Demand, words: &mut Dictionary) -> FactAnswer;
+}
+
+/// Batch answers for a language's named schemas.
+pub trait NamedFillServicePort {
+    /// Answer each requested schema exactly once.
+    fn named(self, request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>>;
+}

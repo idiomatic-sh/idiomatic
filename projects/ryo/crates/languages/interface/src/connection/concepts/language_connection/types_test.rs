@@ -1,16 +1,22 @@
 //! Unit tests for `LanguageConnection` storage, clone, and debug formatting.
 
-use super::interface::{NumberedReader, WalkEngine};
+use super::interface::{
+    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
+};
 use super::types::LanguageConnection;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
-use crate::connection::concepts::manifest::interface::ProjectEngine;
+use crate::connection::concepts::language_connection;
+use crate::connection::concepts::language_connection::interface::LanguageConnectionServicePort;
 use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
+use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
-use crate::connection::concepts::typed_reader::types::NumberedFile;
+use crate::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, VisitServicePort,
+};
 use crate::connection::concepts::vocabulary::types::{
     LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
@@ -18,6 +24,7 @@ use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
+use instrumentation::Off;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::{
     catalog::types::{Expansions, OptionalCapability, Relation},
@@ -30,21 +37,26 @@ use ryo_tree::tree_read::types::KindBits;
 
 struct StubReader;
 impl NumberedReader for StubReader {
+    type Session<'a, C>
+        = Self
+    where
+        C: NumberedConsumer + 'a;
     fn release_tree(&mut self) {}
-
-    fn visit(
-        &mut self,
-        _: VisitRequest<'_>,
-
-        _: &mut Symbols,
-        _: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
-    ) -> Result<(), WalkError> {
+}
+impl<C: NumberedConsumer> From<(&mut StubReader, &mut C)> for StubReader {
+    fn from(_: (&mut Self, &mut C)) -> Self {
+        Self
+    }
+}
+impl VisitServicePort for StubReader {
+    fn visit(&mut self, _: VisitRequest<'_>, _: &mut Symbols) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }
 
 struct StubWalk;
 impl WalkEngine for StubWalk {
+    type Reader<'a> = StubReader;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
@@ -63,8 +75,8 @@ impl WalkEngine for StubWalk {
     fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
-    fn open(&self) -> Box<dyn NumberedReader + '_> {
-        Box::new(StubReader)
+    fn open(&self) -> Self::Reader<'_> {
+        StubReader
     }
     fn projections(&self) -> &'static [Relation] {
         &[]
@@ -138,26 +150,43 @@ impl ProjectEngine for StubProject {
 
 #[test]
 fn language_connection_storage_accessors_and_debug() {
-    let conn = LanguageConnection::new(
+    let conn = registration(
         LanguageName::from("alpha".to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
         StubWalk,
         StubProject,
     );
     let cloned = conn.clone();
-    assert_eq!(cloned.name().as_ref(), "alpha", "preserves language name");
-    assert_eq!(cloned.build().as_ref(), "0.1.0", "preserves build version");
     assert_eq!(
-        usize::from(cloned.walk().kind_count()),
+        cloned.identity.name.as_ref(),
+        "alpha",
+        "preserves language name"
+    );
+    assert_eq!(
+        cloned.identity.build.as_ref(),
+        "0.1.0",
+        "preserves build version"
+    );
+    assert_eq!(
+        usize::from(cloned.walk.kind_count()),
         2_usize,
         "borrows walk engine"
     );
     assert!(
-        cloned.project().manifest_names().is_empty(),
+        cloned.project.manifest_names().is_empty(),
         "borrows project engine"
     );
     assert!(
         format!("{cloned:?}").contains("LanguageConnection"),
         "Debug names LanguageConnection"
     );
+}
+
+fn registration<W: WalkEngine, P: ProjectEngine>(
+    name: LanguageName,
+    build: LanguageBuild,
+    walk: W,
+    project: P,
+) -> LanguageConnection<W, P> {
+    language_connection::factory::new(walk, project, Off).connect(name, build)
 }

@@ -1,51 +1,19 @@
-//! Unit tests for `FillerWriter` storage fields.
-
-use super::types::FillerWriter;
-use crate::connection::types::{FillerSentence, PartialRows};
-use core::marker::PhantomData;
-use ryo_relations::catalog::schema::SyntaxError;
+//! The output retains row count and first partial report independently.
+use super::types::FillResult;
+use crate::connection::types::{FactAnswer, FillerSentence, PartialRows};
+use instrumentation::CountAmount;
 use ryo_relations::row_writer::types::Missing;
-use ryo_table::table::types::CellWord;
 
 #[test]
-fn filler_writer_storage_forwards_words_and_records_partial() {
-    let mut seen = Vec::new();
-    let mut partial = None;
-    {
-        let mut push = |words: &[CellWord]| {
-            seen.push(
-                words
-                    .iter()
-                    .map(|word| u64::from(*word))
-                    .collect::<Vec<_>>(),
-            );
-        };
-        let writer = FillerWriter::<SyntaxError, _> {
-            push: &mut push,
-            partial: &mut partial,
-            relation: PhantomData,
-        };
-        assert!(
-            writer.partial.is_none(),
-            "fresh writer has no recorded partial evidence"
-        );
-        (writer.push)(&[CellWord::from(1_u64), CellWord::from(2_u64)]);
-        *writer.partial = Some(PartialRows {
-            cause: FillerSentence::from("first".to_owned()),
-            missing: Missing::Any,
-        });
-    }
-    assert_eq!(
-        seen,
-        vec![vec![1_u64, 2_u64]],
-        "push forwards row words through the static closure"
-    );
-    assert_eq!(
-        partial,
-        Some(PartialRows {
-            cause: FillerSentence::from("first".to_owned()),
-            missing: Missing::Any,
-        }),
-        "partial retains recorded evidence"
-    );
+fn partial_preserves_written_row_count() {
+    let partial = PartialRows {
+        cause: FillerSentence::from("first".to_owned()),
+        missing: Missing::Any,
+    };
+    let result = FillResult {
+        answer: FactAnswer::Partial(partial.clone()),
+        rows: CountAmount::from(2_u64),
+    };
+    assert_eq!(result.answer, FactAnswer::Partial(partial));
+    assert_eq!(u64::from(result.rows), 2);
 }

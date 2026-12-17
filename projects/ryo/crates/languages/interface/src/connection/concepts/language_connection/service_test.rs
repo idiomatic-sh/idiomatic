@@ -1,24 +1,33 @@
 //! Unit tests for `LanguageConnection`.
 
-use super::interface::{NumberedReader, WalkEngine};
+use super::interface::{
+    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
+};
 use super::types::LanguageConnection;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
+use crate::connection::concepts::language_connection;
+use crate::connection::concepts::language_connection::interface::LanguageConnectionServicePort;
+use crate::connection::concepts::languages::interface::LanguagesServicePort;
 use crate::connection::concepts::languages::types::Languages;
-use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
+use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
-use crate::connection::concepts::typed_reader::types::NumberedFile;
+use crate::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, VisitServicePort,
+};
 use crate::connection::concepts::vocabulary::types::{
     LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
+use crate::connection::concepts::{languages, vocabulary};
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
+use instrumentation::Off;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::{
     catalog::types::{Expansions, OptionalCapability, Relation},
@@ -39,20 +48,25 @@ struct CountingWalk {
 struct StubReader;
 
 impl NumberedReader for StubReader {
+    type Session<'a, C>
+        = Self
+    where
+        C: NumberedConsumer + 'a;
     fn release_tree(&mut self) {}
-
-    fn visit(
-        &mut self,
-        _visit: VisitRequest<'_>,
-
-        _symbols: &mut Symbols,
-        _consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
-    ) -> Result<(), WalkError> {
+}
+impl<C: NumberedConsumer> From<(&mut StubReader, &mut C)> for StubReader {
+    fn from(_: (&mut Self, &mut C)) -> Self {
+        Self
+    }
+}
+impl VisitServicePort for StubReader {
+    fn visit(&mut self, _: VisitRequest<'_>, _: &mut Symbols) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }
 
 impl WalkEngine for CountingWalk {
+    type Reader<'a> = StubReader;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
@@ -72,8 +86,8 @@ impl WalkEngine for CountingWalk {
     fn named_declarations(&self) -> &'static [FileRelation] {
         &[]
     }
-    fn open(&self) -> Box<dyn NumberedReader + '_> {
-        Box::new(StubReader)
+    fn open(&self) -> Self::Reader<'_> {
+        StubReader
     }
     fn projections(&self) -> &'static [Relation] {
         &[]
@@ -159,7 +173,7 @@ impl ProjectEngine for StubProject {
 fn a_connection_clones_and_answers_both_engines() {
     static MANIFESTS: &[ManifestName] = &[ManifestName::literal(b"pkg.cfg")];
     let calls = Arc::new(AtomicUsize::new(0_usize));
-    let original = LanguageConnection::new(
+    let original = registration(
         LanguageName::from("alpha".to_owned()),
         LanguageBuild::from("1.2.3".to_owned()),
         CountingWalk {
@@ -172,17 +186,33 @@ fn a_connection_clones_and_answers_both_engines() {
     );
     let cloned = original.clone();
 
-    assert_eq!(original.name().as_ref(), "alpha", "original name matches");
-    assert_eq!(cloned.name().as_ref(), "alpha", "cloned name matches");
-    assert_eq!(original.build().as_ref(), "1.2.3", "original build matches");
-    assert_eq!(cloned.build().as_ref(), "1.2.3", "cloned build matches");
     assert_eq!(
-        usize::from(original.walk().kind_count()),
+        original.identity.name.as_ref(),
+        "alpha",
+        "original name matches"
+    );
+    assert_eq!(
+        cloned.identity.name.as_ref(),
+        "alpha",
+        "cloned name matches"
+    );
+    assert_eq!(
+        original.identity.build.as_ref(),
+        "1.2.3",
+        "original build matches"
+    );
+    assert_eq!(
+        cloned.identity.build.as_ref(),
+        "1.2.3",
+        "cloned build matches"
+    );
+    assert_eq!(
+        usize::from(original.walk.kind_count()),
         3_usize,
         "original walk reports kind count"
     );
     assert_eq!(
-        usize::from(cloned.walk().kind_count()),
+        usize::from(cloned.walk.kind_count()),
         3_usize,
         "cloned walk reports kind count"
     );
@@ -192,7 +222,7 @@ fn a_connection_clones_and_answers_both_engines() {
         "clone shares the same walk engine instance"
     );
     assert_eq!(
-        cloned.project().manifest_names(),
+        cloned.project.manifest_names(),
         MANIFESTS,
         "cloned project reports manifests"
     );
@@ -201,7 +231,7 @@ fn a_connection_clones_and_answers_both_engines() {
 #[test]
 fn shared_skip_directory() {
     static SHARED: &[SkippedDirectory] = &[SkippedDirectory::literal(b"vendor")];
-    let first = LanguageConnection::new(
+    let first = registration(
         LanguageName::from("alpha".to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
         CountingWalk {
@@ -210,7 +240,7 @@ fn shared_skip_directory() {
         },
         StubProject { manifests: &[] },
     );
-    let second = LanguageConnection::new(
+    let second = registration(
         LanguageName::from("beta".to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
         CountingWalk {
@@ -219,7 +249,11 @@ fn shared_skip_directory() {
         },
         StubProject { manifests: &[] },
     );
-    let languages = Languages(vec![first, second]);
+    let languages = languages::factory::new(
+        Languages(vec![first, second]),
+        vocabulary::factory::new(Off),
+        Off,
+    );
     let skipped = languages.skipped();
     let owners = skipped.get(&SkippedDirectory::literal(b"vendor"));
     let expected_first = LanguageName::from("alpha".to_owned());
@@ -229,4 +263,34 @@ fn shared_skip_directory() {
         Some(&vec![&expected_first, &expected_second]),
         "shared skip directory preserves both owners in link order"
     );
+}
+
+fn registration<W: WalkEngine, P: ProjectEngine>(
+    name: LanguageName,
+    build: LanguageBuild,
+    walk: W,
+    project: P,
+) -> LanguageConnection<W, P> {
+    language_connection::factory::new(walk, project, Off).connect(name, build)
+}
+
+#[test]
+fn registration_preserves_identity() {
+    check(language_connection::factory::new(
+        CountingWalk {
+            skips: &[],
+            calls: Arc::default(),
+        },
+        StubProject { manifests: &[] },
+        Off,
+    ));
+}
+
+fn check(service: impl LanguageConnectionServicePort) {
+    let connection = service.connect(
+        LanguageName::from("one".to_owned()),
+        LanguageBuild::from("two".to_owned()),
+    );
+    assert_eq!(connection.identity.name.as_ref(), "one");
+    assert_eq!(connection.identity.build.as_ref(), "two");
 }

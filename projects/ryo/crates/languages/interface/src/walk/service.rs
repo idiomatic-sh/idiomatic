@@ -83,20 +83,29 @@ macro_rules! fills {
             { $($key_body:tt)* }
         )*
     ) => {
-        impl<$kit: $crate::Instruments $(, $port: $bound)*> $crate::FillItem for $item<$($borrow,)? $kit $(, $port)*> {
+        const _: () = {
+        /// One monomorphized reader borrowing the item and its selected sink.
+        pub struct BoundReader<'a,Provider,Out> { provider:&'a Provider, output:&'a mut Out }
+        impl<'a,Provider,Out> ::core::convert::From<(&'a Provider,&'a mut Out)> for BoundReader<'a,Provider,Out> {
+            fn from((provider,output):(&'a Provider,&'a mut Out))->Self { Self { provider,output } }
+        }
+        impl<$kit: $crate::Instruments $(, $port: $bound)*> $crate::connection::concepts::fillers::types::FillBindingFactory for $item<$($borrow,)? $kit $(, $port)*> {
+            type Reader<'a,Out> = BoundReader<'a,Self,Out> where Self:'a,Out:'a;
+        }
+        impl<$kit: $crate::Instruments $(, $port: $bound)*, Out:$crate::Rows<<$relation as $crate::RelationsItem>::Row>> $crate::FillItem for BoundReader<'_,$item<$($borrow,)? $kit $(, $port)*>,Out> {
             type Instruments = $kit;
             type File<$lt> = $view;
             type Relation = $relation;
 
             fn fill(
-                &self,
+                &mut self,
                 $file: &mut Self::File<'_>,
                 $words: &mut $crate::Dictionary,
-                $rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
-                let instruments: &$kit = &self.instruments;
+                let instruments: &$kit = &self.provider.instruments;
+                let $rows=&mut *self.output;
                 $crate::fills!(@measure instruments, $item.fill, {
-                    $(let $worker = instruments; $(let $owner = self;)?)?
+                    $(let $worker = instruments; $(let $owner = self.provider;)?)?
                     $($body)*
                 })
             }
@@ -106,15 +115,22 @@ macro_rules! fills {
             @keyed $item<$($borrow,)? $kit $(, $port: $bound)*>, $relation;
             $( ($column) |$key_file, $key_words, $key, $key_rows| { $($key_body)* } )*
         }
+        };
     };
+    (@bind $provider:expr, $out:expr) => {{
+        fn bind<'a,B:$crate::connection::concepts::fillers::types::FillBindingFactory,T>(provider:&'a B,out:&'a mut T)->B::Reader<'a,T>{
+            ::core::convert::From::from((provider,out))
+        }
+        bind($provider,$out)
+    }};
     (@keyed $item:ident<$($borrow:lifetime,)? $kit:ident $(, $port:ident : $bound:path)*>, $relation:ty;) => {};
     (
         @keyed $item:ident<$($borrow:lifetime,)? $kit:ident $(, $port:ident : $bound:path)*>, $relation:ty;
         $( ($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident| { $($body:tt)* } )+
     ) => {
-        impl<$kit: $crate::Instruments $(, $port: $bound)*> $crate::KeyedFillItem for $item<$($borrow,)? $kit $(, $port)*> {
+        impl<$kit: $crate::Instruments $(, $port: $bound)*,Out:$crate::Rows<<$relation as $crate::RelationsItem>::Row>> $crate::KeyedFillItem for BoundReader<'_,$item<$($borrow,)? $kit $(, $port)*>,Out> {
             $crate::fills! {
-                method $item, self, kit = &self.instruments;
+                method $item, self, kit = &self.provider.instruments;
                 keys($relation);
                 $( key($column) |$file, $words, $key, $rows| { $($body)* } )+
             }
@@ -151,14 +167,14 @@ macro_rules! fills {
         };
 
         fn fill_key(
-            &$this,
+            &mut $this,
             file: &mut Self::File<'_>,
             words: &mut $crate::Dictionary,
             column: $crate::Column,
             key: $crate::CellWord,
-            rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
         ) {
             let $worker: &Self::Instruments = $selected;
+            let rows=&mut *$this.output;
             let selected = $crate::walk::service::FillKeyService::new($worker)
                 .key_ordinal(<Self as $crate::KeyedFillItem>::KEYS, column);
             $(

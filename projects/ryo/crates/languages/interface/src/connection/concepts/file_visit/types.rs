@@ -29,23 +29,23 @@ impl<M> Debug for ParsedFile<'_, M> {
 }
 
 /// Demand and buffers for this file, plus the counts checked after the walk.
-pub(crate) struct NumberedVisitState<'a> {
+pub struct NumberedVisitState<'a> {
     /// Project note demand for this file.
-    pub(crate) notes_request: NoteRequest,
+    pub notes_request: NoteRequest,
     /// Per-element spelling demand for this file.
-    pub(crate) words_request: WordRequest,
+    pub words_request: WordRequest,
     /// Reusable token words for syntax screening.
-    pub(crate) words: &'a mut Vec<Symbol>,
+    pub words: &'a mut Vec<Symbol>,
     /// Catalog fills and rendering use this dictionary.
-    pub(crate) fact_words: &'a mut Dictionary,
+    pub fact_words: &'a mut Dictionary,
     /// Named relations have an independent dictionary.
-    pub(crate) named_words: &'a mut Dictionary,
+    pub named_words: &'a mut Dictionary,
     /// Per-file notes for the project phase.
-    pub(crate) notes: &'a mut Bytes,
+    pub notes: &'a mut Bytes,
     /// Symbol arena borrowed from the reader's caller.
-    pub(crate) symbols: &'a mut Symbols,
+    pub symbols: &'a mut Symbols,
     /// Element count recorded for the first model.
-    pub(crate) elements: CountAmount,
+    pub elements: CountAmount,
     /// Every callback counts, including duplicate deliveries.
-    pub(crate) visits: Count,
+    pub visits: Count,
 }

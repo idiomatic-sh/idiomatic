@@ -63,3 +63,7 @@ pub struct ProjectFileRows {
     /// Buffered rows and partial reports in emission order.
     pub(super) entries: Vec<ProjectEntry>,
 }
+
+/// A completed transfer from a drained batch to its typed destination.
+#[derive(Clone, Copy, Debug)]
+pub struct Delivery;

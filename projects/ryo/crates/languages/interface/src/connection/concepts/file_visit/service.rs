@@ -1,13 +1,15 @@
 //! Publish the first parsed model to the typed consumer and count every delivery.
-use super::interface::ParsedVisitServicePort;
+use super::interface::FileVisitServicePort;
 use super::types::{NumberedVisitState, ParsedFile};
-use crate::author::concepts::symbol_table::interface::TokenWordsServicePort;
+use crate::author::concepts::token_words::interface::TokenWordsServicePort;
+use crate::author::concepts::token_words::types::TokenSpelling;
 use crate::author::types::ByteSlice;
+use crate::connection::concepts::facts::interface::{FactsServicePort, FileFactsServicePort as _};
+use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
-use crate::connection::concepts::typed_reader::interface::NumberedConsumer;
+use crate::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::FieldNames;
-use crate::connection::interface::{FactSource as _, Fillers};
 use crate::connection::types::{NoteRequest, WordRequest};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_operators::run::types::TextCarriage;
@@ -16,9 +18,9 @@ use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::{Element, ElementForm, FileSummary, TokenText};
 
 /// Bridge a provider's parsed model to a numbered file.
-pub(super) struct NumberedVisitService<'a, 'buffers, W, I, C, T, L> {
+pub(super) struct FileVisitService<'a, 'buffers, F, I, C, T, L> {
     /// Registration provider that classifies text-bearing token kinds.
-    provider: &'a W,
+    provider: F,
     /// Field vocabulary checked at registration.
     fields: &'a FieldNames,
     /// Reader storage and callback counts.
@@ -33,16 +35,16 @@ pub(super) struct NumberedVisitService<'a, 'buffers, W, I, C, T, L> {
     instruments: &'a I,
 }
 
-impl<'a, 'buffers, W, I, C, T, L> NumberedVisitService<'a, 'buffers, W, I, C, T, L>
+impl<'a, 'buffers, F, I, C, T, L> FileVisitService<'a, 'buffers, F, I, C, T, L>
 where
     L: TreeLookupServicePort,
-    W: Fillers<Instruments = I>,
+    F: FactsServicePort,
     C: NumberedConsumer,
     I: Instruments,
 {
     /// Bind the borrowed worker state for one file.
     pub(super) fn new(
-        provider: &'a W,
+        provider: F,
         fields: &'a FieldNames,
         state: &'a mut NumberedVisitState<'buffers>,
         consume: &'a mut C,
@@ -62,8 +64,8 @@ where
     }
 }
 
-impl<W, I, C, T: TokenWordsServicePort, L> ParsedVisitServicePort<W>
-    for NumberedVisitService<'_, '_, W, I, C, T, L>
+impl<W, F: FactsServicePort<Worker = W>, I, C, T: TokenWordsServicePort, L> FileVisitServicePort<W>
+    for FileVisitService<'_, '_, F, I, C, T, L>
 where
     L: TreeLookupServicePort,
     W: Fillers<Instruments = I>,
@@ -88,7 +90,7 @@ where
             model,
         } = file;
         let source = request.source;
-        let mut facts = crate::connection::factory::new(self.provider, model);
+        let mut facts = self.provider.open(model);
         let completeness = facts.completeness();
         let kinds = FileSummary::from(tree).kinds;
         self.state.elements = CountAmount::from(u64::try_from(kinds.len()).unwrap_or(u64::MAX));
@@ -106,8 +108,12 @@ where
                 }
                 token_spelling(self.lookup.decoded_of(tree, at), source, element.span)
             });
-            self.tokens
-                .collect_words(self.state.symbols, source, spellings, self.state.words)
+            self.tokens.collect_words(
+                self.state.symbols,
+                source,
+                spellings.map(TokenSpelling::from),
+                self.state.words,
+            )
         } else {
             self.state.words.clear();
             &[]

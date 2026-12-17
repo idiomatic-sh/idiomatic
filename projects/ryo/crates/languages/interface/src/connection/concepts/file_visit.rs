@@ -1,6 +1,6 @@
 //! The typed, borrowed file passed to a walk visitor.
 
-pub(crate) mod factory;
+pub mod factory;
 pub mod interface;
 mod service;
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! Unit tests for `SkippedDirectory::literal` and `ParseConfigurationIdentity::literal`.
-use super::service::VocabularyExport;
+use super::factory;
+use super::interface::VocabularyServicePort;
 use super::types::{
     FieldNames, ParseConfigurationIdentity, SegmentSeparator, SkippedDirectory, WalkKinds,
     WalkVocabulary,
@@ -51,6 +52,10 @@ fn parse_configuration_identity_literal_rejects_invalid_utf8() {
 
 #[test]
 fn projection_keeps_repeat_and_empty_slots_at_their_original_codes() {
+    check(&factory::new(Off));
+}
+
+fn check(service: &impl VocabularyServicePort) {
     let language = LanguageName::from("sample".to_owned());
     let names = WalkVocabulary {
         kinds: WalkKinds(vec![
@@ -61,7 +66,7 @@ fn projection_keeps_repeat_and_empty_slots_at_their_original_codes() {
         fields: FieldNames(vec![NameText::from(""), NameText::from("x")]),
         fixed: FixedNames(vec![NameText::from("keyword")]),
     };
-    let exported = VocabularyExport::new(&Off).project(&language, names);
+    let exported = service.project(&language, names);
     assert_eq!(
         exported,
         KindVocabulary {

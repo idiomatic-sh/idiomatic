@@ -1,0 +1,386 @@
+//! `ConnectionService`, `FactsService`, and `link!`.
+use super::interface::{
+    CatalogFillServicePort, FactsServicePort, FileFactsServicePort, NamedFillServicePort,
+};
+use crate::author::types::{ByteSlice, Bytes};
+use crate::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
+use crate::connection::concepts::fill_item::interface::FillItemServicePort as FillItem;
+use crate::connection::concepts::filler_writer;
+use crate::connection::concepts::filler_writer::types::FillResult;
+use crate::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort as Fillers, NamedFills,
+};
+use crate::connection::concepts::fillers::types::{NoSyntaxRenderer, SyntaxRenderer, SyntaxWriter};
+use crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort as KeyedFillDispatch;
+use crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort as KeyedFillItem;
+use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
+use crate::connection::constants::UNRENDERED_LANGUAGE_REASON;
+use crate::connection::errors::WalkError;
+use crate::connection::types::{
+    FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent, NamedRequest,
+};
+use instrumentation::{
+    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
+};
+use ryo_operators::operator_catalog::errors::RenderReason;
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::types::{CatalogMembership, Relation};
+use ryo_relations::cells::interface::CellsServicePort;
+use ryo_relations::cells::interface::RelationsItem;
+use ryo_relations::terms::types::AbsenceCause;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::types::FileColumns;
+use ryo_tree::tree_read::types::KindBits;
+
+impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
+    const RENDER: Option<SyntaxWriter<W>> = None;
+}
+
+/// Worker and policies shared across all its files.
+pub(super) struct FactsService<'a, W, E, I> {
+    worker: &'a W,
+    cells: &'a E,
+    instruments: &'a I,
+}
+impl<'a, W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments>
+    FactsService<'a, W, E, I>
+{
+    pub(super) fn new(worker: &'a W, cells: &'a E, instruments: &'a I) -> Self {
+        Self {
+            worker,
+            cells,
+            instruments,
+        }
+    }
+}
+
+impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments> FactsServicePort
+    for FactsService<'_, W, E, I>
+{
+    type Worker = W;
+    type File<'a, 'f>
+        = FileFactsReader<'a, 'f, W, E, I>
+    where
+        Self: 'a,
+        'f: 'a;
+    fn open<'a, 'f: 'a>(&'a self, file: &'a mut W::File<'f>) -> Self::File<'a, 'f> {
+        Self::File {
+            worker: self.worker,
+            file,
+            cells: self.cells,
+            instruments: self.instruments,
+        }
+    }
+    fn spells(&self, kind: KindBits) -> TextCarriage {
+        self.worker.spells(kind)
+    }
+}
+
+/// File state is only retained while the provider lends it.
+pub(super) struct FileFactsReader<'a, 'f, W: Fillers, E, I> {
+    worker: &'a W,
+    file: &'a mut W::File<'f>,
+    cells: &'a E,
+    instruments: &'a I,
+}
+
+/// Output lifetimes stay independent from the provider's file lifetime.
+pub(super) struct FactsWriter<'a, F, T: ?Sized> {
+    facts: &'a mut F,
+    output: &'a mut T,
+}
+impl<'a, F, T: ?Sized> From<(&'a mut F, &'a mut T)> for FactsWriter<'a, F, T> {
+    fn from((facts, output): (&'a mut F, &'a mut T)) -> Self {
+        Self { facts, output }
+    }
+}
+
+/// Emits one monomorphized `Fillers` dispatch arm for a `Filled` catalog relation.
+macro_rules! fill_arm {
+    (
+        $module:ident, $walk:ident, $worker:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $cells:ident, $instruments:ident
+        item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
+        class $class:ident, scope $scope:ident, notes $notes:ident, form NodeTable $nodes:tt,
+        columns $columns:tt
+    ) => {};
+    (
+        $module:ident, $walk:ident, $worker:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $cells:ident, $instruments:ident
+        item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
+        class $class:ident, scope $scope:ident, notes $notes:ident, form Filled $key:tt,
+        size $size:ident, keys $keys:tt,
+        columns { $( $( #[$col_doc:meta] )* $field:ident $col_variant:ident : $ty:ty => $kind:ident $(($convert:path))? ; )* }
+    ) => {
+        if $relation == Relation::$item {
+            type Item = crate::$item;
+            const WIDTH: usize = [ $( ::core::stringify!($field) ),* ].len();
+            let mut writer = filler_writer::factory::new::<Item,WIDTH>($out,$cells,$instruments);
+            let outcome=$worker.$module($file,$words,$demand,&mut writer);
+            return writer.finish(outcome);
+        }
+    };
+}
+
+/// Generates `FactSource` dispatch for every `Filled` catalog relation.
+macro_rules! file_source_answers {
+    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        impl<W, E:CellsServicePort, I,T:TableFill> FactsWriter<'_, FileFactsReader<'_, '_, W,E,I>,T>
+        where
+            W: Fillers<Instruments=I>,
+            I: Instruments,
+        {
+            /// Dispatches one catalog relation fill to its generated `Fillers` method.
+            fn answered(
+                &mut self,
+                relation: Relation,
+                demand: &Demand,
+                words: &mut Dictionary,
+            ) -> FillResult {
+                let worker = self.facts.worker;
+                let file = &mut *self.facts.file;
+                let instruments = self.facts.instruments;
+                let cells=self.facts.cells;
+                let out=&mut *self.output;
+                $( $( ::ryo_relations::$module!(fill_arm, $module, W, worker, file, relation, demand, words, out, cells, instruments); )* )*
+                FillResult {
+                    answer: FactAnswer::Refused(AbsenceCause::NoSuchConstruct),
+                    rows: CountAmount::from(0_u64),
+                }
+            }
+        }
+
+
+    };
+}
+
+ryo_relations::each_relation!(file_source_answers);
+
+impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments> FileFactsServicePort
+    for FileFactsReader<'_, '_, W, E, I>
+{
+    type Fill<'a, T>
+        = FactsWriter<'a, Self, T>
+    where
+        Self: 'a,
+        T: TableFill + 'a;
+    type Named<'a, 'b, T>
+        = FactsWriter<'a, Self, [&'b mut T]>
+    where
+        Self: 'a,
+        'b: 'a,
+        T: TableFill + 'b;
+    fn completeness(&self) -> FileCompleteness {
+        self.worker.completeness(self.file)
+    }
+
+    fn fills_are_complete(&self) -> FillCompleteness {
+        self.worker.fills_are_complete(self.file)
+    }
+
+    fn notes(&mut self, tree: &FileColumns, bytes: ByteSlice<'_>, out: &mut Bytes) {
+        match self.worker.notes() {
+            FileNotes::Absent => {}
+            FileNotes::FromFile(write) => write(self.file, out),
+            FileNotes::FromSource(write) => write(self.file, tree, bytes, out),
+        }
+    }
+
+    fn render(
+        &mut self,
+        request: RenderRequest<'_>,
+        words: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        match W::Renderer::RENDER {
+            Some(render) => render(self.worker, self.file, request, words),
+            None => Ok(RenderOutcome::Unsupported(RenderReason::from(
+                UNRENDERED_LANGUAGE_REASON,
+            ))),
+        }
+    }
+}
+
+impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments, T: TableFill>
+    CatalogFillServicePort for FactsWriter<'_, FileFactsReader<'_, '_, W, E, I>, T>
+{
+    fn fill(mut self, relation: Relation, demand: &Demand, words: &mut Dictionary) -> FactAnswer {
+        let point = PointName::from(LanguagePoint::Fill(relation));
+        let start = self.facts.instruments.enter(point);
+        let outcome = self.answered(relation, demand, words);
+        let verdict = match &outcome.answer {
+            FactAnswer::Answered(_) | FactAnswer::Partial(_) => {
+                OutcomeName::from(LanguageOutcome::Written)
+            }
+            FactAnswer::Refused(_) => OutcomeName::from(LanguageOutcome::Absent),
+        };
+        self.facts.instruments.outcome(point, verdict);
+        self.facts.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CountName::from(LanguageCount::Rows),
+                value: outcome.rows,
+            }],
+        );
+        outcome.answer
+    }
+}
+impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments, T: TableFill>
+    NamedFillServicePort for FactsWriter<'_, FileFactsReader<'_, '_, W, E, I>, [&mut T]>
+{
+    fn named(self, request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+        let point = PointName::from(LanguagePoint::Named);
+        let start = self.facts.instruments.enter(point);
+        let expected = request.relations.len();
+        let raw_replies = match self.facts.worker.named() {
+            NamedFills::Unsupported => vec![Err(WalkError::Unsupported); expected],
+            NamedFills::Provider(fill) => {
+                fill(self.facts.worker, self.facts.file, request, self.output)
+            }
+        };
+        let replies = if raw_replies.len() == expected {
+            raw_replies
+        } else {
+            vec![Err(WalkError::Library); expected]
+        };
+        let count = u64::try_from(expected).unwrap_or(u64::MAX);
+        self.facts.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CountName::from(LanguageCount::Relations),
+                value: CountAmount::from(count),
+            }],
+        );
+        replies
+    }
+}
+/// Checks the worker vocabulary before linking the walk and project engines.
+///
+/// Empty or duplicate fixed names return a [`FixedNamesError`](crate::FixedNamesError)
+/// before the registrar selects a symbol table or receives the project.
+#[macro_export]
+macro_rules! link {
+    (@project $project:expr, $instruments:expr) => { $crate::LinkedProject::new($project, $instruments) };
+    (@project $project:expr, $instruments:expr, $plan:ty) => { $crate::LinkedProject::<_, _, $plan>::with_manifests($project, $instruments) };
+    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, cells: $cells:expr, instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
+        {
+            // Infer the caller's registrar from its borrow before selecting its pending type.
+            // Keep the item out of the scope of all caller expressions.
+            let prepare = {
+                fn prepare<I, R, W, P, D,E>(
+                    registrar: &mut R,
+                    name: $crate::LanguageName,
+                    build: $crate::LanguageBuild,
+                    walk: $crate::NumberedWalk<W, I, D, <R as $crate::LanguageRegistration<I>>::Table, <R as $crate::LanguageRegistration<I>>::Trees,E>,
+                    project: P,
+                ) -> <R as $crate::LanguageRegistration<I>>::Pending<'_, W, P, D,E>
+                where
+                    I: $crate::Instruments,
+                    R: $crate::LanguageRegistration<I>,
+                    E: $crate::Cells + Send + Sync + 'static,
+                    W: $crate::WalkFactoryServicePort<Worker: $crate::walk::interface::WalkProviderServicePort<Instruments=I>>,
+                    D: $crate::Dictionaries<Instruments = I>,
+                    P: $crate::ProjectEngine + 'static,
+                {
+                    ::core::convert::From::from((registrar, name, build, walk, project))
+                }
+                prepare
+            };
+            let dictionaries = $dictionaries;
+            let instruments = $instruments;
+            let registrar = &mut *$registrar;
+            <$crate::NumberedWalk<_, _, _, _, _,_> as ::core::convert::TryFrom<_>>::try_from((
+                $walk,
+                dictionaries,
+                || {
+                    fn select_table<I, R>(registrar: &R, _: &I) -> <R as $crate::LanguageRegistration<I>>::Table
+                    where
+                        I: $crate::Instruments,
+                        R: $crate::LanguageRegistration<I>,
+                    {
+                        $crate::LanguageRegistration::<I>::symbol_table(registrar)
+                    }
+                    select_table(&*registrar, &instruments)
+                },
+                ::core::clone::Clone::clone(&instruments),
+                {
+                    fn select_trees<I, R>(registrar: &R, _: &I) -> <R as $crate::LanguageRegistration<I>>::Trees
+                    where
+                        I: $crate::Instruments,
+                        R: $crate::LanguageRegistration<I>,
+                    {
+                        ::core::clone::Clone::clone($crate::LanguageRegistration::<I>::trees(registrar))
+                    }
+                    select_trees(&*registrar, &instruments)
+                },
+                $cells,
+            )).map(
+                |walk| {
+                    $crate::RegistrationServicePort::register(prepare(
+                        registrar,
+                        $crate::LanguageName::from(::std::string::ToString::to_string(&$name)),
+                        $crate::LanguageBuild::from(::std::string::ToString::to_string(
+                            $crate::language_crate_version!(),
+                        )),
+                        walk,
+                        $crate::link!(@project $project, instruments $(, $plan)?),
+                    ))
+                },
+            )
+        }
+    };
+}
+
+impl<T: FillItem> FillDispatch for T
+where
+    CatalogMembership: From<[T::Relation; 0]>,
+{
+    fn filled(
+        &mut self,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary,
+        demand: &Demand,
+    ) -> Fill {
+        self.fill(file, words);
+        Fill::Written(match demand {
+            Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
+            Demand::Key { .. } => FillExtent::Whole,
+        })
+    }
+}
+
+impl<T: KeyedFillItem> KeyedFillDispatch for T
+where
+    CatalogMembership: From<[T::Relation; 0]>,
+{
+    fn filled_keyed(
+        &mut self,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary,
+        demand: &Demand,
+    ) -> Fill {
+        match demand {
+            Demand::Key { column, key } => {
+                let relation_columns = Self::Relation::COLUMNS;
+                let matched = match usize::try_from(u32::from(*column)) {
+                    Ok(ordinal) => relation_columns
+                        .get(ordinal)
+                        .copied()
+                        .filter(|col| Self::KEYS.contains(col)),
+                    Err(_) => None,
+                };
+                if let Some(col) = matched {
+                    self.fill_key(file, words, col, *key);
+                    Fill::Written(FillExtent::Asked)
+                } else {
+                    self.fill(file, words);
+                    Fill::Written(FillExtent::Whole)
+                }
+            }
+            Demand::Columns(_) | Demand::Exists => {
+                self.fill(file, words);
+                Fill::Written(FillExtent::Asked)
+            }
+        }
+    }
+}

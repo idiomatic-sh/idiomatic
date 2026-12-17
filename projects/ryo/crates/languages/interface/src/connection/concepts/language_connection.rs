@@ -1,7 +1,8 @@
 //! Linked language connection holding name, build, walk engine, and project engine.
 
+pub mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

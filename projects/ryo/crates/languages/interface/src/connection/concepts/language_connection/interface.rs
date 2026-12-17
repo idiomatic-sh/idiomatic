@@ -1,17 +1,19 @@
-//! Erased `WalkEngine` contract and its `NumberedReader` handle.
+//! Typed `WalkEngine` contract and its `NumberedReader` handle.
 
-use crate::author::concepts::symbol_table::types::Symbols;
+use super::types::LanguageConnection;
 use crate::author::types::SourcePath;
+use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort;
 use crate::connection::concepts::source_words::types::SourceWords;
-use crate::connection::concepts::typed_reader::types::NumberedFile;
+use crate::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort, VisitServicePort,
+};
+use crate::connection::concepts::vocabulary::types::LanguageBuild;
 use crate::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
-use crate::connection::errors::WalkError;
-use crate::connection::types::{
-    Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
-};
+use crate::connection::types::{Coverage, FileRelation, ProjectUse, Recognition, RenderSupport};
 use ryo_operators::run::types::TextCarriage;
+use ryo_relations::description::types::LanguageName;
 use ryo_relations::{
     catalog::types::{Expansions, OptionalCapability, Relation},
     terms::types::UnknownName,
@@ -19,28 +21,20 @@ use ryo_relations::{
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::KindBits;
 
-/// Erased per-worker reader opened from `WalkEngine::open`.
-pub trait NumberedReader {
+/// Typed per-worker reader opened from `WalkEngine::open`.
+pub trait NumberedReaderServicePort {
     /// Releases the last file's syntax storage while keeping parser scratch warm.
     fn release_tree(&mut self);
 
-    /// Walks one file and lends its numbered representation to `consume`.
-    ///
-    /// # Errors
-    ///
-    /// Returns `WalkError::Unsupported` if the language cannot read the file or reports
-    /// success without delivering exactly one model.
-    fn visit(
-        &mut self,
-        visit: VisitRequest<'_>,
-        symbols: &mut Symbols,
-        // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
-        consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
-    ) -> Result<(), WalkError>;
+    /// Bind the downstream receiver before the first request.
+    type Session<'a, C>: From<(&'a mut Self, &'a mut C)> + VisitServicePort
+    where
+        Self: 'a,
+        C: NumberedConsumerServicePort + 'a;
 }
 
-/// Erased per-file walk engine stored inside `LanguageConnection`.
-pub trait WalkEngine: Send + Sync {
+/// Typed per-file walk engine stored inside `LanguageConnection`.
+pub trait WalkEngineServicePort: Send + Sync {
     /// Optional capabilities promised by the language merged with catalog tree capabilities.
     fn capabilities(&self) -> Vec<OptionalCapability>;
 
@@ -60,8 +54,12 @@ pub trait WalkEngine: Send + Sync {
     fn named_declarations(&self) -> &'static [FileRelation];
 
     /// Opens one per-worker reader over this language's frozen fixed-name base.
-    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-    fn open(&self) -> Box<dyn NumberedReader + '_>;
+
+    type Reader<'a>: NumberedReaderServicePort
+    where
+        Self: 'a;
+    /// Open one reader sharing this walk's metadata.
+    fn open(&self) -> Self::Reader<'_>;
 
     /// Native tree relations projected directly from the file tree.
     fn projections(&self) -> &'static [Relation];
@@ -89,4 +87,18 @@ pub trait WalkEngine: Send + Sync {
 
     /// Static grammar kinds, fields, and fixed names of the language.
     fn vocabulary(&self) -> WalkVocabulary;
+}
+
+/// Bind the two selected engines to a checked language identity.
+pub trait LanguageConnectionServicePort {
+    /// Worker engine selected for this registration.
+    type Walk: WalkEngineServicePort;
+    /// Project implementation from the same registration.
+    type Project: ProjectEngineServicePort;
+    /// Retain shared engine ownership for the lifetime of the registration.
+    fn connect(
+        self,
+        name: LanguageName,
+        build: LanguageBuild,
+    ) -> LanguageConnection<Self::Walk, Self::Project>;
 }

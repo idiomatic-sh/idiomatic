@@ -1,5 +1,5 @@
 //! Unit tests for connection value types (`FillerSentence`, `NamedRequest`, `ProjectUse`, `FillCompleteness`).
-use super::concepts::file_project::interface::FileProject;
+use super::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use crate::Dictionaries as _;
 use crate::author::types::{
     ByteSlice, FilePath, ObservedEntries, ObservedEntryState, ProjectSearchScope, SourcePath,
@@ -87,3 +87,6 @@ fn connection_types_round_trip_and_format() {
     assert_eq!(project.entries(&[]), ObservedEntries::default());
     assert_eq!(*project.search_scope(), ProjectSearchScope::Undeclared);
 }
+
+#[path = "../../tests/support/tables/fake.rs"]
+pub(crate) mod test_tables;
