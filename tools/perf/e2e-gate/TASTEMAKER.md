@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 8 | 0 |
 | [TM tool updates](#tm-tool-updates) | 1 | 14 |
-| [Asset bugs](#asset-bugs) | 135 | 23 |
+| [Asset bugs](#asset-bugs) | 135 | 25 |
 | [Asset updates](#asset-updates) | 4 | 11 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Verified locally** means a local run passed while release verification is pending. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -43,6 +43,9 @@ Use the tool sections for behavior shared across projects. Use the asset section
 - [ ] **[22. Reuse unchanged analysis across clean worktrees](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L95)** · Proposed. Measure reuse across clean worktrees. Two trees built roughly 1 GiB of cache each. Check cold and warm timings and compare every result after changing just one tree.
 
 ## Asset bugs
+
+- [ ] **Component state escapes through crate-wide fields.** [Operators review](https://github.com/idiomatic-sh/idiomatic/pull/1122) · The frame loan blocks external access, yet sibling components unpack it and modify retained storage. Make the ownership role explicit in the spec. Require owner-scoped fields on state records, including tuple fields. Keep request and response data distinct. Prove Rust rejects sibling access even when the consumer renames the type.
+- [ ] **Temporary caches survive in a published type.** [Bound graph](https://github.com/idiomatic-sh/idiomatic/blob/dfd16fd7b/projects/ryo/crates/kernel/operators/src/prepare/types.rs#L472-L492) · Preparation clears a temporary cache manually. Separate builder state from published data in the scaffold and check the role regardless of field spelling. Preserve intentionally lazy runtime data. Verify that consumers cannot construct a prepared result by bypassing validation.
 
 - [x] **Private service groups lost replay coverage.** Open PR. Moving an implementation from a service file into its declared private modules hid 21 call paths in Operators. [#1126](https://github.com/idiomatic-sh/idiomatic/commit/716882ed7) checks the groups and follows their service methods. A disconnected operation stays red in the rule scenario. Validated locally with TM 0.1.9.
 - [x] **A service rule tried to judge assertions.** Open PR. Moving the same expected rows to a named constant added a finding. Changing 11 to 999 inline added none. [#1126](https://github.com/idiomatic-sh/idiomatic/commit/c895129a3) keeps unit ownership and checker wiring separate. TM validates the structure. Rust and replays compare answers. Earlier entries about matching specific assertion forms are historical. In a disposable build, the [scalar test](https://github.com/idiomatic-sh/idiomatic/blob/dfd16fd7b/projects/ryo/crates/kernel/operators/src/scalar_selection/service_test.rs#L30-L35) failed on its second case when the implementation always returned the first answer. Use an executable negative case like this to verify test sensitivity.
