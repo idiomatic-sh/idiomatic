@@ -1130,7 +1130,7 @@ fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engin
 
 #[test]
 fn ordinal_tracks_declaration_order_and_reserves_zero_for_an_absent_arm() {
-    check(&super::factory::new(&Off));
+    check(&super::factory::new(Off));
 }
 fn check(selector: &impl WalkServicePort) {
     let source = Column::TokenLink(TokenLinkColumn::Source);
