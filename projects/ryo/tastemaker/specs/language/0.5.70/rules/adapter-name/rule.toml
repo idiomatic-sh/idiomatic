@@ -38,7 +38,11 @@ let a-impl-trait = select l."impl" as "impl", l."file" as "file", l."span" as "s
 let a-self-path-edges = select r."child" as "child", l."id" as "impl" from a-self-types as l join "syntax-child" as r on l."type" = r."parent";
 let a-self-paths = select l."impl" as "impl", r."id" as "pathnode" from a-self-path-edges as l join a-paths as r on l."child" = r."id";
 let a-impl-self = select l."impl" as "impl", r."name" as "self" from a-self-paths as l join a-path-names as r on l."pathnode" = r."pathnode";
-let port-impls = select * from a-impl-trait where glob_any(trait, "?*OutboundPort");
+let written = select l.impl as impl, l.file as file, r.target as target from a-trait-paths as l join "reference" as r on l.pathnode = r.occurrence;
+let imported = select l.impl as impl, l.file as file, r.target as target from written as l join "static-import" as r on l.file = r.file and l.target = r.binding;
+let direct = antijoin(left=written, right=imported, left-on=["impl"], right-on=["impl"]);
+let resolved = union(left=direct, right=imported);
+let port-impls = select impl, file from resolved where glob_any(target,"?*OutboundPort") or (glob_any(file,"**/outbound/syntax/adapters/*/adapter.rs") and target = "ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort");
 let port-impl-selves = select l."file" as "file", r."self" as "name" from port-impls as l join a-impl-self as r on l."impl" = r."impl";
 let implemented = select l."id" as "id" from struct-rows as l join port-impl-selves as r on l."file" = r."file" and l."name" = r."name";
 let port-structs = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."name" as "name" from struct-rows as l join implemented as r on l."id" = r."id";
@@ -278,3 +282,24 @@ then.findings = [
   { path = 'src/chimes/adapters/bronze/adapter.rs', line = 1 },
   { path = 'src/chimes/adapters/silver/adapter.rs', line = 1 },
 ]
+
+[[scenarios]]
+id = "sdk-parser"
+scenario = "The syntax adapter implements the imported parser port and the bound reader implements its own port."
+given.files.'src/outbound/syntax/adapters/native/adapter.rs' = '''
+use ryo_language::walk::concepts::syntax_read::interface::{ReadServicePort as BoundSyntaxServicePort, SyntaxReadServicePort};
+struct SyntaxNativeAdapter;
+struct SyntaxNativeReader;
+impl SyntaxReadServicePort for SyntaxNativeAdapter {}
+impl BoundSyntaxServicePort for SyntaxNativeReader {}
+'''
+
+[[scenarios]]
+id = "wrong-parser"
+scenario = "An unrelated service aliased as an outbound port cannot satisfy the parser role."
+given.files.'src/outbound/syntax/adapters/native/adapter.rs' = '''
+use other::SyntaxReadServicePort as SyntaxOutboundPort;
+struct SyntaxNativeAdapter;
+impl SyntaxOutboundPort for SyntaxNativeAdapter {}
+'''
+then.findings = [{ path = "src/outbound/syntax/adapters/native/adapter.rs", line = 1 }]

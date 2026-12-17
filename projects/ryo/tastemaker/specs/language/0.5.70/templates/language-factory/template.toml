@@ -10,7 +10,7 @@ use crate::inbound::use_cases::walk::readers::fills::interface::Readers;
 {% endif -%}
 use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::author::types::ProjectDependencies;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
@@ -55,13 +55,11 @@ fn build_walk<I, D, Roles>(
 ) -> impl WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>
 where
     I: Instruments,
-    D: ProjectServicePort<I>,
-    D::Worker: Fn(I) -> Roles + Send + Sync + 'static,
+    D: Fn(I) -> Roles + Send + Sync + 'static,
 {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
 {% if scaffold | default(false) and not library %}            compile_error!("TM: supply the selected private parser factory"),
 {% else %}            crate::outbound::syntax::adapters::{{ library | default("library", true) }}::factory::new,
@@ -78,7 +76,7 @@ where
 fn build_project<I, F, C>(
     instruments: I,
     dependencies: ProjectDependencies<F, C>,
-) -> impl ProjectUseCase
+) -> impl ProviderServicePort
 where
     I: Instruments,
     F: FilesServicePort + Send + Sync,
@@ -93,7 +91,6 @@ where
 ///
 /// Returns `FixedNamesError` if {{ lang }}'s fixed vocabulary contains an empty or duplicate entry.
 pub fn new<I, D, R, F, C, Roles>(
-    instruments: I,
     dependencies: D,
     dictionaries: impl InternServicePort<Instruments = I>,
     cells: impl CellsServicePort + Send + Sync + 'static,
@@ -111,7 +108,9 @@ where
     R: RegistrarServicePort,
 {
     let project_inputs = dependencies.project();
-    let walk = build_walk(instruments.clone(), dependencies);
+    let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies);
+    let instruments = selection.instruments;
+    let walk = build_walk(instruments.clone(), selection.worker);
     let project = build_project(instruments.clone(), project_inputs);
     ryo_language::link!(
         crate::domain::language::constants::NAME,
@@ -143,7 +142,7 @@ given.files.'src/factory.rs' = '''
 
 use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::author::types::ProjectDependencies;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
@@ -174,13 +173,11 @@ fn build_walk<I, D, Roles>(
 ) -> impl WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>
 where
     I: Instruments,
-    D: ProjectServicePort<I>,
-    D::Worker: Fn(I) -> Roles + Send + Sync + 'static,
+    D: Fn(I) -> Roles + Send + Sync + 'static,
 {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::demo_parser::factory::new,
             crate::domain::language::factory::new,
@@ -196,7 +193,7 @@ where
 fn build_project<I, F, C>(
     instruments: I,
     dependencies: ProjectDependencies<F, C>,
-) -> impl ProjectUseCase
+) -> impl ProviderServicePort
 where
     I: Instruments,
     F: FilesServicePort + Send + Sync,
@@ -211,7 +208,6 @@ where
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
 pub fn new<I, D, R, F, C, Roles>(
-    instruments: I,
     dependencies: D,
     dictionaries: impl InternServicePort<Instruments = I>,
     cells: impl CellsServicePort + Send + Sync + 'static,
@@ -229,7 +225,9 @@ where
     R: RegistrarServicePort,
 {
     let project_inputs = dependencies.project();
-    let walk = build_walk(instruments.clone(), dependencies);
+    let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies);
+    let instruments = selection.instruments;
+    let walk = build_walk(instruments.clone(), selection.worker);
     let project = build_project(instruments.clone(), project_inputs);
     ryo_language::link!(
         crate::domain::language::constants::NAME,
@@ -254,7 +252,7 @@ given.files.'src/factory.rs' = '''
 
 use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::author::types::ProjectDependencies;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
@@ -285,13 +283,11 @@ fn build_walk<I, D, Roles>(
 ) -> impl WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>
 where
     I: Instruments,
-    D: ProjectServicePort<I>,
-    D::Worker: Fn(I) -> Roles + Send + Sync + 'static,
+    D: Fn(I) -> Roles + Send + Sync + 'static,
 {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::demo_parser::factory::new,
             crate::domain::language::factory::new,
@@ -307,7 +303,7 @@ where
 fn build_project<I, F, C>(
     instruments: I,
     dependencies: ProjectDependencies<F, C>,
-) -> impl ProjectUseCase
+) -> impl ProviderServicePort
 where
     I: Instruments,
     F: FilesServicePort + Send + Sync,
@@ -322,7 +318,6 @@ where
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
 pub fn new<I, D, R, F, C, Roles>(
-    instruments: I,
     dependencies: D,
     dictionaries: impl InternServicePort<Instruments = I>,
     cells: impl CellsServicePort + Send + Sync + 'static,
@@ -340,7 +335,9 @@ where
     R: RegistrarServicePort,
 {
     let project_inputs = dependencies.project();
-    let walk = build_walk(instruments.clone(), dependencies);
+    let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies);
+    let instruments = selection.instruments;
+    let walk = build_walk(instruments.clone(), selection.worker);
     let project = build_project(instruments.clone(), project_inputs);
     ryo_language::link!(
         crate::domain::language::constants::NAME,

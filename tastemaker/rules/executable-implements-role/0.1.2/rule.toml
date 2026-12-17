@@ -62,7 +62,10 @@ let contract-heads = select id, file, target, name from leaves where ord < separ
 let sdk-mappings = rows(from=$sdk-roles, columns=["path","role"]);
 let sdk-targets = select l.id as id, l.file as file, l.target as path, r.role as name from contract-heads as l join sdk-mappings as r on l.target = r.path where ends_with(l.target,"ServicePort") and glob_any(l.target,"*::*");
 let sdk-redirects = select l.id as id from sdk-targets as l join imports as r on l.file = r.file where starts_with(l.path,concat(r.binding,"::")) and r.target != r.binding;
-let sdk-candidates = antijoin(left=sdk-targets, right=sdk-redirects, left-on=["id"], right-on=["id"]);
+let sdk-namespaces = select t.file as file,d.name as name from "syntax-tree" as t join "defines" as d on t.id=d.id where t.kind="module" or t.kind="extern-crate";
+let sdk-locals = select l.id as id from sdk-targets as l join sdk-namespaces as r on l.file=r.file where starts_with(l.path,concat(r.name,"::"));
+let sdk-masks = union(left=sdk-redirects, right=sdk-locals);
+let sdk-candidates = antijoin(left=sdk-targets, right=sdk-masks, left-on=["id"], right-on=["id"]);
 let sdk-ports = select id, file, name from sdk-candidates where (ends_with(file,"/use_case.rs") and ends_with(name,"UseCase")) or (ends_with(file,"/adapter.rs") and ends_with(name,"OutboundPort"));
 let other-ports = antijoin(left=contract-heads, right=sdk-ports, left-on=["id"], right-on=["id"]);
 let original-roles = select id, file, name from other-ports;
@@ -1268,4 +1271,11 @@ id = "sdk-redirected"
 scenario = "Redirecting the SDK name cannot confer the configured role."
 given.params.sdk-roles = [{ path = "sdk::interface::TraverseServicePort", role = "WalkUseCase" }]
 given.files."src/inbound/use_cases/walk/use_case.rs" = 'use foreign as sdk; use sdk::interface::TraverseServicePort as WalkUseCase; struct WalkUseCaseImpl; impl WalkUseCase for WalkUseCaseImpl {}'
+then.findings = [{ path = "src/inbound/use_cases/walk/use_case.rs" }]
+
+[[scenarios]]
+id = "sdk-local-module"
+scenario = "Redirecting the SDK name cannot confer the configured role."
+given.params.sdk-roles = [{ path = "sdk::interface::TraverseServicePort", role = "WalkUseCase" }]
+given.files."src/inbound/use_cases/walk/use_case.rs" = 'mod sdk { pub mod interface { pub trait TraverseServicePort {} } } use sdk::interface::TraverseServicePort as WalkUseCase; struct WalkUseCaseImpl; impl WalkUseCase for WalkUseCaseImpl {}'
 then.findings = [{ path = "src/inbound/use_cases/walk/use_case.rs" }]

@@ -15,8 +15,9 @@ use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 {% endif -%}
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -30,8 +31,9 @@ impl<I> SyntaxFake<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
@@ -52,7 +54,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut Parse
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
 {% if scaffold | default(false) %}        compile_error!("TM: write the independent fixture tree and decoded data for request through the supplied writer and scratch")
 {% else %}        let bytes: &[u8] = request.source.into();
@@ -90,8 +92,9 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -105,8 +108,9 @@ impl<I> SyntaxFake<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
@@ -127,7 +131,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut Parse
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
@@ -161,8 +165,9 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -176,8 +181,9 @@ impl<I> SyntaxFake<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
@@ -199,7 +205,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut Parse
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
@@ -240,8 +246,9 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -255,8 +262,9 @@ impl<I> SyntaxFake<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
@@ -277,7 +285,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut Parse
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree, I> {
 }
 
 #[cfg(test)]
@@ -301,8 +309,9 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -316,7 +325,7 @@ impl<I> SyntaxFake<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake<I> {
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
@@ -337,7 +346,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut Parse
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
@@ -359,6 +368,7 @@ mod tests;
 '''
 then.findings = [
   { rule = 'language-outbound-syntax-fixtures-fake#template', path = 'src/outbound/syntax/fixtures/fake.rs' },
+  { rule = 'language-outbound-syntax-fixtures-fake#template', path = 'src/outbound/syntax/fixtures/fake.rs' },
 ]
 
 [[scenarios]]
@@ -374,8 +384,9 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -389,8 +400,9 @@ impl<I> SyntaxFake<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
 }
 
 /// The writer and parser scratch are borrowed only for this visit.
@@ -410,7 +422,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut Parse
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
@@ -447,8 +459,9 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -462,8 +475,9 @@ impl<I> SyntaxFake<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
@@ -479,7 +493,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut Parse
 {
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());

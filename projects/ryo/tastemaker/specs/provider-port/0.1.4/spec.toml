@@ -65,7 +65,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "extra-port", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
 specs = [
   { spec = "idiomatic.ryo/provider-port", include = ["demo/src/outbound/{port}"] },
-  { spec = "idiomatic.ryo/provider-adapter", include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
+  { spec = "idiomatic.ryo/provider-adapter", params = { contracts = ["*OutboundPort"] }, include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
 ]
 templates = [
   { template = "idiomatic.arch/part-module", file = "demo/src/outbound/{port:dir}.rs" },
@@ -119,7 +119,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "adapter-proof", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
 specs = [
   { spec = "idiomatic.ryo/provider-port", include = ["demo/src/outbound/{port}"] },
-  { spec = "idiomatic.ryo/provider-adapter", include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
+  { spec = "idiomatic.ryo/provider-adapter", params = { contracts = ["*OutboundPort"] }, include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
 ]
 '''
 given.files.'demo/src/outbound/embedded/adapters/demo_framework.rs' = 'mod adapter; pub(crate) mod factory; #[cfg(test)] mod adapter_test;'
@@ -210,7 +210,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "adapter-proof", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
 specs = [
   { spec = "idiomatic.ryo/provider-port", include = ["demo/src/outbound/{port}"] },
-  { spec = "idiomatic.ryo/provider-adapter", include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
+  { spec = "idiomatic.ryo/provider-adapter", params = { contracts = ["*OutboundPort"] }, include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
 ]
 '''
 given.files.'demo/src/outbound/manifest_reading/adapters/demo_tool.rs' = 'mod adapter; pub(crate) mod factory; #[cfg(test)] mod adapter_test;'
@@ -330,7 +330,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "adapter-proof", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
 specs = [
   { spec = "idiomatic.ryo/provider-port", include = ["demo/src/outbound/{port}"] },
-  { spec = "idiomatic.ryo/provider-adapter", include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
+  { spec = "idiomatic.ryo/provider-adapter", params = { contracts = ["*OutboundPort"] }, include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
 ]
 '''
 given.files.'demo/src/outbound/embedded/adapters/plain.rs' = 'mod adapter; pub(crate) mod factory; #[cfg(test)] mod adapter_test;'

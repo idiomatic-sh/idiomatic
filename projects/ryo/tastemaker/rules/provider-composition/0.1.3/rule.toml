@@ -36,16 +36,38 @@ let reserved = select s.pat as pat, t.text as name from name-ids as s join ids a
 let entry-patterns = axis(from=entries, relation="syntax-child", direction=descendant, domain=ident-patterns);
 let by-owner = select e.id as owner, e.related as pat, n.name as name from entry-patterns as e join reserved as n on e.related = n.pat;
 let uses = group-count(from=by-owner, keys=["owner","name"], count="total", distinct="pat");
-let shadow = select owner from uses where glob_any(name, "{walk,project,dictionaries,cells,catalog,description,instruments,registrar}") and total > 1;
+let shadow = select owner from uses where glob_any(name, "{walk,project,selection,dependencies,dictionaries,cells,catalog,description,instruments,registrar}") and total > 1;
 let unshadowed = antijoin(left=both, right=shadow, left-on=["owner"], right-on=["owner"]);
 let slots = select e.parent as owner, e.child as list from edges as e join tree as t on e.child = t.id where t.kind = "param-list";
 let params = select l.owner as owner, e.child as param from slots as l join edges as e on l.list = e.parent;
 let inputs = select p.owner as owner, e.child as pat from params as p join edges as e on p.param = e.parent;
 let mutable = select e.parent as pat from edges as e join tree as t on e.child = t.id where t.kind = "mut-kw";
 let fixed = antijoin(left=inputs, right=mutable, left-on=["pat"], right-on=["pat"]);
-let selected = select i.owner as owner, n.name as name from fixed as i join reserved as n on i.pat = n.pat where glob_any(n.name, "{instruments,dictionaries,cells,catalog,description,registrar}");
+let selected = select i.owner as owner, n.name as name from fixed as i join reserved as n on i.pat = n.pat where glob_any(n.name, "{dependencies,dictionaries,cells,catalog,description,registrar}");
 let input-counts = group-count(from=selected, keys=["owner"], count="total", distinct="name");
-let unique = select u.owner as owner from unshadowed as u join input-counts as c on u.owner = c.owner where c.total = 6;
+let fixed-inputs = select u.owner as owner from unshadowed as u join input-counts as c on u.owner = c.owner where c.total = 6;
+let sdk-extractions = select occurrence as call, owner from sites where target = "ryo_language::project::interface::ProjectServicePort::into_worker";
+let selected-calls = select l.stmt as stmt,r.owner as owner,r.call as call from callees as l join sdk-extractions as r on l.node=r.call;
+let chosen-calls = select s.owner as owner,s.call as call from selected-calls as s join names as n on s.stmt=n.stmt where n.name="selection";
+let selectors = select c.owner as owner,a.expression as id from chosen-calls as c join "call-argument" as a on c.call=a.call where a.position=0;
+let selector-paths = select s.owner as owner,e.child as node from selectors as s join edges as e on s.id=e.parent;
+let extracted = select s.owner as owner from selector-paths as s join "reference" as r on s.node=r.occurrence where r.target="dependencies";
+let children = select e.parent as parent,t.id as id,t.kind as kind from edges as e join tree as t on e.child=t.id;
+let fields = select id from tree where kind="field-expr";
+let records = select f.id as field,e.id as id from fields as f join children as e on f.id=e.parent where e.kind="path-expr";
+let record-paths = select r.field as field,e.id as id from records as r join children as e on r.id=e.parent where e.kind="path";
+let original = select r.field as field from record-paths as r join "reference" as t on r.id=t.occurrence where t.target="selection";
+let field-names = select r.field as field,e.id as id from original as r join children as e on r.field=e.parent where e.kind="name-ref";
+let field-words = select r.field as field,e.child as id from field-names as r join edges as e on r.id=e.parent;
+let properties = select r.field as field,i.text as name from field-words as r join ids as i on r.id=i.id;
+let kit-lets = select p.stmt as stmt from parts as p join properties as t on p.node=t.field where t.name="instruments";
+let kit-names = select p.id as pat from patterns as p join kit-lets as k on p.stmt=k.stmt;
+let kit-owners = select e.owner as owner from by-owner as e join kit-names as k on e.pat=k.pat where e.name="instruments";
+let walk-arguments = select s.owner as owner, a.expression as id from local-calls as s join "call-argument" as a on s.occurrence=a.call where s.target="build_walk" and a.position=1;
+let worker-owners = select w.owner as owner from walk-arguments as w join properties as p on w.id=p.field where p.name="worker";
+let bindings-used = select k.owner as owner from kit-owners as k join worker-owners as w on k.owner=w.owner;
+let matched = select b.owner as owner from bindings-used as b join extracted as e on b.owner=e.owner;
+let unique = select f.owner as owner from fixed-inputs as f join matched as m on f.owner=m.owner;
 let macros = select id from tree where kind = "macro-call";
 let in-entry = axis(from=entries, relation="syntax-child", direction=descendant, domain=macros);
 let macro-children = select m.id as site, e.child as node from macros as m join edges as e on m.id = e.parent;
@@ -90,7 +112,7 @@ emit findings subject "file" key("span");
 [diagnostic]
 primary = "span"
 message = "provider `factory::new` must pass both selected use cases and caller inputs to `ryo_language::link!`"
-help = "Call build_walk and build_project once each in new. Forward walk, project,  dictionaries, cells, catalog, description, instruments and registrar without shadowing their bindings."
+help = "Call build_walk and build_project once each in new. Forward walk, project, dictionaries, cells, catalog, description, instruments and registrar without shadowing their bindings."
 
 [given]
 include = ["**/src/factory.rs"]
@@ -101,7 +123,7 @@ scenario = 'The provider constructs each use case once.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 
 [[scenarios]]
@@ -110,7 +132,7 @@ scenario = 'The edge supplies settings directly to the constructor.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R, settings: S) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone(), settings); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R, settings: S) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone(), settings); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 
 [[scenarios]]
@@ -119,7 +141,7 @@ scenario = 'A direct project constructor bypasses the project builder.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); ProjectContract::new(); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); ProjectContract::new(); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -129,7 +151,7 @@ scenario = 'The factory omits the walk builder.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -139,7 +161,7 @@ scenario = 'Calling a builder twice is a separate violation from a missing build
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -149,7 +171,7 @@ scenario = 'A discarded call cannot cover for assembling the real walk elsewhere
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { build_walk(instruments.clone(), dependencies); let walk = Other::new(); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; build_walk(instruments.clone(), selection.worker); let walk = Other::new(); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -159,7 +181,7 @@ scenario = 'The macro must receive the actual walk chosen by the root.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: Other::new(), project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: Other::new(), project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -169,7 +191,7 @@ scenario = 'A second binding cannot replace a selected project before linking.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); let project = Other::new(); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); let project = Other::new(); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -179,7 +201,7 @@ scenario = 'Both selected values are discarded before linking.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); drop((walk, project)); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); drop((walk, project)); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -189,7 +211,7 @@ scenario = 'A module named link does not identify the link macro.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); link::other!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); link::other!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -199,7 +221,7 @@ scenario = 'A destructuring pattern shadows the selected project.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); let (project, _) = substitute(); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); let (project, _) = substitute(); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -209,7 +231,7 @@ scenario = 'A nested block rebinds the reserved walk name.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); { let walk = substitute(); } ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); { let walk = substitute(); } ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -219,7 +241,7 @@ scenario = 'A closure parameter reuses the selected project name.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); let f = |project| project; ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); let f = |project| project; ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -229,7 +251,7 @@ scenario = 'A match arm rebinds the reserved project name.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); match option { Some(project) => (), None => () } ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); match option { Some(project) => (), None => () } ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -239,7 +261,7 @@ scenario = 'A conditional pattern rebinds the selected walk.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); if let Some(walk) = next() {} ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); if let Some(walk) = next() {} ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -249,7 +271,7 @@ scenario = 'An iterator variable rebinds the selected project.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); for project in projects {} ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); for project in projects {} ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -259,7 +281,7 @@ scenario = 'A field label in a destructuring pattern is not a binding.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); let Data { project: value } = data; ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); let Data { project: value } = data; ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 
 [[scenarios]]
@@ -268,7 +290,7 @@ scenario = 'A different crate also has a link macro.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone());  other::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone());  other::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -278,7 +300,7 @@ scenario = 'Use the qualified language SDK link macro.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone());  link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone());  link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 [[scenarios]]
@@ -287,7 +309,7 @@ scenario = 'The supplied dictionaries cannot be replaced.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: other, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: other, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -297,7 +319,7 @@ scenario = 'The caller chooses the registrar.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: other,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: other,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -307,7 +329,7 @@ scenario = 'Shadowing an input changes the provider graph.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let dictionaries = substitute(); let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let dictionaries = substitute(); let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -317,7 +339,7 @@ scenario = 'A different function cannot supply the provider wiring.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn other(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn other(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -327,7 +349,7 @@ scenario = 'A local value cannot replace caller dictionaries.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, cells: C, catalog: A, description: B, registrar: R) { let dictionaries = local(); let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let dictionaries = local(); let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -337,7 +359,7 @@ scenario = 'The factory must not overwrite the incoming dictionaries.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, mut dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, mut dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -347,7 +369,7 @@ scenario = 'Only one link invocation consumes the graph.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { ryo_language::link!(OTHER); let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; ryo_language::link!(OTHER); let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -357,7 +379,7 @@ scenario = 'The supplied registrar binding reaches the registration unchanged.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &other,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &other,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -367,7 +389,7 @@ scenario = 'The supplied cells binding reaches the registration unchanged.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: other, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: other, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -377,7 +399,7 @@ scenario = 'The supplied catalog binding reaches the registration unchanged.'
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: other, description: description, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: other, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
 
@@ -387,6 +409,45 @@ scenario = 'The supplied description binding reaches the registration unchanged.
 given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-pub fn new(instruments: I, dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let walk = build_walk(instruments.clone(), dependencies); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: other, instruments: instruments, register: &registrar,); }
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: other, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+[[scenarios]]
+id = 'redirected-selection'
+scenario = 'Both use cases must use the SDK selection from the caller.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = Fake::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'split-kit'
+scenario = 'Both use cases must use the SDK selection from the caller.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = another_kit; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'split-worker'
+scenario = 'Both use cases must use the SDK selection from the caller.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), other.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = 'foreign-input'
+scenario = 'Both use cases must use the SDK selection from the caller.'
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(other); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]

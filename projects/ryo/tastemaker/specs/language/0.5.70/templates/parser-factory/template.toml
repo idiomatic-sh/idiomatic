@@ -1,8 +1,8 @@
 description = "Bind the parser component to its shared walk contract."
 why = "The caller can select a substitute only through the same trait implemented by the private component."
 content = '''
-use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
-pub(crate) fn new<I>(instruments: I) -> impl SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+pub(crate) fn new<I>(instruments: I) -> impl SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>
 where
     I: ryo_language::Instruments,
 {
@@ -16,8 +16,8 @@ file = "adapters/{library}/factory.rs"
 id = "shared"
 scenario = "The private factory returns the shared contract."
 given.files.'adapters/grove/factory.rs' = '''
-use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
-pub(crate) fn new<I>(instruments: I) -> impl SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+pub(crate) fn new<I>(instruments: I) -> impl SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>
 where
     I: ryo_language::Instruments,
 {

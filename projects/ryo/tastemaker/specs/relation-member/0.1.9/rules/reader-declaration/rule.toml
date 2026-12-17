@@ -12,19 +12,12 @@ let active = antijoin(left=children, right=guarded, left-on=["id"], right-on=["i
 let macros = select t.id as id from tree as t join active as a on t.id = a.id where t.kind = "macro-call";
 let macro-children = select m.id as site, e.child as node from macros as m join edges as e on m.id = e.parent;
 let paths = select m.site as site, m.node as id from macro-children as m join tree as t on m.node = t.id where t.kind = "path";
-let path-parts = select p.id as path, e.child as node from paths as p join edges as e on p.id = e.parent;
-let terminal = select p.path as path, p.node as id from path-parts as p join tree as t on p.node = t.id where t.kind = "path-segment";
-let path-names = axis(from=terminal, relation="syntax-child", direction=descendant, domain=ids);
-let named-fill = select p.id as id from path-names as p join ids as i on p.related = i.id where i.text = "fills";
-let fill-paths = select t.path as id from terminal as t join named-fill as l on t.id = l.id;
-let qualifiers = select p.path as path, p.node as id from path-parts as p join tree as t on p.node = t.id where t.kind = "path";
-let qualifier-parts = select p.path as path, e.child as node from qualifiers as p join edges as e on p.id = e.parent;
-let modules = select p.path as path, p.node as id from qualifier-parts as p join tree as t on p.node = t.id where t.kind = "path-segment";
-let module-names = axis(from=modules, relation="syntax-child", direction=descendant, domain=ids);
-let sdk = select p.id as id from module-names as p join ids as i on p.related = i.id where i.text = "ryo_language";
-let sdk-paths = select m.path as id from modules as m join sdk as s on m.id = s.id;
-let sdk-fills = select p.id as id from sdk-paths as p join fill-paths as l on p.id = l.id;
-let fills = select p.site as site from paths as p join sdk-fills as l on p.id = l.id;
+let import-shadows = select file from "static-import" where binding="ryo_language" and target!="ryo_language";
+let module-shadows = select file from "defines" where name="ryo_language" and kind!="import";
+let redirects = union(left=import-shadows, right=module-shadows);
+let sdk-uses = select p.site as site,r.file as file from paths as p join "reference" as r on p.id=r.occurrence where r.target="ryo_language::fills";
+let sdk-fill = antijoin(left=sdk-uses, right=redirects, left-on=["file"], right-on=["file"]);
+let fills = select site from sdk-fill;
 let groups = select m.site as site, m.node as node from macro-children as m join tree as t on m.node = t.id where t.kind = "token-tree";
 let arguments = select g.site as site, g.node as node from groups as g join fills as l on g.site = l.site;
 let tokens = select a.site as site, e.ordinal as pos, e.child as child from arguments as a join "syntax-child" as e on a.node = e.parent;
@@ -85,4 +78,22 @@ then.findings = [{ path = "names/item.rs" }]
 id = "nested"
 scenario = "A binding nested in a function cannot supply the module declaration."
 given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); fn helper() { ryo_language::fills! { NamesItem<I> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } } }"
+then.findings = [{ path = "names/item.rs" }]
+
+[[scenarios]]
+id = "prefixed"
+scenario = "A lookalike macro cannot supply a bound reader."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); crate::ryo_language::fills! { NamesItem<I> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }"
+then.findings = [{ path = "names/item.rs" }]
+
+[[scenarios]]
+id = "redirected"
+scenario = "A lookalike macro cannot supply a bound reader."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); use fake as ryo_language; ryo_language::fills! { NamesItem<I> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }"
+then.findings = [{ path = "names/item.rs" }]
+
+[[scenarios]]
+id = "local-module"
+scenario = "A lookalike macro cannot supply a bound reader."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); mod ryo_language {} ryo_language::fills! { NamesItem<I> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }"
 then.findings = [{ path = "names/item.rs" }]
