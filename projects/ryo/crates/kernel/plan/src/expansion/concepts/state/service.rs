@@ -4,6 +4,7 @@ use super::types::StepRemap;
 use crate::expansion::concepts::state::types::{
     FragmentAlias, ModuleRef, PackExpander, ProgramScope, StepBinding, StepLookup,
 };
+use crate::expansion::constants::UNMAPPED_STEP;
 use crate::expansion::types::{ExpandedFailure, InternedStep, SharedSteps, StepHash};
 use crate::lower::errors::PlanLoweringError;
 use crate::lower::errors::WrittenText;
@@ -46,7 +47,10 @@ impl<I: Instruments> StateServicePort for StateService<I> {
         let map = |src: StepNumber| match mapping {
             StepRemap::Erased => StepNumber::from(0_usize),
             StepRemap::Compact(numbers) | StepRemap::Rebuilt(numbers) => {
-                let mapped = numbers.get(usize::from(src)).copied();
+                let mapped = numbers
+                    .get(usize::from(src))
+                    .copied()
+                    .filter(|&number| usize::from(number) != UNMAPPED_STEP);
                 assert!(mapped.is_some(), "missing ordinal for step input {src:?}");
                 mapped.unwrap_or(src)
             }

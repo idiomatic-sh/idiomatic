@@ -1,6 +1,6 @@
 //! Argument extraction, schema lookup, scope guards, and argument-fault builders for typing.
 use super::interface::ChecksServicePort;
-use crate::lower::types::Resolution;
+use crate::lower::types::SchemaResolution;
 
 use crate::lower::errors::WrittenText;
 use crate::typing::constants::{
@@ -81,7 +81,7 @@ impl<I: Instruments> ChecksServicePort for ChecksService<I> {
     fn open_col(&self, name: ArgWord, kind: CellKind) -> ColumnDescription {
         open_col(name, kind)
     }
-    fn alias_text<'v>(&self, alias: &'v SourceAlias) -> Resolution<JoinSideAlias<'v>> {
+    fn alias_text<'v>(&self, alias: &'v SourceAlias) -> SchemaResolution<JoinSideAlias<'v>> {
         alias_text(alias).into()
     }
     fn find_column<'f>(
@@ -114,7 +114,7 @@ impl<I: Instruments> ChecksServicePort for ChecksService<I> {
     fn find_arg<'v>(&self, call: &'v Call, slot: SlotName) -> Result<&'v Argument, TypingError> {
         find_arg(call, slot)
     }
-    fn value_word(&self, value: &ArgumentValue) -> Resolution<ArgWord> {
+    fn value_word(&self, value: &ArgumentValue) -> SchemaResolution<ArgWord> {
         value_word(value).into()
     }
     fn arg_word(&self, call: &Call, slot: SlotName) -> Result<ArgWord, TypingError> {

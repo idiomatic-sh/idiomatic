@@ -1,10 +1,10 @@
 //! Load-wide literal interning, relation remapping, and refusal formatting helpers.
-use super::interface::InternServicePort;
+use super::interface::StepInternServicePort;
 use crate::expansion::types::PlanRelation;
 use crate::expansion::types::RuleRole;
 use crate::expansion::types::{ExpandedFailure, ExpandedPack};
 use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
-use crate::lower::concepts::intern::types::RelationKey;
+use crate::lower::concepts::step_intern::types::RelationKey;
 use crate::lower::constants::CAPTURE_SEPARATOR;
 use crate::lower::constants::PRODUCER_ALIAS_PREFIX;
 use crate::lower::constants::QUERY_PACK_ALIAS;
@@ -33,14 +33,14 @@ use std::hash::Hash;
 
 /// Intern literals and normalize select aliases for a batch of steps.
 #[derive(Debug)]
-pub(super) struct InternService<I, N> {
+pub(super) struct StepInternService<I, N> {
     /// Shared with the lowering service.
     instruments: I,
     /// Normalization operations required by this pass.
     normalization: N,
 }
 
-impl<I: Instruments, N: SelectNormalizationServicePort> InternService<I, N> {
+impl<I: Instruments, N: SelectNormalizationServicePort> StepInternService<I, N> {
     /// Bind the recorder and normalization contract for this pass.
     pub(super) const fn new(instruments: I, normalization: N) -> Self {
         Self {
@@ -62,7 +62,9 @@ where
     }
 }
 
-impl<I: Instruments, N: SelectNormalizationServicePort> InternServicePort for InternService<I, N> {
+impl<I: Instruments, N: SelectNormalizationServicePort> StepInternServicePort
+    for StepInternService<I, N>
+{
     /// Intern `Capture` separators and shared literal payloads across `steps`.
     fn intern_steps(
         &self,

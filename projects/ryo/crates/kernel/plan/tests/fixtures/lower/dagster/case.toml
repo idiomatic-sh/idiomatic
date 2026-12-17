@@ -42,8 +42,8 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.widen" = "src/lower/concepts/cse/service.rs"
 "plan.logical" = "src/lower/service.rs"
 "plan.worker-merge" = "src/lower/concepts/merge/service.rs"
-"plan.base-keys" = "src/lower/concepts/bases/service.rs"
-"plan.intern" = "src/lower/concepts/intern/service.rs"
+"plan.base-keys" = "src/lower/concepts/projection_bases/service.rs"
+"plan.intern" = "src/lower/concepts/step_intern/service.rs"
 "plan.unfold" = "src/lower/concepts/unfold/service.rs"
 "plan.class-escaped" = "src/partition/concepts/subtree/service.rs"
 "plan.class-local" = "src/partition/concepts/subtree/service.rs"
@@ -1054,49 +1054,49 @@ counts = {}
 
 [[points]]
 operation = "plan.intern"
-point = "ryo_plan::lower::concepts::intern::service::intern_steps"
+point = "ryo_plan::lower::concepts::step_intern::service::intern_steps"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "plan.lower"
-point = "ryo_plan::lower::concepts::intern::service::intern_steps"
+point = "ryo_plan::lower::concepts::step_intern::service::intern_steps"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "plan.expansion"
-point = "ryo_plan::lower::concepts::intern::service::intern_steps"
+point = "ryo_plan::lower::concepts::step_intern::service::intern_steps"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "plan.kind_check"
-point = "ryo_plan::lower::concepts::intern::service::intern_steps"
+point = "ryo_plan::lower::concepts::step_intern::service::intern_steps"
 calls = 2
 counts = {}
 
 [[points]]
 operation = "plan.base-keys"
-point = "ryo_plan::lower::concepts::bases::service::collect_unique_keys"
+point = "ryo_plan::lower::concepts::projection_bases::service::collect_unique_keys"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "plan.lower"
-point = "ryo_plan::lower::concepts::bases::service::collect_unique_keys"
+point = "ryo_plan::lower::concepts::projection_bases::service::collect_unique_keys"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "plan.expansion"
-point = "ryo_plan::lower::concepts::bases::service::collect_unique_keys"
+point = "ryo_plan::lower::concepts::projection_bases::service::collect_unique_keys"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "plan.kind_check"
-point = "ryo_plan::lower::concepts::bases::service::collect_unique_keys"
+point = "ryo_plan::lower::concepts::projection_bases::service::collect_unique_keys"
 calls = 2
 counts = {}
 
@@ -1935,3 +1935,35 @@ counts = {}
 "plan.expansion" = ["expansion-steps-and-relations"]
 "plan.kind_check" = ["kind-check-known-and-unknown"]
 "plan.typing" = ["typing-accepted-and-refused"]
+
+# Each admitted step except an explicitly shaped base asks the operator catalog for a shape.
+# Lowering shares pack bases. Judge and typing expand roots separately. Kind check lowers twice.
+[[points]]
+operation = "plan.lower"
+point = "operators.catalog.shape"
+calls = 237
+counts = {}
+
+[[points]]
+operation = "plan.judge"
+point = "operators.catalog.shape"
+calls = 237
+counts = {}
+
+[[points]]
+operation = "plan.expansion"
+point = "operators.catalog.shape"
+calls = 237
+counts = {}
+
+[[points]]
+operation = "plan.kind_check"
+point = "operators.catalog.shape"
+calls = 474
+counts = {}
+
+[[points]]
+operation = "plan.typing"
+point = "operators.catalog.shape"
+calls = 237
+counts = {}

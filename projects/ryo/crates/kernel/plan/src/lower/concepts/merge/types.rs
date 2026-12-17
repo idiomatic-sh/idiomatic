@@ -1,10 +1,10 @@
 //! Types for worker logical graph merging and hash-consing.
 
-use crate::lower::concepts::bases::types::LogicalEmitRecord;
-use crate::lower::concepts::bases::types::LogicalSubjectRecord;
-use crate::lower::concepts::bases::types::MergedNode;
-use crate::lower::concepts::bases::types::OwnedDeclaration;
-use crate::lower::concepts::bases::types::OwnedInput;
+use crate::lower::concepts::projection_bases::types::LogicalEmitRecord;
+use crate::lower::concepts::projection_bases::types::LogicalSubjectRecord;
+use crate::lower::concepts::projection_bases::types::MergedNode;
+use crate::lower::concepts::projection_bases::types::OwnedDeclaration;
+use crate::lower::concepts::projection_bases::types::OwnedInput;
 use crate::lower::types::BindingNumber;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::operator_catalog::types::OperatorCall;

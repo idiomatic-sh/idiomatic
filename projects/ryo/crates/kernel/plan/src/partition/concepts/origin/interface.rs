@@ -1,7 +1,7 @@
 //! Backward node-origin tracing and native child-extent recognition for crossing bounds.
 
 use crate::expansion::types::Steps;
-use crate::lower::types::Resolution;
+use crate::lower::types::SchemaResolution;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::origin::types::AxisOrientation;
 use crate::partition::types::NodeDemand;
@@ -13,9 +13,13 @@ use ryo_table::table::schema::ColumnNumber;
 /// Backward node-origin tracing and native child-extent recognition for crossing bounds.
 pub trait OriginServicePort: Send + Sync {
     /// Return the native child extent when `source` is a catalog node-table `(parent, child)` base.
-    fn native_child_extent(&self, steps: &Steps, source: StepNumber) -> Resolution<NodeExtent>;
+    fn native_child_extent(
+        &self,
+        steps: &Steps,
+        source: StepNumber,
+    ) -> SchemaResolution<NodeExtent>;
     /// Map an axis direction to its hierarchical orientation when ancestor or descendant.
-    fn axis_orientation(&self, direction: Direction) -> Resolution<AxisOrientation>;
+    fn axis_orientation(&self, direction: Direction) -> SchemaResolution<AxisOrientation>;
     /// Deduplicate and normalize a union of [`NodeDemand`] parts.
     fn union_demands(&self, parts: Vec<NodeDemand>) -> NodeDemand;
 
@@ -26,5 +30,5 @@ pub trait OriginServicePort: Send + Sync {
         local: &[Locality],
         step: StepNumber,
         col: ColumnNumber,
-    ) -> Resolution<NodeDemand>;
+    ) -> SchemaResolution<NodeDemand>;
 }

@@ -1,13 +1,13 @@
 //! Base resolution, native column projection, and logical program assembly helpers.
 
-use super::interface::BasesServicePort;
+use super::interface::ProjectionBasesServicePort;
 use crate::expansion::types::PlanRelation;
 use crate::expansion::types::RelationSource;
-use crate::lower::concepts::bases::types::CatalogBaseInfo;
-use crate::lower::concepts::bases::types::NodeCall;
-use crate::lower::concepts::bases::types::OwnedInput;
-use crate::lower::concepts::bases::types::ResolvedWorkerBase;
-use crate::lower::concepts::bases::types::WorkerBaseLookup;
+use crate::lower::concepts::projection_bases::types::CatalogBaseInfo;
+use crate::lower::concepts::projection_bases::types::NodeCall;
+use crate::lower::concepts::projection_bases::types::OwnedInput;
+use crate::lower::concepts::projection_bases::types::ResolvedWorkerBase;
+use crate::lower::concepts::projection_bases::types::WorkerBaseLookup;
 use crate::lower::constants::EDGES_COLUMNS;
 use crate::lower::constants::PLACES_COLUMNS;
 use crate::lower::constants::TOKEN_LINKS_COLUMNS;
@@ -206,14 +206,14 @@ impl AsRef<OperatorCall> for NodeCall<'_> {
 }
 /// Resolve native relation keys and inputs using the injected catalog.
 #[derive(Debug)]
-pub(super) struct BasesService<C, I> {
+pub(super) struct ProjectionBasesService<C, I> {
     /// `CatalogServicePort` describing the physical representation of relations.
     catalog: C,
     /// Shared with the lowering service.
     instruments: I,
 }
 
-impl<C: CatalogServicePort, I: Instruments> BasesService<C, I> {
+impl<C: CatalogServicePort, I: Instruments> ProjectionBasesService<C, I> {
     /// Bind the catalog and its measuring adapter once.
     pub(super) const fn new(catalog: C, instruments: I) -> Self {
         Self {
@@ -242,7 +242,9 @@ impl<C: CatalogServicePort, I: Instruments> BasesService<C, I> {
     }
 }
 
-impl<C: CatalogServicePort, I: Instruments> BasesServicePort for BasesService<C, I> {
+impl<C: CatalogServicePort, I: Instruments> ProjectionBasesServicePort
+    for ProjectionBasesService<C, I>
+{
     /// Look up native unique key column names for each relation in `relations`.
     fn collect_unique_keys(&self, relations: &[PlanRelation]) -> MergeKeys {
         let point = concat!(module_path!(), stringify!(::collect_unique_keys)).into();

@@ -187,9 +187,9 @@ where
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let logical = state.service.logical(&state.plan, &state.worker_rules);
         let lists = LogicalInputs::from(&logical);
-        let program = state.service.program(&lists);
-        if program == LogicalProgram::default() {
-            return Err(ReplayError::new("missing logical program for corpus rules"));
+        let empty = state.service.program(&lists) == LogicalProgram::default();
+        if empty != state.worker_rules.is_empty() {
+            return Err(ReplayError::new("logical program disagrees with bindings"));
         }
         Ok(StepNodes::from(logical))
     }

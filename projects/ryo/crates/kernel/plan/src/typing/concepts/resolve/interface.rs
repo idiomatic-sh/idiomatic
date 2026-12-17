@@ -1,6 +1,6 @@
 //! Source resolution for select expressions.
 
-use crate::lower::types::Resolution;
+use crate::lower::types::SchemaResolution;
 use crate::typing::errors::TypingError;
 use crate::typing::types::RelationLookupKey;
 use crate::typing::types::SlotName;
@@ -44,7 +44,7 @@ pub trait ResolveServicePort {
         slot: SlotName,
     ) -> Result<TypedStep, TypingError>;
     /// Extract a step's assigned [`StepIdentity`], if any.
-    fn step_identity(&self, name: &StepName) -> Resolution<StepIdentity>;
+    fn step_identity(&self, name: &StepName) -> SchemaResolution<StepIdentity>;
 
     /// Resolve a [`QuerySource`] into a [`TypedStep`].
     ///

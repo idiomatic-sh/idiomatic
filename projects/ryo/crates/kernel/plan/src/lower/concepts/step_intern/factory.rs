@@ -1,6 +1,6 @@
 //! Intern operations for the selected lowering graph.
-use super::interface::InternServicePort;
-use super::service::InternService;
+use super::interface::StepInternServicePort;
+use super::service::StepInternService;
 use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
 use instrumentation::Instruments;
 
@@ -8,6 +8,6 @@ use instrumentation::Instruments;
 pub fn new(
     instruments: impl Instruments,
     normalization: impl SelectNormalizationServicePort,
-) -> impl InternServicePort {
-    InternService::new(instruments, normalization)
+) -> impl StepInternServicePort {
+    StepInternService::new(instruments, normalization)
 }

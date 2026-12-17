@@ -1,6 +1,7 @@
 //! Per-rule step splitting and reachability counting.
 use super::interface::SplitServicePort;
 use crate::expansion::concepts::state::interface::StateServicePort;
+use crate::expansion::constants::UNMAPPED_STEP;
 use crate::expansion::types::BaseUses;
 use crate::expansion::types::PlanEmit;
 use crate::expansion::types::RuleEmit;
@@ -142,7 +143,9 @@ impl<I: Instruments, State: StateServicePort> SplitServicePort for SplitService<
             numbers: HashTable::with_capacity(reached.len()),
             hasher: DefaultHashBuilder::default(),
         };
-        let mut map = vec![StepNumber::from(0_usize); total];
+        // Step zero is a real dependency. Unassigned slots cannot name any shared step.
+        let unmapped = StepNumber::from(UNMAPPED_STEP);
+        let mut map = vec![unmapped; total];
         let mut shapes = Vec::with_capacity(reached.len());
         let mut step_bases = Vec::with_capacity(reached.len());
         let mut inputs = Vec::with_capacity(reached.len());
@@ -152,24 +155,27 @@ impl<I: Instruments, State: StateServicePort> SplitServicePort for SplitService<
                 continue;
             };
             let new_step = self.state.append_shared(&mut shared, call, &map);
-            if let Some(slot) = map.get_mut(old_idx) {
-                *slot = new_step;
-            }
             let new_idx = usize::from(new_step);
             if new_idx == shapes.len() {
                 shapes.push(pack_steps[old].clone());
                 step_bases.push(pack_steps[BaseUses(old)].to_vec());
-                let remapped_ins = all_inputs.get(old_idx).map_or_else(Vec::new, |old_ins| {
-                    old_ins
-                        .iter()
-                        .map(|&src| {
-                            map.get(usize::from(src))
-                                .copied()
-                                .unwrap_or_else(|| StepNumber::from(0_usize))
-                        })
-                        .collect()
-                });
+                let remapped_ins = all_inputs
+                    .get(old_idx)
+                    .into_iter()
+                    .flatten()
+                    .map(|&src| {
+                        let input = map.get(usize::from(src)).copied().unwrap_or(unmapped);
+                        assert!(
+                            usize::from(input) < new_idx,
+                            "missing predecessor for {src:?}"
+                        );
+                        input
+                    })
+                    .collect();
                 inputs.push(remapped_ins);
+            }
+            if let Some(slot) = map.get_mut(old_idx) {
+                *slot = new_step;
             }
         }
         let mut new_calls = shared.steps;
@@ -189,7 +195,11 @@ impl<I: Instruments, State: StateServicePort> SplitServicePort for SplitService<
         let new_emit_step = map
             .get(usize::from(written.step))
             .copied()
-            .unwrap_or_else(|| StepNumber::from(0_usize));
+            .unwrap_or(unmapped);
+        assert!(
+            usize::from(new_emit_step) < new_len,
+            "missing compacted emit"
+        );
         let mut emitted = vec![Presence::Absent; new_len];
         if let Some(slot) = emitted.get_mut(usize::from(new_emit_step)) {
             *slot = Presence::Present;

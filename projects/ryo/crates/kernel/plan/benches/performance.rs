@@ -199,11 +199,15 @@ fn replay_partition_and_merge(suite: &mut Suite, subject_dir: &Path) -> Result<(
         )
     })?;
     suite.run_corpus_matrix_with::<StepInternerReplay, _>(subject_dir, |kit| {
-        fixtures::service(kit.at_point("ryo_plan::lower::concepts::intern::service::intern_steps"))
+        fixtures::service(
+            kit.at_point("ryo_plan::lower::concepts::step_intern::service::intern_steps"),
+        )
     })?;
     suite.run_corpus_matrix_with::<BaseKeysReplay, _>(subject_dir, |kit| {
         fixtures::service(
-            kit.at_point("ryo_plan::lower::concepts::bases::service::collect_unique_keys"),
+            kit.at_point(
+                "ryo_plan::lower::concepts::projection_bases::service::collect_unique_keys",
+            ),
         )
     })?;
     suite.run_corpus_matrix_with::<WorkerMergeReplay, _>(subject_dir, |kit| {

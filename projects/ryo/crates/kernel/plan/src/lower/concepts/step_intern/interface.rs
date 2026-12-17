@@ -2,7 +2,7 @@
 use crate::expansion::types::ExpandedFailure;
 use crate::expansion::types::ExpandedPack;
 use crate::expansion::types::PlanRelation;
-use crate::lower::concepts::intern::types::RelationKey;
+use crate::lower::concepts::step_intern::types::RelationKey;
 use crate::lower::errors::PlanError;
 use crate::lower::types::SharedPlanData;
 use crate::lower::types::{PackPrograms, Plan};
@@ -13,7 +13,7 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::Count;
 
 /// Remap pack-local `RelationInput` indices into load-wide `plan_relations`.
-pub trait InternServicePort {
+pub trait StepInternServicePort {
     /// Intern `Capture` separators and shared literal payloads across `steps`.
     fn intern_steps(
         &self,

@@ -1,6 +1,6 @@
 //! Backward node-origin tracing and native child-extent recognition for crossing bounds.
 
-use crate::lower::types::Resolution;
+use crate::lower::types::SchemaResolution;
 use crate::partition::concepts::columns::interface::ColumnsServicePort;
 use crate::partition::types::CrossingKey;
 use ryo_table::table::types::ShapeColumn;
@@ -375,10 +375,14 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginService<I, ColumnsOps
 impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginServicePort
     for OriginService<I, ColumnsOps>
 {
-    fn native_child_extent(&self, steps: &Steps, source: StepNumber) -> Resolution<NodeExtent> {
+    fn native_child_extent(
+        &self,
+        steps: &Steps,
+        source: StepNumber,
+    ) -> SchemaResolution<NodeExtent> {
         self.detect_child_extent(steps, source).into()
     }
-    fn axis_orientation(&self, direction: Direction) -> Resolution<AxisOrientation> {
+    fn axis_orientation(&self, direction: Direction) -> SchemaResolution<AxisOrientation> {
         axis_orientation(direction).into()
     }
     fn union_demands(&self, parts: Vec<NodeDemand>) -> NodeDemand {
@@ -392,7 +396,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginServicePort
         local: &[Locality],
         step: StepNumber,
         col: ColumnNumber,
-    ) -> Resolution<NodeDemand> {
+    ) -> SchemaResolution<NodeDemand> {
         self.instruments
             .measure(
                 concat!(module_path!(), stringify!(::node_origin)).into(),

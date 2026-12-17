@@ -5,14 +5,6 @@ use crate::expansion::concepts::state::interface::StateServicePort;
 use crate::expansion::concepts::state::types::StepRemap;
 use crate::expansion::types::RuleEmit;
 use crate::expansion::types::Steps;
-use crate::lower::concepts::bases::interface::BasesServicePort;
-use crate::lower::concepts::bases::types::LogicalEmitRecord;
-use crate::lower::concepts::bases::types::LogicalSubjectRecord;
-use crate::lower::concepts::bases::types::MergedNode;
-use crate::lower::concepts::bases::types::NodeCall;
-use crate::lower::concepts::bases::types::OwnedDeclaration;
-use crate::lower::concepts::bases::types::OwnedInput;
-use crate::lower::concepts::bases::types::ResolvedWorkerBase;
 use crate::lower::concepts::canonical::interface::CanonicalServicePort;
 use crate::lower::concepts::cse::interface::CseServicePort;
 use crate::lower::concepts::cse::types::RuleIndex;
@@ -20,11 +12,19 @@ use crate::lower::concepts::cse::types::RuleStepKey;
 use crate::lower::concepts::cse::types::WidenPlan;
 use crate::lower::concepts::cse::types::WidenReuse;
 use crate::lower::concepts::cse::types::WidenedRuleMeta;
-use crate::lower::concepts::intern::interface::InternServicePort;
 use crate::lower::concepts::merge::interface::MergeServicePort;
 use crate::lower::concepts::merge::types::LogicalBuilder;
 use crate::lower::concepts::merge::types::MergedNodeKey;
+use crate::lower::concepts::projection_bases::interface::ProjectionBasesServicePort;
+use crate::lower::concepts::projection_bases::types::LogicalEmitRecord;
+use crate::lower::concepts::projection_bases::types::LogicalSubjectRecord;
+use crate::lower::concepts::projection_bases::types::MergedNode;
+use crate::lower::concepts::projection_bases::types::NodeCall;
+use crate::lower::concepts::projection_bases::types::OwnedDeclaration;
+use crate::lower::concepts::projection_bases::types::OwnedInput;
+use crate::lower::concepts::projection_bases::types::ResolvedWorkerBase;
 use crate::lower::concepts::split::interface::SplitServicePort;
+use crate::lower::concepts::step_intern::interface::StepInternServicePort;
 use crate::lower::concepts::unfold::interface::UnfoldServicePort;
 use crate::lower::types::BindingSlice;
 use crate::lower::types::MergeKeys;
@@ -142,9 +142,9 @@ pub(super) struct MergeService<B, W, A, U, S, O, I, N, State> {
 impl<B, W, A, U, S, O, I, N, State> MergeService<B, W, A, U, S, O, I, N, State>
 where
     State: StateServicePort,
-    B: BasesServicePort,
+    B: ProjectionBasesServicePort,
     W: CseServicePort,
-    A: InternServicePort,
+    A: StepInternServicePort,
     U: UnfoldServicePort,
     S: SplitServicePort,
     O: OperatorCatalogServicePort,
@@ -448,9 +448,9 @@ where
 impl<B, W, A, U, S, O, I, N, State> MergeServicePort for MergeService<B, W, A, U, S, O, I, N, State>
 where
     State: StateServicePort,
-    B: BasesServicePort,
+    B: ProjectionBasesServicePort,
     W: CseServicePort,
-    A: InternServicePort,
+    A: StepInternServicePort,
     U: UnfoldServicePort,
     S: SplitServicePort,
     O: OperatorCatalogServicePort,

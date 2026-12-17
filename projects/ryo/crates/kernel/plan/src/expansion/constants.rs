@@ -20,3 +20,6 @@ pub(crate) const POINT_LOWER_SELECT_CONDITION: &str =
 /// Keep the recorded fragment binding point stable across the concept rename.
 pub(crate) const POINT_BUILD_FRAGMENT_SCOPE: &str =
     "ryo_plan::expansion::concepts::statements::service::build_fragment_scope";
+
+/// One past every possible vector index. Step zero is a valid predecessor.
+pub(crate) const UNMAPPED_STEP: usize = usize::MAX;

@@ -1,5 +1,5 @@
 //! Unit tests for worker base resolution and logical program assembly.
-use super::interface::BasesServicePort;
+use super::interface::ProjectionBasesServicePort;
 
 use crate::cases::ALPHA_ROOT_QUERY;
 use crate::cases::TestEventLog;
@@ -10,7 +10,7 @@ use instrumentation::Off;
 
 use crate::cases;
 use crate::cases_test::lower_fixture;
-use crate::lower::concepts::bases::types::OwnedInput;
+use crate::lower::concepts::projection_bases::types::OwnedInput;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::BindingSlice;
 use crate::lower::types::LowerRequest;
@@ -25,7 +25,7 @@ fn resolve_worker_base_projects_native_tree_and_supplied_aliases() {
         &log,
     );
 }
-fn check(owner: &impl BasesServicePort, log: &TestEventLog) {
+fn check(owner: &impl ProjectionBasesServicePort, log: &TestEventLog) {
     let pack = lower_fixture::single_pack("r0", ALPHA_ROOT_QUERY);
     let plan = lower_fixture::lower_service().lower(LowerRequest {
         packs: &[pack],
@@ -34,7 +34,7 @@ fn check(owner: &impl BasesServicePort, log: &TestEventLog) {
         kinds: &cases::sample_kinds(),
     });
 
-    let point = "ryo_plan::lower::concepts::bases::service::collect_unique_keys";
+    let point = "ryo_plan::lower::concepts::projection_bases::service::collect_unique_keys";
     assert_eq!(count_enters(&log.events(), point), 0);
     assert_eq!(
         owner.collect_unique_keys(&plan.relations).0,
