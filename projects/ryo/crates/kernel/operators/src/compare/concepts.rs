@@ -7,7 +7,7 @@ pub mod glob_compiler;
 pub mod glob_matching;
 /// Pattern data for prepared comparisons.
 pub mod glob_pattern;
-pub(crate) mod kernel_binding;
+pub(crate) mod row_evaluation;
 pub(crate) mod scalar_dispatch;
 /// Evaluate prepared scalar operations.
 pub mod scalar_evaluation;

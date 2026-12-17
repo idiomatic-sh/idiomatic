@@ -4,7 +4,7 @@ use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort as _;
-use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
+use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort as _;
 use crate::operands::types::{SelectItem, SelectedColumns};

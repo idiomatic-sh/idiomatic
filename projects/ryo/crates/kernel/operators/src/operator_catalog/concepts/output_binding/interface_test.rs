@@ -11,11 +11,10 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use crate::kernels::concepts::execute::schema::AntiPhase;
 use crate::kernels::concepts::keyed::schema::RestrictedTarget;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
-use crate::kernels::concepts::restricted::{
-    factory as restricted, interface::RestrictedServicePort as _,
-};
+use crate::kernels::concepts::restricted::interface::RestrictedServicePort as _;
 use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::collections::operators::union::types::UnionColumns;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -86,6 +85,17 @@ impl<W: ObservationServicePort> ObservationServicePort for RejectOutputs<'_, W> 
     type Kit = W::Kit;
     fn operation_observer(&self) -> &Self::Kit {
         self.0.operation_observer()
+    }
+}
+
+impl<W: WorkerPoliciesServicePort + ObservationServicePort> WorkerPoliciesServicePort
+    for RejectOutputs<'_, W>
+{
+    type Scans = W::Scans;
+    type Writers = W::Writers;
+    type Policies = W::Policies;
+    fn policies(&self) -> &Self::Policies {
+        self.0.policies()
     }
 }
 
@@ -221,14 +231,24 @@ fn restricted_union_uses_the_selected_writer() {
         keys: keys.clone(),
     };
     let order = (0..10_u32).map(ColumnNumber::from).collect::<Vec<_>>();
-    let fault = restricted::new(&Off, &refusing, &mut buffers, &inputs)
-        .apply_union_probe(target(), &order)
-        .err();
+    let fault = crate::kernels::concepts::restricted::service_test::open(
+        &crate::kernels::concepts::restricted::factory::new(Off),
+        &refusing,
+        &mut buffers,
+        &inputs,
+    )
+    .apply_union_probe(target(), &order)
+    .err();
     assert_eq!(fault, Some(OperatorFault::WrongOperation));
     assert_eq!(refusing.1.load(Ordering::Relaxed), 1);
-    let result = restricted::new(&Off, &worker, &mut buffers, &inputs)
-        .apply_union_probe(target(), &order)
-        .unwrap();
+    let result = crate::kernels::concepts::restricted::service_test::open(
+        &crate::kernels::concepts::restricted::factory::new(Off),
+        &worker,
+        &mut buffers,
+        &inputs,
+    )
+    .apply_union_probe(target(), &order)
+    .unwrap();
     let AntiPhase::Unwind {
         current: Some(table),
     } = result
@@ -352,7 +372,7 @@ where
     assert_eq!(buffers.scratch.temporaries.len(), 1);
     assert_eq!(buffers.store.pooled_tables(), 0);
     W::Session::from((policy, FrameLoan(&mut buffers))).release_temporaries(mark);
-    assert_eq!(buffers.scratch.temporaries, []);
+    assert_eq!(buffers.scratch.temporaries.len(), 0);
     assert_eq!(buffers.store.pooled_tables(), 1);
     W::Session::from((policy, FrameLoan(&mut buffers))).release_temporaries(mark);
     let trace = PORTS.take().expect("temporary base trace");

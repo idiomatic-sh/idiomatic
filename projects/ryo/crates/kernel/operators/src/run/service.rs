@@ -2,15 +2,10 @@
 use super::interface::RunServicePort;
 use super::schema::SuspendedFrame;
 use super::types::FrameSnapshot;
-use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
 use super::types::{OperatorsPoint, WordBindingSlot};
-use crate::compare::types::AnswerBank;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::types::FileLoan;
 use crate::frame_owner::interface::FrameOwnerServicePort;
-use crate::kernels::schema::GraphScratch;
-use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
-use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
 use crate::prefix::interface::PrefixServicePort;
@@ -19,7 +14,6 @@ use crate::prepare::concepts::prefix::types::PrefixFingerprint;
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort;
-use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::types::NativeExtent;
 #[cfg(test)]
 use crate::run::types::TestFrame;
@@ -32,62 +26,14 @@ use crate::steps::types::RelationInput;
 use crate::worker_frame::interface::WorkerFrameServicePort;
 use crate::worker_write::interface::WorkerWriteServicePort;
 use instrumentation::Instruments;
-use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellWord, PackedColumn, RowCount, WordMap};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::borrow::Borrow;
-use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::ops::DerefMut;
-
-impl<S: Tables> From<S> for FileBuffers<S> {
-    /// Own the store opened on this worker's thread and start with an empty frame and memo.
-    fn from(store: S) -> Self {
-        let scratch = WorkerStorage {
-            frame: Vec::new(),
-            frame_dirty: Vec::new(),
-            coloring: FrameColoring::Identity,
-            #[cfg(debug_assertions)]
-            released_nodes: FxHashSet::default(),
-            fills: FxHashSet::default(),
-            pending_loans: Vec::new(),
-            known: Vec::new(),
-            known_epoch: StopEpoch(1),
-            empty_fills_mask: EmptyRelationMask(0),
-            empty_fills_overflow: OverflowEpoch(0),
-            constants: BTreeMap::new(),
-            protected: FxHashSet::default(),
-            frame_protection: FrameProtection::Root,
-            made: Vec::new(),
-            prepared_shapes: Vec::new(),
-            shape_index: FxHashMap::default(),
-            prepared: FxHashMap::default(),
-            temporaries: Vec::new(),
-            prefix: None,
-            worklist: WorkQueue::default(),
-            ordered_walk: Walk::default(),
-            graph: GraphScratch::default(),
-            steps: Vec::new(),
-            answers: AnswerBank::default(),
-            lines: Vec::new(),
-            spelling: SourceSpelling::default(),
-            projected: DistinctRows::default(),
-            numbers: Vec::new(),
-            counts: RunCounts {
-                nodes_made: 0.into(),
-                step_runs: 0.into(),
-            },
-        };
-        Self {
-            store,
-            scratch,
-            suspended: Vec::new(),
-        }
-    }
-}
 
 impl<'loan, S: Tables> WorkerWriteServicePort for &'loan mut S {
     type Store = S;
@@ -244,7 +190,7 @@ impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, I, Policy> AsRef<S>
     for RunService<D, F, I, Policy>
 {
     fn as_ref(&self) -> &S {
-        self.frame.view().0.as_ref()
+        &self.frame.view().0.store
     }
 }
 impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, I, Policy> WorkerFrameServicePort<S>

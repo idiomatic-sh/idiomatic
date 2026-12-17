@@ -230,17 +230,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         Off,
     )
     .unwrap();
-    prepared::edit_graph(&mut work.plan).prefix.matchers = Box::from([PrefixMatcher {
-        relation: 0.into(),
-        edges_relation: None,
-        plan: MatcherPlan::SingleNode {
-            required_kinds: Box::default(),
-            condition: PrefixCondition::Always,
-            reads_base_text: Presence::Absent,
-            needs_text: Presence::Absent,
-            needs_span: Presence::Absent,
-        },
-    }]);
+    prepared::edit_graph(&mut work.plan).prefix.matchers = Box::from([single_node(Box::default())]);
     let frame = work.worker.frame_mut();
     let scratch = frame.scratch.prefix.get_or_insert_default();
     scratch.hit_positions.push(1.into());
@@ -420,18 +410,21 @@ fn hits_own_text_uses_the_active_file_dictionary_for_the_union_cell() {
     assert_eq!(table.rows_as_words(), [vec![u64::from(u32::from(id))]]);
 }
 
-fn alternatives() -> SyntaxPrefixProgram {
-    let single = |kind: u64| PrefixMatcher {
+fn single_node(required_kinds: Box<[LiteralWord]>) -> PrefixMatcher {
+    PrefixMatcher {
         relation: 0.into(),
         edges_relation: None,
         plan: MatcherPlan::SingleNode {
-            required_kinds: Box::from([LiteralWord(kind)]),
+            required_kinds,
             condition: PrefixCondition::Always,
             reads_base_text: Presence::Absent,
             needs_text: Presence::Absent,
             needs_span: Presence::Absent,
         },
-    };
+    }
+}
+
+fn alternatives() -> SyntaxPrefixProgram {
     SyntaxPrefixProgram {
         fingerprint: PrefixFingerprint(1),
         kind_words_snapshot: Box::new([]),
@@ -441,8 +434,8 @@ fn alternatives() -> SyntaxPrefixProgram {
         predicates: Box::new([]),
         texts: Box::new([]),
         matchers: Box::from([
-            single(10),
-            single(20),
+            single_node(Box::from([LiteralWord(10)])),
+            single_node(Box::from([LiteralWord(20)])),
             PrefixMatcher {
                 relation: 0.into(),
                 edges_relation: None,

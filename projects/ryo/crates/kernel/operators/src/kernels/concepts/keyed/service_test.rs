@@ -1,5 +1,5 @@
 //! Verify keyed antijoin probes and restricted as-of evaluation.
-use super::interface::{KeyedProbeServicePort, KeyedServicePort};
+use super::interface::{KeyedProbeServicePort as _, KeyedServicePort};
 use super::schema::{Form, PairEquijoinColumns, ProbeEligibility, ProbePlan};
 use crate::compare::types::Scalar;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
@@ -332,11 +332,22 @@ const ELIGIBILITY: &str =
 fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
     let kit = Recorder::default();
     check(&super::factory::new(kit.clone()));
-    let snapshot = kit.snapshot().expect("both eligibility checks complete");
+    let snapshot = kit.snapshot().expect("all eligibility checks complete");
     let point = &snapshot.threads[&std::thread::current().id()].points[ELIGIBILITY];
-    assert_eq!(point.calls, 2);
+    assert_eq!(point.calls, 3);
     assert_eq!(point.outcomes["Failed"], 1);
-    assert_eq!(point.outcomes["Skip"], 1);
+    assert_eq!(point.outcomes["Skip"], 2);
+}
+
+fn bind(condition: Scalar) -> Selection {
+    let planner = crate::operator_catalog::concepts::select_execution::factory::new(Off);
+    Selection {
+        admission: None,
+        candidates: planner.plan_candidates(&condition, 2.into()),
+        multiplicity: Multiplicity::All,
+        condition,
+        values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Number)],
+    }
 }
 
 fn check<W>(worker: &W)
@@ -354,19 +365,15 @@ where
         crate::test_dispatch::numeric_shape(3),
         crate::test_dispatch::numeric_shape(4),
     ];
-    let planner = crate::operator_catalog::concepts::select_execution::factory::new(Off);
-    let bind = |condition| Selection {
-        admission: None,
-        candidates: planner.plan_candidates(&condition, 2.into()),
-        multiplicity: Multiplicity::All,
-        condition,
-        values: vec![Scalar::Column(0.into(), 0.into(), CellKind::Number)],
-    };
     let selection = bind(Scalar::Compare(
         Comparator::Equal,
         Box::new(Scalar::Column(0.into(), 2.into(), CellKind::Number)),
         Box::new(Scalar::Column(1.into(), 3.into(), CellKind::Number)),
     ));
+    let forward = PairEquijoinColumns {
+        kept: 2.into(),
+        partner: 3.into(),
+    };
     // The ordinal names the probed partner. The opposite source drives the join.
     assert_eq!(
         service.pair_equijoin_columns(&selection.candidates, 0.into(), &numeric),
@@ -377,10 +384,12 @@ where
     );
     assert_eq!(
         service.pair_equijoin_columns(&selection.candidates, 1.into(), &numeric),
-        ProbePlan::Keyed(PairEquijoinColumns {
-            kept: 2.into(),
-            partner: 3.into()
-        })
+        ProbePlan::Keyed(forward)
+    );
+    // The two input shapes have no third source.
+    assert_eq!(
+        service.pair_equijoin_columns(&selection.candidates, 2.into(), &numeric),
+        ProbePlan::Fallback
     );
     assert_eq!(
         service.pair_equijoin_columns(&selection.candidates, 1.into(), &numeric[..1]),
@@ -398,6 +407,10 @@ where
     let column = 0.into();
     // The size guard must run before dereferencing the nonexistent producer.
     assert_eq!(
+        service.pair_probe_eligibility(&plan, &file, node, column, 129.into()),
+        Ok(ProbeEligibility::Skip)
+    );
+    assert_eq!(
         service.pair_probe_eligibility(&plan, &file, node, column, 128.into()),
         Err(OperatorFault::MissingInput)
     );
@@ -405,6 +418,10 @@ where
         service.pair_probe_eligibility(&plan, &file, node, column, 129.into()),
         Ok(ProbeEligibility::Skip)
     );
+    assert!(matches!(
+        service.pair_probe_target(&plan, &after, node, column, 1.into()),
+        Ok(ProbePlan::Fallback)
+    ));
     assert!(matches!(
         service.pair_probe_target(&plan, &file, node, column, 1.into()),
         Err(OperatorFault::MissingInput)
@@ -424,9 +441,18 @@ where
         service.probe_target(&anti.plan, &file, anti.node, args, left),
         Ok(ProbePlan::Fallback)
     ));
+    // A missing owner still faults before phase-specific fallback.
+    assert!(matches!(
+        service.probe_target(&plan, &after, node, args, left),
+        Err(OperatorFault::MissingInput)
+    ));
+    assert!(matches!(
+        service.probe_target(&anti.plan, &file, anti.node, args, left),
+        Ok(ProbePlan::Fallback)
+    ));
     assert!(matches!(
         service.probe_target(&plan, &file, node, args, left),
         Err(OperatorFault::MissingInput)
     ));
-    assert_eq!(worker.observer(), &Calls(ELIGIBILITY, 2));
+    assert_eq!(worker.observer(), &Calls(ELIGIBILITY, 3));
 }

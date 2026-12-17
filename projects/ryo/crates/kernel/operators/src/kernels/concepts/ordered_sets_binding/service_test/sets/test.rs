@@ -1,5 +1,4 @@
 //! Set operations reject malformed joins and recipes before writing to their common row layout.
-use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::ordered_sets::types::RightAccess;
@@ -23,7 +22,11 @@ fn valid_inputs_can_follow_refused_inputs() {
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::prepared_frame(&mut work, &slots);
     let node = Index::index(frame.program.as_ref(), frame.node);
-    check(&mut worker.execution(&mut frame), node, &tables);
+    check(
+        &mut crate::kernels::concepts::kernel_execution::interface_test::open(&worker, &mut frame),
+        node,
+        &tables,
+    );
 }
 
 fn check<'scope, 'frame>(

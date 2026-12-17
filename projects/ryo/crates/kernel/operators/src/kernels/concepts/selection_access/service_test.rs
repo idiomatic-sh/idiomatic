@@ -8,13 +8,11 @@ use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServ
 use crate::kernels::concepts::select_uniqueness::types::ProjectionFacts;
 use crate::kernels::concepts::select_uniqueness::types::RowDelivery;
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort as _;
-use crate::kernels::service::KernelsService;
 use crate::kernels::types::SelectionPolicies;
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Multiplicity};
-use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::types::SelectArguments;
 use crate::{
     compare::types::ExpressionColumn, compare::types::PlanExpression, compare::types::SourceAlias,
@@ -123,7 +121,10 @@ fn build_selection_preserves_deferred_fault_and_records_both_decisions() {
     let work = test_operations::workload(OperatorName::Select, 1, Off).unwrap();
     let bound = Index::index(work.plan.as_ref(), work.node);
     let kit = Recorder::default();
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::kernels::concepts::recipe_binding::service_test::worker(
+        ryo_symbols::factory::new(Off),
+        kit.clone(),
+    );
     for fault in [None, Some(Box::new(OperatorFault::SourceNotText))] {
         let result = kernels.build_selection(
             &work.plan,
@@ -208,10 +209,8 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
     let node = Index::index(work.plan.as_ref(), work.node);
     let kernel_words = ryo_symbols::factory::new(Off);
     let candidate_kit = Recorder::default();
-    let planner = KernelsService::new(
-        &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
-        crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
-        crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
+    let planner = crate::kernels::concepts::recipe_binding::service_test::selected(
+        kernel_words,
         Off,
         SelectionPolicies {
             planner: crate::operator_catalog::concepts::select_execution::factory::new(
@@ -220,7 +219,6 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
             access: ScanOnly,
         },
         Deduplicate,
-        crate::builder::execution(Off, kernel_words),
     );
     let condition = || {
         Scalar::Compare(
@@ -230,15 +228,18 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
         )
     };
     let source = [&node.source_shapes[0]];
-    let baseline = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
-        .build_selection(
-            &work.plan,
-            work.node,
-            &source,
-            condition(),
-            vec![Scalar::Value(CellKind::Flag, 1.into())],
-            None,
-        );
+    let baseline = crate::kernels::concepts::recipe_binding::service_test::worker(
+        ryo_symbols::factory::new(Off),
+        Off,
+    )
+    .build_selection(
+        &work.plan,
+        work.node,
+        &source,
+        condition(),
+        vec![Scalar::Value(CellKind::Flag, 1.into())],
+        None,
+    );
     assert!(matches!(baseline.candidates, Candidates::Literal { .. }));
     assert_eq!(baseline.multiplicity, Multiplicity::All);
     let custom = planner.build_selection(

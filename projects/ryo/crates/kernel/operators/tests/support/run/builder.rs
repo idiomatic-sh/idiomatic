@@ -6,6 +6,8 @@ use ops::compare::concepts::evaluation_binding::interface::EvaluationBindingServ
 use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use ops::kernel_prepare::interface::KernelPrepareServicePort;
 use ops::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
+use ops::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
+use ops::kernels::concepts::execution_policies::interface::DispatchPolicies;
 use ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use ops::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use ops::kernels::concepts::scan_bindings::interface::{ProbePolicies, TraversalPolicies};
@@ -160,17 +162,23 @@ pub(crate) fn unary_with(
     )
 }
 /// Select each execution collaborator before binding the worker.
-pub(crate) fn execution(
-    kit: impl Instruments,
+pub(crate) fn execution<I>(
+    kit: I,
     words: impl InternServicePort,
-) -> impl ExecutionPoliciesServicePort {
+) -> impl ExecutionPoliciesServicePort<Execution: ExecutionBindingServicePort<Kit = I>>
+where
+    I: Instruments,
+{
     execution_with_unary(kit.clone(), unary(kit, words))
 }
 /// Retain every native scan choice outside the selected unary worker.
-fn execution_with_unary(
-    kit: impl Instruments,
+fn execution_with_unary<I>(
+    kit: I,
     unary: impl UnaryBindingServicePort + Clone + Send + Sync,
-) -> impl ExecutionPoliciesServicePort {
+) -> impl ExecutionPoliciesServicePort<Execution: ExecutionBindingServicePort<Kit = I>>
+where
+    I: Instruments,
+{
     execution_with_scans(
         kit.clone(),
         unary,
@@ -187,14 +195,17 @@ fn execution_with_unary(
     )
 }
 /// Bind the same worker with caller-supplied scan and output policies.
-pub(crate) fn execution_with_scans(
-    kit: impl Instruments,
+pub(crate) fn execution_with_scans<I>(
+    kit: I,
     unary: impl UnaryBindingServicePort + Clone + Send + Sync,
     writers: impl WritersServicePort + Clone + Send + Sync,
     paired: impl PairedBindingServicePort + Clone + Send + Sync,
     axis: impl AxisBindingServicePort + Clone + Send + Sync,
     selection: impl SelectionBindingServicePort + Clone + Send + Sync,
-) -> impl ExecutionPoliciesServicePort {
+) -> impl ExecutionPoliciesServicePort<Execution: ExecutionBindingServicePort<Kit = I>>
+where
+    I: Instruments,
+{
     let tables = ops::run::concepts::native_tables::factory::new(kit.clone(), writers.clone());
     ops::kernels::concepts::execution_policies::factory::new(
         kit.clone(),
@@ -204,7 +215,18 @@ pub(crate) fn execution_with_scans(
         ),
         ops::run::concepts::inputs::factory::new(kit.clone(), tables.clone(), writers.clone()),
         ops::run::concepts::native_keyed::factory::new(kit.clone(), tables),
-        ops::kernels::concepts::select_order::factory::new(kit.clone()),
+        DispatchPolicies {
+            execution: ops::kernels::concepts::kernel_execution::factory::new(kit.clone()),
+            restricted: ops::kernels::concepts::restricted::factory::new(kit.clone()),
+            paths: ops::kernels::concepts::selection_paths::factory::new(kit.clone()),
+            seeded: ops::kernels::concepts::seeded_projection::factory::new(kit.clone()),
+            activation: ops::active_kernel::factory::new(kit.clone()),
+            order: ops::kernels::concepts::select_order::factory::new(kit.clone()),
+            standard: ops::kernels::concepts::execute::factory::new(
+                kit.clone(),
+                ops::kernels::concepts::traversal::factory::new(kit.clone()),
+            ),
+        },
         ops::kernels::concepts::scan_bindings::factory::new(
             kit.clone(),
             TraversalPolicies {
@@ -320,15 +342,18 @@ where
     Ops: OperatorBindingsServicePort + Clone + Send + Sync,
 {
     ryo_operators::kernels::factory::new(
-        &ops::operator_catalog::factory::new(items, kit.clone()),
-        ryo_operators::compare::factory::new(native_evaluation(&kit), kit.clone()),
-        binder,
         kit.clone(),
-        SelectionPolicies {
-            planner: ops::operator_catalog::concepts::select_execution::factory::new(kit),
-            access: select,
-        },
-        uniqueness,
+        ryo_operators::kernels::concepts::recipe_binding::factory::new(
+            &ops::operator_catalog::factory::new(items, kit.clone()),
+            ryo_operators::compare::factory::new(native_evaluation(&kit), kit.clone()),
+            binder,
+            kit.clone(),
+            SelectionPolicies {
+                planner: ops::operator_catalog::concepts::select_execution::factory::new(kit),
+                access: select,
+            },
+            uniqueness,
+        ),
         policies,
     )
 }
@@ -669,15 +694,23 @@ where
 {
     let compare = ops::compare::factory::new(evaluation.clone(), kit.clone());
     let kernels = ryo_operators::kernels::factory::new(
-        &operator_catalog(kit.clone()),
-        compare,
-        ryo_operators::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),
-        SelectionPolicies {
-            planner: ops::operator_catalog::concepts::select_execution::factory::new(kit.clone()),
-            access: ops::kernels::concepts::selection_access::factory::new(kit.clone()),
-        },
-        ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
+        ryo_operators::kernels::concepts::recipe_binding::factory::new(
+            &operator_catalog(kit.clone()),
+            compare,
+            ryo_operators::compare::concepts::binding::factory::new(
+                kit.clone(),
+                dictionaries.clone(),
+            ),
+            kit.clone(),
+            SelectionPolicies {
+                planner: ops::operator_catalog::concepts::select_execution::factory::new(
+                    kit.clone(),
+                ),
+                access: ops::kernels::concepts::selection_access::factory::new(kit.clone()),
+            },
+            ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
+        ),
         execution(kit.clone(), dictionaries.clone()),
     );
     let driver = ops::run::factory::new(
