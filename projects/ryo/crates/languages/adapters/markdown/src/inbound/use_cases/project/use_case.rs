@@ -1,19 +1,39 @@
-//! The `project` use case: implements `ryo_language::project::interface::ProjectUseCase`.
+//! The `project` use case: implements `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 //! Markdown is a format of documents with no project of its own: a Markdown file is read where it
 //! stands. It names no manifest, reads nothing, and answers every manifest relation of ryo's
 //! catalog as absent, citing mdast and micromark.
 use crate::domain::language::constants::MANIFESTS;
+use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
 
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::{
-    AbsenceCause, AnalyzedSource, EntryObservation, FilePackage, FilesServicePort, Instruments,
-    ManifestDiagnostic, ManifestName, ManifestReader, ModuleIdentity, NoPerFileProject,
-    ObservedEntries, PackageDependency, PerFileHandle, PointName, PrimaryFileRole,
-    ProjectContextServicePort, ProjectEntrySource, ProjectError, ProjectNamespaceMembership,
-    ProjectRequest, Resolved, SourceDependency, SourcePath, Support, WorkspaceMember,
-};
+use ryo_language::AbsenceCause;
+use ryo_language::AnalyzedSource;
+use ryo_language::FilePackage;
+use ryo_language::Instruments;
+use ryo_language::ManifestDiagnostic;
+use ryo_language::ModuleIdentity;
+use ryo_language::PackageDependency;
+use ryo_language::PointName;
+use ryo_language::ProjectNamespaceMembership;
+use ryo_language::SourceDependency;
+use ryo_language::WorkspaceMember;
+use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
+use ryo_language::author::types::EntryObservation;
+use ryo_language::author::types::ManifestName;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::manifest::types::ManifestReader;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::manifest::types::Resolved;
+use ryo_language::connection::concepts::manifest::types::Support;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::provider::interface::PerFileHandle;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
+use ryo_language::project::concepts::provider::types::NoPerFileReader as NoPerFileProject;
 
-/// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
+/// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ProjectUseCaseImpl<I, F, C> {
     /// The instrument kit supplied by the language composition root.
@@ -36,7 +56,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: Instruments,
     F: FilesServicePort + Send + Sync,
@@ -76,7 +96,10 @@ where
         self.context.receipt(observed)
     }
 
-    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
+    fn resolve(
+        &self,
+        request: &ProjectRequest<'_>,
+    ) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved {
             observed_entries: self.receipt(request.observed_entries).to_vec(),
             refused: Vec::new(),
@@ -88,66 +111,67 @@ where
 
     fn package_dependency<Worker>(&self) -> Support<ManifestReader<PackageDependency, (), Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
-        ryo_language::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, (), Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
-        ryo_language::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, (), Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
-        ryo_language::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ManifestDiagnostic, (), Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
-        ryo_language::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, (), Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
-        ryo_language::absent(AbsenceCause::NotYetRead)
+        // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
+        Support::from(AbsenceCause::NotYetRead)
     }
 
     fn project_namespace_membership<Worker>(
         &self,
     ) -> Support<ManifestReader<ProjectNamespaceMembership, (), Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
-        ryo_language::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, (), Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
-        ryo_language::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, (), Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
-        ryo_language::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 }

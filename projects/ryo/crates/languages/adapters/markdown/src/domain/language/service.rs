@@ -1,7 +1,10 @@
 //! Native path recognition and file classification.
 use super::constants::EXTENSIONS;
-use ryo_language::walk::interface::LanguageServicePort;
-use ryo_language::{Instruments, PointName, Recognition, SourcePath};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::Recognition;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 
 /// Whether `path` names a Markdown file: one ending in `.md` or `.markdown`.
 #[must_use = "discarding the returned value drops computed data"]

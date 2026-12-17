@@ -1,14 +1,42 @@
-//! Test fixtures for `walk` unit tests: demand builder and walk harness.
+//! Unit test helpers for the `walk` use case.
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
-use ryo_language::{
-    ByteSlice, ColumnNumber, ColumnSet, Count, Demand, Dictionaries, Dictionary, Element,
-    FactAnswer, FactSource as _, FieldRequest, FileColumns, FileId, FileRelation, FileTrees,
-    Fillers, Flag, FrozenDictionary, Instruments, NamedRequest, ParsedFile, ParsedVisitServicePort,
-    Position, Relation, SourcePath, TreeRead, WalkError, WalkRequest,
-};
+use ryo_language::AbsenceCause;
+use ryo_language::ColumnNumber;
+use ryo_language::ColumnSet;
+use ryo_language::Count;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::FrozenDictionary;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::facts::interface::NamedFillServicePort as _;
+use ryo_language::connection::types::{FileRelation, FileRows, NamedRequest};
 
-/// Summary of one filled catalog relation.
+use ryo_language::connection::concepts::facts::interface::{
+    CatalogFillServicePort as _, FactsServicePort, FileFactsServicePort,
+    WorkerFactsServicePort as _,
+};
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
+
+/// Result of running one walk and filling one relation.
 #[derive(Debug)]
 pub(crate) struct FillSummary {
     /// Fixture node numbers by tree storage position.
@@ -17,16 +45,14 @@ pub(crate) struct FillSummary {
     pub(crate) sink: ColumnSink,
     /// Dictionary containing the symbols written during this fill.
     pub(crate) lookup: Dictionary,
-    /// Fact answer returned by `fill`.
+    /// Answer returned by `FactSource::fill`.
     pub(crate) answer: FactAnswer,
-    /// Number of columns submitted to `TableFill`.
-    pub(crate) columns: Count,
-    /// Number of rows written in the first column.
-    pub(crate) rows: Count,
+    /// Number of rows written into the first column.
+    pub(crate) row_count: usize,
 }
 
-/// Builds a `Demand::Columns` requesting every column `0..count`.
-#[must_use = "constructs a full-column demand for unit tests"]
+/// Builds a `Demand::Columns` requesting every column of a relation with `count` columns.
+#[must_use = "builds a full-column demand for testing relation fills"]
 pub(crate) fn all_columns(count: Count) -> Demand {
     let cols: Vec<ColumnNumber> = (0..usize::from(count))
         .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
@@ -34,39 +60,47 @@ pub(crate) fn all_columns(count: Count) -> Demand {
     Demand::Columns(ColumnSet(cols.into_boxed_slice()))
 }
 
-/// Visitor capturing one relation fill during `WalkUseCase::walk`.
+/// Parsed file callback capturing a single relation fill during unit tests.
 struct CaptureFill<'a, W, I> {
     /// Instruments for dictionary storage.
     storage: I,
     /// Same worker that owns the parsed model.
     pub(super) worker: &'a W,
-    /// Relation to request.
+    /// Relation to fill.
     relation: Relation,
-    /// Column or existence demand.
-    demand: &'a Demand,
+    /// Demand passed to `FactSource::fill`.
+    demand: Demand,
     /// Captured summary once visited.
     summary: Option<FillSummary>,
 }
 
-impl<I: Instruments, W: Fillers<Instruments = I>> ParsedVisitServicePort<W>
+impl<I: Instruments, W: FillersServicePort<Instruments = I>> ParsedVisitServicePort<W>
     for CaptureFill<'_, W, I>
 {
     fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
-        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
+        let policies = ryo_language::connection::concepts::facts::factory::new(
+            ryo_language::connection::concepts::filler_writer::factory::new(
+                ryo_provider_fixtures::cells(self.worker.instruments().clone()),
+                self.worker.instruments().clone(),
+            ),
+            self.worker.instruments().clone(),
+        );
+        let bound = bind(&policies, self.worker);
+        let mut facts = bound.open(file.model);
+
         let mut words = Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(self.storage.clone()),
+            &ryo_provider_fixtures::dictionaries(self.storage.clone()),
             &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
-        let answer = facts.fill(self.relation, self.demand, &mut words, &mut sink);
-        let rows = sink.columns.first().map_or(0, Vec::len);
+        let answer = bind_sink(&mut facts, &mut sink).fill(self.relation, &self.demand, &mut words);
+        let row_count = sink.columns.first().map_or(0, Vec::len);
         self.summary = Some(FillSummary {
             answer,
-            columns: Count::from(sink.columns.len()),
-            rows: Count::from(rows),
+            row_count,
             sink,
             preorder: fixture_nodes(file.tree),
             lookup: words,
@@ -94,65 +128,35 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
         path: SourcePath<'_>,
         source: ByteSlice<'_>,
         relation: Relation,
-        demand: &Demand,
+        demand: Demand,
     ) -> Result<FillSummary, WalkError> {
         let walk = self.walk;
-        let request = WalkRequest {
-            path,
-            file: FileId::from(0_u32),
-            source,
-            fields: FieldRequest::Wanted,
-        };
-        let mut scratch = W::Scratch::default();
-        let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            self.storage.clone(),
-        ));
-        let tree = TreeRead::writer(&mut file_tree, W::KIND_COUNT);
-        let mut visitor = CaptureFill {
+        let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(self.storage.clone()));
+        let builder = TreeRead::writer(&mut tree, W::KIND_COUNT);
+        let mut scratch = walk.parser_scratch();
+        let mut capture = CaptureFill {
             worker: walk,
-            storage: self.storage,
+            storage: self.storage.clone(),
             relation,
             demand,
             summary: None,
         };
-        ryo_language::walk::factory::new(walk, &mut *tree, &mut scratch, &mut visitor)
-            .walk(request)?;
-        visitor.summary.ok_or(WalkError::Unsupported)
-    }
-}
-
-/// Visitor probing `FactSource::named` with an unsupported named relation.
-pub(crate) struct UnsupportedNamedVisitor<'a, W> {
-    /// Same worker that owns the parsed model.
-    pub(super) worker: &'a W,
-    /// Named relation to probe.
-    pub(crate) unknown: FileRelation,
-    /// Raised when `named` returns `Err(WalkError::Unsupported)`.
-    pub(crate) unsupported: Flag,
-}
-
-impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W>
-    for UnsupportedNamedVisitor<'_, W>
-{
-    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
-    where
-        W: 'file,
-    {
-        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
-        let mut words = Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(QuietKit),
-            &FrozenDictionary::default(),
-        );
-        let mut sink = ColumnSink::default();
-        let relations = [&self.unknown];
-        let named_req = NamedRequest {
-            relations: &relations,
-            words: &mut words,
-        };
-        let answers = facts.named(named_req, &mut [&mut sink]);
-        if matches!(answers.as_slice(), [Err(WalkError::Unsupported)]) {
-            self.unsupported = Flag::Raised;
-        }
+        W::UseCase::from((walk, &mut *builder, &mut scratch, &mut capture)).walk(WalkRequest {
+            path,
+            file: FileId::from(0_u32),
+            source,
+            fields: FieldRequest::Wanted,
+        })?;
+        Ok(capture.summary.unwrap_or(FillSummary {
+            answer: FactAnswer::Refused(AbsenceCause::NotYetRead),
+            row_count: 0,
+            sink: ColumnSink::default(),
+            preorder: Vec::new(),
+            lookup: Dictionaries::layer(
+                &ryo_provider_fixtures::dictionaries(self.storage),
+                &FrozenDictionary::default(),
+            ),
+        }))
     }
 }
 
@@ -166,9 +170,9 @@ fn fixture_nodes(tree: &FileColumns) -> Vec<u32> {
     let mut next = 0_u32;
     while let Some(position) = stack.pop() {
         let index = usize::try_from(u32::from(position)).unwrap_or(usize::MAX);
-        let Some(slot) = preorder.get_mut(index) else {
-            panic!("unknown position {index}")
-        };
+        let slot = preorder
+            .get_mut(index)
+            .expect("known position in the fixture tree");
         assert_eq!(*slot, u32::MAX, "node visited twice");
         *slot = next;
         next += 1;
@@ -181,4 +185,72 @@ fn fixture_nodes(tree: &FileColumns) -> Vec<u32> {
         );
     }
     preorder
+}
+
+fn bind_sink<'a, F>(facts: &'a mut F, sink: &'a mut ColumnSink) -> F::Fill<'a, ColumnSink>
+where
+    F: FileFactsServicePort,
+{
+    F::Fill::from((facts, sink))
+}
+fn bind<'a, W, F>(factory: &'a F, worker: &'a W) -> F::Session<'a, W>
+where
+    W: FillersServicePort,
+    F: FactsServicePort<W::Instruments>,
+{
+    F::Session::from((factory, worker))
+}
+
+/// Visitor probing `FactSource::named` with an unsupported named relation.
+pub(crate) struct UnsupportedNamedVisitor<'a, W> {
+    /// Same worker that owns the parsed model.
+    pub(super) worker: &'a W,
+    /// Named relation to probe.
+    pub(crate) unknown: FileRelation,
+    /// Raised when `named` returns `Err(WalkError::Unsupported)`.
+    pub(crate) unsupported: Flag,
+}
+
+impl<W: FillersServicePort<Instruments = QuietKit>> ParsedVisitServicePort<W>
+    for UnsupportedNamedVisitor<'_, W>
+{
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
+    where
+        W: 'file,
+    {
+        let policies = ryo_language::connection::concepts::facts::factory::new(
+            ryo_language::connection::concepts::filler_writer::factory::new(
+                ryo_provider_fixtures::cells(*self.worker.instruments()),
+                *self.worker.instruments(),
+            ),
+            *self.worker.instruments(),
+        );
+        let bound = bind(&policies, self.worker);
+        let mut facts = bound.open(file.model);
+
+        let mut words = Dictionaries::layer(
+            &ryo_provider_fixtures::dictionaries(QuietKit),
+            &FrozenDictionary::default(),
+        );
+        let mut sink = ColumnSink::default();
+        let relations = [&self.unknown];
+        let named_req = NamedRequest {
+            relations: &relations,
+            words: &mut words,
+        };
+        let answers = fill_named(&mut facts, named_req, &mut sink);
+        if matches!(answers.as_slice(), [Err(WalkError::Unsupported)]) {
+            self.unsupported = Flag::Raised;
+        }
+    }
+}
+fn fill_named<F>(
+    facts: &mut F,
+    request: NamedRequest<'_, '_>,
+    sink: &mut ColumnSink,
+) -> Vec<Result<FileRows, WalkError>>
+where
+    F: FileFactsServicePort,
+{
+    F::Named::from((facts, &mut [sink][..])).named(request)
 }

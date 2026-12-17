@@ -1,5 +1,6 @@
 //! The domain of the Markdown language: its concepts, with no IO and no ports.
 
+pub(crate) mod buffers;
 pub(crate) mod extras;
 pub(crate) mod file_view;
 pub(crate) mod inline_prose;

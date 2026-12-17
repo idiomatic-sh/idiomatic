@@ -73,3 +73,10 @@ operation = "fill.prose"
 point = "symbols.intern"
 calls = 11
 counts = {}
+
+[[points]]
+# One encoding for each independent row in expected.rs.
+operation = "fill.prose"
+point = "relations.cells.encode-row"
+calls = 11
+counts = {}

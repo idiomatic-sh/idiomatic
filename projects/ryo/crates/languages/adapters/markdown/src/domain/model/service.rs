@@ -1,7 +1,9 @@
 //! The `model` service: looks up settled document sections by heading position.
 use super::interface::ModelServicePort;
 use super::types::{HeadingScope, Scoped, Sections};
-use ryo_language::{Instruments, PointName, Position};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// Model operations for the current worker.
 #[derive(Clone, Debug)]

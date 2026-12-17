@@ -1,6 +1,11 @@
 //! Contract for reading normalized prose runs, heading titles, and decoded code over a walked file.
 use crate::domain::file_view::types::{MarkdownSyntax, RowText, SectionedFile};
-use ryo_language::{DefinesRow, Dictionary, Instruments, Position, ProseRow, StringLiteralRow};
+use ryo_language::DefinesRow;
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::Position;
+use ryo_language::ProseRow;
+use ryo_language::StringLiteralRow;
 
 /// Operations reading text runs and decoded code from a walked Markdown file.
 pub(crate) trait WalkedProseServicePort<I: Instruments>:

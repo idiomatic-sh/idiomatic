@@ -9,7 +9,10 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSlice, FileId, Position, SourcePath};
+use ryo_language::FileId;
+use ryo_language::Position;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
 
 /// Syntax kind to classify.
 type Input = Kind;
@@ -58,7 +61,7 @@ fn subject(kind: Input) -> Value {
         QuietKit,
         crate::fixtures::contracts::build_view(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_provider_fixtures::dictionaries(QuietKit),
         ),
     )
     .inline_of(kind)
@@ -84,7 +87,7 @@ fn succeeds() {
         QuietKit,
         crate::fixtures::contracts::build_view(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_provider_fixtures::dictionaries(QuietKit),
         ),
     ));
     cases::run(CASES, Word::Succeeds, |kind| Ok(subject(kind)));

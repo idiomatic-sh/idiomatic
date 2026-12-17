@@ -1,12 +1,25 @@
 //! What every item of the `relations` collection must pass: the relation belongs to the catalog.
-use crate::fixtures::contract::{Cell, Point};
+use crate::fixtures::contract::{Cell, Point, QuietKit};
 use crate::fixtures::reading::SHOWN;
 use crate::inbound::use_cases::walk::fixtures::FillSummary;
-use ryo_language::{
-    ByteSpan, CatalogMembership, CellKind, CellWord, Cells as _, CellsService, Dictionary,
-    FactAnswer, FileId, FillExtent, Flag, Offset, Relation, RelationsItem, Symbol, Terms as _,
-    TermsService, TextBytes, TextId, Value,
-};
+use ryo_language::ByteSpan;
+use ryo_language::CatalogMembership;
+use ryo_language::CellKind;
+use ryo_language::CellWord;
+use ryo_language::CellsServicePort as _;
+use ryo_language::Dictionary;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::Offset;
+use ryo_language::Relation;
+use ryo_language::RelationsItem;
+use ryo_language::Symbol;
+use ryo_language::TermsServicePort as _;
+use ryo_language::TextBytes;
+use ryo_language::TextId;
+use ryo_language::Value;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FillExtent;
 use ryo_replay::PointProbe;
 
 /// The selected item must fully answer the requested columns of its sample.
@@ -19,7 +32,7 @@ where
         answer,
         &FactAnswer::Answered(FillExtent::Asked),
         "{:?}: incomplete item fill",
-        Item::relation()
+        Item::RELATION
     );
 }
 
@@ -62,9 +75,9 @@ impl Source {
 
     /// Decode one cell from the worker's real dictionary and the file's source bytes.
     fn cell(&self, kind: CellKind, word: CellWord, lookup: &Dictionary, preorder: &[u32]) -> Cell {
-        match CellsService.decode(kind, word) {
+        match ryo_provider_fixtures::cells(QuietKit).decode(kind, word) {
             Value::Node(id) => {
-                let position = u32::from(CellsService.node_position(id));
+                let position = u32::from(ryo_provider_fixtures::cells(QuietKit).node_position(id));
                 // Diagnostics occupy a separate namespace above the syntax positions.
                 if position & 0x8000_0000 != 0 {
                     return Cell::Node(position);
@@ -106,7 +119,7 @@ fn symbol_cell(symbol: Symbol, lookup: &Dictionary) -> Cell {
     if symbol == Symbol::NO_SYMBOL {
         return Cell::Name(String::new());
     }
-    if let Some(term) = TermsService
+    if let Some(term) = ryo_provider_fixtures::terms(QuietKit)
         .declared_terms()
         .find(|term| term.symbol == symbol)
     {
@@ -158,8 +171,8 @@ where
     let point = PointProbe::new(name);
     let reader = crate::fixtures::reading::new(point.worker(), point.storage());
     check_with(
-        Source::fixture(Item::relation(), path, source),
-        Item::kinds(),
+        Source::fixture(Item::RELATION, path, source),
+        Item::KINDS,
         |shown, bytes| {
             point
                 .verify_calls(calls, || reader.read_at::<Item>(shown, bytes))

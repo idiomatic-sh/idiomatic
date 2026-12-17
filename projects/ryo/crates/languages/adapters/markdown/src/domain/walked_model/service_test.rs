@@ -11,7 +11,11 @@ use crate::domain::model::types::{HeadingScope, Holding, Scoped, Section, Sectio
 use crate::domain::syntax::types::Level;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
-use ryo_language::{ByteSlice, FileId, Offset, Position, SourcePath};
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
 use ryo_replay::PointProbe;
 use std::borrow::Cow;
 
@@ -48,7 +52,7 @@ fn subject(text: Input) -> Value {
         point.worker(),
         contracts::build_view(
             point.worker(),
-            ryo_language::testing::dictionaries::factory::new(point.worker()),
+            ryo_provider_fixtures::dictionaries(point.worker()),
         ),
     );
     let (tree, decodings) = contracts::parse(point.storage(), text.as_bytes());
@@ -115,10 +119,7 @@ fn succeeds() {
     );
     check(&super::factory::new(
         QuietKit,
-        contracts::build_view(
-            QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ),
+        contracts::build_view(QuietKit, ryo_provider_fixtures::dictionaries(QuietKit)),
     ));
     cases::run(CASES, Word::Succeeds, |text| Ok(subject(text)));
 }

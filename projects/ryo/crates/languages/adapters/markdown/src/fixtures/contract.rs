@@ -1,10 +1,15 @@
 //! Local test support for the Markdown language crate: typed fixture expectations,
 //! `ColumnSink`, and `QuietKit`.
 
-use ryo_language::{
-    CellWord, Instruments, KindBits, MeasurementCount, Offset, OutcomeName, PointName, Relation,
-    TableFill,
-};
+use ryo_language::CellWord;
+use ryo_language::Instruments;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::Offset;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Relation;
+use ryo_language::TableFillServicePort as TableFill;
 
 /// Simple columnar sink implementing `TableFill` for per-file unit test fills.
 #[derive(Debug, Default)]

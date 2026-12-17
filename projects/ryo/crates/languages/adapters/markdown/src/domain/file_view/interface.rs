@@ -3,10 +3,17 @@ use super::types::{
     Decodings, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, RowText, TextSlice,
 };
 use crate::domain::syntax::types::{Kind, Level};
-use ryo_language::{
-    ByteSpan, Dictionary, FileColumns, Instruments, NameText, NodeId, Offset, Position, SourcePath,
-    Symbol, WalkRequest,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Dictionary;
+use ryo_language::FileColumns;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::WalkRequest;
 
 /// Operations over a walked Markdown file view and its decoded token store.
 pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {

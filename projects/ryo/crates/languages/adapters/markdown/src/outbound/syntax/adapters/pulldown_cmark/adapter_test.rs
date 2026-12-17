@@ -7,12 +7,20 @@ use crate::domain::syntax::types;
 use crate::fixtures::contract::{Cell, Leafness, OracleRows, QuietKit, RelationRows, Walked};
 use crate::fixtures::contracts;
 use crate::{cases, fixtures};
-use ryo_language::testing::{dictionaries, trees};
-use ryo_language::{
-    Count, Element, ElementForm, FileColumns, FileSummary, FileTrees, Instruments,
-    LosslessTreesService, MeasurementCount, OutcomeName, PointName, Position, Relation,
-    SourceTextService, TreeRead, Trees,
-};
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::ElementForm;
+use ryo_language::FileColumns;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
 use std::borrow::Cow;
 use std::fs;
 use std::io::Error as IoError;
@@ -267,7 +275,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
             let shown = crate::outbound::syntax::fixtures::contract::elements_of(
                 &contracts::build_syntax(
                     QuietKit,
-                    contracts::build_view(QuietKit, dictionaries::factory::new(QuietKit)),
+                    contracts::build_view(QuietKit, ryo_provider_fixtures::dictionaries(QuietKit)),
                 ),
                 text,
             )
@@ -352,9 +360,9 @@ impl Instruments for PrefixLog {
 
 /// The parser must use its supplied reader and leave the parser kit free of prefix reads.
 fn check_source_reader() {
-    let plain = parse_with(LosslessTreesService);
+    let plain = parse_with(crate::lib_test::wiring::source(QuietKit));
     let log = PrefixLog::default();
-    let measured = parse_with(SourceTextService::owned(log.clone()));
+    let measured = parse_with(crate::lib_test::wiring::source(log.clone()));
     assert_eq!(log.0.load(Ordering::Relaxed), 1);
     assert!(usize::from(FileSummary::from(plain.as_ref()).elements) > 1);
     assert_eq!(
@@ -377,10 +385,13 @@ fn parse_with(reader: impl Trees + Send + Sync + 'static) -> impl TreeRead {
     let parser = PrefixLog::default();
     let adapter = factory::new(
         parser.clone(),
-        contracts::build_view(parser.clone(), dictionaries::factory::new(parser.clone())),
+        contracts::build_view(
+            parser.clone(),
+            ryo_provider_fixtures::dictionaries(parser.clone()),
+        ),
         reader,
     );
-    let mut tree = trees::factory::new(parser.clone()).empty();
+    let mut tree = ryo_provider_fixtures::trees(parser.clone()).empty();
     let sink = TreeRead::writer(&mut tree, Count::from(64_usize));
     crate::outbound::syntax::fixtures::contract::read(
         &adapter,
@@ -399,23 +410,23 @@ fn succeeds() {
     check_literals();
     crate::outbound::syntax::fixtures::contract::check(&factory::new(
         QuietKit,
-        contracts::build_view(QuietKit, dictionaries::factory::new(QuietKit)),
-        LosslessTreesService,
+        contracts::build_view(QuietKit, ryo_provider_fixtures::dictionaries(QuietKit)),
+        crate::lib_test::wiring::source(QuietKit),
     ));
     crate::outbound::syntax::fixtures::contract::check(&contracts::build_syntax(
         QuietKit,
-        contracts::build_view(QuietKit, dictionaries::factory::new(QuietKit)),
+        contracts::build_view(QuietKit, ryo_provider_fixtures::dictionaries(QuietKit)),
     ));
     cases::run(CASES, Word::Succeeds, subject);
 }
 /// The file tree the adapter walks `text` into.
 fn walked_table(text: &str) -> impl TreeRead {
-    let mut table = FileTrees::empty(&trees::factory::new(QuietKit));
+    let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     {
         let builder = TreeRead::writer(&mut table, Count::from(64_usize));
         let adapter = contracts::build_syntax(
             QuietKit,
-            contracts::build_view(QuietKit, dictionaries::factory::new(QuietKit)),
+            contracts::build_view(QuietKit, ryo_provider_fixtures::dictionaries(QuietKit)),
         );
         crate::outbound::syntax::fixtures::contract::read(
             &adapter,

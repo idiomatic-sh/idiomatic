@@ -12,10 +12,18 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::walked_model::interface::WalkedModelServicePort as _;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
-use ryo_language::{
-    ByteSlice, ByteSpan, Dictionaries, FileId, FrozenDictionary, NodeId, Offset, Position,
-    ProseRow, SourcePath, Symbol, TextId,
-};
+use ryo_language::ByteSpan;
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::ProseRow;
+use ryo_language::Symbol;
+use ryo_language::TextId;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
 use std::borrow::Cow;
 
 /// Scenario exercising `WalkedProseService`.
@@ -60,10 +68,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `WalkedProseService` scenario.
 fn subject(scenario: Input) -> Result<Value, Failure> {
-    let view = contracts::build_view(
-        QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-    );
+    let view = contracts::build_view(QuietKit, ryo_provider_fixtures::dictionaries(QuietKit));
     let inline = crate::domain::inline_prose::factory::new(QuietKit, view.clone());
     let model = crate::domain::walked_model::factory::new(QuietKit, view.clone());
     let labels = crate::domain::labels::factory::new(QuietKit);
@@ -163,10 +168,7 @@ fn succeeds() {
         ),
         8
     );
-    let view = contracts::build_view(
-        QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-    );
+    let view = contracts::build_view(QuietKit, ryo_provider_fixtures::dictionaries(QuietKit));
     let inline = crate::domain::inline_prose::factory::new(QuietKit, view.clone());
     let model = crate::domain::walked_model::factory::new(QuietKit, view.clone());
     let labels = crate::domain::labels::factory::new(QuietKit);
@@ -188,7 +190,7 @@ fn check(service: &impl WalkedProseServicePort<QuietKit>) {
     };
     let mut scratch = MarkdownScratch::default();
     let mut words = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let id = NodeId::from(2_u64);
@@ -208,10 +210,7 @@ fn check(service: &impl WalkedProseServicePort<QuietKit>) {
     }];
     let model = crate::domain::walked_model::factory::new(
         QuietKit,
-        contracts::build_view(
-            QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ),
+        contracts::build_view(QuietKit, ryo_provider_fixtures::dictionaries(QuietKit)),
     );
     let mut walked = MarkdownFile {
         syntax,

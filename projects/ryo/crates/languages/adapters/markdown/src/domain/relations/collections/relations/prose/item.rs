@@ -5,7 +5,6 @@ use crate::domain::file_view::types::MarkdownFile;
 use crate::domain::walked_model::interface::WalkedModelServicePort;
 use crate::domain::walked_prose::interface::WalkedProseServicePort;
 use ryo_language::Prose;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct ProseItem<I, M, P> {
@@ -28,27 +27,12 @@ impl<I, M, P> ProseItem<I, M, P> {
     }
 }
 
-impl<I, M, P> FillItem for ProseItem<I, M, P>
-where
-    I: Instruments,
-    M: WalkedModelServicePort<I>,
-    P: WalkedProseServicePort<I>,
-{
-    type Instruments = I;
-    type Relation = Prose;
-    type File<'a> = MarkdownFile<'a>;
-
-    ryo_language::fills! {
-        method ProseItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            let document = self.model.sectioned(file);
-            for row in self.prose.prose_rows(document, words) {
+ryo_language::fills! {
+    ProseItem<I, M: WalkedModelServicePort<I>,    P: WalkedProseServicePort<I>> => Prose,
+    file<'f>(MarkdownFile<'f>) |file, words, rows, _kit, owner| {
+            let document = owner.model.sectioned(file);
+            for row in owner.prose.prose_rows(document, words) {
                 rows.write(row);
             }
-        }
     }
 }

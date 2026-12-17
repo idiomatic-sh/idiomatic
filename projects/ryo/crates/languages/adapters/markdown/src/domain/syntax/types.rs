@@ -5,7 +5,8 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, NameText};
+use ryo_language::FieldCode;
+use ryo_language::NameText;
 
 /// What a node or a token of a Markdown syntax tree is: a node of mdast, a token of micromark, or an extra the standards lack. The element
 /// table holds its number: the nodes first, then the tokens, then the extras, each in the order of its enum.

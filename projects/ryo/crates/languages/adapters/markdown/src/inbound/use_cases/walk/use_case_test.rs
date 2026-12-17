@@ -4,20 +4,46 @@ use super::fixtures;
 use super::fixtures::{FillProbe, FillSummary, UnsupportedNamedVisitor};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::file_view::types::MarkdownScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
-use ryo_language::{
-    AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldCode, FieldRequest, FileId,
-    FileRelation, FileTrees, FillExtent, Fillers, Flag, KindBits, LanguageNaming, NameRef,
-    NameText, NoteRequest, Recognition, Relation, SourcePath, Symbols, TextCarriage, TreeRead,
-    VisitRequest, WalkError, WalkRequest, WalkVocabulary, WordRequest,
-};
+use crate::lib_test::observe::Observe as _;
+use ryo_language::AbsenceCause;
+use ryo_language::Count;
+use ryo_language::Demand;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::KindBits;
+use ryo_language::NameRef;
+use ryo_language::NameText;
+use ryo_language::Relation;
+use ryo_language::TextCarriage;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use strum::IntoEnumIterator as _;
 
 /// Scenarios exercised against `WalkUseCase` and `Fillers`.
@@ -160,8 +186,8 @@ where
 fn classify_fill(summary: &FillSummary) -> &'static str {
     match (
         &summary.answer,
-        usize::from(summary.columns),
-        usize::from(summary.rows),
+        summary.sink.columns.len(),
+        summary.row_count,
     ) {
         (FactAnswer::Answered(FillExtent::Asked), 5, 1) => "asked,5,1",
         _ => "unexpected",
@@ -171,7 +197,7 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
 /// Probes an unsupported named relation through `instance`.
 fn check_unsupported_named<W>(instance: &W) -> Result<&'static str, WalkError>
 where
-    W: WalkProviderServicePort<Instruments = QuietKit, Scratch = MarkdownScratch>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let request = WalkRequest {
         path: SourcePath::from("sample.md"),
@@ -179,8 +205,8 @@ where
         source: ByteSlice::from(&b"# a\n"[..]),
         fields: FieldRequest::Wanted,
     };
-    let mut scratch = MarkdownScratch::default();
-    let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut scratch = instance.parser_scratch();
+    let mut file_tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let tree = TreeRead::writer(&mut file_tree, Count::from(syntax_types::kinds().count()));
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
@@ -190,8 +216,7 @@ where
         },
         unsupported: Flag::Lowered,
     };
-    ryo_language::walk::factory::new(instance, &mut *tree, &mut scratch, &mut visitor)
-        .walk(request)?;
+    W::UseCase::from((instance, &mut *tree, &mut scratch, &mut visitor)).walk(request)?;
     Ok(if visitor.unsupported == Flag::Raised {
         "unsupported"
     } else {
@@ -254,7 +279,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         Given::Vocabulary => Ok(check_vocabulary(&instance)),
         Given::LinkedNumbered => {
             let linked = contracts::linked().unwrap_or_else(|err| panic!("linked() failed: {err}"));
-            let _reader = linked.walk().open();
+            let _reader = linked.as_ref().walk.open();
             Ok("opened")
         }
         Given::Spells => {
@@ -302,7 +327,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 SourcePath::from("sample.md"),
                 ByteSlice::from(b"<!-- hi -->\n".as_slice()),
                 Relation::Comment,
-                &fixtures::all_columns(Count::from(5_usize)),
+                fixtures::all_columns(Count::from(5_usize)),
             )?;
             Ok(classify_fill(&summary))
         }
@@ -311,14 +336,14 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 SourcePath::from("sample.md"),
                 ByteSlice::from(b"<!-- hi -->\n".as_slice()),
                 Relation::Comment,
-                &Demand::Exists,
+                Demand::Exists,
             )?;
             Ok(classify_fill(&summary))
         }
         Given::UnsupportedNamed => check_unsupported_named(&instance),
         Given::DeclinesNonMarkdown => {
             let linked = contracts::linked().map_err(|_err| WalkError::Library)?;
-            let mut reader = linked.walk().open();
+            let mut reader = linked.as_ref().walk.open();
             let mut symbols = Symbols::default();
             reader.visit(
                 VisitRequest {

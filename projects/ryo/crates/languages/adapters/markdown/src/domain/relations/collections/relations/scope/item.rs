@@ -8,8 +8,9 @@ use crate::domain::model::types::{HeadingScope, Scoped};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::walked_model::interface::WalkedModelServicePort;
-use ryo_language::{ByteSpan, Scope, ScopeRow};
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::ByteSpan;
+use ryo_language::Scope;
+use ryo_language::ScopeRow;
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct ScopeItem<I, V, M, S> {
@@ -35,51 +36,35 @@ impl<I, V, M, S> ScopeItem<I, V, M, S> {
     }
 }
 
-impl<I, V, M, S> FillItem for ScopeItem<I, V, M, S>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-    M: WalkedModelServicePort<I>,
-    S: ModelServicePort,
-{
-    type Instruments = I;
-    type Relation = Scope;
-    type File<'a> = MarkdownFile<'a>;
-
-    ryo_language::fills! {
-        method ScopeItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            _words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
+ryo_language::fills! {
+    ScopeItem<I, V: FileViewServicePort<Instruments = I>,    M: WalkedModelServicePort<I>,    S: ModelServicePort> => Scope,
+    file<'f>(MarkdownFile<'f>) |file, _words, rows, _kit, owner| {
             let SectionedFile {
                 sections,
                 syntax,
                 ..
-            } = self.model.sectioned(file);
+            } = owner.model.sectioned(file);
             let roots = &syntax.table[kind_bits(Kind::Node(Node::Root))];
             let headings = &syntax.table[kind_bits(Kind::Node(Node::Heading))];
-            for HeadingScope { id, scope } in self.scopes.visit_scopes(sections, roots, headings) {
+            for HeadingScope { id, scope } in owner.scopes.visit_scopes(sections, roots, headings) {
                 match scope {
                     Scoped::Document => rows.write(ScopeRow {
-                        parent: self.view.node_cell(&syntax, id),
-                        child: self.view.node_cell(&syntax, id),
+                        parent: owner.view.node_cell(&syntax, id),
+                        child: owner.view.node_cell(&syntax, id),
                         file: syntax.file,
-                        span: self.view.span_at(&syntax, id),
+                        span: owner.view.span_at(&syntax, id),
                     }),
                     Scoped::Section(section) => rows.write(ScopeRow {
-                        parent: self.view.node_cell(&syntax, section.parent),
-                        child: self.view.node_cell(&syntax, id),
+                        parent: owner.view.node_cell(&syntax, section.parent),
+                        child: owner.view.node_cell(&syntax, id),
                         file: syntax.file,
                         span: ByteSpan {
-                            start: self.view.span_at(&syntax, id).start,
+                            start: owner.view.span_at(&syntax, id).start,
                             end: section.end,
                         },
                     }),
                     Scoped::Nothing => {}
                 }
             }
-        }
     }
 }

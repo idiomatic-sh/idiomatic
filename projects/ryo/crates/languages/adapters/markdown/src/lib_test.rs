@@ -4,73 +4,42 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
 use crate::types::MarkdownPoint;
-use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{
-    AbsenceCause, CellsService, Comment, Coverage, DiagnosticRowsService, Dictionaries,
-    EntryObservation, FilePath, FileTrees, FixedNamesError, GivenProjectInventory, Instruments,
-    LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk, ObservedEntries,
-    ObservedEntryState, PointName, ProjectDependencies, ProjectEngine,
-    ProjectInputsServicePort as _, ProjectRequest, ProjectSearchScope, RegistrationServicePort,
-    Relation, Repository, RootPath, SourceTextService, SymbolTableService, TargetsService,
-    TextRoles, WalkFactoryServicePort, WalkSelection,
+use ryo_language::AbsenceCause;
+use ryo_language::PointName;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::types::{
+    EntryObservation, FilePath, GivenProjectInventory, ObservedEntries, ObservedEntryState,
+    ProjectSearchScope, Repository, RootPath,
 };
-
-/// Test registrar verifying that `factory::new` passes concrete walk and project implementations.
-struct CaptureRegistrar<T> {
-    /// File storage selected for this provider.
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::types::Coverage;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
+use ryo_language::{Comment, Relation};
+/// A typed alternate registrar that retains the caller's storage and token policy.
+struct CaptureRegistrar<T, S> {
+    /// File storage.
     trees: T,
+    /// Policy for token spellings.
+    tokens: S,
 }
-
-/// Inputs held until the provider commits its registration.
-type RegistrationInputs<'a, W, P, T> = (
-    &'a mut CaptureRegistrar<T>,
-    LanguageName,
-    LanguageBuild,
-    W,
-    P,
-);
-
-/// Retain the concrete walk and project together with the test registrar.
-struct PendingRegistration<'a, W, P, T>(RegistrationInputs<'a, W, P, T>);
-
-impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<'a, W, P, T> {
-    fn from(inputs: RegistrationInputs<'a, W, P, T>) -> Self {
-        Self(inputs)
-    }
-}
-
-impl<I: Instruments, T: FileTrees> LanguageRegistration<I> for CaptureRegistrar<T> {
+impl<
+    T: FileTrees,
+    S: TokenWordsServicePort<Table: Send + Sync + 'static> + Clone + Send + Sync + 'static,
+> RegistrarServicePort for CaptureRegistrar<T, S>
+{
     type Trees = T;
     fn trees(&self) -> &T {
         &self.trees
     }
-    type Table = SymbolTableService;
-    fn symbol_table(&self) -> Self::Table {
-        SymbolTableService
-    }
-    type Registered = LanguageName;
-    type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
-    where
-        Self: 'a,
-        F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: Dictionaries<Instruments = I>,
-        P: ProjectEngine + 'static;
-}
-
-impl<I: Instruments, F, P, D, T: FileTrees> RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
-where
-    F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: Dictionaries<Instruments = I>,
-    P: ProjectEngine + 'static,
-{
-    type Registered = LanguageName;
-
-    fn register(self) -> Self::Registered {
-        let (_registrar, name, _build, _walk, _project) = self.0;
-        name
+    type Table = S;
+    fn symbol_table(&self) -> S {
+        self.tokens.clone()
     }
 }
 
@@ -128,15 +97,15 @@ fn check_project_behavior() {
     let contract = crate::inbound::use_cases::project::factory::new(
         QuietKit,
         ProjectDependencies {
-            files: ryo_language::factory::new(QuietKit).files(),
-            context: ryo_language::factory::new(QuietKit).context(),
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
         },
     );
     assert!(
         contract.manifests().is_empty(),
         "markdown declares no manifests"
     );
-    let observed = ObservedEntries::new(vec![
+    let observed = ObservedEntries::from(vec![
         EntryObservation {
             path: FilePath::from("README.md".to_owned()),
             state: ObservedEntryState::File,
@@ -174,13 +143,16 @@ fn check_project_behavior() {
     );
     assert_eq!(
         resolved.observed_entries,
-        observed.as_slice(),
+        observed.as_ref(),
         "observed entries must be preserved in order"
     );
     let connection = crate::fixtures::contracts::linked()
         .unwrap_or_else(|err| panic!("linking markdown failed: {err}"));
     assert_eq!(
-        connection.project().coverage(Relation::ModuleIdentity),
+        connection
+            .as_ref()
+            .project
+            .coverage(Relation::ModuleIdentity),
         Coverage::Absent(AbsenceCause::NotYetRead),
         "module_identity must report NotYetRead"
     );
@@ -194,7 +166,7 @@ fn check_project_behavior() {
         Relation::AnalyzedSource,
     ] {
         assert_eq!(
-            connection.project().coverage(relation),
+            connection.as_ref().project.coverage(relation),
             Coverage::Absent(AbsenceCause::NoManifests),
             "{relation:?} must report NoManifests"
         );
@@ -206,11 +178,13 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
     match scenario {
         Scenario::Linked => {
             let connection = crate::fixtures::contracts::linked()?;
-            Ok(if connection.name().as_ref() == "markdown" {
-                "markdown"
-            } else {
-                "other"
-            })
+            Ok(
+                if connection.as_ref().identity.name.as_ref() == "markdown" {
+                    "markdown"
+                } else {
+                    "other"
+                },
+            )
         }
         Scenario::Registered => registered(),
         Scenario::Points => {
@@ -265,33 +239,53 @@ fn succeeds() {
 
 /// Register through a typed custom policy.
 fn registered() -> Result<&'static str, FixedNamesError> {
-    let mut registrar = CaptureRegistrar {
-        trees: ryo_language::testing::trees::factory::new(QuietKit),
+    let registrar = CaptureRegistrar {
+        tokens: ryo_language::author::concepts::token_words::factory::new(
+            wiring::table(QuietKit),
+            QuietKit,
+        ),
+        trees: ryo_provider_fixtures::trees(QuietKit),
     };
     let dependencies = || ProjectDependencies {
-        files: ryo_language::factory::new(QuietKit).files(),
-        context: ryo_language::factory::new(QuietKit).context(),
+        files: ryo_language::author::concepts::files::factory::new(QuietKit),
+        context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
     };
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&registrar.trees).clone();
-    let selected = ryo_language::factory::new(WalkSelection {
-        instruments: QuietKit,
-        project: dependencies,
-        worker: move |observer: QuietKit| TextRoles {
+    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+        TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: CellsService,
-            source: SourceTextService::owned(observer),
-            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
-            relations: TargetsService,
-        },
-    })
-    .registration();
-    let name = crate::factory::new(QuietKit, selected, dictionaries, &mut registrar)?;
-    Ok(if name.as_ref() == "markdown" {
+            cells: ryo_provider_fixtures::cells(observer),
+            source: wiring::source(observer),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer,
+                words.clone(),
+                ryo_provider_fixtures::cells(observer),
+            ),
+            relations: ryo_language::author::concepts::targets::factory::new(observer),
+        }
+    });
+    let name = crate::factory::new(
+        selected,
+        dictionaries,
+        ryo_provider_fixtures::cells(QuietKit),
+        ryo_provider_fixtures::catalog(QuietKit),
+        ryo_provider_fixtures::description(QuietKit),
+        &registrar,
+    )?;
+    Ok(if name.as_ref().identity.name.as_ref() == "markdown" {
         "markdown"
     } else {
         "other"
     })
 }
+
+#[cfg(test)]
+#[path = "../tests/support/provider/builder.rs"]
+pub(crate) mod wiring;
+
+#[cfg(test)]
+#[path = "../tests/support/provider/fixtures.rs"]
+pub(crate) mod observe;

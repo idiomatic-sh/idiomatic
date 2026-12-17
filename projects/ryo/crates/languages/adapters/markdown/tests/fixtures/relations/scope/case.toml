@@ -63,3 +63,10 @@ operation = "fill.scope"
 point = "ryo_markdown::domain::model::service::ModelService.visit_scopes"
 calls = 7
 counts = {}
+
+[[points]]
+# One encoding for each independent row in expected.rs.
+operation = "fill.scope"
+point = "relations.cells.encode-row"
+calls = 6
+counts = {}

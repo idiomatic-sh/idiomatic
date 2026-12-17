@@ -2,7 +2,8 @@
 use super::types::{Inline, Wording};
 use crate::domain::file_view::types::{MarkdownSyntax, RowText};
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Instruments, Position};
+use ryo_language::Instruments;
+use ryo_language::Position;
 
 /// Operations classifying Markdown syntax kinds for prose runs.
 pub(crate) trait InlineProseServicePort<I: Instruments>:

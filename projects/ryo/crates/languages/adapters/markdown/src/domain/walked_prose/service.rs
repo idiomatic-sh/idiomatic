@@ -13,10 +13,16 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_model::interface::WalkedModelServicePort;
-use ryo_language::{
-    DeclarationKind, DefinesRow, Dictionary, Flag, Instruments, NameText, PointName, Position,
-    ProseRow, StringLiteralRow,
-};
+use ryo_language::DeclarationKind;
+use ryo_language::DefinesRow;
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::ProseRow;
+use ryo_language::StringLiteralRow;
 
 /// Prose operations for the current worker.
 #[derive(Clone, Debug)]

@@ -3,7 +3,12 @@
 
 use crate::domain::model::types::Sections;
 use crate::domain::syntax::types::{Kind, Level};
-use ryo_language::{ByteSlice, Count, FileColumns, FileId, Offset, SourcePath};
+use ryo_language::Count;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
 use std::collections::HashMap;
 
 /// Reusable text buffer formatted by relation fillers for one row.

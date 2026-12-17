@@ -10,7 +10,9 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Instruments, PointName, Position};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// Inline prose operations for the current worker.
 #[derive(Clone, Debug)]

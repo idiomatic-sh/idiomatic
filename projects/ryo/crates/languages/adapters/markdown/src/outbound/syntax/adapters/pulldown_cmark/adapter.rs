@@ -16,9 +16,19 @@ use crate::domain::file_view::types::{DefinitionRecord, PendingCarry, TextSlice}
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self, Field, Kind};
 use pulldown_cmark::Parser;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{Count, NameText, Offset, SyntaxAcceptance};
-use ryo_language::{FieldCode, Instruments, PointName, TreeRead, Trees, WalkError, WalkRequest};
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::SyntaxAcceptance;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 
 /// The `pulldown_cmark` syntax adapter.
 #[derive(Debug)]
@@ -43,9 +53,12 @@ impl<I, S, V> SyntaxPulldownCmarkAdapter<I, S, V> {
 }
 
 impl<I: Instruments, S: Trees + Send + Sync + 'static, V: FileViewServicePort<Instruments = I>>
-    SyntaxOutboundPort<I> for SyntaxPulldownCmarkAdapter<I, S, V>
+    SyntaxReadServicePort<I> for SyntaxPulldownCmarkAdapter<I, S, V>
 {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch {
+        ParserScratch::default()
+    }
     type Reader<'a, Tree: TreeRead> = SyntaxPulldownCmarkReader<'a, Tree, I, S, V>;
 }
 
@@ -86,7 +99,7 @@ impl<
     I: Instruments,
     S: Trees + Send + Sync,
     V: FileViewServicePort<Instruments = I>,
-> SyntaxReadServicePort for SyntaxPulldownCmarkReader<'_, Tree, I, S, V>
+> BoundSyntaxServicePort for SyntaxPulldownCmarkReader<'_, Tree, I, S, V>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let ParserScratch { decodings, walk } = &mut *self.scratch;

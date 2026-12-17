@@ -1,17 +1,42 @@
 //! Frozen build-139 routes verification for `idiomatic-sh-ryo-markdown`:
-//! holds the walk's 8 filled catalog relations (136 digests), completeness (17 samples),
-//! adapter node-table projections and token words (85 digests), and language metadata (101 lines)
-//! against `tests/frozen/`.
+//! holds the walk's catalog relations, completeness, node-table projections, token words,
+//! and language metadata against `tests/frozen/`.
 use super::contract;
 use super::contract::{Cell, QuietKit, Want};
+use super::tables_fake::CheckFile;
 use super::tables_fake::ColumnSink;
-use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, Coverage, Element, Expansions, FactAnswer, FactSource,
-    FieldRequest, FileColumns, FileId, FileSummary, Integer, LanguageConnection, LanguageNaming,
-    NameText, NoteRequest, NumberedFile, Position, Recognition, Relation, SourcePath, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, UnknownName, VisitRequest,
-    WalkRequest, WordRequest,
-};
+use ryo_language::CatalogServicePort as _;
+use ryo_language::Element;
+use ryo_language::Expansions;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::Symbol;
+use ryo_language::UnknownName;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -66,7 +91,7 @@ fn digest_with_refusal(
     (count, hex)
 }
 
-/// Computes the build-139 SHA-256 digest over sorted rendered rows and partial causes.
+/// Computes the build-139 SHA-256 digest over sorted rendered rows.
 fn digest(rows: Vec<String>, causes: &[&str]) -> (usize, String) {
     digest_with_refusal(rows, causes, None)
 }
@@ -114,9 +139,9 @@ fn canonicalize_rows(tree: &FileColumns, rows: Vec<Vec<Cell>>) -> Vec<String> {
         .collect()
 }
 
-/// Looks up a catalog relation by its Debug name from `tests/frozen/rows.digests` or `metadata.tsv`.
+/// Looks up a catalog relation name from `tests/frozen/rows.digests`.
 fn parse_relation(name: &str) -> Option<Relation> {
-    CatalogService
+    ryo_provider_fixtures::catalog(QuietKit)
         .all()
         .iter()
         .copied()
@@ -275,7 +300,11 @@ fn render_tree_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
         let word_text = if sym == Symbol::NO_SYMBOL {
             String::new()
         } else {
-            match SymbolTableService.text_of(view.symbols, ByteSlice::from(view.bytes), sym) {
+            match super::wiring::table(QuietKit).text_of(
+                view.symbols,
+                ByteSlice::from(view.bytes),
+                sym,
+            ) {
                 SymbolText::Text(text) => <&str>::from(text).to_owned(),
                 SymbolText::NoBytes | SymbolText::NotUtf8 => String::new(),
             }
@@ -332,7 +361,7 @@ fn render_child_rows(view: &AdapterView<'_>, limit: usize) -> Vec<String> {
 }
 
 /// Checks `SyntaxTree`, `SyntaxChild`, `SemanticSyntax`, `SemanticChild`, and `words` digests.
-fn check_adapter_digests(view: &AdapterView<'_>, entries: &[(String, usize, String)]) {
+fn check_adapter_digests(view: &AdapterView<'_>, entries: &[DigestEntry]) {
     let total = usize::from(FileSummary::from(view.tree).elements);
     let own = usize::try_from(u32::from(FileSummary::from(view.tree).own_end))
         .unwrap_or(total)
@@ -347,7 +376,7 @@ fn check_adapter_digests(view: &AdapterView<'_>, entries: &[(String, usize, Stri
                 }
                 let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
                 let key = node_key(view.tree, u32::from(pos));
-                let word = match SymbolTableService.text_of(
+                let word = match super::wiring::table(QuietKit).text_of(
                     view.symbols,
                     ByteSlice::from(view.bytes),
                     sym,
@@ -371,7 +400,8 @@ fn check_adapter_digests(view: &AdapterView<'_>, entries: &[(String, usize, Stri
         } else {
             total
         };
-        let rendered = if label == "SyntaxTree" || label == "SemanticSyntax" {
+        let is_tree = label == "SyntaxTree" || label == "SemanticSyntax";
+        let rendered = if is_tree {
             render_tree_rows(view, limit)
         } else {
             render_child_rows(view, limit)
@@ -386,9 +416,148 @@ fn check_adapter_digests(view: &AdapterView<'_>, entries: &[(String, usize, Stri
     }
 }
 
-/// Checks `tests/frozen/metadata.tsv` against `linked`.
-fn check_frozen_metadata(linked: &LanguageConnection, frozen_root: &Path) -> Result<(), String> {
-    let walk = linked.walk();
+/// Checks one sample's catalog relation digests against `rel_entries`.
+fn check_sample_relations(
+    facts: &mut impl FileFactsServicePort,
+    file: &mut NumberedFile<'_>,
+    walk_req: WalkRequest<'_>,
+    unknowns: &[UnknownName],
+    rel_entries: &[DigestEntry],
+) -> usize {
+    let sample_rel = <&str>::from(walk_req.path);
+    let bytes = <&[u8]>::from(walk_req.source);
+    let mut sink = ColumnSink::default();
+    let mut checked = 0_usize;
+    for (rel_name, want_count, want_hex) in rel_entries {
+        sink.recycle();
+        let target = parse_relation(rel_name);
+        assert!(
+            target.is_some(),
+            "unknown relation `{rel_name}` in rows.digests for {sample_rel}"
+        );
+        let Some(rel) = target else {
+            continue;
+        };
+        let kinds = ryo_provider_fixtures::catalog(QuietKit).kinds(rel);
+        let demand = contract::all_columns(kinds.len());
+        let answer = super::tables_fake::fill(facts, rel, &demand, file.fact_words, &mut sink);
+        let (causes, refused): (Vec<&str>, Option<String>) = match &answer {
+            FactAnswer::Partial(partial) => (vec![partial.cause.as_ref()], None),
+            FactAnswer::Answered(_) => (Vec::new(), None),
+            FactAnswer::Refused(cause) => (Vec::new(), Some(format!("{cause:?}"))),
+        };
+        assert!(
+            refused.is_none(),
+            "frozen route relation {sample_rel} {rel_name} unexpectedly refused: {refused:?}"
+        );
+        let lookup = &*file.fact_words;
+        let decoded = contract::decode_columns(&sink, kinds, lookup, bytes, sample_rel, unknowns);
+        let rendered = canonicalize_rows(file.tree, decoded);
+        let (got_count, got_hex) = digest_with_refusal(rendered, &causes, refused.as_deref());
+        assert_eq!(
+            (got_count, &got_hex),
+            (*want_count, want_hex),
+            "frozen row digest mismatch for {sample_rel} {rel_name}"
+        );
+        checked += 1;
+    }
+    checked
+}
+
+/// Counts of frozen entries verified while checking samples.
+#[derive(Default)]
+struct SampleCounts {
+    /// Total relation row digests verified.
+    digests: usize,
+    /// Total completeness rows verified.
+    completeness: usize,
+    /// Total adapter digests verified.
+    adapter: usize,
+}
+
+/// Verifies every line of `tests/frozen/rows.digests`, `completeness.tsv`, and `adapter.digests`.
+fn check_frozen_samples(
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    fixtures_root: &Path,
+    frozen_root: &Path,
+) -> Result<(), String> {
+    let tables = load_frozen_tables(frozen_root)?;
+    let walk = linked.as_ref().walk.as_ref();
+    let vocabulary = walk.vocabulary();
+    let unknowns = walk.unknown_reasons();
+    let mut reader = walk.open();
+
+    let mut symbols = Symbols::default();
+    let mut counts = SampleCounts::default();
+    let mut seen_spelled = BTreeSet::new();
+
+    for (sample_rel, rel_entries) in &tables.rows {
+        let full = fixtures_root.join(sample_rel);
+        let bytes =
+            std::fs::read(&full).map_err(|err| format!("read sample {}: {err}", full.display()))?;
+        let (want_syntax, want_lexical) = tables
+            .completeness
+            .get(sample_rel)
+            .ok_or_else(|| format!("missing completeness.tsv entry for {sample_rel}"))?;
+        let adapter_entries = tables
+            .adapter
+            .get(sample_rel)
+            .ok_or_else(|| format!("missing adapter.digests entries for {sample_rel}"))?;
+        let walk_req = WalkRequest {
+            path: SourcePath::from(sample_rel.as_str()),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(bytes.as_slice()),
+            fields: FieldRequest::Wanted,
+        };
+        let visit = VisitRequest {
+            request: walk_req,
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Wanted,
+        };
+        super::tables_fake::check_file(
+            &mut reader,
+            visit,
+            &mut symbols,
+            RouteCheck {
+                sample_rel,
+                rel_entries,
+                want_syntax,
+                want_lexical,
+                adapter_entries,
+                bytes: &bytes,
+                unknowns,
+                vocabulary: &vocabulary,
+                counts: &mut counts,
+                seen_spelled: &mut seen_spelled,
+                walk_req,
+            },
+        )
+        .map_err(|err| format!("walk of {sample_rel} failed: {err:?}"))?;
+    }
+    assert_eq!(
+        counts.digests, 136,
+        "expected all 136 frozen row digests to be verified"
+    );
+    assert_eq!(
+        counts.completeness, 17,
+        "every completeness.tsv entry must be verified"
+    );
+    assert_eq!(
+        counts.adapter, 85,
+        "expected all 85 frozen adapter digests to be verified"
+    );
+    let unreachable = contract::load_unreachable_kinds(fixtures_root)?;
+    contract::verify_spelled_kind_coverage(linked, &seen_spelled, &unreachable)?;
+    Ok(())
+}
+
+/// Checks one `relation` line from `tests/frozen/metadata.tsv`.
+fn check_frozen_metadata(
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    frozen_root: &Path,
+) -> Result<(), String> {
+    let walk = linked.as_ref().walk.as_ref();
     let meta_path = frozen_root.join("metadata.tsv");
     let text =
         std::fs::read_to_string(&meta_path).map_err(|err| format!("read metadata.tsv: {err}"))?;
@@ -473,149 +642,88 @@ fn check_frozen_metadata(linked: &LanguageConnection, frozen_root: &Path) -> Res
     Ok(())
 }
 
-/// Verifies every frozen row digest entry for one walked sample file.
-fn check_sample_row_digests(
-    file: &mut NumberedFile<'_, dyn FactSource + '_>,
-    sink: &mut ColumnSink,
-    sample_rel: &str,
-    bytes: &[u8],
-    unknowns: &[UnknownName],
-    rel_entries: &[(String, usize, String)],
-) -> Result<usize, String> {
-    let mut checked = 0_usize;
-    for (rel_name, want_count, want_hex) in rel_entries {
-        sink.recycle();
-        let rel = parse_relation(rel_name).ok_or_else(|| {
-            format!("unknown relation `{rel_name}` in rows.digests for {sample_rel}")
-        })?;
-        let kinds = CatalogService.kinds(rel);
-        let demand = contract::all_columns(kinds.len());
-        let answer = file.facts.fill(rel, &demand, file.fact_words, sink);
-        let (causes, refused): (Vec<&str>, Option<String>) = match &answer {
-            FactAnswer::Partial(partial) => (vec![partial.cause.as_ref()], None),
-            FactAnswer::Answered(_) => (Vec::new(), None),
-            FactAnswer::Refused(cause) => (Vec::new(), Some(format!("{cause:?}"))),
-        };
-        assert!(
-            refused.is_none(),
-            "frozen route relation {sample_rel} {rel_name} unexpectedly refused: {refused:?}"
-        );
-        let lookup = &*file.fact_words;
-        let decoded = contract::decode_columns(sink, kinds, lookup, bytes, sample_rel, unknowns);
-        let rendered = canonicalize_rows(file.tree, decoded);
-        let (got_count, got_hex) = digest_with_refusal(rendered, &causes, refused.as_deref());
-        assert_eq!(
-            (got_count, &got_hex),
-            (*want_count, want_hex),
-            "frozen row digest mismatch for {sample_rel} {rel_name}"
-        );
-        checked += 1;
-    }
-    Ok(checked)
-}
-
-/// Runs the complete frozen routes verification for Markdown.
+/// Runs all frozen route checks for Markdown.
 pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     let linked = contract::provider(QuietKit)
         .map_err(|err| format!("ryo_markdown::factory::new failed: {err}"))?;
     let fixtures_root = Path::new(manifest_dir).join("tests/fixtures");
     let frozen_root = Path::new(manifest_dir).join("tests/frozen");
-    let tables = load_frozen_tables(&frozen_root)?;
+    check_frozen_samples(&linked, &fixtures_root, &frozen_root)?;
     check_frozen_metadata(&linked, &frozen_root)?;
-
-    let walk = linked.walk();
-    let vocab = walk.vocabulary();
-    let unknowns = walk.unknown_reasons();
-    let mut reader = walk.open();
-
-    let mut symbols = Symbols::default();
-    let mut sink = ColumnSink::default();
-    let mut seen_spelled = BTreeSet::new();
-
-    let mut digests_checked = 0_usize;
-    let mut adapter_checked = 0_usize;
-    let mut completeness_checked = 0_usize;
-
-    for (sample_rel, rel_entries) in &tables.rows {
-        let sample_path = fixtures_root.join(sample_rel);
-        let bytes = std::fs::read(&sample_path)
-            .map_err(|err| format!("read {}: {err}", sample_path.display()))?;
-        let visit = VisitRequest {
-            request: WalkRequest {
-                path: SourcePath::from(sample_rel.as_str()),
-                file: FileId::from(0_u32),
-                source: ByteSlice::from(bytes.as_slice()),
-                fields: FieldRequest::Wanted,
-            },
-            naming: LanguageNaming::Detected,
-            notes: NoteRequest::Unwanted,
-            words: WordRequest::Wanted,
-        };
-        let want_comp = tables
-            .completeness
-            .get(sample_rel)
-            .ok_or_else(|| format!("missing completeness.tsv entry for {sample_rel}"))?;
-        let want_adapter = tables
-            .adapter
-            .get(sample_rel)
-            .ok_or_else(|| format!("missing adapter.digests entry for {sample_rel}"))?;
-
-        let mut visited = false;
-        let mut row_error: Option<String> = None;
-        reader
-            .visit(visit, &mut symbols, &mut |mut file, syms| {
-                visited = true;
-                contract::record_spelled_kinds(&linked, file.tree, &mut seen_spelled);
-
-                let comp = file.facts.completeness();
-                assert_eq!(
-                    (
-                        format!("\"{:?}\"", comp.syntax),
-                        format!("\"{:?}\"", comp.lexical)
-                    ),
-                    (want_comp.0.clone(), want_comp.1.clone()),
-                    "completeness mismatch for {sample_rel}"
-                );
-                completeness_checked += 1;
-
-                let view = AdapterView {
-                    sample_rel,
-                    tree: file.tree,
-                    words: file.words,
-                    symbols: syms,
-                    kinds: &vocab.kinds.0,
-                    fields: &vocab.fields.0,
-                    bytes: &bytes,
-                };
-                check_adapter_digests(&view, want_adapter);
-                adapter_checked += want_adapter.len();
-
-                match check_sample_row_digests(
-                    &mut file,
-                    &mut sink,
-                    sample_rel,
-                    &bytes,
-                    unknowns,
-                    rel_entries,
-                ) {
-                    Ok(count) => digests_checked += count,
-                    Err(err) => row_error = Some(err),
-                }
-            })
-            .map_err(|err| format!("routes walk failed for {sample_rel}: {err:?}"))?;
-        if let Some(err) = row_error {
-            return Err(err);
-        }
-        assert!(visited, "routes callback did not run for {sample_rel}");
-    }
-
-    assert_eq!(digests_checked, 136, "expected 136 frozen row digests");
-    assert_eq!(adapter_checked, 85, "expected 85 frozen adapter digests");
-    assert_eq!(
-        completeness_checked, 17,
-        "expected 17 frozen completeness rows"
-    );
-    let exempt = contract::load_unreachable_kinds(&fixtures_root)?;
-    contract::verify_spelled_kind_coverage(&linked, &seen_spelled, &exempt);
     Ok(())
+}
+
+/// Inspect one file with the selected worker's bound facts.
+struct RouteCheck<'a> {
+    /// Path relative to the fixture root.
+    sample_rel: &'a str,
+    /// Frozen digests for the sample’s provider relations.
+    rel_entries: &'a [DigestEntry],
+    /// Expected syntax completeness.
+    want_syntax: &'a str,
+    /// Expected lexical completeness.
+    want_lexical: &'a str,
+    /// Frozen digests for rows projected from the syntax tree.
+    adapter_entries: &'a [DigestEntry],
+    /// Original sample used to interpret token spans.
+    bytes: &'a [u8],
+    /// Declared reasons for unresolved names.
+    unknowns: &'a [UnknownName],
+    /// Names of the worker’s kinds and fields.
+    vocabulary: &'a WalkVocabulary,
+    /// Totals checked across the corpus.
+    counts: &'a mut SampleCounts,
+    /// Kinds seen with at least one nonempty spelling.
+    seen_spelled: &'a mut BTreeSet<String>,
+    /// Original file identity and source.
+    walk_req: WalkRequest<'a>,
+}
+impl CheckFile for RouteCheck<'_> {
+    fn inspect(
+        self,
+        mut file: NumberedFile<'_>,
+        symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self {
+            sample_rel,
+            rel_entries,
+            want_syntax,
+            want_lexical,
+            adapter_entries,
+            bytes,
+            unknowns,
+            vocabulary,
+            counts,
+            seen_spelled,
+            walk_req,
+        } = self;
+
+        let got_syntax = format!("{:?}", file.completeness.syntax);
+        let got_lexical = format!("{:?}", file.completeness.lexical);
+        assert_eq!(
+            &format!("{got_syntax:?}"),
+            want_syntax,
+            "syntax completeness mismatch for {sample_rel}"
+        );
+        assert_eq!(
+            &format!("{got_lexical:?}"),
+            want_lexical,
+            "lexical completeness mismatch for {sample_rel}"
+        );
+        counts.completeness += 1;
+        counts.digests += check_sample_relations(facts, &mut file, walk_req, unknowns, rel_entries);
+        contract::record_spelled_kinds(file.tree, file.words, &vocabulary.kinds.0, seen_spelled);
+        let view = AdapterView {
+            sample_rel,
+            tree: file.tree,
+            words: file.words,
+            symbols,
+            kinds: &vocabulary.kinds.0,
+            fields: &file.fields.0,
+            bytes,
+        };
+        check_adapter_digests(&view, adapter_entries);
+        counts.adapter += adapter_entries.len();
+    }
 }

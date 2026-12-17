@@ -5,7 +5,8 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::syntax::types::Level;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Offset, Position};
+use ryo_language::Offset;
+use ryo_language::Position;
 
 /// Query heading position.
 type Input = Position;

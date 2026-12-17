@@ -4,10 +4,15 @@ use crate::domain::file_view::types::{ParserScratch, PendingCarry};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind};
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{
-    FieldCode, Instruments, Offset, SyntaxAcceptance, TreeRead, WalkError, WalkRequest,
-};
+use ryo_language::FieldCode;
+use ryo_language::Instruments;
+use ryo_language::Offset;
+use ryo_language::SyntaxAcceptance;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 
 /// What the language's tests stand in for `syntax` with: it reads any text as a document holding one paragraph of text.
 #[derive(Clone, Copy, Debug, Default)]
@@ -20,8 +25,11 @@ impl SyntaxFake {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch {
+        ParserScratch::default()
+    }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
@@ -43,7 +51,7 @@ impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut ParserScratch)>
     }
 }
 
-impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
+impl<Tree: TreeRead> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         self.scratch.decodings.places.clear();
         self.scratch.decodings.text.0.clear();

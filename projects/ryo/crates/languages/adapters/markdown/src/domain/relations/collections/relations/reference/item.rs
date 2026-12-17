@@ -6,8 +6,9 @@ use crate::domain::file_view::types::{MarkdownFile, SectionedFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::walked_model::interface::WalkedModelServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
-use ryo_language::{NameText, Reference, ReferenceRow};
+use ryo_language::NameText;
+use ryo_language::Reference;
+use ryo_language::ReferenceRow;
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct ReferenceItem<I, V, M> {
@@ -30,36 +31,22 @@ impl<I, V, M> ReferenceItem<I, V, M> {
     }
 }
 
-impl<I, V, M> FillItem for ReferenceItem<I, V, M>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-    M: WalkedModelServicePort<I>,
-{
-    type Instruments = I;
-    type Relation = Reference;
-    type File<'a> = MarkdownFile<'a>;
-
-    ryo_language::fills! {
-        method ReferenceItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
+ryo_language::fills! {
+    ReferenceItem<I, V: FileViewServicePort<Instruments = I>,    M: WalkedModelServicePort<I>> => Reference,
+    file<'f>(MarkdownFile<'f>) |file, words, rows, _kit, owner| {
             let SectionedFile {
                 sections,
                 syntax,
                 text,
                 target_joined,
                 target_parts,
-            } = self.model.sectioned(file);
+            } = owner.model.sectioned(file);
             for held in [Node::Link, Node::LinkReference, Node::Image, Node::ImageReference] {
                 for &id in &syntax.table[kind_bits(Kind::Node(held))] {
-                    let Some(destination) = self.view.named_by(&syntax, id) else {
+                    let Some(destination) = owner.view.named_by(&syntax, id) else {
                         continue;
                     };
-                    self.view.resolve_target(
+                    owner.view.resolve_target(
                         syntax.path,
                         destination,
                         text,
@@ -67,14 +54,13 @@ where
                         target_parts,
                     );
                     rows.write(ReferenceRow {
-                        occurrence: self.view.node_cell(&syntax, id),
-                        owner: self.view.node_cell(&syntax, self.model.owner(&syntax, sections, id)),
-                        target: self.view.word(words, NameText::from(text.0.as_str())),
+                        occurrence: owner.view.node_cell(&syntax, id),
+                        owner: owner.view.node_cell(&syntax, owner.model.owner(&syntax, sections, id)),
+                        target: owner.view.word(words, NameText::from(text.0.as_str())),
                         file: syntax.file,
-                        span: self.view.span_at(&syntax, id),
+                        span: owner.view.span_at(&syntax, id),
                     });
                 }
             }
-        }
     }
 }

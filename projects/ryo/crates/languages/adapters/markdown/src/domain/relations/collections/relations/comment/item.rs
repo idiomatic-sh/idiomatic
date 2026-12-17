@@ -6,8 +6,10 @@ use crate::domain::file_view::types::MarkdownFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{COMMENT_CLOSE, COMMENT_OPEN};
 use crate::domain::syntax::types::{Kind, kind_bits};
-use ryo_language::{Comment, CommentRow, Flag, NameText};
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::Comment;
+use ryo_language::CommentRow;
+use ryo_language::Flag;
+use ryo_language::NameText;
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct CommentItem<I, V> {
@@ -24,38 +26,24 @@ impl<I, V> CommentItem<I, V> {
     }
 }
 
-impl<I, V> FillItem for CommentItem<I, V>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = Comment;
-    type File<'a> = MarkdownFile<'a>;
-
-    ryo_language::fills! {
-        method CommentItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
+ryo_language::fills! {
+    CommentItem<I, V: FileViewServicePort<Instruments = I>> => Comment,
+    file<'f>(MarkdownFile<'f>) |file, words, rows, _kit, owner| {
             let syntax = file.syntax;
             for &id in &syntax.table[kind_bits(Kind::Node(Node::Html))] {
-                let text = <&str>::from(self.view.written(&syntax, id)).trim_start();
+                let text = <&str>::from(owner.view.written(&syntax, id)).trim_start();
                 if !text.starts_with(COMMENT_OPEN) {
                     continue;
                 }
                 let inner = text.get(COMMENT_OPEN.len()..).unwrap_or_default();
                 let inner = inner.split(COMMENT_CLOSE).next().unwrap_or_default();
                 rows.write(CommentRow {
-                    id: self.view.node_cell(&syntax, id),
-                    text: self.view.word(words, NameText::from(inner)),
+                    id: owner.view.node_cell(&syntax, id),
+                    text: owner.view.word(words, NameText::from(inner)),
                     file: syntax.file,
-                    span: self.view.span_at(&syntax, id),
+                    span: owner.view.span_at(&syntax, id),
                     doc: Flag::Lowered,
                 });
             }
-        }
     }
 }

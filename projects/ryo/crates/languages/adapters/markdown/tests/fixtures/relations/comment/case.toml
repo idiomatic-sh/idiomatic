@@ -84,3 +84,10 @@ operation = "fill.comment"
 point = "symbols.intern"
 calls = 3
 counts = {}
+
+[[points]]
+# One encoding for each independent row in expected.rs.
+operation = "fill.comment"
+point = "relations.cells.encode-row"
+calls = 3
+counts = {}

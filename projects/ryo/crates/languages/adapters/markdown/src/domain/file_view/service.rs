@@ -10,11 +10,27 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, Level};
-use ryo_language::{
-    ByteSpan, Count, Dictionaries, Dictionary, Element, FileColumns, FileId, Instruments, NameText,
-    NodeId, Offset, PointName, Position, SourcePath, Symbol, TargetReach, Targets, TextBytes,
-    WalkRequest, WrittenTarget,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::concepts::targets::interface::TargetsServicePort as Targets;
+use ryo_language::author::concepts::targets::types::TargetReach;
+use ryo_language::author::concepts::targets::types::WrittenTarget;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::WalkRequest;
 
 /// File view operations for the current worker.
 #[derive(Clone, Debug)]
@@ -75,7 +91,7 @@ impl<
     }
 
     fn between<'f>(&self, syntax: &MarkdownSyntax<'f>, start: Offset, end: Offset) -> NameText<'f> {
-        syntax.text.row_text(start, end)
+        NameText::from(SymbolText::from((syntax.text, start, end)))
     }
 
     fn written<'f>(&self, syntax: &MarkdownSyntax<'f>, at: Position) -> NameText<'f> {

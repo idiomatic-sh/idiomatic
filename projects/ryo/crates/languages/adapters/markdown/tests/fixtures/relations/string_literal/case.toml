@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "355a8b1401b1ee0ecb6b692aa26cfe34e42c591c79961b0853f3b28e15929b3d"
 
 [components]
+"worker.reset" = "src/domain/buffers/service.rs"
 "rows.string_literal" = "src/domain/walked_prose/service.rs"
 "fill.string_literal" = "src/domain/relations/collections/relations/string_literal/item.rs"
 
 [operations]
+"worker.reset" = 1
 "rows.string_literal" = 4
 "fill.string_literal" = 1
 
@@ -27,6 +29,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"worker.reset" = ["decoded-rows"]
 "rows.string_literal" = ["decoded-rows"]
 "fill.string_literal" = ["decoded-rows"]
 
@@ -51,3 +54,19 @@ operation = "fill.string_literal"
 point = "symbols.intern"
 calls = 3
 counts = {}
+
+[[points]]
+# One encoding for each independent row in expected.rs.
+operation = "fill.string_literal"
+point = "relations.cells.encode-row"
+calls = 3
+counts = {}
+
+[entry_clocks]
+"worker.reset" = "ryo_markdown::domain::buffers::service::BuffersService.reset_after_file"
+
+[[points]]
+operation = "worker.reset"
+point = "ryo_markdown::domain::buffers::service::BuffersService.reset_after_file"
+calls = 1
+counts = { remaining_decoded_bytes = 0, remaining_decoded_spans = 0 }

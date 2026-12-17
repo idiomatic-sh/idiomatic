@@ -41,7 +41,7 @@ fn subject(source: Input) -> Value {
         ".fill"
     ));
     let reader = reading::new(point.worker(), point.storage());
-    contract::check_with(source, Defines::kinds(), |path, source| {
+    contract::check_with(source, Defines::KINDS, |path, source| {
         point
             .verify_once(|| reader.read_at::<Defines>(path, source))
             .expect("one worker fill")

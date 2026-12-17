@@ -1,12 +1,31 @@
 //! Verifies that the instrumented provider enters and leaves
 //! every Markdown point (`markdown.walk.syntax`, `markdown.walk.finished`) in LIFO pairs.
 use super::contract;
+use super::contract::QuietKit;
+use super::observe::Observe as _;
+use super::tables_fake::CheckFile;
 use super::tables_fake::ColumnSink;
-use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, FactAnswer, FieldRequest, FileId, FillExtent,
-    Instruments, LanguageNaming, MeasurementCount, NoteRequest, OutcomeName, PointName, Relation,
-    SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
-};
+use ryo_language::CatalogServicePort as _;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Relation;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
 use std::sync::{Arc, Mutex};
 
 /// File views must open inside the worker's publication span.
@@ -133,7 +152,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let linked = contract::provider(log.clone())
         .map_err(|err| format!("ryo_markdown::factory::new failed: {err}"))?;
 
-    let mut reader = linked.walk().open();
+    let mut reader = linked.as_ref().walk.as_ref().open();
 
     let mut symbols = Symbols::default();
     let sources: [(&str, &[u8]); 2] = [
@@ -228,34 +247,17 @@ fn check_writer_rounds() -> Result<(), String> {
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
-        linked
-            .walk()
-            .open()
-            .visit(request, &mut Symbols::default(), &mut |file, _| {
-                for ((relation, _), count) in writers.into_iter().zip(expected) {
-                    let demand = contract::all_columns(CatalogService.kinds(relation).len());
-                    let mut first = ColumnSink::default();
-                    let mut again = ColumnSink::default();
-                    for rows in [&mut first, &mut again] {
-                        let answer = file.facts.fill(relation, &demand, file.fact_words, rows);
-                        assert_eq!(
-                            answer,
-                            FactAnswer::Answered(FillExtent::Asked),
-                            "{relation:?} on {source}"
-                        );
-                        assert_eq!(
-                            rows.columns.first().map(Vec::len),
-                            Some(count),
-                            "{relation:?} on {source}"
-                        );
-                    }
-                    assert_eq!(
-                        first.columns, again.columns,
-                        "repeat {relation:?} on {source}"
-                    );
-                }
-            })
-            .map_err(|err| format!("writer walk failed: {err:?}"))?;
+        super::tables_fake::check_file(
+            &mut linked.as_ref().walk.open(),
+            request,
+            &mut Symbols::default(),
+            Batches {
+                writers,
+                expected,
+                source,
+            },
+        )
+        .map_err(|err| format!("writer walk failed: {err:?}"))?;
         assert_writer_order(&log.snapshot()?, source, &writers, expected, anchor_pulls);
     }
     Ok(())
@@ -307,4 +309,55 @@ fn assert_writer_order(
         actual, ordered,
         "two complete pulls per batch including exhaustion on {source}"
     );
+}
+/// Inspect one file with the selected worker's bound facts.
+struct Batches<'a> {
+    /// Relations paired with their writer points.
+    writers: [(Relation, &'static str); 4],
+    /// Expected row counts for the four writers.
+    expected: [usize; 4],
+    /// Source text supplied to the parser.
+    source: &'a str,
+}
+impl CheckFile for Batches<'_> {
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        _symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self {
+            writers,
+            expected,
+            source,
+        } = self;
+
+        for ((relation, _), count) in writers.into_iter().zip(expected) {
+            let demand = contract::all_columns(
+                ryo_provider_fixtures::catalog(QuietKit)
+                    .kinds(relation)
+                    .len(),
+            );
+            let mut first = ColumnSink::default();
+            let mut again = ColumnSink::default();
+            for rows in [&mut first, &mut again] {
+                let answer =
+                    super::tables_fake::fill(facts, relation, &demand, file.fact_words, rows);
+                assert_eq!(
+                    answer,
+                    FactAnswer::Answered(FillExtent::Asked),
+                    "{relation:?} on {source}"
+                );
+                assert_eq!(
+                    rows.columns.first().map(Vec::len),
+                    Some(count),
+                    "{relation:?} on {source}"
+                );
+            }
+            assert_eq!(
+                first.columns, again.columns,
+                "repeat {relation:?} on {source}"
+            );
+        }
+    }
 }

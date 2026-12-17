@@ -7,7 +7,10 @@ use crate::domain::labels::types::{Defined, LabelText};
 use crate::domain::model::types::{Holding, Section, SectionPlace, Sections, Up};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{FileSummary, Instruments, PointName, Position};
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// Section operations for the current worker.
 #[derive(Clone, Debug)]

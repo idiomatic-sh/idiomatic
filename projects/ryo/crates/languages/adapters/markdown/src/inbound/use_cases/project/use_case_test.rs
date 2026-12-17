@@ -3,13 +3,23 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::{
-    Bytes, FileId, GivenProjectInventory, LinkedProject, ObservedEntries, PerFileSupport,
-    PrimaryFileRole, ProjectDependencies, ProjectEngine as _, ProjectError, ProjectFileRows,
-    ProjectInputsServicePort as _, ProjectRequest, ProjectSearchScope, Repository, RootPath,
-    SourcePath, Symbols,
-};
+use ryo_language::FileId;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::manifest::types::PerFileSupport;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
 
 /// Scenarios exercising `ProjectUseCase`.
 #[derive(Clone, Copy, Debug)]
@@ -56,8 +66,8 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     let contract = super::factory::new(
         QuietKit,
         ProjectDependencies {
-            files: ryo_language::factory::new(QuietKit).files(),
-            context: ryo_language::factory::new(QuietKit).context(),
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
         },
     );
     let search_scope = ProjectSearchScope::default();
@@ -79,7 +89,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Scenario::EmptyResolve => {
             let no_entries = matches!(
                 contract.entry_source(),
-                ryo_language::ProjectEntrySource::Absent
+                ryo_language::project::concepts::project_entry::interface::ProjectEntrySource::Absent
             );
             let resolved = contract.resolve(&request)?;
             let no_manifests = contract.manifests().is_empty();
@@ -97,10 +107,11 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             })
         }
         Scenario::PerFileUnsupported => {
-            let linked = LinkedProject::new(contract, QuietKit);
+            let connection = crate::fixtures::contracts::linked().expect("valid registration");
+            let linked = connection.as_ref().project.as_ref();
             assert_eq!(linked.per_file_support(), PerFileSupport::Unsupported);
             let mut symbols = Symbols::default();
-            let mut out = ProjectFileRows::new();
+            let mut out = ProjectFileRows::default();
             drop(linked.file_rows(
                 &request,
                 FileId::from(0_u32),

@@ -1,7 +1,8 @@
 //! The types of the `model` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
 use crate::domain::syntax::types::Level;
-use ryo_language::{Offset, Position};
+use ryo_language::Offset;
+use ryo_language::Position;
 
 /// One section: the heading that opens it, how deep it is, what holds it and where it ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

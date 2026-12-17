@@ -12,8 +12,12 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self, Field, Kind, Level};
 use crate::domain::tokens::types::Token;
 use pulldown_cmark::{Event, Tag, TagEnd};
-use ryo_language::TreeRead;
-use ryo_language::{ByteSlice, Count, FieldCode, NameText, Offset};
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::types::ByteSlice;
 
 /// The offset of a byte index of the text.
 pub(super) fn offset(index: Count) -> Offset {

@@ -8,7 +8,11 @@ use crate::domain::syntax::types::{self, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::{Cell, OracleRows};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-use ryo_language::{Element, ElementForm, Position, Relation, TreeRead};
+use ryo_language::Element;
+use ryo_language::ElementForm;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::TreeReadServicePort as TreeRead;
 
 /// Read inline and block code from library events without using the adapter's tree or decoder.
 fn code_values(text: &str) -> Vec<String> {

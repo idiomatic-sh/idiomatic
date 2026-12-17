@@ -2,7 +2,8 @@
 use crate::domain::file_view::types::{MarkdownFile, MarkdownSyntax, SectionedFile};
 use crate::domain::labels::types::Defined;
 use crate::domain::model::types::{Holding, Sections};
-use ryo_language::{Instruments, Position};
+use ryo_language::Instruments;
+use ryo_language::Position;
 
 /// Operations computing section nesting and semantic ownership over a walked Markdown file.
 pub(crate) trait WalkedModelServicePort<I: Instruments>:

@@ -9,7 +9,8 @@ use super::interface::LabelsServicePort;
 use super::types::{
     AnchorText, Attribute, AttributeName, AttributeValue, HtmlAnchor, HtmlSpan, HtmlText, Tag,
 };
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
 /// Labels operations for the current worker.
 #[derive(Clone, Debug)]
