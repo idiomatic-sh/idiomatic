@@ -526,7 +526,7 @@ fn scratch_shrink_contract_checks_passing_and_failing_cases() {
     let tiny = b"x";
     let full_sample = shrink_sample(large.as_slice(), &tiny[..]);
 
-    let report = factory::new(Off.clone(), &linked, || HeapBytes::from(1024_usize))
+    let report = factory::new(Off, &linked, || HeapBytes::from(1024_usize))
         .check_scratch_high_water_shrink(full_sample)
         .expect("bounded retained heap passes");
     assert_eq!(
@@ -538,7 +538,7 @@ fn scratch_shrink_contract_checks_passing_and_failing_cases() {
 
     let mut samples = [1_000_usize, 200_000_usize, 180_000_usize].into_iter();
     let mut sample_calls = 0_usize;
-    let exceeded = factory::new(Off.clone(), &linked, || {
+    let exceeded = factory::new(Off, &linked, || {
         sample_calls += 1_usize;
         HeapBytes::from(samples.next().expect("exactly three heap samples"))
     })
@@ -556,7 +556,7 @@ fn scratch_shrink_contract_checks_passing_and_failing_cases() {
         }
     );
 
-    let too_small = factory::new(Off.clone(), &linked, || HeapBytes::from(0_usize))
+    let too_small = factory::new(Off, &linked, || HeapBytes::from(0_usize))
         .check_scratch_high_water_shrink(shrink_sample(&tiny[..], &tiny[..]))
         .expect_err("small sample must fail");
     assert!(matches!(
@@ -564,7 +564,7 @@ fn scratch_shrink_contract_checks_passing_and_failing_cases() {
         ScratchShrinkError::SampleTooSmall { .. }
     ));
 
-    let empty_tiny = factory::new(Off.clone(), &linked, || HeapBytes::from(0_usize))
+    let empty_tiny = factory::new(Off, &linked, || HeapBytes::from(0_usize))
         .check_scratch_high_water_shrink(shrink_sample(large.as_slice(), &b""[..]))
         .expect_err("empty tiny sample must fail");
     assert_eq!(empty_tiny, ScratchShrinkError::EmptyTinySample);
@@ -576,7 +576,7 @@ fn scratch_shrink_contract_checks_passing_and_failing_cases() {
         emit_element: true,
         fail_walk: true,
     });
-    let walk_failed = factory::new(Off.clone(), &failing_linked, || HeapBytes::from(0_usize))
+    let walk_failed = factory::new(Off, &failing_linked, || HeapBytes::from(0_usize))
         .check_scratch_high_water_shrink(full_sample)
         .expect_err("walk error must propagate");
     assert_eq!(
@@ -591,7 +591,7 @@ fn scratch_shrink_contract_checks_passing_and_failing_cases() {
         emit_element: false,
         fail_walk: false,
     });
-    let empty_tree = factory::new(Off.clone(), &empty_linked, || HeapBytes::from(0_usize))
+    let empty_tree = factory::new(Off, &empty_linked, || HeapBytes::from(0_usize))
         .check_scratch_high_water_shrink(full_sample)
         .expect_err("empty tree must fail");
     assert_eq!(empty_tree, ScratchShrinkError::EmptyTree);

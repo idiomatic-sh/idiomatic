@@ -26,7 +26,7 @@ where
 /// Bind a provider's concrete row destination without erasing the reader or the row type.
 pub trait FillBindingFactory {
     /// Reader holding both the shared provider and the borrowed destination.
-    type Reader<'a, Out>: From<(&'a Self, &'a mut Out)>
+    type Reader<'a, Out, Selector>: From<(&'a Self, &'a mut Out, Selector)>
     where
         Self: 'a,
         Out: 'a;

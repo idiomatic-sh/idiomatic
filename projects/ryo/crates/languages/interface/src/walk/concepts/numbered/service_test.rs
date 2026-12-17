@@ -1,6 +1,6 @@
 //! Unit tests for `NumberedWalk` validation and walk error mapping.
 use super::interface::NumberedServicePort;
-use super::schema::CheckedVocabulary;
+use super::schema::{CheckedVocabulary, ReaderParts};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::author::errors::FixedNamesError;
@@ -20,7 +20,7 @@ use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
 };
 use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
-use crate::connection::concepts::{facts, file_visit};
+use crate::connection::concepts::{facts, file_visit, filler_writer};
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use crate::walk::concepts::walk_provider::types::EmptyScratchReader;
@@ -504,28 +504,39 @@ impl<C: FnMut(NumberedFile<'_>, &mut Symbols), F: FactSource> ConsumeServicePort
         (self.0.0)(file, symbols);
     }
 }
-pub(crate) fn observe<R: NumberedReader>(
+pub(crate) fn observe<R>(
     reader: &mut R,
     request: VisitRequest<'_>,
     symbols: &mut Symbols,
     consume: impl FnMut(NumberedFile<'_>, &mut Symbols),
-) -> Result<(), WalkError> {
+) -> Result<(), WalkError>
+where
+    R: NumberedReader,
+{
     R::Session::from((reader, &mut Observe(consume))).visit(request, symbols)
 }
-pub(crate) fn deliver<R: NumberedReader, C: NumberedConsumer>(
+pub(crate) fn deliver<R, C>(
     reader: &mut R,
     request: VisitRequest<'_>,
     symbols: &mut Symbols,
     consume: &mut C,
-) -> Result<(), WalkError> {
+) -> Result<(), WalkError>
+where
+    R: NumberedReader,
+    C: NumberedConsumer,
+{
     R::Session::from((reader, consume)).visit(request, symbols)
 }
-fn typed_visit<R: TypedReader, C: NumberedConsumer>(
+fn typed_visit<R, C>(
     reader: &mut R,
     request: VisitRequest<'_>,
     symbols: &mut Symbols,
     consume: &mut C,
-) -> Result<(), WalkError> {
+) -> Result<(), WalkError>
+where
+    R: TypedReader,
+    C: NumberedConsumer,
+{
     R::Session::from((reader, consume)).visit(request, symbols)
 }
 #[test]
@@ -772,26 +783,20 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
         let mut visit = test_visit("ok.demo", 0_u32, LanguageNaming::Detected);
         visit.words = WordRequest::Wanted;
         let mut visited = false;
-        observe(
-            &mut reader,
-            visit,
-            &mut Symbols::default(),
-            |file, _| {
-                visited = true;
-                assert_eq!(file.words.len(), 1);
-                assert_eq!(
-                    file.words.first() != Some(&ryo_relations::terms::types::Symbol::NO_SYMBOL),
-                    carries
-                );
-                let fixed =
-                    dictionaries.intern(file.fact_words, TextBytes::from(expected.as_slice()));
-                assert_eq!(
-                    fixed,
-                    crate::connection::concepts::fixed::factory::new(Off)
-                        .fixed(&walk.vocabulary().fixed, FixedWord::from(0_u32))
-                );
-            },
-        )
+        observe(&mut reader, visit, &mut Symbols::default(), |file, _| {
+            visited = true;
+            assert_eq!(file.words.len(), 1);
+            assert_eq!(
+                file.words.first() != Some(&ryo_relations::terms::types::Symbol::NO_SYMBOL),
+                carries
+            );
+            let fixed = dictionaries.intern(file.fact_words, TextBytes::from(expected.as_slice()));
+            assert_eq!(
+                fixed,
+                crate::connection::concepts::fixed::factory::new(Off)
+                    .fixed(&walk.vocabulary().fixed, FixedWord::from(0_u32))
+            );
+        })
         .expect("visit configured walk");
         assert!(visited);
     }
@@ -990,8 +995,9 @@ fn numbered_walk_accessors_and_debug() {
 }
 fn check(service: &impl NumberedServicePort) {
     assert_eq!(service.uses_project(), ProjectUse::Ignores);
-    assert!(service.vocabulary().fields.0.is_empty());
-    let worker=service.try_worker().expect("matching configuration");assert_eq!(worker.uses_project(), ProjectUse::Ignores);
+    assert_eq!(service.vocabulary().fields.0.len(), 0);
+    let worker = service.try_worker().expect("matching configuration");
+    assert_eq!(worker.uses_project(), ProjectUse::Ignores);
     let reader = service.open_typed();
     assert!(format!("{reader:?}").contains("TypedWalkReader"));
 }
@@ -1013,18 +1019,23 @@ where
     let author = ryo_language::author::factory::new(dictionaries.clone(), kit.clone());
     let worker = workers.worker();
     let checked = CheckedVocabulary::try_from((&worker, author, &kit))?;
-    let visits = file_visit::factory::new(facts::factory::new(cells, kit.clone()), kit.clone());
+    let visits = file_visit::factory::new(
+        facts::factory::new(filler_writer::factory::new(cells, kit.clone()), kit.clone()),
+        kit.clone(),
+    );
     let catalog = crate::author::types_test::fixture_terms::catalog(kit.clone());
     let description = ryo_relations::description::factory::new(kit.clone());
     Ok(super::factory::new(
         checked,
         workers,
         worker,
-        dictionaries,
-        select_table(),
+        ReaderParts {
+            dictionaries,
+            tokens: select_table(),
+            trees,
+            visits,
+        },
         kit,
-        trees,
-        visits,
         catalog,
         description,
     ))

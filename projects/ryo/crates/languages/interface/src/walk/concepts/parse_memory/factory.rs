@@ -7,15 +7,16 @@ use crate::connection::types::LanguageConnection;
 use crate::project::concepts::linked::interface::LinkedServicePort;
 use instrumentation::Instruments;
 /// Retain the registered engines and observer through the whole sample.
-pub fn new<
+pub fn new<I, W, P, H>(
+    instruments: I,
+    linked: &LanguageConnection<W, P>,
+    heap: H,
+) -> impl ParseMemoryServicePort
+where
     I: Instruments,
     W: WalkEngineServicePort,
     P: LinkedServicePort,
     H: FnMut() -> HeapBytes,
->(
-    instruments: I,
-    linked: &LanguageConnection<W, P>,
-    heap: H,
-) -> impl ParseMemoryServicePort {
+{
     ParseMemoryService::new(instruments, linked, heap)
 }

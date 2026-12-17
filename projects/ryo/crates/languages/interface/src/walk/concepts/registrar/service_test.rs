@@ -8,7 +8,7 @@ use ryo_tree::trees::interface::TreesServicePort as _;
 fn check(registrar: &impl RegistrarServicePort) {
     let _tokens = registrar.symbol_table();
     let tree = registrar.trees().empty();
-    assert!(tree.kind_codes().is_empty());
+    assert_eq!(tree.kind_codes().len(), 0);
 }
 #[test]
 fn selected_tree_starts_with_no_kinds() {

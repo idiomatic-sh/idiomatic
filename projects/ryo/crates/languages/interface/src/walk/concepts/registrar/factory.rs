@@ -6,10 +6,14 @@ use instrumentation::Instruments;
 use ryo_tree::trees::interface::TreesServicePort;
 
 /// Share the registrar's selected worker policies between languages.
-pub fn new<S: TokenWordsServicePort + Clone + Send + Sync + 'static, T: TreesServicePort>(
+pub fn new<S, T>(
     tokens: S,
     trees: T,
     instruments: impl Instruments,
-) -> impl RegistrarServicePort<Table = S, Trees = T> {
+) -> impl RegistrarServicePort<Table = S, Trees = T>
+where
+    S: TokenWordsServicePort + Clone + Send + Sync + 'static,
+    T: TreesServicePort,
+{
     RegistrarService::new(tokens, trees, instruments)
 }

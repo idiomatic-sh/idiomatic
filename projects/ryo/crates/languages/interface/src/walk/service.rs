@@ -55,6 +55,8 @@ impl<I: Instruments> WalkServicePort for WalkService<'_, I> {
 /// point is independent of generic types. Key clauses are checked against the catalog.
 /// Declare extra ports as bounded parameters, for example `Item<I, D: Dictionaries>`.
 /// A fifth binding borrows the constructed item to use its injected ports.
+/// Bind a keyed item with `fills!(@bind &item, rows, selector)`, where the caller
+/// supplies a `WalkServicePort` for that worker. Unkeyed readers omit the selector.
 /// Use the `method` arm inside an explicit implementation.
 /// Inside `KeyedFillItem`, follow the receiver with `keys(Relation);` and the key
 /// clauses. This retains the catalog and duplicate-key checks of the whole-item form.
@@ -78,7 +80,7 @@ macro_rules! fills {
         )
     };
     (
-        $item:ident<$($borrow:lifetime,)? $kit:ident $(, $port:ident : $bound:path)*> => $relation:ty, file<$lt:lifetime>($view:ty)
+        $visibility:vis $item:ident<$($borrow:lifetime,)? $kit:ident $(, $port:ident : $bound:path)*> => $relation:ty, file<$lt:lifetime>($view:ty)
         |$file:ident, $words:ident, $rows:ident $(, $worker:ident $(, $owner:ident)?)?|
         { $($body:tt)* }
         $(
@@ -89,14 +91,14 @@ macro_rules! fills {
     ) => {
         const _: () = {
         /// One monomorphized reader borrowing the item and its selected sink.
-        pub struct BoundReader<'a,Provider,Out> { provider:&'a Provider, output:&'a mut Out }
-        impl<'a,Provider,Out> ::core::convert::From<(&'a Provider,&'a mut Out)> for BoundReader<'a,Provider,Out> {
-            fn from((provider,output):(&'a Provider,&'a mut Out))->Self { Self { provider,output } }
+        $visibility struct BoundReader<'a,Provider,Out,Selector> { binding:(&'a Provider,Selector), output:&'a mut Out }
+        impl<'a,Provider,Out,Selector> ::core::convert::From<(&'a Provider,&'a mut Out,Selector)> for BoundReader<'a,Provider,Out,Selector> {
+            fn from((provider,output,selector):(&'a Provider,&'a mut Out,Selector))->Self { Self { binding:(provider,selector),output } }
         }
         impl<$($borrow,)? $kit: ::instrumentation::Instruments $(, $port: $bound)*> $crate::connection::concepts::fill_item::interface::FillBindingFactory for $item<$($borrow,)? $kit $(, $port)*> {
-            type Reader<'a,Out> = BoundReader<'a,Self,Out> where Self:'a,Out:'a;
+            type Reader<'a,Out,Selector> = BoundReader<'a,Self,Out,Selector> where Self:'a,Out:'a;
         }
-        impl<$($borrow,)? $kit: ::instrumentation::Instruments $(, $port: $bound)*, Out: ::ryo_relations::rows::interface::RowsServicePort<<$relation as ::ryo_relations::cells::interface::RelationsItem>::Row>> $crate::connection::concepts::fill_item::interface::FillItemServicePort for BoundReader<'_,$item<$($borrow,)? $kit $(, $port)*>,Out> {
+        impl<$($borrow,)? $kit: ::instrumentation::Instruments $(, $port: $bound)*,Selector, Out: ::ryo_relations::rows::interface::RowsServicePort<<$relation as ::ryo_relations::cells::interface::RelationsItem>::Row>> $crate::connection::concepts::fill_item::interface::FillItemServicePort for BoundReader<'_,$item<$($borrow,)? $kit $(, $port)*>,Out,Selector> {
             type Instruments = $kit;
             type File<$lt> = $view;
             type Provider = $item<$($borrow,)? $kit $(, $port)*>;
@@ -107,10 +109,10 @@ macro_rules! fills {
                 $file: &mut Self::File<'_>,
                 $words: &mut ::ryo_symbols::intern::types::Dictionary,
             ) {
-                let instruments: &$kit = &self.provider.instruments;
+                let instruments: &$kit = &self.binding.0.instruments;
                 let $rows=&mut *self.output;
                 $crate::fills!(@measure instruments, $item.fill, {
-                    $(let $worker = instruments; $(let $owner = self.provider;)?)?
+                    $(let $worker = instruments; $(let $owner = self.binding.0;)?)?
                     $($body)*
                 })
             }
@@ -122,20 +124,22 @@ macro_rules! fills {
         }
         };
     };
-    (@bind $provider:expr, $out:expr) => {{
-        fn bind<'a,B:$crate::connection::concepts::fill_item::interface::FillBindingFactory,T>(provider:&'a B,out:&'a mut T)-><B as $crate::connection::concepts::fill_item::interface::FillBindingFactory>::Reader<'a,T>{
-            ::core::convert::From::from((provider,out))
+    (@bind $provider:expr, $out:expr) => { $crate::fills!(@bind $provider,$out,()) };
+    (@bind $provider:expr, $out:expr, $selector:expr) => {{
+        fn bind<'a,B,T,S>(provider:&'a B,out:&'a mut T,selector:S)-><B as $crate::connection::concepts::fill_item::interface::FillBindingFactory>::Reader<'a,T,S>
+        where B:$crate::connection::concepts::fill_item::interface::FillBindingFactory {
+            ::core::convert::From::from((provider,out,selector))
         }
-        bind($provider,$out)
+        bind($provider,$out,$selector)
     }};
     (@keyed $item:ident<$($borrow:lifetime,)? $kit:ident $(, $port:ident : $bound:path)*>, $relation:ty;) => {};
     (
         @keyed $item:ident<$($borrow:lifetime,)? $kit:ident $(, $port:ident : $bound:path)*>, $relation:ty;
         $( ($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident| { $($body:tt)* } )+
     ) => {
-        impl<$($borrow,)? $kit: ::instrumentation::Instruments $(, $port: $bound)*,Out: ::ryo_relations::rows::interface::RowsServicePort<<$relation as ::ryo_relations::cells::interface::RelationsItem>::Row>> $crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort for BoundReader<'_,$item<$($borrow,)? $kit $(, $port)*>,Out> {
+        impl<$($borrow,)? $kit: ::instrumentation::Instruments $(, $port: $bound)*,Selector: $crate::walk::interface::WalkServicePort,Out: ::ryo_relations::rows::interface::RowsServicePort<<$relation as ::ryo_relations::cells::interface::RelationsItem>::Row>> $crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort for BoundReader<'_,$item<$($borrow,)? $kit $(, $port)*>,Out,Selector> {
             $crate::fills! {
-                method $item, self, kit = &self.provider.instruments;
+                method $item, self, kit = &self.binding.0.instruments;
                 keys($relation);
                 $( key($column) |$file, $words, $key, $rows| { $($body)* } )+
             }
@@ -180,7 +184,7 @@ macro_rules! fills {
         ) {
             let $worker: &Self::Instruments = $selected;
             let rows=&mut *$this.output;
-            let selected = $crate::walk::interface::WalkServicePort::key_ordinal(&$crate::walk::factory::new($worker),<Self as $crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort>::KEYS, column);
+            let selected = $crate::walk::interface::WalkServicePort::key_ordinal(&$this.binding.1,<Self as $crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort>::KEYS, column);
             $(
                 // Resolve the selector slot and provider metrics at compile time.
                 let inventory = const {

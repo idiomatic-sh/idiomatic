@@ -18,7 +18,7 @@ use crate::connection::concepts::fill_dispatch::interface::FillDispatchServicePo
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::fillers::interface::NamedFills;
 use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
-use crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort as KeyedFillItem;
+use crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort as _;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
@@ -41,12 +41,12 @@ use crate::connection::types::{
     WordRequest,
 };
 use crate::connection::types_test::test_tables;
-use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
+use crate::project::concepts::linked::interface::LinkedServicePort as _;
 
 use crate::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
 use crate::project::concepts::provider::types::NoPerFileReader;
 use crate::walk::concepts::language::interface::LanguageServicePort;
-use crate::walk::concepts::numbered::service_test::{self as worker_fixture,Bound};
+use crate::walk::concepts::numbered::service_test::{self as worker_fixture, Bound};
 use crate::walk::concepts::numbered::service_test::{DuplicateFixedWalk, EmptyFixedWalk};
 use crate::walk::concepts::registrar::interface::RegistrarServicePort;
 use crate::walk::concepts::syntax::interface::SyntaxServicePort;
@@ -56,7 +56,6 @@ use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use crate::walk::concepts::walk_provider::interface::WalkServicePort as ParsedWalkServicePort;
 use crate::walk::concepts::walk_provider::types::EmptyScratchReader;
 use crate::walk::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
-
 
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
@@ -136,7 +135,9 @@ macro_rules! compact_methods {
     };
 }
 
-impl<I: Instruments, D: DiagnosticsServicePort + Clone + Send + Sync + 'static> Fillers for CountingWalk<I, D> {
+impl<I: Instruments, D: DiagnosticsServicePort + Clone + Send + Sync + 'static> Fillers
+    for CountingWalk<I, D>
+{
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
         &self.recorder
@@ -210,8 +211,8 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<I: Instruments, D: DiagnosticsServicePort + Clone + Send + Sync + 'static> WalkProviderServicePort
-    for CountingWalk<I, D>
+impl<I: Instruments, D: DiagnosticsServicePort + Clone + Send + Sync + 'static>
+    WalkProviderServicePort for CountingWalk<I, D>
 {
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
         &'a Self,
@@ -236,8 +237,8 @@ impl<I: Instruments, D: DiagnosticsServicePort + Clone + Send + Sync + 'static> 
     }
 }
 
-impl<I: Instruments, D: DiagnosticsServicePort + Clone + Send + Sync + 'static> SyntaxOutboundPort<I>
-    for CountingWalk<I, D>
+impl<I: Instruments, D: DiagnosticsServicePort + Clone + Send + Sync + 'static>
+    SyntaxOutboundPort<I> for CountingWalk<I, D>
 {
     type Scratch = EmptyScratchReader;
     fn scratch(&self) -> Self::Scratch {
@@ -247,8 +248,8 @@ impl<I: Instruments, D: DiagnosticsServicePort + Clone + Send + Sync + 'static> 
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut EmptyScratchReader)>;
 }
 
-impl<Tree: TreeRead, I: Instruments, D: DiagnosticsServicePort + Clone + Send + Sync + 'static> ReadServicePort
-    for WalkUseCaseImpl<(&CountingWalk<I, D>, &mut Tree, &mut EmptyScratchReader)>
+impl<Tree: TreeRead, I: Instruments, D: DiagnosticsServicePort + Clone + Send + Sync + 'static>
+    ReadServicePort for WalkUseCaseImpl<(&CountingWalk<I, D>, &mut Tree, &mut EmptyScratchReader)>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, _) = &mut self.0;
@@ -416,7 +417,12 @@ fn visit_parses_once_per_file() {
             recorder: chosen.clone(),
         },
         crate::author::types_test::fixture_symbols::new(storage.clone()),
-        || crate::author::concepts::token_words::factory::new(author_fixture::table(), registered.clone()),
+        || {
+            crate::author::concepts::token_words::factory::new(
+                author_fixture::table(),
+                registered.clone(),
+            )
+        },
         registered.clone(),
         crate::author::types_test::fixture_trees::new(registered.clone()),
     );
@@ -614,7 +620,7 @@ fn word_request_controls_token_word_population() {
                 for (&symbol, spelling) in file.words.iter().zip(expected) {
                     match spelling {
                         None => {
-                            assert_eq!(symbol, ryo_relations::terms::types::Symbol::NO_SYMBOL)
+                            assert_eq!(symbol, ryo_relations::terms::types::Symbol::NO_SYMBOL);
                         }
                         Some(text) => assert_eq!(
                             author_fixture::table().text_of(arena, request.source, symbol),
@@ -663,7 +669,7 @@ fn link_resolves_input_functions_in_the_callers_scope() {
         tables: AtomicUsize::default(),
         registrations: Arc::default(),
     };
-    let publications=registrar.registrations.clone();
+    let publications = Arc::clone(&registrar.registrations);
     let (name, _) = crate::link!(
         prepare(),
         walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:crate::author::concepts::diagnostics::factory::new(Off,crate::author::types_test::fixture_symbols::new(Off),ryo_relations::cells::factory::new(Off)),recorder: Off },
@@ -685,7 +691,7 @@ fn link_rejects_invalid_vocabulary_before_selecting_a_table_or_registering() {
         tables: AtomicUsize::default(),
         registrations: Arc::default(),
     };
-    let publications=registrar.registrations.clone();
+    let publications = Arc::clone(&registrar.registrations);
     let empty = crate::link!(
         "empty",
         walk: || EmptyFixedWalk,
@@ -701,7 +707,6 @@ fn link_rejects_invalid_vocabulary_before_selecting_a_table_or_registering() {
         })
     );
 
-    let publications=registrar.registrations.clone();
     let duplicate = crate::link!(
         "duplicate",
         walk: || DuplicateFixedWalk,
@@ -729,7 +734,7 @@ fn link_macro_and_unavailable_capability_constant() {
         tables: AtomicUsize::default(),
         registrations: Arc::default(),
     };
-    let publications=registrar.registrations.clone();
+    let publications = Arc::clone(&registrar.registrations);
     let (name, build) = crate::link!(
         "sample",
         walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:crate::author::concepts::diagnostics::factory::new(Off,crate::author::types_test::fixture_symbols::new(Off),ryo_relations::cells::factory::new(Off)),recorder: Off },
@@ -756,13 +761,19 @@ fn link_macro_and_unavailable_capability_constant() {
         register: &mut crate::walk::concepts::registrar::factory::new(crate::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::author::types_test::fixture_trees::new(Off),Off),
     )
     .expect("link! builds ordinary LanguageConnection");
-    assert_eq!(ordinary.identity.name.as_ref(), "sample");
+    assert_eq!(ordinary.as_ref().identity.name.as_ref(), "sample");
     assert_eq!(
-        ordinary.walk.recognizes(SourcePath::from("file.src")),
+        ordinary
+            .as_ref()
+            .walk
+            .recognizes(SourcePath::from("file.src")),
         Recognition::Reads
     );
     assert_eq!(
-        ordinary.walk.recognizes(SourcePath::from("file.txt")),
+        ordinary
+            .as_ref()
+            .walk
+            .recognizes(SourcePath::from("file.txt")),
         Recognition::Declines
     );
     assert!(
@@ -859,14 +870,14 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
     let mut words = crate::author::types_test::fixture_symbols::new(kit.clone())
         .layer(&FrozenDictionary::default());
     let mut rows = ProjectFileRows::default();
-    let diagnostics=CountingDiagnostics {
-            diagnostics: crate::author::concepts::diagnostics::factory::new(
-                kit.clone(),
-                crate::author::types_test::fixture_symbols::new(kit.clone()),
-                ryo_relations::cells::factory::new(Off),
-            ),
-            instruments: kit.clone(),
-        };
+    let diagnostics = CountingDiagnostics {
+        diagnostics: crate::author::concepts::diagnostics::factory::new(
+            kit.clone(),
+            crate::author::types_test::fixture_symbols::new(kit.clone()),
+            ryo_relations::cells::factory::new(Off),
+        ),
+        instruments: kit.clone(),
+    };
     let answer = FillDispatch::filled(
         &mut crate::fills!(@bind &diagnostics,&mut rows),
         &mut file,
@@ -1072,8 +1083,8 @@ fn binding_a_language_does_not_publish_it_before_registration() {
         LanguageBuild::from(String::from("build")),
     );
     assert_eq!(kit.0.load(Ordering::SeqCst), 2);
-    assert_eq!(linked.identity.name.as_ref(), "registered");
-    assert_eq!(linked.identity.build.as_ref(), "build");
+    assert_eq!(linked.as_ref().identity.name.as_ref(), "registered");
+    assert_eq!(linked.as_ref().identity.build.as_ref(), "build");
 }
 
 #[test]
@@ -1093,15 +1104,21 @@ fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engin
     )
     .expect("valid registration");
     let linked = original.clone();
-    assert_eq!(linked.identity.name.as_ref(), "registered");
-    assert_eq!(linked.identity.build.as_ref(), env!("CARGO_PKG_VERSION"));
-    assert_eq!(usize::from(linked.walk.kind_count()), 3);
-    assert_eq!(linked.project.manifest_names().len(), 0);
-    assert!(Arc::ptr_eq(&original.walk, &linked.walk));
-    assert!(Arc::ptr_eq(&original.project, &linked.project));
+    assert_eq!(linked.as_ref().identity.name.as_ref(), "registered");
+    assert_eq!(
+        linked.as_ref().identity.build.as_ref(),
+        env!("CARGO_PKG_VERSION")
+    );
+    assert_eq!(usize::from(linked.as_ref().walk.kind_count()), 3);
+    assert_eq!(linked.as_ref().project.manifest_names().len(), 0);
+    assert!(Arc::ptr_eq(&original.as_ref().walk, &linked.as_ref().walk));
+    assert!(Arc::ptr_eq(
+        &original.as_ref().project,
+        &linked.as_ref().project
+    ));
     assert_eq!(kit.0.load(Ordering::SeqCst), 2);
     assert_eq!(layers.load(Ordering::SeqCst), 1, "fixed vocabulary");
-    let _reader = linked.walk.open();
+    let _reader = linked.as_ref().walk.open();
     assert_eq!(layers.load(Ordering::SeqCst), 3, "fact and named layers");
 }
 
@@ -1204,10 +1221,10 @@ fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
         };
         let mut words = crate::author::types_test::fixture_symbols::new(kit.clone())
             .layer(&FrozenDictionary::default());
-        let links=MultiArmLinks {
+        let links = MultiArmLinks {
             instruments: kit.clone(),
         };
-        crate::fills!(@bind &links,&mut rows).fill_key(
+        crate::fills!(@bind &links,&mut rows,crate::walk::factory::new(&kit)).fill_key(
             &mut file,
             &mut words,
             Column::TokenLink(column),

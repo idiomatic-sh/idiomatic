@@ -3,20 +3,26 @@ use super::constants::{
     PROJECTIONS, RETAIN_NOTES_BYTES, RETAIN_WORDS, TRIGGER_NOTES_BYTES, TRIGGER_WORDS,
 };
 use super::interface::NumberedServicePort;
-use super::schema::CheckedVocabulary;
+use super::schema::{CheckedVocabulary, ReaderParts};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::author::types::{Bytes, SourcePath};
-use crate::connection::concepts::file_visit::interface::FileVisitServicePort;
+use crate::connection::concepts::facts::interface::FileFactsServicePort;
+use crate::connection::concepts::file_visit::interface::{
+    FileVisitServicePort, ParsedVisitServicePort,
+};
 use crate::connection::concepts::file_visit::types::NumberedVisitState;
+use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::fillers::interface::SyntaxRenderer as _;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use crate::connection::concepts::source_words::types::SourceWords;
+use crate::connection::concepts::typed_reader::interface::ConsumeServicePort;
 use crate::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as TypedReader,
     VisitServicePort,
 };
+use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
@@ -49,6 +55,84 @@ use ryo_table::table::types::Count;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::KindBits;
 use ryo_tree::trees::interface::TreesServicePort;
+
+/// Let the engine count every parser callback before lending the first model.
+impl<W: Fillers, T> ParsedVisitServicePort<W> for T
+where
+    T: for<'f, 'a> FnMut(ParsedFile<'f, &'a mut W::File<'f>>),
+{
+    fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
+    where
+        W: 'file,
+    {
+        self(file);
+    }
+}
+
+/// A parser can report several models. Only its first one reaches the adapter.
+struct FirstModel<'a, T> {
+    /// Adapter selected by the registration.
+    receiver: T,
+    /// Parser callback count kept outside the adapter.
+    calls: &'a mut Count,
+}
+
+impl<'a, T> FirstModel<'a, T> {
+    /// Bind the parser's counter independently of the selected adapter.
+    pub(super) fn with(receiver: T, calls: &'a mut Count) -> Self {
+        Self { receiver, calls }
+    }
+    /// Keep the model lifetime tied to the borrowed syntax tree on every call.
+    fn into_visitor<W>(self) -> impl for<'f, 'b> FnMut(ParsedFile<'f, &'b mut W::File<'f>>)
+    where
+        W: Fillers,
+        T: ParsedVisitServicePort<W>,
+    {
+        let mut receiver = self.receiver;
+        move |file| {
+            *self.calls = Count::from(usize::from(*self.calls).saturating_add(1_usize));
+            if usize::from(*self.calls) == 1 {
+                receiver.visit(file);
+            }
+        }
+    }
+}
+
+impl<R, C: NumberedConsumer> NumberedConsumer for VisitReader<'_, R, C> {
+    type Session<'a, F>
+        = PublicationReader<'a, Self, F>
+    where
+        Self: 'a,
+        F: FileFactsServicePort + 'a;
+}
+
+/// One model, its chosen fact source and the publication counter.
+pub(super) struct PublicationReader<'a, S, F>(&'a mut S, &'a mut F);
+
+impl<'a, S, F> PublicationReader<'a, S, F> {
+    /// Borrow both the consumer and its deferred fact source.
+    pub(super) fn with(receiver: &'a mut S, facts: &'a mut F) -> Self {
+        Self(receiver, facts)
+    }
+}
+
+impl<'a, S, F> From<(&'a mut S, &'a mut F)> for PublicationReader<'a, S, F> {
+    fn from((receiver, facts): (&'a mut S, &'a mut F)) -> Self {
+        Self::with(receiver, facts)
+    }
+}
+
+impl<R, C: NumberedConsumer, F: FileFactsServicePort> ConsumeServicePort
+    for PublicationReader<'_, VisitReader<'_, R, C>, F>
+{
+    fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
+        let calls = &mut self.0.publications;
+        *calls = Count::from(usize::from(*calls).saturating_add(1_usize));
+        if usize::from(*calls) == 1 {
+            C::Session::from((&mut *self.0.consumer, self.1)).consume(file, symbols);
+        }
+    }
+}
 
 /// Builds a single measurement count entry for `Instruments::leave`.
 const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount; 1] {
@@ -126,11 +210,17 @@ where
 {
     /// Owning numbered walk sharing vocabulary, frozen base, and instruments.
     walk: &'a W::Worker,
+    /// Recorder shared with the language registration.
     instruments: &'a I,
+    /// Validated grammar and fixed spellings.
     vocabulary: &'a WalkVocabulary,
+    /// Worker tree storage and lookup operations.
     trees: &'a Trees,
+    /// Dictionary layers retained across files.
     dictionaries: &'a D,
+    /// Model delivery and fact preparation.
     visits: &'a E,
+    /// Boundary at which syntax storage is released.
     release: TreeLifetime,
     /// Reusable syntax columns, staging buffers and posting indexes.
     tree: Trees::File,
@@ -167,14 +257,21 @@ where
 /// The checked worker and its downstream consumer, borrowed together for the batch.
 pub(super) struct VisitReader<'a, R, C> {
     /// Reader owning the file buffers.
-    reader: &'a mut R,
+    reader: Option<&'a mut R>,
+    /// Every attempted publication, including those withheld from the consumer.
+    publications: Count,
     /// Consumer selected for the batch.
     consumer: &'a mut C,
 }
 
 impl<'a, R, C> VisitReader<'a, R, C> {
+    /// Pair a checked reader with its batch consumer.
     pub(super) fn with(reader: &'a mut R, consumer: &'a mut C) -> Self {
-        Self { reader, consumer }
+        Self {
+            reader: Some(reader),
+            publications: Count::from(0_usize),
+            consumer,
+        }
     }
 }
 impl<'a, R, C> From<(&'a mut R, &'a mut C)> for VisitReader<'a, R, C> {
@@ -198,27 +295,24 @@ where
         checked: CheckedVocabulary,
         workers: W,
         walk: W::Worker,
-        dictionaries: D,
-        table: S,
+        readers: ReaderParts<D, S, Trees, E>,
         instruments: I,
-        trees: Trees,
-        visits: E,
         catalog: A,
         description: B,
     ) -> Self {
         let CheckedVocabulary { vocabulary, base } = checked;
         Self {
             workers,
-            dictionaries,
-            table,
-            instruments,
-            trees,
-            visits,
+            trees: readers.trees,
+            visits: readers.visits,
             catalog,
             description,
             walk,
+            table: readers.tokens,
+            dictionaries: readers.dictionaries,
             vocabulary,
             base,
+            instruments,
         }
     }
 }
@@ -267,11 +361,13 @@ where
             &self.walk,
             &self.instruments,
             &self.vocabulary,
-            &self.trees,
-            &self.dictionaries,
-            &self.visits,
+            ReaderParts {
+                trees: &self.trees,
+                dictionaries: &self.dictionaries,
+                visits: &self.visits,
+                tokens: &self.table,
+            },
             self.try_worker(),
-            &self.table,
             fact_words,
             named_words,
         );
@@ -376,7 +472,9 @@ where
     I: Instruments,
 {
     #[cfg(test)]
-    fn retained_kinds(&self) -> &[KindBits] { self.tree.kind_codes() }
+    fn retained_kinds(&self) -> &[KindBits] {
+        self.tree.kind_codes()
+    }
     fn release_tree(&mut self) {
         self.tree.clear();
     }
@@ -398,36 +496,23 @@ where
     C: NumberedConsumer,
 {
     fn visit(&mut self, visit: VisitRequest<'_>, symbols: &mut Symbols) -> Result<(), WalkError> {
-        let result = (|| {
-            let reader = &mut *self.reader;
-            let consume = &mut *self.consumer;
+        let reader = self.reader.take().ok_or(WalkError::Unsupported)?;
+        self.publications = Count::from(0_usize);
+        let instruments = reader.instruments;
+        let walk_point = PointName::from(LanguagePoint::Walk);
+        let walk_start = instruments.enter(walk_point);
+        let checked = (|| {
             let VisitRequest {
                 request,
                 naming,
                 notes,
                 words,
             } = visit;
-            let instruments = reader.instruments;
-            let walk_point = PointName::from(LanguagePoint::Walk);
-            let walk_start = instruments.enter(walk_point);
-
-            let walk = match &reader.worker {
-                Ok(worker) => worker,
-                Err(error) => {
-                    instruments.outcome(
-                        walk_point,
-                        OutcomeName::from(LanguageOutcome::WorkerMismatch),
-                    );
-                    instruments.leave(walk_start, &[]);
-                    return Err(*error);
-                }
-            };
+            let walk = reader.worker.as_ref().map_err(|error| *error)?;
             // Registration owns routing. Use the same classifier that selected this language.
             if naming == LanguageNaming::Detected
                 && reader.walk.recognizes(request.path) != Recognition::Reads
             {
-                instruments.outcome(walk_point, OutcomeName::from(LanguageOutcome::Unsupported));
-                instruments.leave(walk_start, &[]);
                 return Err(WalkError::Unsupported);
             }
 
@@ -440,7 +525,7 @@ where
             let writer = reader.tree.writer(W::Worker::KIND_COUNT);
             instruments.leave(writer_start, &[]);
 
-            let (outcome, elements, visits) = {
+            let (outcome, elements, visits, publications) = {
                 let mut state = NumberedVisitState {
                     notes_request: notes,
                     words_request: words,
@@ -450,27 +535,30 @@ where
                     notes: &mut reader.notes,
                     symbols,
                     elements: CountAmount::from(0_u64),
-                    visits: Count::from(0_usize),
                 };
+                let mut calls = Count::from(0_usize);
                 let outcome = {
-                    let mut lend = E::Session::from((
-                        reader.visits,
-                        reader.walk,
-                        &reader.vocabulary.fields,
-                        &mut state,
-                        consume,
-                        reader.trees.lookup(),
-                        reader.tokens,
-                    ));
+                    let receiver = FirstModel::with(
+                        E::Session::from((
+                            reader.visits,
+                            reader.walk,
+                            &reader.vocabulary.fields,
+                            &mut state,
+                            &mut *self,
+                            reader.trees.lookup(),
+                            reader.tokens,
+                        )),
+                        &mut calls,
+                    );
                     <W::Worker as WalkProviderServicePort>::UseCase::from((
                         walk,
                         writer,
                         &mut reader.scratch,
-                        &mut lend,
+                        &mut receiver.into_visitor::<W::Worker>(),
                     ))
                     .walk(request)
                 };
-                (outcome, state.elements, state.visits)
+                (outcome, state.elements, calls, self.publications)
             };
 
             reader.scratch.reset_after_file();
@@ -478,33 +566,37 @@ where
             reader.dictionaries.clear(&mut reader.fact_words);
             reader.dictionaries.clear(&mut reader.named_words);
 
-            let checked = outcome.and_then(|()| reader.visits.validate(visits));
-            match checked {
-                Ok(()) => {
-                    instruments.outcome(walk_point, OutcomeName::from(LanguageOutcome::Walked));
-                    instruments.leave(
-                        walk_start,
-                        &count_metric(CountName::from(LanguageCount::Elements), elements),
-                    );
-                    Ok(())
-                }
-                Err(error) => {
-                    let verdict = match error {
-                        WalkError::WorkerMismatch => {
-                            OutcomeName::from(LanguageOutcome::WorkerMismatch)
-                        }
-                        WalkError::Library => OutcomeName::from(LanguageOutcome::Library),
-                        WalkError::Unsupported => OutcomeName::from(LanguageOutcome::Unsupported),
-                    };
-                    instruments.outcome(walk_point, verdict);
-                    instruments.leave(walk_start, &[]);
-                    Err(error)
-                }
+            outcome?;
+            if usize::from(visits) != 1 || usize::from(publications) != 1 {
+                return Err(WalkError::Unsupported);
             }
+            reader.visits.validate(visits)?;
+            Ok(elements)
         })();
-        if matches!(self.reader.release, TreeLifetime::File) {
-            self.reader.tree.clear();
+        let result = match checked {
+            Ok(elements) => {
+                instruments.outcome(walk_point, OutcomeName::from(LanguageOutcome::Walked));
+                instruments.leave(
+                    walk_start,
+                    &count_metric(CountName::from(LanguageCount::Elements), elements),
+                );
+                Ok(())
+            }
+            Err(error) => {
+                let verdict = match error {
+                    WalkError::WorkerMismatch => OutcomeName::from(LanguageOutcome::WorkerMismatch),
+                    WalkError::Library => OutcomeName::from(LanguageOutcome::Library),
+                    WalkError::Unsupported => OutcomeName::from(LanguageOutcome::Unsupported),
+                };
+                instruments.outcome(walk_point, verdict);
+                instruments.leave(walk_start, &[]);
+                Err(error)
+            }
+        };
+        if matches!(reader.release, TreeLifetime::File) {
+            reader.tree.clear();
         }
+        self.reader = Some(reader);
         result
     }
 }
@@ -519,7 +611,9 @@ where
     I: Instruments,
 {
     #[cfg(test)]
-    fn retained_kinds(&self) -> &[KindBits] { self.tree.kind_codes() }
+    fn retained_kinds(&self) -> &[KindBits] {
+        self.tree.kind_codes()
+    }
     fn release_tree(&mut self) {
         self.tree = self.trees.empty();
     }
@@ -544,8 +638,11 @@ fn shrink_reader_buffers(words: &mut Vec<Symbol>, notes: &mut Bytes) {
     }
 }
 
+/// Retention policy for syntax storage between files.
 enum TreeLifetime {
+    /// Clear syntax after every file.
     File,
+    /// Retain the last model until the caller releases the batch.
     Batch,
 }
 impl<'a, W, I, D, S: TokenWordsServicePort, Trees, E> TypedWalkReader<'a, W, I, D, S, Trees, E>
@@ -555,15 +652,13 @@ where
     Trees: TreesServicePort,
     E: FileVisitServicePort<I> + 'static,
 {
+    /// Bind the checked worker and its two spelling layers to the reader.
     pub(super) fn new(
         walk: &'a W::Worker,
         instruments: &'a I,
         vocabulary: &'a WalkVocabulary,
-        trees: &'a Trees,
-        dictionaries: &'a D,
-        visits: &'a E,
+        readers: ReaderParts<&'a D, &'a S, &'a Trees, &'a E>,
         worker: Result<W::Worker, WalkError>,
-        tokens: &'a S,
         fact_words: Dictionary,
         named_words: Dictionary,
     ) -> Self {
@@ -571,15 +666,15 @@ where
             walk,
             instruments,
             vocabulary,
-            trees,
-            dictionaries,
-            visits,
+            trees: readers.trees,
+            dictionaries: readers.dictionaries,
+            visits: readers.visits,
+            release: TreeLifetime::File,
+            tree: readers.trees.empty(),
             worker,
-            tokens,
+            tokens: readers.tokens,
             fact_words,
             named_words,
-            release: TreeLifetime::File,
-            tree: trees.empty(),
             scratch: Default::default(),
             words: Vec::new(),
             notes: Bytes::default(),

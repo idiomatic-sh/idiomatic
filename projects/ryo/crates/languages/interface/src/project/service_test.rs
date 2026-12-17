@@ -39,7 +39,7 @@ fn check(service: &impl ProjectServicePort<Off, Project: Fn() -> ProjectDependen
 fn reader_bindings_preserve_the_selected_roles() {
     let projects = Cell::new(0_u32);
     let next = AtomicU32::new(11);
-    let service = super::factory::new(
+    let service = crate::factory::new(
         Off,
         || {
             projects.set(projects.get() + 1);

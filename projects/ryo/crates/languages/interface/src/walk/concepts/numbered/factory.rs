@@ -1,6 +1,6 @@
 //! Validate a single grammar and freeze its vocabulary once per registration.
 use super::interface::NumberedServicePort;
-use super::schema::CheckedVocabulary;
+use super::schema::{CheckedVocabulary, ReaderParts};
 use super::service::NumberedService;
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use core::fmt::Debug;
@@ -15,21 +15,19 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_tree::trees::interface::TreesServicePort;
 
 /// Bind the worker factory to its grammar and the caller's visit policies.
-pub fn new<I, W, D, S>(
+pub fn new<I, W, D, S, T, E>(
     checked: CheckedVocabulary,
     workers: W,
     walk: W::Worker,
-    dictionaries: D,
-    table: S,
+    readers: ReaderParts<D, S, T, E>,
     instruments: I,
-    trees: impl TreesServicePort,
-    visits: impl FileVisitServicePort<I> + Send + Sync + 'static,
-
     catalog: impl CatalogServicePort + Send + Sync + 'static,
     description: impl DescriptionServicePort + Send + Sync + 'static,
 ) -> impl NumberedServicePort<Worker = W::Worker> + Debug
 where
     I: Instruments,
+    T: TreesServicePort,
+    E: FileVisitServicePort<I> + 'static,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: InternServicePort<Instruments = I>,
     S: TokenWordsServicePort + Send + Sync + 'static,
@@ -38,11 +36,8 @@ where
         checked,
         workers,
         walk,
-        dictionaries,
-        table,
+        readers,
         instruments,
-        trees,
-        visits,
         catalog,
         description,
     )

@@ -49,22 +49,35 @@ use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use crate::project::concepts::linked::interface::LinkedServicePort;
 /// Checks syntax-only parse budgets on one registration.
 pub(super) struct ParseMemoryService<'a, I, W, P, H> {
+    /// Observer for the parse budget check.
     instruments: I,
+    /// Registration subject to the check.
     linked: &'a LanguageConnection<W, P>,
+    /// Worker-local heap counter.
     heap: H,
+    /// Receipt requested from the next visit.
     reading: Reading,
+    /// Completeness and element count observed at publication.
     observed: Option<ObservedWalk>,
+    /// Whether every demanded relation was available.
     fills: FillCompleteness,
+    /// Heap retained while the model was borrowed.
     during: HeapBytes,
+    /// Syntax rendering result for the current probe.
     outcome: Option<Result<RenderOutcome, WalkError>>,
 }
+/// Which receipt to capture during file delivery.
 enum Reading {
+    /// Read heap usage while the model is live.
     Peak,
+    /// Capture only the model summary.
     Seen,
+    /// Render syntax for this selected request.
     Render(RenderContext),
 }
 
 impl<'a, I: Instruments, W, P, H> ParseMemoryService<'a, I, W, P, H> {
+    /// Keep the registration and heap sampler together throughout a check.
     pub(super) fn new(instruments: I, linked: &'a LanguageConnection<W, P>, heap: H) -> Self {
         Self {
             instruments,
@@ -121,7 +134,7 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
                     });
                 }
 
-                let mut reader = self.linked.walk.open();
+                let mut reader = self.linked.as_ref().walk.open();
                 let mut symbols = Symbols::default();
                 let visit = VisitRequest {
                     request: WalkRequest {
@@ -203,7 +216,7 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
                     return Err(ScratchShrinkError::EmptyTinySample);
                 }
 
-                let mut reader = self.linked.walk.open();
+                let mut reader = self.linked.as_ref().walk.open();
                 let mut run_shrink_visit =
                     |path: SourcePath<'_>,
                      file_id: FileId,
@@ -292,14 +305,14 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
         unrecognized_path: SourcePath<'_>,
         source: ByteSlice<'_>,
     ) -> Result<(), NamingContractError> {
-        if self.linked.walk.recognizes(recognized_path) != Recognition::Reads {
+        if self.linked.as_ref().walk.recognizes(recognized_path) != Recognition::Reads {
             return Err(NamingContractError::RecognizedPathDeclined);
         }
-        if self.linked.walk.recognizes(unrecognized_path) != Recognition::Declines {
+        if self.linked.as_ref().walk.recognizes(unrecognized_path) != Recognition::Declines {
             return Err(NamingContractError::UnrecognizedPathAccepted);
         }
 
-        let mut reader = self.linked.walk.open();
+        let mut reader = self.linked.as_ref().walk.open();
         let mut symbols = Symbols::default();
 
         let mut walk_with = |path: SourcePath<'_>,
@@ -375,7 +388,7 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
         broken_manifest: BrokenManifestProbe<'_>,
         expected_per_file: PerFileSupport,
     ) -> Result<(), ProjectContractError> {
-        let actual = self.linked.project.per_file_support();
+        let actual = self.linked.as_ref().project.per_file_support();
         if actual != expected_per_file {
             return Err(ProjectContractError::PerFileSupportMismatch {
                 expected: expected_per_file,
@@ -416,7 +429,7 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
 
         let mut symbols = Symbols::default();
         let mut file_rows = ProjectFileRows::default();
-        let outcome = self.linked.project.file_rows(
+        let outcome = self.linked.as_ref().project.file_rows(
             &request,
             FileId::from(0_u32),
             &Bytes::default(),
@@ -446,6 +459,7 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
             let mut rows = ProjectFileRows::default();
             let resolved = self
                 .linked
+                .as_ref()
                 .project
                 .project(&probe, &mut symbols, &mut rows)
                 .map_err(ProjectContractError::UnrelatedProjectFailed)?;
@@ -474,7 +488,7 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
         source: ByteSlice<'_>,
         expected_render: RenderSupport,
     ) -> Result<(), RenderContractError> {
-        let actual = self.linked.walk.render_support();
+        let actual = self.linked.as_ref().walk.render_support();
         if actual != expected_render {
             return Err(RenderContractError::RenderSupportMismatch {
                 expected: expected_render,
@@ -482,7 +496,7 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
             });
         }
 
-        let mut reader = self.linked.walk.open();
+        let mut reader = self.linked.as_ref().walk.open();
         let mut symbols = Symbols::default();
         let context = RenderContext::from(String::from(RENDER_PROBE_CONTEXT));
         self.reading = Reading::Render(context);
@@ -583,11 +597,15 @@ impl<I, W, P, H: FnMut() -> HeapBytes> NumberedConsumerServicePort
         Self: 'a,
         F: FileFactsServicePort + 'a;
 }
+/// Receiver scoped to the file whose memory is being sampled.
 pub(super) struct ProbeReader<'a, S, F> {
+    /// Retained counters for this probe.
     probe: &'a mut S,
+    /// Lazy facts for the current file.
     facts: &'a mut F,
 }
 impl<'a, S, F> ProbeReader<'a, S, F> {
+    /// Borrow the probe and the provider's facts together.
     pub(super) fn with(probe: &'a mut S, facts: &'a mut F) -> Self {
         Self { probe, facts }
     }
@@ -630,8 +648,11 @@ impl<I, W, P, H: FnMut() -> HeapBytes, F: FileFactsServicePort> ConsumeServicePo
     }
 }
 
+/// Storage still live after the file has been released.
 struct RetainedVisit {
+    /// Number of elements in the last file.
     elements: Count,
+    /// Retained worker bytes.
     heap: HeapBytes,
 }
 

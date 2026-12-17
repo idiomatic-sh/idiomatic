@@ -4,12 +4,17 @@ use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use instrumentation::{Instruments, PointName};
 use ryo_tree::trees::interface::TreesServicePort;
 
+/// Registration choices shared by every worker in a language.
 pub(super) struct RegistrarService<S, T, I> {
+    /// Token spelling policy.
     tokens: S,
+    /// Reader storage factory.
     trees: T,
+    /// Recorder observing worker policy selection.
     instruments: I,
 }
 impl<S, T, I: Instruments> RegistrarService<S, T, I> {
+    /// Retain the selected spelling and tree policies.
     pub(super) fn new(tokens: S, trees: T, instruments: I) -> Self {
         Self {
             tokens,

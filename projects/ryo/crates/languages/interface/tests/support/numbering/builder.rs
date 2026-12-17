@@ -7,7 +7,7 @@ use ryo_language::connection::concepts::facts::interface::FactsServicePort;
 use ryo_language::connection::concepts::{facts, file_visit};
 use ryo_language::walk::concepts::numbered;
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
-use ryo_language::walk::concepts::numbered::schema::CheckedVocabulary;
+use ryo_language::walk::concepts::numbered::schema::{CheckedVocabulary, ReaderParts};
 use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_relations::cells::interface::CellsServicePort;
@@ -39,11 +39,13 @@ where
         checked,
         workers,
         worker,
-        dictionaries,
-        select_table(),
+        ReaderParts {
+            dictionaries,
+            tokens: select_table(),
+            trees,
+            visits,
+        },
         kit,
-        trees,
-        visits,
         catalog,
         description,
     ))

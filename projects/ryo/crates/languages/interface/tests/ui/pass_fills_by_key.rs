@@ -2,7 +2,7 @@
 use instrumentation::Instruments;
 use instrumentation::Off;
 use ryo_language::author::types::SyntaxCompleteness;
-use ryo_language::connection::concepts::fill_item::interface::FillBindingFactory;
+
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort as Fillers, NamedFills,
 };
@@ -132,15 +132,21 @@ impl Rows<TokenLinkRow> for Kept {
     fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {}
 }
 
-fn main() {
-    let reader = Links { instruments: Off };
+fn check_keys<T>(_: &T)
+where
+    T: KeyedFillItem<Relation = TokenLink>,
+{
     assert_eq!(
-        <<Links<Off> as FillBindingFactory>::Reader<'_, Kept> as KeyedFillItem>::KEYS,
+        T::KEYS,
         [
             Column::TokenLink(TokenLinkColumn::Source),
-            Column::TokenLink(TokenLinkColumn::Target),
+            Column::TokenLink(TokenLinkColumn::Target)
         ]
     );
+}
+
+fn main() {
+    let reader = Links { instruments: Off };
     let mut file = KeyedFile {
         file: FileId::from(1_u32),
         count: 3_u32,
@@ -153,12 +159,10 @@ fn main() {
     .layer(&base);
 
     let mut whole = Kept::default();
-    let fill = KeyedFillDispatch::filled_keyed(
-        &mut ryo_language::fills!(@bind &reader,&mut whole),
-        &mut file,
-        &mut words,
-        &Demand::Exists,
-    );
+    let mut bound =
+        ryo_language::fills!(@bind &reader,&mut whole,ryo_language::walk::factory::new(&Off));
+    check_keys(&bound);
+    let fill = KeyedFillDispatch::filled_keyed(&mut bound, &mut file, &mut words, &Demand::Exists);
     assert_eq!(fill, Fill::Written(FillExtent::Asked));
     assert_eq!(whole.0.len(), 3_usize);
 
@@ -167,7 +171,7 @@ fn main() {
         cells::factory::new(Off).node_id(FileId::from(1_u32), Position::from(1_u32)),
     ));
     let fill = KeyedFillDispatch::filled_keyed(
-        &mut ryo_language::fills!(@bind &reader,&mut by_source),
+        &mut ryo_language::fills!(@bind &reader,&mut by_source,ryo_language::walk::factory::new(&Off)),
         &mut file,
         &mut words,
         &Demand::Key {
