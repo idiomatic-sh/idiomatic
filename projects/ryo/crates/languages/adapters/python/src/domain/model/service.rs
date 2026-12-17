@@ -50,7 +50,7 @@ impl<I: Instruments> ModelServicePort for ModelService<I> {
             stringify!(::),
             // Captures retain the original public point name after the policy moved.
             stringify!(KeyTablePreparer),
-            ".",
+            stringify!(.),
             stringify!(prepare_key_table)
         )));
         self.clear_key_table(table);
