@@ -193,11 +193,9 @@ impl From<&QueryModuleCatalog> for CatalogContent {
         }
     }
 }
-impl<'a> IntoIterator for &'a QueryModuleCatalog {
-    type Item = CatalogSource<'a>;
-    type IntoIter = CatalogSources<'a>;
-    fn into_iter(self) -> Self::IntoIter {
-        CatalogSources(self.index.modules.iter())
+impl<'a> From<&'a QueryModuleCatalog> for CatalogSources<'a> {
+    fn from(catalog: &'a QueryModuleCatalog) -> Self {
+        Self(catalog.index.modules.iter())
     }
 }
 impl<'a> Iterator for CatalogSources<'a> {

@@ -64,12 +64,12 @@ impl<
 {
     fn line(&self, input: &mut QueryCursor<'i>) -> Result<ProgramLine, GrammarFault> {
         let mut stream = ryo_ql_syntax_constants::stream(*input)?;
-        let result = self.line(&mut stream);
+        let result = self.parse_line(&mut stream);
         ryo_ql_syntax_constants::finish(input, stream, result)
     }
     fn fragment_line(&self, input: &mut QueryCursor<'i>) -> Result<FragmentLine, GrammarFault> {
         let mut stream = ryo_ql_syntax_constants::stream(*input)?;
-        let result = self.fragment_line(&mut stream);
+        let result = self.parse_fragment_line(&mut stream);
         ryo_ql_syntax_constants::finish(input, stream, result)
     }
 }
@@ -80,7 +80,7 @@ impl<
 > ProgramLineService<ProgramLineReaders<Expressions, Tokens, I>>
 {
     /// One line of a program: a parameter declaration, a `let` step or an `emit`.
-    fn line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<ProgramLine> {
+    fn parse_line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<ProgramLine> {
         let parse_import_line = |cursor: &mut LocatingSlice<_>| self.import_line(cursor);
         let parse_parameter_line = |cursor: &mut LocatingSlice<_>| self.parameter_line(cursor);
         let parse_observe_line = |cursor: &mut LocatingSlice<_>| self.observe_line(cursor);
@@ -94,7 +94,7 @@ impl<
         .parse_next(input)
     }
     /// Parses one import, signature, declaration, step, or return line in a module.
-    fn fragment_line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<FragmentLine> {
+    fn parse_fragment_line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<FragmentLine> {
         let parse_import_line = |cursor: &mut LocatingSlice<_>| self.import_line(cursor);
         let parse_fragment_input_line =
             |cursor: &mut LocatingSlice<_>| self.fragment_input_line(cursor);

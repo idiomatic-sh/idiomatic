@@ -1,6 +1,7 @@
 //! Reading syntax and assembling immutable source bundles.
 use super::errors::SyntaxError;
 use super::interface::RyoQlSyntaxServicePort;
+use crate::ryo_ql_syntax::schema::CatalogSources;
 
 use crate::parse::types::RyoqlPoint;
 use crate::program::types::FragmentProgram;
@@ -89,7 +90,7 @@ impl<S: ProgramTextServicePort, C: Instruments> RyoQlSyntaxServicePort
         let result = (|| {
             let root = self.read_root(bundle)?;
             let mut fragments = BTreeMap::new();
-            for source in &bundle.modules {
+            for source in CatalogSources::from(&bundle.modules) {
                 let fragment = self.read_fragment(source.id, source.text)?;
                 let _previous_fragment = fragments.insert(source.id.clone(), fragment);
             }

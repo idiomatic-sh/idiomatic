@@ -26,6 +26,7 @@ use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_operators::compare::types::SourceAlias;
+use std::collections::BTreeMap;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy)]
@@ -94,10 +95,10 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             .iter()
             .map(|import| linker.resolve_import(&req.text.root.id, import))
             .collect(),
-        fragments: Default::default(),
+        fragments: BTreeMap::default(),
     };
     super::factory::new(Off)
-        .fragments_checked(&req.text, &root, &Default::default(), graph)
+        .fragments_checked(&req.text, &root, &BTreeMap::default(), graph)
         .map(|_| ())
 }
 

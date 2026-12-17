@@ -10,6 +10,7 @@ use ryo_ryoql::program::types::WrittenProgram;
 use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
 use ryo_ryoql::ryo_ql_syntax::errors::SyntaxError;
 use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use ryo_ryoql::ryo_ql_syntax::schema::CatalogSources;
 use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use std::hint;
 
@@ -150,9 +151,7 @@ pub(crate) fn syntax_fragment(bencher: Bencher<'_, '_>, size: u16) -> Result<(),
     let first = docs
         .first()
         .ok_or_else(|| ReplayError::new("missing LOG009"))?;
-    let inputs = (<&QueryModuleCatalog>::from(&first.text))
-        .into_iter()
-        .collect::<Vec<_>>();
+    let inputs = CatalogSources::from(<&QueryModuleCatalog>::from(&first.text)).collect::<Vec<_>>();
     assert_eq!(
         inputs.len(),
         usize::from(BASE_INPUTS),

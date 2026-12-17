@@ -7,6 +7,7 @@ use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CheckedQuery;
 use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
+use ryo_ryoql::ryo_ql_syntax::schema::CatalogSources;
 use ryo_ryoql::ryo_ql_syntax::schema::{
     QueryBundle, QueryModuleCatalog, QueryModuleSource, RyoQlQuery,
 };
@@ -33,8 +34,7 @@ impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for Checkin
             .clone();
         let primary_id = <&QuerySourceId>::from(&request.text).to_string();
         let mut found = false;
-        let documents = (<&QueryModuleCatalog>::from(&request.text))
-            .into_iter()
+        let documents = CatalogSources::from(<&QueryModuleCatalog>::from(&request.text))
             .map(|source| {
                 let id = QueryView::from((source.id).as_ref());
                 if <&str>::from(id).rsplit('/').next() == Some(mutations.checking_fragment.as_str())

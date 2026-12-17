@@ -1,6 +1,7 @@
 //! A call's arguments are read as the types their parameters declare, and bound parameters are substituted.
 use super::interface::BindingServicePort as _;
 use crate::binding::types::BoundArguments;
+use crate::binding::types::CallSite;
 use crate::binding::types::FragmentBindingKey;
 use crate::cases_test as cases;
 use crate::check::errors::CheckError;
@@ -62,12 +63,14 @@ fn subject(scenario: Input) -> Value {
     match scenario {
         Scenario::NumberForInteger | Scenario::TextForInteger => match binder.bind_arguments(
             &[],
-            &id,
+            CallSite {
+                source: &id,
+                trace: &[],
+            },
             &parsed.fragments[&id],
             call,
             &[],
             &inherited,
-            &[],
         ) {
             Ok(answer) => {
                 answer.parameters.0.get("limit") == Some(&ArgumentValue::Number(Integer::from(1)))
@@ -93,8 +96,10 @@ fn subject(scenario: Input) -> Value {
                     call,
                     &inherited,
                     &[],
-                    &id,
-                    &[],
+                    CallSite {
+                        source: &id,
+                        trace: &[],
+                    },
                     ParameterCheck::Lenient,
                 )
                 .expect("lenient binding");

@@ -2,6 +2,7 @@
 use super::interface::CheckServicePort;
 use super::service::CheckService;
 use crate::binding::interface::BindingServicePort;
+use crate::check::types::{CallBinding, CheckCatalogs, InputChecks, ModuleChecks};
 use crate::checking::interface::CheckingServicePort;
 use crate::conditions::interface::ConditionsServicePort;
 use crate::expanding::interface::ExpandingServicePort;
@@ -19,34 +20,24 @@ use ryo_relations::catalog::interface::CatalogServicePort;
 #[must_use = "use this service to process queries"]
 pub fn new(
     syntax: impl RyoQlSyntaxServicePort,
-    catalog: impl CatalogServicePort + Send + Sync,
-    operators: impl OperatorCatalogServicePort + Send + Sync,
-    conditions: impl ConditionsServicePort,
-    inputs: impl ObservationInputsServicePort,
-    validation: impl ValidationServicePort,
-    binding: impl BindingServicePort,
-    checking: impl CheckingServicePort,
-    expanding: impl ExpandingServicePort,
-    linking: impl LinkingServicePort,
-    operation_shapes: impl OperationShapesServicePort,
-    remapping: impl RemappingServicePort,
-    rooting: impl RootingServicePort,
+    catalogs: CheckCatalogs<
+        impl CatalogServicePort + Send + Sync,
+        impl OperatorCatalogServicePort + Send + Sync,
+        impl OperationShapesServicePort,
+    >,
+    checks: InputChecks<
+        impl ConditionsServicePort,
+        impl ObservationInputsServicePort,
+        impl ValidationServicePort,
+    >,
+    modules: ModuleChecks<
+        impl CheckingServicePort,
+        impl ExpandingServicePort,
+        impl LinkingServicePort,
+        impl RootingServicePort,
+    >,
+    calls: CallBinding<impl BindingServicePort, impl RemappingServicePort>,
     instruments: impl Instruments,
 ) -> impl CheckServicePort {
-    CheckService::new(
-        syntax,
-        catalog,
-        operators,
-        conditions,
-        inputs,
-        validation,
-        binding,
-        checking,
-        expanding,
-        linking,
-        operation_shapes,
-        remapping,
-        rooting,
-        instruments,
-    )
+    CheckService::new(syntax, catalogs, checks, modules, calls, instruments)
 }

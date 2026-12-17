@@ -1,6 +1,7 @@
 //! Replay a truncated assignment refusal and compare checked syntax paths with pinned linked plans.
 use super::check;
 use instrumentation::Instruments;
+use ryo_ryoql::ryo_ql_syntax::schema::CatalogSources;
 
 use crate::fixtures;
 use ryo_operators::compare::types::SourceAlias;
@@ -366,8 +367,7 @@ impl<K: Instruments, I: ProgramTextServicePort + 'static> ReplayCase<K, I> for M
             .into_iter()
             .next()
             .ok_or_else(|| ReplayError::new("missing primary root"))?;
-        let source = (<&QueryModuleCatalog>::from(&request.text))
-            .into_iter()
+        let source = CatalogSources::from(<&QueryModuleCatalog>::from(&request.text))
             .next()
             .ok_or_else(|| ReplayError::new("missing primary fragment"))?;
         let prefix = format!("FRAGMENT\t{}\t", source.name);

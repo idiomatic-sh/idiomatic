@@ -100,7 +100,7 @@ fn misread(name: &str, text: &str) -> usize {
     match name {
         "program" => documents.read_program(text.into()).map_or(1, |_| 0),
         "fragment_program" => documents.read_module(text.into()).map_or(1, |_| 0),
-        "fragment_line"
+        "parse_fragment_line"
         | "fragment_input_line"
         | "fragment_output_line"
         | "fragment_return_line" => whole(|cursor| lines.fragment_line(cursor), text),
@@ -108,10 +108,9 @@ fn misread(name: &str, text: &str) -> usize {
             |cursor| lines.fragment_line(cursor),
             &format!("output {text};"),
         ),
-        "line" | "import_line" | "parameter_line" | "step_line" | "emit_line" | "observe_line" => {
-            whole(|cursor| lines.line(cursor), text)
-        }
-        "expression" | "select" => expression(text),
+        "parse_line" | "import_line" | "parameter_line" | "step_line" | "emit_line"
+        | "observe_line" => whole(|cursor| lines.line(cursor), text),
+        "parse_expression" | "select" => expression(text),
         "select_column" => expression(&format!("select {text} from l")),
         "source" => expression(&format!("select * from {text}")),
         "join" | "filters" => expression(&format!("select * from l{text}")),
@@ -133,7 +132,7 @@ fn misread(name: &str, text: &str) -> usize {
         "operand" => whole(|cursor| tokens.operand(cursor), text),
         "function" => whole(|cursor| tokens.function(cursor), text),
         "column_reference" => whole(|cursor| tokens.column_reference(cursor), text),
-        "call" => whole(|input| tokens.call(input), text),
+        "parse_call" => whole(|input| tokens.call(input), text),
         "number" => whole(|cursor| tokens.number(cursor), text),
         "name_or_string" => whole(|cursor| tokens.name_or_string(cursor), text),
         "quoted" => whole(|cursor| tokens.quoted(cursor), text),

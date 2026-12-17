@@ -123,3 +123,47 @@ pub enum RefusedKind {
     /// Other invalid query.
     Invalid,
 }
+
+/// Relation metadata, operator resolution and shape discovery.
+#[derive(Debug)]
+pub struct CheckCatalogs<C, O, L> {
+    /// Resolve built-in relation descriptions.
+    pub catalog: C,
+    /// Look up registered operations.
+    pub operators: O,
+    /// Inspect operator input and output shapes.
+    pub operation_shapes: L,
+}
+
+/// Comparison lookup, observation input checks and validation.
+#[derive(Debug)]
+pub struct InputChecks<T, V, A> {
+    /// Locate bound comparison sites.
+    pub conditions: T,
+    /// Validate observation inputs.
+    pub inputs: V,
+    /// Check references and argument types.
+    pub validation: A,
+}
+
+/// Import validation, expansion, linking and attribution.
+#[derive(Debug)]
+pub struct ModuleChecks<D, F, G, R> {
+    /// Check fragment names and imports.
+    pub checking: D,
+    /// Expand hygienic fragment calls.
+    pub expanding: F,
+    /// Resolve module targets and traces.
+    pub linking: G,
+    /// Attribute the root and assign identities.
+    pub rooting: R,
+}
+
+/// Fragment argument binding and substitution.
+#[derive(Debug)]
+pub struct CallBinding<B, M> {
+    /// Bind fragment arguments to parameters.
+    pub binding: B,
+    /// Rewrite references after expansion.
+    pub remapping: M,
+}

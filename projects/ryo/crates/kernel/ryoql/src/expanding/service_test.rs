@@ -22,6 +22,7 @@ use crate::query_tokens::types::StepSpelling;
 use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 enum Scenario {
@@ -142,12 +143,12 @@ fn root_imports_preserve_the_alias_and_reserve_the_first_unused_identity() {
             .iter()
             .map(|import| linker.resolve_import(&bundle.root.id, import))
             .collect(),
-        fragments: Default::default(),
+        fragments: BTreeMap::default(),
     };
     let checks = crate::checking::factory::new(Off).fragments_checked(
         &bundle,
         &root,
-        &Default::default(),
+        &BTreeMap::default(),
         graph,
     );
     let prepared = cases::expansion(Off)

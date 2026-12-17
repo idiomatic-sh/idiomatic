@@ -3,11 +3,13 @@ use super::errors::CheckError;
 use super::interface::CheckServicePort;
 use crate::binding::interface::BindingServicePort;
 use crate::binding::types::BoundArguments;
+use crate::binding::types::CallSite;
 use crate::check::types::BoundObservationInput;
 use crate::check::types::CheckedQuery;
 use crate::check::types::NamedRelationSchema;
 use crate::check::types::QueryRequest;
 use crate::check::types::QuerySummary;
+use crate::check::types::{CallBinding, CheckCatalogs, InputChecks, ModuleChecks};
 use crate::checking::interface::CheckingServicePort;
 use crate::checking::types::ImportGraph;
 use crate::conditions::interface::ConditionsServicePort;
@@ -118,22 +120,31 @@ impl<
 > CheckService<S, C, O, T, V, A, B, D, F, G, L, M, R, I>
 {
     /// Retain the selected dependencies for subsequent requests.
-    pub(super) const fn new(
+    pub(super) fn new(
         syntax: S,
-        catalog: C,
-        operators: O,
-        conditions: T,
-        inputs: V,
-        validation: A,
-        binding: B,
-        checking: D,
-        expanding: F,
-        linking: G,
-        operation_shapes: L,
-        remapping: M,
-        rooting: R,
+        catalogs: CheckCatalogs<C, O, L>,
+        checks: InputChecks<T, V, A>,
+        modules: ModuleChecks<D, F, G, R>,
+        calls: CallBinding<B, M>,
         instruments: I,
     ) -> Self {
+        let CheckCatalogs {
+            catalog,
+            operators,
+            operation_shapes,
+        } = catalogs;
+        let InputChecks {
+            conditions,
+            inputs,
+            validation,
+        } = checks;
+        let ModuleChecks {
+            checking,
+            expanding,
+            linking,
+            rooting,
+        } = modules;
+        let CallBinding { binding, remapping } = calls;
         Self {
             syntax,
             catalog,
@@ -302,8 +313,7 @@ impl<
             call,
             bindings,
             preceding,
-            source,
-            trace,
+            CallSite { source, trace },
             strictness,
         )
     }
@@ -452,12 +462,11 @@ impl<
         })?;
         let bound = self.binding.bind_arguments(
             state.root_parameters,
-            source,
+            CallSite { source, trace },
             fragment,
             call,
             preceding,
             inherited,
-            trace,
         )?;
         let step_identities = self.expanding.identities(
             fragment,

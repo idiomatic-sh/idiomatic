@@ -5,6 +5,7 @@ use dhat::Profiler;
 use instrumentation::Off;
 use ryo_ryoql::binding::interface::BindingServicePort as _;
 use ryo_ryoql::binding::types::BoundArguments;
+use ryo_ryoql::binding::types::CallSite;
 use ryo_ryoql::query_syntax::types::Expression;
 use ryo_ryoql::query_tokens::types::QuerySourceId;
 use ryo_ryoql::query_tokens::types::QueryView;
@@ -37,12 +38,14 @@ fn allocation_budget() {
             service
                 .bind_arguments(
                     &[],
-                    &id,
+                    CallSite {
+                        source: &id,
+                        trace: &[],
+                    },
                     &fragment,
                     call,
                     &[],
                     &BoundArguments::default(),
-                    &[],
                 )
                 .expect("bind")
         });

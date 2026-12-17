@@ -66,7 +66,7 @@ impl<'i, Tokens: for<'s> QueryTokensServicePort<'s, QueryCursor<'s>, GrammarFaul
 {
     fn expression(&self, input: &mut QueryCursor<'i>) -> Result<Expression, GrammarFault> {
         let mut stream = ryo_ql_syntax_constants::stream(*input)?;
-        let result = self.expression(&mut stream);
+        let result = self.parse_expression(&mut stream);
         ryo_ql_syntax_constants::finish(input, stream, result)
     }
 }
@@ -74,7 +74,7 @@ impl<Tokens: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>, 
     QuerySyntaxService<QuerySyntaxReaders<Tokens, I>>
 {
     /// The right side of a `let`: a `select` statement or an operation's call.
-    fn expression(&self, input: &mut LocatingSlice<&str>) -> ModalResult<Expression> {
+    fn parse_expression(&self, input: &mut LocatingSlice<&str>) -> ModalResult<Expression> {
         let parse_select = |cursor: &mut LocatingSlice<_>| self.select(cursor);
         let point = concat!(module_path!(), stringify!(::expression)).into();
         self.readers.instruments.measure(point, || {

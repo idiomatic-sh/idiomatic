@@ -3,6 +3,7 @@ use super::interface::BindingServicePort;
 use super::types::SuppliedName;
 use crate::binding::types::Bindings;
 use crate::binding::types::BoundArguments;
+use crate::binding::types::CallSite;
 use crate::binding::types::FragmentBindingKey;
 use crate::binding::types::ScalarMatch;
 use crate::linking::errors::LinkingError;
@@ -45,13 +46,13 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
     fn bind_arguments(
         &self,
         root_parameters: &[ParameterDeclaration],
-        source: &QuerySourceId,
+        site: CallSite<'_>,
         fragment: &FragmentProgram,
         call: &Call,
         preceding: &[StepName],
         inherited: &BoundArguments,
-        trace: &[QueryTraceSite],
     ) -> Result<BoundArguments, LinkingError> {
+        let CallSite { source, trace } = site;
         let point = concat!(module_path!(), stringify!(::bind_arguments)).into();
         self.instruments.measure(point, || {
             let mut given = BTreeMap::new();
@@ -143,10 +144,10 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
         call: &mut Call,
         bindings: &BoundArguments,
         preceding: &[StepName],
-        source: &QuerySourceId,
-        trace: &[QueryTraceSite],
+        site: CallSite<'_>,
         strictness: ParameterCheck,
     ) -> Result<(), LinkingError> {
+        let CallSite { source, trace } = site;
         let BoundArguments { inputs, parameters } = bindings;
         if strictness == ParameterCheck::Strict
             && let Some(parameter) = call

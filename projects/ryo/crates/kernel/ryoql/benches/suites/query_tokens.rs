@@ -15,6 +15,7 @@ use ryo_ryoql::query_tokens::types::GrammarFault;
 use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
 use ryo_ryoql::ryo_ql_syntax::errors::SyntaxError;
 use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use ryo_ryoql::ryo_ql_syntax::schema::CatalogSources;
 use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use ryo_ryoql::{
     program_line::{
@@ -137,8 +138,7 @@ pub(crate) fn verify_grammar(
     let literal = tokens
         .string(&mut QueryCursor::from(quoted_source))
         .map_err(fault)?;
-    let entry = catalog
-        .into_iter()
+    let entry = CatalogSources::from(catalog)
         .find(|item| item.id.as_ref() == quoted.0)
         .ok_or_else(|| ReplayError::new("module not in capture"))?;
     if literal.as_ref() != quoted.0 {
@@ -163,8 +163,8 @@ pub(crate) fn verify_grammar(
         .map_err(fault)?;
     let call = tokens.call(&mut QueryCursor::from(text)).map_err(fault)?;
     if call.name.as_ref() != word.0
-        || !matches!(expression,Expression::Call(ref found) if found.name==call.name)
-        || !matches!(written.expression,Expression::Call(ref found) if found.name==call.name)
+        || !matches!(&expression,Expression::Call(found) if found.name==call.name)
+        || !matches!(&written.expression,Expression::Call(found) if found.name==call.name)
     {
         return Err(ReplayError::new("import and invocation differ"));
     }

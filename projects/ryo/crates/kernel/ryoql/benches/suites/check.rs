@@ -7,6 +7,7 @@ use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::{CallBinding, CheckCatalogs, InputChecks, ModuleChecks};
 use ryo_ryoql::check::types::{CheckedQuery, QueryRequest, QuerySummary};
 use ryo_ryoql::expanding::interface::ExpandingServicePort;
 use ryo_ryoql::parse::interface::ParseServicePort as _;
@@ -532,22 +533,33 @@ where
 {
     ryo_ryoql::check::factory::new(
         ryo_ryoql::ryo_ql_syntax::factory::new(grammar(kit.clone()), kit.clone()),
-        relations(kit.clone()),
-        operators(kit.clone()),
-        ryo_ryoql::conditions::factory::new(kit.clone()),
-        ryo_ryoql::observation_inputs::factory::new(kit.clone()),
-        ryo_ryoql::validation::factory::new(
-            relations(kit.clone()),
-            operators(kit.clone()),
-            kit.clone(),
-        ),
-        ryo_ryoql::binding::factory::new(kit.clone()),
-        ryo_ryoql::checking::factory::new(kit.clone()),
-        expansion(kit.clone()),
-        ryo_ryoql::linking::factory::new(kit.clone()),
-        ryo_ryoql::operation_shapes::factory::new(operators(kit.clone()), kit.clone()),
-        ryo_ryoql::remapping::factory::new(kit.clone()),
-        ryo_ryoql::rooting::factory::new(operators(kit.clone()), kit.clone()),
+        CheckCatalogs {
+            catalog: relations(kit.clone()),
+            operators: operators(kit.clone()),
+            operation_shapes: ryo_ryoql::operation_shapes::factory::new(
+                operators(kit.clone()),
+                kit.clone(),
+            ),
+        },
+        InputChecks {
+            conditions: ryo_ryoql::conditions::factory::new(kit.clone()),
+            inputs: ryo_ryoql::observation_inputs::factory::new(kit.clone()),
+            validation: ryo_ryoql::validation::factory::new(
+                relations(kit.clone()),
+                operators(kit.clone()),
+                kit.clone(),
+            ),
+        },
+        ModuleChecks {
+            checking: ryo_ryoql::checking::factory::new(kit.clone()),
+            expanding: expansion(kit.clone()),
+            linking: ryo_ryoql::linking::factory::new(kit.clone()),
+            rooting: ryo_ryoql::rooting::factory::new(operators(kit.clone()), kit.clone()),
+        },
+        CallBinding {
+            binding: ryo_ryoql::binding::factory::new(kit.clone()),
+            remapping: ryo_ryoql::remapping::factory::new(kit.clone()),
+        },
         kit,
     )
 }

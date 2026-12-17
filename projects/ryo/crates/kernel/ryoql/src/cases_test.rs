@@ -1,6 +1,7 @@
 //! Compose the real grammar and checker over the selected instrument.
 use crate::check::interface::CheckServicePort;
 use crate::check::types::QueryRequest;
+use crate::check::types::{CallBinding, CheckCatalogs, InputChecks, ModuleChecks};
 use crate::expanding::interface::ExpandingServicePort;
 use crate::linking::interface::LinkingServicePort;
 use crate::program_text::interface::ProgramTextServicePort;
@@ -61,28 +62,42 @@ where
 {
     checker_with_linker(kit.clone(), crate::linking::factory::new(kit))
 }
-pub(crate) fn checker_with_linker<I: Instruments>(
+pub(crate) fn checker_with_linker<I>(
     kit: I,
     linker: impl LinkingServicePort,
-) -> impl CheckServicePort {
+) -> impl CheckServicePort
+where
+    I: Instruments,
+{
     crate::check::factory::new(
         crate::ryo_ql_syntax::factory::new(grammar(kit.clone()), kit.clone()),
-        relations(kit.clone()),
-        operators(kit.clone()),
-        crate::conditions::factory::new(kit.clone()),
-        crate::observation_inputs::factory::new(kit.clone()),
-        crate::validation::factory::new(
-            relations(kit.clone()),
-            operators(kit.clone()),
-            kit.clone(),
-        ),
-        crate::binding::factory::new(kit.clone()),
-        crate::checking::factory::new(kit.clone()),
-        expansion(kit.clone()),
-        linker,
-        crate::operation_shapes::factory::new(operators(kit.clone()), kit.clone()),
-        crate::remapping::factory::new(kit.clone()),
-        crate::rooting::factory::new(operators(kit.clone()), kit.clone()),
+        CheckCatalogs {
+            catalog: relations(kit.clone()),
+            operators: operators(kit.clone()),
+            operation_shapes: crate::operation_shapes::factory::new(
+                operators(kit.clone()),
+                kit.clone(),
+            ),
+        },
+        InputChecks {
+            conditions: crate::conditions::factory::new(kit.clone()),
+            inputs: crate::observation_inputs::factory::new(kit.clone()),
+            validation: crate::validation::factory::new(
+                relations(kit.clone()),
+                operators(kit.clone()),
+                kit.clone(),
+            ),
+        },
+        ModuleChecks {
+            checking: crate::checking::factory::new(kit.clone()),
+            expanding: expansion(kit.clone()),
+            linking: linker,
+            rooting: crate::rooting::factory::new(operators(kit.clone()), kit.clone()),
+        },
+        CallBinding {
+            binding: crate::binding::factory::new(kit.clone()),
+            remapping: crate::remapping::factory::new(kit.clone()),
+        },
         kit,
     )
 }

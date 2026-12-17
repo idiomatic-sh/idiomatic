@@ -7,6 +7,7 @@ use ryo_ryoql::checking::types::ImportGraph;
 use ryo_ryoql::query_tokens::types::QueryView;
 use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
+use std::collections::BTreeMap;
 const ROOT: &str =
     r#"let hits=select * from "function" where kind="node"; emit hits subject file key(file);"#;
 #[test]
@@ -24,7 +25,7 @@ fn public_contract() {
             .fragments_checked(
                 &request.text,
                 &program,
-                &Default::default(),
+                &BTreeMap::default(),
                 ImportGraph::default(),
             )
             .expect("valid")

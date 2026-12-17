@@ -9,6 +9,7 @@ use crate::query_tokens::types::QueryView;
 use crate::ryo_ql_syntax::errors::QueryBundleError;
 use crate::ryo_ql_syntax::errors::SyntaxError;
 use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use crate::ryo_ql_syntax::schema::CatalogSources;
 use crate::ryo_ql_syntax::schema::QueryBundle;
 use crate::ryo_ql_syntax::schema::QueryModuleCatalog;
 use crate::ryo_ql_syntax::schema::QueryModuleSource;
@@ -99,7 +100,7 @@ pub(crate) const GRAMMAR: &[GrammarLine] = &[
         example: "let found = select * from \"function\"; emit found subject \"file\" key(\"span\");",
     },
     GrammarLine {
-        name: "line",
+        name: "parse_line",
         form: "import_line | parameter_line | step_line | observe_line | emit_line",
         example: "let found = select * from \"function\";",
     },
@@ -114,7 +115,7 @@ pub(crate) const GRAMMAR: &[GrammarLine] = &[
         example: "input rows: relation<id: node>; output relation<id: node>; let result = select id from rows; return result;",
     },
     GrammarLine {
-        name: "fragment_line",
+        name: "parse_fragment_line",
         form: "import_line | fragment_input_line | parameter_line | fragment_output_line | step_line | fragment_return_line",
         example: "input rows: relation<id: node>;",
     },
@@ -159,7 +160,7 @@ pub(crate) const GRAMMAR: &[GrammarLine] = &[
         example: "emit found subject \"file\" key(\"span\");",
     },
     GrammarLine {
-        name: "expression",
+        name: "parse_expression",
         form: "select | call",
         example: "select * from \"function\"",
     },
@@ -269,7 +270,7 @@ pub(crate) const GRAMMAR: &[GrammarLine] = &[
         example: "l.\"span\"",
     },
     GrammarLine {
-        name: "call",
+        name: "parse_call",
         form: "word \"(\" [ argument { \",\" argument } [ \",\" ] ] \")\", word being an operator",
         example: "project(from=found, columns=[\"path\"])",
     },
@@ -364,8 +365,7 @@ fn bundle_uses_the_selected_grammar_for_root_and_fragment() {
         "root placeholder",
         &cases::catalog(&[("chosen", "module placeholder")]),
     );
-    let id = (<&QueryModuleCatalog>::from(&request.text))
-        .into_iter()
+    let id = CatalogSources::from(<&QueryModuleCatalog>::from(&request.text))
         .next()
         .expect("named document")
         .id;

@@ -6,6 +6,7 @@ use crate::query_tokens::types::QueryView;
 use crate::ryo_ql_syntax::errors::QueryBundleError;
 use crate::ryo_ql_syntax::schema::CatalogContent;
 use crate::ryo_ql_syntax::schema::CatalogIdentity;
+use crate::ryo_ql_syntax::schema::CatalogSources;
 use crate::ryo_ql_syntax::schema::QueryBundle;
 use crate::ryo_ql_syntax::schema::QueryModuleCatalog;
 use crate::ryo_ql_syntax::schema::QueryModuleSource;
@@ -42,8 +43,7 @@ fn source_and_module_catalog_preserve_bytes_order_and_identity() {
     );
     assert_eq!(keys.get(&CatalogIdentity::from(&equal)), Some(&1_u8));
     assert_eq!(keys.get(&CatalogIdentity::from(&different)), None);
-    let docs = (&catalog)
-        .into_iter()
+    let docs = CatalogSources::from(&catalog)
         .map(|source| {
             (
                 source.id.to_string(),

@@ -3,14 +3,20 @@ use super::check;
 use super::check::Input;
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_ryoql::binding::types::CallSite;
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::check::types::{CallBinding, ModuleChecks, QueryRequest};
 use ryo_ryoql::checking::types::ImportGraph;
+use ryo_ryoql::expanding::types::PreparedRootLink;
+use ryo_ryoql::linking::types::LinkedCall;
+use ryo_ryoql::program::types::{FragmentProgram, ParsedQueryBundle};
 use ryo_ryoql::query_syntax::types::{
     ArgumentValue, Condition, Expression, SourceReference, WrittenOperand,
 };
 use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
+use ryo_ryoql::query_tokens::types::{StepIdentity, StepName};
 use ryo_ryoql::ryo_ql_syntax::schema::{QueryBundle, QueryModuleCatalog, RyoQlQuery};
 use ryo_ryoql::{
     binding::{interface::BindingServicePort, types::BoundArguments},
@@ -23,6 +29,7 @@ use ryo_ryoql::{
     rooting::interface::RootingServicePort,
     ryo_ql_syntax::interface::RyoQlSyntaxServicePort,
 };
+use std::collections::BTreeMap;
 
 /// Replay the authenticated bound fragment input spans expectation.
 pub(crate) struct BindingReplay;
@@ -174,66 +181,24 @@ pub(super) fn verify_bound(
 pub(crate) fn verify_invocation(
     capture: &Capture,
     expected: &[String],
-    syntax: impl RyoQlSyntaxServicePort,
-    program: impl ProgramServicePort,
-    checking: impl CheckingServicePort,
-    rooting: impl RootingServicePort,
-    expand: impl ExpandingServicePort,
-    linker: impl LinkingServicePort,
-    binder: impl BindingServicePort,
-    remapping: impl RemappingServicePort,
+    syntax: &impl RyoQlSyntaxServicePort,
+    program: &impl ProgramServicePort,
+    modules: &ModuleChecks<
+        impl CheckingServicePort,
+        impl ExpandingServicePort,
+        impl LinkingServicePort,
+        impl RootingServicePort,
+    >,
+    calls: &CallBinding<impl BindingServicePort, impl RemappingServicePort>,
 ) -> Result<(), ReplayError> {
     let request = crate::fixtures::invocation(capture)?;
     let mut bundle = syntax
         .read_bundle(&request.text)
         .map_err(|error| ReplayError::new(format!("expected captured invocation: {error:?}")))?;
-    let root = &mut bundle.root;
     let root_id = <&QuerySourceId>::from(&request.text);
 
-    program.assign_root(&mut root.steps, &mut root.emit.step, &mut root.observations);
-
-    rooting.assign_root_identities(root);
-    let graph = ImportGraph {
-        root: root
-            .imports
-            .iter()
-            .map(|import| linker.resolve_import(root_id, import))
-            .collect(),
-        fragments: bundle
-            .fragments
-            .iter()
-            .map(|(id, fragment)| {
-                (
-                    id.clone(),
-                    fragment
-                        .imports
-                        .iter()
-                        .map(|import| linker.resolve_import(id, import))
-                        .collect(),
-                )
-            })
-            .collect(),
-    };
-    let checks = checking.fragments_checked(&request.text, root, &bundle.fragments, graph);
-    let mut prepared = expand
-        .prepare_root_link(&request.text, root, checks)
-        .map_err(|error| ReplayError::new(error.to_string()))?;
-    if &prepared.root_id != root_id {
-        return Err(ReplayError::new("changed invocation source id"));
-    }
-    rooting
-        .bind_declared_sources(
-            root,
-            &request.observations,
-            &prepared.root_imports,
-            &bundle.fragments,
-            root_id,
-        )
-        .map_err(|error| ReplayError::new(error.to_string()))?;
-    rooting.attribute_root(root, root_id);
-    if root.step_origins.len() != 1 {
-        return Err(ReplayError::new("unexpected root"));
-    }
+    let mut prepared = prepare_root(&request, &mut bundle, program, modules)?;
+    let root = &mut bundle.root;
     let step = root
         .steps
         .first_mut()
@@ -241,7 +206,8 @@ pub(crate) fn verify_invocation(
     let Expression::Call(call) = &mut step.expression else {
         return Err(ReplayError::new("expected captured call"));
     };
-    let linked = linker
+    let invocation = modules
+        .linking
         .link_call(
             root_id,
             prepared
@@ -252,45 +218,52 @@ pub(crate) fn verify_invocation(
             call.span,
             &[],
         )
-        .map_err(|error| ReplayError::new(format!("expected linked invocation: {error:?}")))?;
+        .map_err(|error| ReplayError::new(format!("expected invocation invocation: {error:?}")))?;
     let fragment = bundle
         .fragments
-        .get_mut(&linked.target)
+        .get_mut(&invocation.target)
         .ok_or_else(|| ReplayError::new("missing captured module"))?;
     program.assign_fragment(&mut fragment.steps, &mut fragment.result.step);
 
     let inherited = BoundArguments::default();
-    binder
+    calls
+        .binding
         .remap_call_with_inputs(
             &[],
             call,
             &inherited,
             &[],
-            root_id,
-            &[],
+            CallSite {
+                source: root_id,
+                trace: &[],
+            },
             ParameterCheck::Strict,
         )
         .map_err(|error| ReplayError::new(format!("expected literal inputs: {error:?}")))?;
-    let bound = binder
+    let bound = calls
+        .binding
         .bind_arguments(
             &[],
-            &linked.target,
+            CallSite {
+                source: &invocation.target,
+                trace: &invocation.trace,
+            },
             fragment,
             call,
             &[],
             &inherited,
-            &linked.trace,
         )
         .map_err(|error| ReplayError::new(format!("expected both inputs: {error:?}")))?;
     if bound.parameters.0.len() != fragment.parameters.len() {
         return Err(ReplayError::new("unexpected bound"));
     }
-    let identities = expand
+    let identities = modules
+        .expanding
         .identities(
             fragment,
-            &linked.target,
+            &invocation.target,
             &step.name,
-            &linked.trace,
+            &invocation.trace,
             &mut prepared.next,
             call.span,
         )
@@ -298,6 +271,93 @@ pub(crate) fn verify_invocation(
     if identities.len() != fragment.steps.len() {
         return Err(ReplayError::new("unexpected identities"));
     }
+    verify_contract(
+        expected,
+        fragment,
+        &bound,
+        &identities,
+        &invocation,
+        &step.name,
+        (&modules.expanding, &calls.remapping),
+    )
+}
+
+/// Prepare the resolved aliases and confirm the caller's root attribution.
+fn prepare_root(
+    request: &QueryRequest,
+    bundle: &mut ParsedQueryBundle,
+    program: &impl ProgramServicePort,
+    modules: &ModuleChecks<
+        impl CheckingServicePort,
+        impl ExpandingServicePort,
+        impl LinkingServicePort,
+        impl RootingServicePort,
+    >,
+) -> Result<PreparedRootLink, ReplayError> {
+    let root_id = <&QuerySourceId>::from(&request.text);
+    let root = &mut bundle.root;
+    program.assign_root(&mut root.steps, &mut root.emit.step, &mut root.observations);
+
+    modules.rooting.assign_root_identities(root);
+    let graph = ImportGraph {
+        root: root
+            .imports
+            .iter()
+            .map(|import| modules.linking.resolve_import(root_id, import))
+            .collect(),
+        fragments: bundle
+            .fragments
+            .iter()
+            .map(|(id, fragment)| {
+                (
+                    id.clone(),
+                    fragment
+                        .imports
+                        .iter()
+                        .map(|import| modules.linking.resolve_import(id, import))
+                        .collect(),
+                )
+            })
+            .collect(),
+    };
+    let checks = modules
+        .checking
+        .fragments_checked(&request.text, root, &bundle.fragments, graph);
+    let prepared = modules
+        .expanding
+        .prepare_root_link(&request.text, root, checks)
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    if &prepared.root_id != root_id {
+        return Err(ReplayError::new("changed invocation source id"));
+    }
+    modules
+        .rooting
+        .bind_declared_sources(
+            root,
+            &request.observations,
+            &prepared.root_imports,
+            &bundle.fragments,
+            root_id,
+        )
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    modules.rooting.attribute_root(root, root_id);
+    if root.step_origins.len() != 1 {
+        return Err(ReplayError::new("unexpected root"));
+    }
+
+    Ok(prepared)
+}
+
+/// Compare the remapped relation and scalar substitution with the recorded contract.
+fn verify_contract(
+    expected: &[String],
+    fragment: &mut FragmentProgram,
+    bound: &BoundArguments,
+    identities: &BTreeMap<StepIdentity, StepIdentity>,
+    invocation: &LinkedCall,
+    step: &StepName,
+    (expansion, remapping): (&impl ExpandingServicePort, &impl RemappingServicePort),
+) -> Result<(), ReplayError> {
     let Expression::Select(select) = &mut fragment
         .steps
         .first_mut()
@@ -309,11 +369,11 @@ pub(crate) fn verify_invocation(
     remapping
         .remap_select(
             select,
-            &identities,
+            identities,
             &bound.inputs,
             &bound.parameters,
-            &linked.target,
-            &linked.trace,
+            &invocation.target,
+            &invocation.trace,
         )
         .map_err(|error| ReplayError::new(format!("expected bound source: {error:?}")))?;
     let SourceReference::Relation(source) = &select.from.reference else {
@@ -325,13 +385,13 @@ pub(crate) fn verify_invocation(
     let WrittenOperand::Text(literal) = &filter.right else {
         return Err(ReplayError::new("expected a bound scalar"));
     };
-    let tail = format!("{}\t{}\t{}", step.name.0, source.as_ref(), literal.as_ref());
-    let trace = QueryTrace::from(linked.trace.to_vec());
-    let contract = expand
+    let tail = format!("{}\t{}\t{}", step.0, source.as_ref(), literal.as_ref());
+    let trace = QueryTrace::from(invocation.trace.to_vec());
+    let contract = expansion
         .contract(
             fragment,
-            &linked.target,
-            &step.name,
+            &invocation.target,
+            step,
             &trace,
             &fragment.steps,
             &bound.inputs,

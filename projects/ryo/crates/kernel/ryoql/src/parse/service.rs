@@ -12,6 +12,7 @@ use crate::parse::types::UnreadFragment;
 use crate::program::types::FragmentProgram;
 use crate::program::types::WrittenProgram;
 use crate::query_tokens::types::QuerySourceId;
+use crate::ryo_ql_syntax::schema::CatalogSources;
 
 use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
 use crate::ryo_ql_syntax::schema::QueryModuleCatalog;
@@ -139,8 +140,7 @@ impl<S: RyoQlSyntaxServicePort, I: Instruments> ParseServicePort for ParseServic
     fn modules(&self, catalog: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment> {
         let point = PointName::from(RyoqlPoint::ParseModules);
         let start = self.instruments.enter(point);
-        let result = catalog
-            .into_iter()
+        let result = CatalogSources::from(catalog)
             .map(|source| {
                 self.syntax
                     .read_fragment(source.id, source.text)

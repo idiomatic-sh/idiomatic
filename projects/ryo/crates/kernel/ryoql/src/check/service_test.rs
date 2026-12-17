@@ -8,6 +8,7 @@ use crate::cases_test::ROOT;
 use crate::check::types::BoundObservationInput;
 use crate::check::types::NamedRelationSchema;
 use crate::check::types::RefusedQuery;
+use crate::check::types::{CallBinding, CheckCatalogs, InputChecks, ModuleChecks};
 use crate::conditions::interface::ConditionsServicePort;
 use crate::linking::errors::LinkingError;
 use crate::linking::interface::LinkingServicePort;
@@ -498,22 +499,30 @@ fn checker_uses_the_selected_locator_input_and_validation_services() {
     let recording = Recorder::default();
     let check = crate::check::factory::new(
         crate::ryo_ql_syntax::factory::new(cases::grammar(Off), Off),
-        cases::relations(Off),
-        cases::operators(Off),
-        EmitOriginLocator,
-        crate::observation_inputs::factory::new(recording.clone()),
-        crate::validation::factory::new(
-            cases::relations(Off),
-            cases::operators(Off),
-            recording.clone(),
-        ),
-        crate::binding::factory::new(Off),
-        crate::checking::factory::new(Off),
-        cases::expansion(Off),
-        crate::linking::factory::new(Off),
-        crate::operation_shapes::factory::new(cases::operators(Off), Off),
-        crate::remapping::factory::new(Off),
-        crate::rooting::factory::new(cases::operators(Off), Off),
+        CheckCatalogs {
+            catalog: cases::relations(Off),
+            operators: cases::operators(Off),
+            operation_shapes: crate::operation_shapes::factory::new(cases::operators(Off), Off),
+        },
+        InputChecks {
+            conditions: EmitOriginLocator,
+            inputs: crate::observation_inputs::factory::new(recording.clone()),
+            validation: crate::validation::factory::new(
+                cases::relations(Off),
+                cases::operators(Off),
+                recording.clone(),
+            ),
+        },
+        ModuleChecks {
+            checking: crate::checking::factory::new(Off),
+            expanding: cases::expansion(Off),
+            linking: crate::linking::factory::new(Off),
+            rooting: crate::rooting::factory::new(cases::operators(Off), Off),
+        },
+        CallBinding {
+            binding: crate::binding::factory::new(Off),
+            remapping: crate::remapping::factory::new(Off),
+        },
         Off,
     );
     let mut input = cases::request(ROOT, &cases::catalog(&[]));
