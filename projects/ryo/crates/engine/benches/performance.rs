@@ -40,6 +40,9 @@ mod scan_worker;
 #[path = "../tests/support/worker/builder.rs"]
 mod worker;
 
+/// Measured file-local project tables and screening witnesses.
+#[path = "performance/population/bench.rs"]
+mod population;
 /// Production program builders for the 3-rule benchmark suite.
 #[path = "performance/programs/bench.rs"]
 mod programs;
@@ -98,7 +101,10 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<JoinHandovers, _>(&dir, JoinHandovers::bind)?;
     suite.run_corpus_matrix_with::<ProjectFiles, _>(&dir, ProjectFiles::bind)?;
     suite.run_corpus_matrix_with::<LastReaders, _>(&dir, LastReaders::bind)?;
-    suite.run_corpus_matrix_with::<PackCarried, _>(&dir, PackCarried::bind)?;
+    suite.run_corpus_matrix_with::<population::FileTablesReplay, _>(&dir, |kit| {
+        population::bind(&kit)
+    })?;
+    suite.run_corpus_matrix_with::<PackCarried, _>(&dir, |kit| PackCarried::bind(&kit))?;
     suite.run_corpus_matrix_with::<OpenProjectTables, _>(&dir, OpenProjectTables::bind)?;
     suite.run_corpus_matrix_with::<SpreadJobs, _>(&dir, SpreadJobs::bind)?;
     suite

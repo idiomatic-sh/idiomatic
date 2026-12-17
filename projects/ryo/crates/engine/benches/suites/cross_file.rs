@@ -2,6 +2,7 @@
 use super::scan;
 use crate::corpus::{EngineFixture, FixtureFile, ProjectionAnswers};
 use crate::fake_store::Store;
+use crate::population::BenchLanguagePort;
 use crate::walk::{EmptyHost, UNDECLARED_SCOPE};
 use crate::workers::Workers;
 use crate::{corpus, programs};
@@ -37,26 +38,15 @@ use ryo_engine::source_read::interface::SourceReadServicePort as CrossFileSource
 use ryo_engine::source_read::types::ProjectSource;
 use ryo_language::author::types::{
     EntryObservation, FilePath, GivenProjectInventory, ObservedEntries, ObservedEntryState,
-    ProjectEntries, ProjectSearchScope, RootPath, SourcePath, ToolMessage,
+    ProjectSearchScope, RootPath, SourcePath, ToolMessage,
 };
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
-use ryo_language::connection::concepts::language_port::errors::LanguageError;
-use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
-use ryo_language::connection::concepts::language_port::types::{
-    ManifestReading, ProjectAnswer, ProjectToRead,
-};
-use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_programs::load::types::{ProgramEmitView, ProgramPlanView, Programs};
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use std::collections::HashMap;
 
-use ryo_language::RowsServicePort as Rows;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
-use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
-use ryo_language::connection::concepts::vocabulary::types::LinkedNames;
-use ryo_language::connection::concepts::vocabulary::types::UnknownReasons;
 use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::completeness::types::AbsenceSensitivity;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
@@ -65,10 +55,8 @@ use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::lower::types::BindingSlice;
-use ryo_relations::catalog::schema::WorkspaceMemberRow;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::description::types::KindVocabularies;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -87,70 +75,15 @@ type BenchStore = Store;
 /// Shared store factory type used by cross-file benchmarks.
 type BenchStores = Store;
 /// The project has no per-file connections. Use the corpus worker type without opening a worker.
-fn empty_connections<I, D, O, T, A, Prefix, W>(
+pub(crate) fn empty_connections<I, D, O, T, A, Prefix, W>(
     _: &Workers<I, D, O, T, A, Prefix>,
     _: impl Fn(Arc<HashMap<u32, FixtureFile>>, I, D, T) -> Result<W, ReplayError>,
 ) -> [LanguageConnection<W, EmptyHost>; 0] {
     []
 }
 
-/// Corpus-backed [`LanguagePort`] emitting `WorkspaceMemberRow`s from manifest inventories.
-struct BenchLanguagePort<I, W>(
-    Vec<(u32, u32)>,
-    PhantomData<I>,
-    [LanguageConnection<W, EmptyHost>; 0],
-);
-impl<I: Instruments, W: WalkEngineServicePort> LanguagePort for BenchLanguagePort<I, W> {
-    type Walk = W;
-    type Project = EmptyHost;
-    type Instruments = I;
-    fn connections(&self) -> &[LanguageConnection<W, EmptyHost>] {
-        &self.2
-    }
-    fn kind_vocabularies(&self) -> KindVocabularies {
-        KindVocabularies(Vec::new())
-    }
-    fn linked(&self) -> LinkedNames {
-        LinkedNames(Vec::new())
-    }
-    fn project(
-        &self,
-        project: &ProjectToRead<'_>,
-        _: &mut Symbols,
-        rows: &mut ProjectFileRows,
-    ) -> Result<ProjectAnswer, LanguageError> {
-        let limit = u32::try_from(project.files.len()).unwrap_or(u32::MAX);
-        for &(ws, member) in &self.0 {
-            if ws < limit && member < limit {
-                Rows::<WorkspaceMemberRow>::write(
-                    rows,
-                    WorkspaceMemberRow {
-                        workspace: FileId::from(ws),
-                        package: FileId::from(member),
-                    },
-                );
-            }
-        }
-        Ok(ProjectAnswer {
-            refused: Vec::new(),
-            unlisted: Vec::new(),
-            consulted: Vec::new(),
-            observed_entries: project.observed_entries.as_ref().to_vec(),
-        })
-    }
-    fn project_entries(&self, _: &ProjectToRead<'_>) -> ProjectEntries {
-        ProjectEntries(Vec::new())
-    }
-    fn reads_manifest(&self, _: &FilePath) -> ManifestReading {
-        ManifestReading::NotRead
-    }
-    fn unknown_reasons(&self) -> UnknownReasons {
-        UnknownReasons(Vec::new())
-    }
-}
-
 /// [`MissingContribution`] and [`FileProject`] doubles for cross-file runs.
-struct BenchMissing;
+pub(crate) struct BenchMissing;
 impl MissingContribution for BenchMissing {
     fn missing_contribution(&self, _: &RootPath, path: &FilePath) -> ToolMessage {
         ToolMessage::from(format!("missing {}", path.as_ref()))
@@ -415,6 +348,7 @@ where
         memberships,
         PhantomData::<I>,
         empty_connections(&workers, crate::walk::corpus_numbered),
+        Arc::clone(&symbols),
     ));
     let writers = project_writing::factory::new(
         Arc::clone(&catalog),

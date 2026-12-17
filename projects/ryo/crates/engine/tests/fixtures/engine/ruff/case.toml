@@ -26,6 +26,7 @@ sha256 = "33cc24a9dc5108cfc9192a306a98a88e4b05a1761fbbcf0e14c4ef20d117e9e2"
 "engine.cross_file.carry.join" = "src/cross_file/concepts/carry/service.rs"
 "engine.cross_file.population.files" = "src/cross_file/concepts/project_collect/service.rs"
 "engine.cross_file.last_reader.count" = "src/cross_file/concepts/last_reader/service.rs"
+"engine.cross_file.population.file_tables" = "src/cross_file/concepts/population/service.rs"
 "engine.cross_file.pack" = "src/cross_file/concepts/packing/service.rs"
 "engine.cross_file.project.open" = "src/cross_file/concepts/project_writing/service.rs"
 "engine.cross_file.spread" = "src/spread/service.rs"
@@ -67,6 +68,7 @@ sha256 = "33cc24a9dc5108cfc9192a306a98a88e4b05a1761fbbcf0e14c4ef20d117e9e2"
 "engine.screen.checks.fact_words" = "src/screen/concepts/fact_words/service.rs"
 
 [batch_clocks]
+"engine.cross_file.population.file_tables" = "cross_file.population.file_tables"
 "engine.cross_file.pack" = "ryo_engine::cross_file::concepts::packing::service::pack"
 
 [operations]
@@ -81,6 +83,7 @@ sha256 = "33cc24a9dc5108cfc9192a306a98a88e4b05a1761fbbcf0e14c4ef20d117e9e2"
 "engine.cross_file.carry.join" = 1
 "engine.cross_file.population.files" = 1
 "engine.cross_file.last_reader.count" = 1
+"engine.cross_file.population.file_tables" = 6
 "engine.cross_file.pack" = 6
 "engine.cross_file.project.open" = 1
 "engine.cross_file.spread" = 1
@@ -601,6 +604,12 @@ calls = 1
 counts = { rows_out = 6 }
 
 [[points]]
+operation = "engine.cross_file.population.file_tables"
+point = "cross_file.population.file_tables"
+calls = 6
+counts = { rows_out = 6 }
+
+[[points]]
 operation = "engine.cross_file.pack"
 point = "ryo_engine::cross_file::concepts::packing::service::pack"
 calls = 6
@@ -1053,6 +1062,7 @@ counts = {}
 "engine.cross_file.carry.join" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
 "engine.cross_file.population.files" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
 "engine.cross_file.last_reader.count" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
+"engine.cross_file.population.file_tables" = ["module-identity-rows"]
 "engine.cross_file.pack" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
 "engine.cross_file.project.open" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]
 "engine.cross_file.spread" = ["cross-file-rules", "cross-file-joined-rows", "cross-file-dependencies", "cross-file-reach-whole", "cross-file-joined-answers"]

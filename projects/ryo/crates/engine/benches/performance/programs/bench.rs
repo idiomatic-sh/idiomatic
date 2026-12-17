@@ -409,3 +409,47 @@ fn programs_with_filter(present_word: &str, filter_name: PlanExpression) -> Prog
         rules: entries,
     })
 }
+
+/// Prepare a file-keyed module identity rule for the project slice replay.
+pub(crate) fn identity_program() -> Programs {
+    let rule = RuleOrdinal::from(0);
+    let plan = Plan {
+        relations: vec![PlanRelation {
+            name: RelationName::from("module-identity".to_owned()),
+            source: RelationSource::Catalog(Relation::ModuleIdentity),
+            shape: corpus::relation_shape(Relation::ModuleIdentity),
+        }],
+        rules: vec![PlannedRule {
+            rule,
+            steps: vec![OperatorCall::Base(RelationInput::from(0_u32))],
+            emit: RuleEmit::Written(PlanEmit {
+                step: StepNumber::from(0),
+                subject: EmitSubject::from("file".to_owned()),
+                key: vec![ColumnName::from("file".to_owned())],
+                subject_column: ColumnNumber::from(0),
+            }),
+            cut: RuleCut::FileLocal,
+            slice: RuleSlice::Unsliced,
+            scopes: vec![StepScope::PerFile],
+        }],
+        unplanned: Vec::new(),
+        indices: [(rule, Count::from(0_usize))].into_iter().collect(),
+    };
+    let words = worker::dictionaries(Off);
+    let mut dict = words.layer(&FrozenDictionary::default());
+    let absent = words.reserve(&mut dict, TextBytes::from(b"".as_slice()));
+    let entry = admit_local_rule(
+        &screening::build_lower(),
+        &prepare::preparation(worker::dictionaries(Off), Off),
+        &plan,
+        &mut dict,
+        0,
+        "module-identity",
+    );
+    Programs::from(ProgramParts {
+        symbols: words.freeze(dict),
+        absent,
+        catalogs: vec![plan],
+        rules: vec![entry],
+    })
+}
