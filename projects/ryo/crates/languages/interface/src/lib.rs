@@ -2,7 +2,6 @@
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
 // Provider vocabulary is limited to contracts and data. Implementation selection stays at the edge.
-pub use crate::connection::constants::UNRENDERED_LANGUAGE_REASON;
 pub use instrumentation::{CountName, Instruments, MeasurementCount, OutcomeName, PointName};
 pub use ryo_operators::operator_catalog::errors::{RenderContext, RenderReason};
 pub use ryo_operators::prepare::types::{ColumnSet, Demand};

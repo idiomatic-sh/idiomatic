@@ -19,7 +19,6 @@ use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
 use crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort as KeyedFillDispatch;
 use crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort as KeyedFillItem;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
-use crate::connection::constants::UNRENDERED_LANGUAGE_REASON;
 use crate::connection::errors::WalkError;
 use crate::connection::types::{
     FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent, NamedRequest,
@@ -290,7 +289,7 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments> Fi
         match W::Renderer::RENDER {
             Some(render) => render(self.worker, self.file, request, words),
             None => Ok(RenderOutcome::Unsupported(RenderReason::from(
-                UNRENDERED_LANGUAGE_REASON,
+                NoSyntaxRenderer,
             ))),
         }
     }
