@@ -224,28 +224,31 @@ where
     assert_single_column(&retained_table, CellWord::from(4_u64), Count::from(2));
     let submitted = vec![single_word];
     let blank = service.open_filler(&prepared);
-    assert_eq!(blank.filled().map(|table| table.inner.rows), Ok(empty));
+    assert_eq!(blank.filled().map(|table| table.as_ref().rows), Ok(empty));
     let mut single_fill = service.open_filler(&prepared);
     single_fill.column(submitted);
-    assert_eq!(single_fill.filled().map(|table| table.inner.rows), Ok(one));
+    assert_eq!(
+        single_fill.filled().map(|table| table.as_ref().rows),
+        Ok(one)
+    );
     let pair = types_test::test_shape(&[("left", CellKind::Number), ("right", CellKind::Number)]);
     let two_columns = shapes.open(&pair);
     let mut balanced = service.open_filler(&two_columns);
     balanced.column(vec![single_word]);
     balanced.column(vec![gathered_words[0]]);
-    assert_eq!(balanced.filled().map(|table| table.inner.rows), Ok(one));
+    assert_eq!(balanced.filled().map(|table| table.as_ref().rows), Ok(one));
     let mut uneven = service.open_filler(&two_columns);
     uneven.column(vec![single_word]);
     uneven.column(gathered_words.to_vec());
     assert_eq!(
-        uneven.filled().map(|table| table.inner.rows),
+        uneven.filled().map(|table| table.as_ref().rows),
         Err(TableError::UnequalColumnLengths)
     );
     let mut excess = service.open_filler(&prepared);
     excess.column(vec![1_u64.into()]);
     excess.column(vec![2_u64.into()]);
     assert_eq!(
-        excess.filled().map(|table| table.inner.rows),
+        excess.filled().map(|table| table.as_ref().rows),
         Err(TableError::WrongColumnCount {
             filled: 2.into(),
             shape: 1.into()
@@ -257,7 +260,7 @@ fn assert_single_column<C>(table: &WorkerTable<C>, word: CellWord, retained: Cou
 where
     C: WorkerTableServicePort,
 {
-    let inner = table.inner.as_ref().expect("published table");
+    let inner = table.inner_rc().expect("published table");
     let TableStorage::Owned(data) = &inner.storage else {
         panic!("expected owned columns")
     };
@@ -276,7 +279,7 @@ fn mixed_commands_append_to_the_same_batch_in_order() {
     pooled.gather([[CellWord::from(7_u64)].into_iter()].into_iter(), 1.into());
     pooled.append([[CellWord::from(3_u64)].into_iter()].into_iter(), 1.into());
     let table = pooled.finish();
-    let TableStorage::Owned(owned) = &table.inner.as_ref().expect("pooled table").storage else {
+    let TableStorage::Owned(owned) = &table.inner_rc().expect("pooled table").storage else {
         panic!("pooled writer must keep owned columns")
     };
     assert_eq!(owned.rows, RowCount::from(3));
@@ -307,7 +310,7 @@ fn provider_recovers_the_abandoned_pooled_buffer() {
     assert_eq!(
         filler
             .filled()
-            .map(|validated| validated.inner.columns.clone()),
+            .map(|validated| validated.as_ref().columns.clone()),
         Ok(vec![vec![CellWord::from(8_u64)]])
     );
 }

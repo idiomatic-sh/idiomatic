@@ -28,18 +28,7 @@ fn stores(
     pool: impl ColumnPoolServicePort,
     kit: impl Instruments,
 ) -> impl TablesServicePort + Clone + Send {
-    let table = ryo_table::factory::new(
-        kit.clone(),
-        ryo_table::row_key::factory::new(kit.clone()),
-        ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default()),
-    );
-    crate::graph::bind(
-        pool,
-        table.clone().row_key(),
-        table.clone().row_lookup(),
-        table,
-        kit,
-    )
+    crate::graph::stores(pool, kit)
 }
 
 fn columns(

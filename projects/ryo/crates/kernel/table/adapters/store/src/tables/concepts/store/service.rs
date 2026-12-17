@@ -15,6 +15,7 @@ use crate::tables::concepts::worker_reader::interface::WorkerReaderServicePort;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::concepts::worker_table::types::TableStorage;
+use crate::tables::concepts::worker_table::types::TableView;
 use crate::tables::concepts::worker_writer::interface::WorkerWriterServicePort;
 
 use crate::tables::constants::NULL_WORD;
@@ -326,7 +327,7 @@ where
     ) -> Result<PackedTable, TableError> {
         let start = self.instruments.enter(StorePoint::TablesPack.into());
         let rows = RowCount::from(&**table);
-        let Some(inner) = table.inner.as_deref() else {
+        let TableView::Attached(inner) = TableView::from(&**table) else {
             self.instruments
                 .outcome(StorePoint::TablesPack.into(), StoreOutcome::Refused.into());
             self.context
@@ -439,18 +440,18 @@ where
     where
         Self: 't,
     {
-        self.readers.raw(&slot.inner)
+        self.readers.raw(slot.as_ref())
     }
 
     fn words_bound(&self, slot: &Self::Validated) -> WordBinding {
-        if slot.inner.word_map.get().is_some() {
+        if slot.as_ref().word_map.get().is_some() {
             WordBinding::Bound
         } else {
             WordBinding::Unbound
         }
     }
     fn bind_words(&mut self, slot: &Self::Validated, map: WordMap) {
-        let inner = &slot.inner;
+        let inner = slot.as_ref();
         let stale_symbol_cache = inner.shape.as_ref().iter().enumerate().any(|(idx, decl)| {
             decl.kind == CellKind::Symbol
                 && (inner
@@ -474,7 +475,7 @@ where
     }
 
     fn bound(&self, slot: &Self::Validated) -> C::Table {
-        slot.context.wrap_filled(Rc::clone(&slot.inner))
+        self.writers.publish_fill(slot)
     }
 
     fn distinct(&mut self, table: Self::Table) -> C::Table {
@@ -482,20 +483,18 @@ where
     }
 
     fn each_key(&self, table: &Self::Table, column: ColumnNumber) -> DistinctKeys {
-        match table.inner.as_deref() {
-            Some(inner) => self.distinct.distinct_keys_for(&inner.storage, column),
-            None => DistinctKeys::default(),
+        match TableView::from(&**table) {
+            TableView::Attached(inner) => self.distinct.distinct_keys_for(&inner.storage, column),
+            TableView::Released => DistinctKeys::default(),
         }
     }
 
     fn same_rows(&self, left: &Self::Table, right: &Self::Table) -> PopulationEquality {
-        let (Some(left_inner), Some(right_inner)) = (left.inner.as_deref(), right.inner.as_deref())
-        else {
-            return if left.inner.as_deref().is_none() && right.inner.as_deref().is_none() {
-                PopulationEquality::Same
-            } else {
-                PopulationEquality::Different
-            };
+        let (left_inner, right_inner) = match (TableView::from(&**left), TableView::from(&**right))
+        {
+            (TableView::Attached(left), TableView::Attached(right)) => (left, right),
+            (TableView::Released, TableView::Released) => return PopulationEquality::Same,
+            _ => return PopulationEquality::Different,
         };
         if left_inner.id == right_inner.id {
             return PopulationEquality::Same;
@@ -601,7 +600,7 @@ where
     }
 
     fn reach(&self, table: &Self::Table, column: ColumnNumber) -> KeyReach {
-        let Some(inner) = table.inner.as_deref() else {
+        let TableView::Attached(inner) = TableView::from(&**table) else {
             return KeyReach::EveryPiece;
         };
         let TableStorage::Population(pop) = &inner.storage else {

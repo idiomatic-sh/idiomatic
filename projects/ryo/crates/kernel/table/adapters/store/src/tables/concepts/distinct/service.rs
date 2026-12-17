@@ -6,6 +6,7 @@ use crate::tables::concepts::packed_words::types::{PackedPrefix, Words};
 use crate::tables::concepts::worker_column::types::NodeWord;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
+use crate::tables::concepts::worker_table::types::TableView;
 use crate::tables::concepts::worker_table::types::{FilledInner, TableStorage};
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::StorePoint;
@@ -262,9 +263,9 @@ where
     fn distinct(&self, table: Self::Table) -> Self::Table {
         let rows_in = RowCount::from(&*table);
         let start = self.instruments.enter(StorePoint::TablesDistinct.into());
-        let result = match table.inner.as_deref() {
-            Some(inner) => self.deduplicate_storage(&inner.storage).unwrap_or(table),
-            None => table,
+        let result = match TableView::from(&*table) {
+            TableView::Attached(inner) => self.deduplicate_storage(&inner.storage).unwrap_or(table),
+            TableView::Released => table,
         };
         let rows_out = RowCount::from(&*result);
         self.context.rooms().leave_rows(start, rows_in, rows_out);

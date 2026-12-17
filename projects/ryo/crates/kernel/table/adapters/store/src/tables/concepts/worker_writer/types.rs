@@ -1,10 +1,7 @@
-//! `WorkerWriter`, `FillWriter` and `ValidatedFill` types.
-
-use crate::tables::concepts::worker_table::types::FilledInner;
+//! `WorkerWriter`, `FillWriter` and `FillLease` types.
 
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
-use std::rc::Rc;
 
 /// Lifecycle state of a `WorkerWriter` so `Drop` returns columns only on unfinished writers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,13 +28,4 @@ pub(crate) struct FillerParts {
     pub(crate) shape: Shape,
     /// Columns submitted by the language provider.
     pub(crate) submitted: Vec<Vec<CellWord>>,
-}
-
-/// Shared validated language fill holding original raw columns and a once-installed `WordMap`.
-#[derive(Debug)]
-pub struct ValidatedFill<C> {
-    /// Shared validated filled table payload.
-    pub(crate) inner: Rc<FilledInner>,
-    /// Shared worker context binding tables created from this fill.
-    pub(crate) context: Rc<C>,
 }

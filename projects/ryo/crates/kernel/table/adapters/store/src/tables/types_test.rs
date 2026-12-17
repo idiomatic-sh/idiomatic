@@ -27,7 +27,6 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-use std::cell::RefCell;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::ops::Deref;
 use std::rc::Rc;
@@ -74,7 +73,7 @@ pub(crate) fn table() -> impl TableServicePort {
     )
 }
 pub(crate) fn indexes() -> impl KeptIndexesServicePort {
-    kept_indexes::factory::new(RefCell::new(table().row_lookup()), Off)
+    kept_indexes::factory::new(table().row_lookup(), Off)
 }
 pub(crate) fn context(
     pool: impl ColumnPoolServicePort,
@@ -115,18 +114,7 @@ pub(crate) fn stores(
     >,
 > + Clone
 + Send {
-    let table = ryo_table::factory::new(
-        kit.clone(),
-        ryo_table::row_key::factory::new(kit.clone()),
-        ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default()),
-    );
-    graph::bind(
-        pool,
-        table.clone().row_key(),
-        table.clone().row_lookup(),
-        table,
-        kit,
-    )
+    graph::stores(pool, kit)
 }
 
 #[path = "../../tests/support/columns/fake.rs"]
@@ -207,8 +195,12 @@ fn concrete_worker_and_local_storage_stay_on_the_worker() {
     worker.require_local();
     let prepared = worker.prepare(&test_shape(&[("k", CellKind::Number)]));
     prepared.require_local();
-    let table = worker.write(&prepared, 0.into()).finish();
+    let writer = worker.write(&prepared, 0.into());
+    writer.require_local();
+    let table = writer.finish();
     table.require_local();
+    worker.read(&table).require_local();
+    worker.write_filled(&prepared).require_local();
 }
 
 /// Supply the same worker operations for the packing and worker checks.

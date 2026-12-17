@@ -32,9 +32,9 @@ where
     L: RowLookupServicePort,
 {
     /// Retain this worker's configured inputs.
-    pub(super) fn new(lookup: RefCell<L>, instruments: I) -> Self {
+    pub(super) fn new(lookup: L, instruments: I) -> Self {
         Self {
-            lookup,
+            lookup: RefCell::new(lookup),
             instruments,
         }
     }

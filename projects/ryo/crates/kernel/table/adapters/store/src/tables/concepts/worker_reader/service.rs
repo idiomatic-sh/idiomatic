@@ -9,6 +9,7 @@ use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
 use crate::tables::concepts::worker_column::types::{ColumnCursor, NodeWord};
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
+use crate::tables::concepts::worker_table::types::TableView;
 use crate::tables::concepts::worker_table::types::{
     FilledInner, OwnedInner, TableStorage, WorkerTableInner,
 };
@@ -73,9 +74,9 @@ impl<'t, C: WorkerTableServicePort> WorkerReader<'t, C> {
     #[inline]
     #[must_use = "discarding the reader drops the borrowed table view"]
     fn of_table(table: &'t C::Table) -> Self {
-        match table.inner.as_deref() {
-            Some(inner) => Self::from(ReaderSource::Table(inner)),
-            None => Self::from(ReaderSource::Empty),
+        match TableView::from(&**table) {
+            TableView::Attached(inner) => Self::from(ReaderSource::Table(inner)),
+            TableView::Released => Self::from(ReaderSource::Empty),
         }
     }
 
@@ -97,7 +98,7 @@ impl<'t, C: WorkerTableServicePort, R> WorkerPieces<'t, C, R> {
     /// Opens a `WorkerPieces` iterator for `table` on `(column, key)`.
     #[must_use = "discarding the piece iterator skips matching pieces"]
     fn for_table(table: &'t C::Table, column: ColumnNumber, key: CellWord) -> Self {
-        let Some(inner) = table.inner.as_deref() else {
+        let TableView::Attached(inner) = TableView::from(&**table) else {
             return Self::from_cursor(PiecesCursor::Single(None));
         };
         match &inner.storage {

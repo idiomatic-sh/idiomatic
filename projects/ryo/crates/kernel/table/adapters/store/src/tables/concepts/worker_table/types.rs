@@ -19,7 +19,7 @@ use std::rc::Rc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TableId(pub RoomStamp);
 
-/// Shared inner payload for a validated language fill (shared between `ValidatedFill` and `WorkerTable`).
+/// Shared inner payload for a validated language fill (shared between `FillLease` and `WorkerTable`).
 #[derive(Debug)]
 pub struct FilledInner {
     /// Declared shape of the filled table.
@@ -53,6 +53,7 @@ pub struct OwnedInner {
 
 /// Storage backing one `WorkerTable`.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum TableStorage {
     /// Computed or retained columnar table whose columns return to `ColumnPoolServicePort::give` on final drop.
     Owned(OwnedInner),
@@ -64,11 +65,19 @@ pub enum TableStorage {
 
 /// Shared inner handle behind `WorkerTable`.
 #[derive(Debug)]
-pub struct WorkerTableInner<C> {
+pub(crate) struct WorkerTableInner<C> {
     /// Stable domain identifier for fast same-table equality checks.
     pub(crate) id: TableId,
     /// Storage representation backing this table.
     pub(crate) storage: TableStorage,
     /// Shared worker context holding pool, room, index, column, and population services.
     pub(crate) context: Rc<C>,
+}
+
+/// Borrowed storage view. Only final release can detach the backing storage.
+pub(crate) enum TableView<'a, C> {
+    /// Storage lent by a live table lease.
+    Attached(&'a WorkerTableInner<C>),
+    /// The last owner has taken the storage for release.
+    Released,
 }

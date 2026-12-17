@@ -35,6 +35,7 @@ pub struct IntDelta(pub u32);
 
 /// A single column's compact word encoding. Every variant decodes to exact canonical 64-bit words.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Words {
     /// Every row in the column holds the same word (`0` payload bytes).
     Constant(CellWord),
@@ -60,6 +61,7 @@ pub(crate) struct StoredWords {
 }
 
 /// Address of one cell within a packed column.
-pub(crate) struct PackedCell<'a>(pub &'a Words, pub RowNumber);
+#[derive(Debug)]
+pub struct PackedCell<'a>(pub &'a Words, pub RowNumber);
 /// Consecutive prefix of a packed column to append to an output buffer.
 pub(crate) struct PackedPrefix<'a>(pub &'a Words, pub RowCount);

@@ -59,7 +59,7 @@ pub(in super::super) fn check<C, T>(
         CellWord::from(3_u64)
     );
     assert_eq!(service.columns(table).column(0.into()).at(1.into()), middle);
-    let storage = &table.inner.as_ref().expect("source").storage;
+    let storage = &table.inner_rc().expect("source").storage;
     let wrong = TableError::WrongColumnCount {
         filled: 0.into(),
         shape: width,

@@ -16,6 +16,7 @@ pub(crate) struct ReadAsks(pub u32);
 
 /// Internal representation of a borrowed column cursor.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub enum ColumnCursor<'c> {
     /// Computed or already-translated column slice.
     Owned(&'c [CellWord]),

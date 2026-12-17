@@ -2,10 +2,8 @@
 use instrumentation::Instruments;
 use ryo_replay::{Capture, Counterexample, OperationId, OracleChecks, Preparation, ReplayError};
 use ryo_table::pack_tables::interface::PackTablesServicePort;
-use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::errors::TableError;
-use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{
     CellKind, CellWord, Count, PackedColumn, RowCount, RowNumber, ShapeColumn,
@@ -282,18 +280,7 @@ where
 
 /// Keep these timings independent of a particular production pooling policy.
 pub(crate) fn stores(kit: impl Instruments) -> impl TablesServicePort + Clone + Send {
-    let table = ryo_table::factory::new(
-        kit.clone(),
-        ryo_table::row_key::factory::new(kit.clone()),
-        ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default()),
-    );
-    crate::graph::bind(
-        crate::pool::new(kit.clone()),
-        table.clone().row_key(),
-        table.clone().row_lookup(),
-        table,
-        kit,
-    )
+    crate::graph::stores(crate::pool::new(kit.clone()), kit)
 }
 
 /// Prepared state for `TablesReplay`.

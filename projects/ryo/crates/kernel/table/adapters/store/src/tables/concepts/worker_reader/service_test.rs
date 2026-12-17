@@ -302,7 +302,7 @@ fn real_fact_access_borrows_the_submitted_buffer() {
             assert_eq!(col.at(row), expected);
         }
 
-        let inner = table.inner.as_deref().expect("filled table attached");
+        let inner = table.inner_rc().expect("filled table attached");
         match &inner.storage {
             TableStorage::Filled(lent) => {
                 assert_eq!(lent.columns[0].as_ptr(), submitted_ptr);
@@ -322,7 +322,7 @@ fn real_fact_access_borrows_the_submitted_buffer() {
     let owned = writer.finish();
     let reader = store.read(&owned);
     let col = reader.column(ColumnNumber::from(0));
-    let owned_inner = owned.inner.as_deref().expect("owned table attached");
+    let owned_inner = owned.inner_rc().expect("owned table attached");
     let owned_ptr = match &owned_inner.storage {
         TableStorage::Owned(data) => data.columns[0].as_ptr(),
         other @ (TableStorage::Filled(_) | TableStorage::Population(_)) => {

@@ -13,11 +13,11 @@ use ryo_store::tables::concepts::{
 use ryo_table::column_pool::interface::ColumnPoolServicePort;
 use ryo_table::row_key::interface::RowKeyServicePort;
 use ryo_table::row_lookup::interface::RowLookupServicePort;
+use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::tables::interface::TablesServicePort;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-use std::cell::RefCell;
 use std::ops::Deref;
 use std::rc::Rc;
 
@@ -58,10 +58,7 @@ pub(crate) fn bind(
                 share: guard,
             };
             let worker_pool = pool.for_share(&storage.share);
-            let indexes = Rc::new(kept_indexes::factory::new(
-                RefCell::new(lookup.clone()),
-                kit.clone(),
-            ));
+            let indexes = Rc::new(kept_indexes::factory::new(lookup.clone(), kit.clone()));
             let columns = worker_column::factory::new(kit.clone());
             let populations = packed_population::factory::new(
                 Rc::clone(&rooms),
@@ -110,5 +107,31 @@ pub(crate) fn bind(
         },
         inspect,
         instruments,
+    )
+}
+
+/// Select production table services and use the caller’s pool and instruments.
+pub(crate) fn stores(
+    pool: impl ColumnPoolServicePort,
+    kit: impl Instruments,
+) -> impl TablesServicePort<
+    Store = impl WorkerTablesServicePort<
+        Packed = PackedTable,
+        Prepared = PreparedShape,
+        Table = impl Clone + Deref<Target = WorkerTable<impl WorkerTableServicePort>>,
+    >,
+> + Clone
++ Send {
+    let table = ryo_table::factory::new(
+        kit.clone(),
+        ryo_table::row_key::factory::new(kit.clone()),
+        ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default()),
+    );
+    bind(
+        pool,
+        table.clone().row_key(),
+        table.clone().row_lookup(),
+        table,
+        kit,
     )
 }

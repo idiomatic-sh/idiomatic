@@ -1,4 +1,4 @@
-//! Unit tests for `WorkerWriter`, `FillWriter` and `ValidatedFill` type state.
+//! Unit tests for `WorkerWriter`, `FillWriter` and `FillLease` type state.
 use super::service::FillLease;
 use super::service::{FillWriter, WorkerWriter};
 use super::types::WriteState;
@@ -54,5 +54,5 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
         context,
     );
     let cloned = validated.clone();
-    assert!(Rc::ptr_eq(&validated.inner, &cloned.inner));
+    assert!(std::ptr::eq(validated.as_ref(), cloned.as_ref()));
 }

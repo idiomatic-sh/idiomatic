@@ -494,7 +494,7 @@ fn release_drops_only_the_supplied_owner_and_returns_the_final_buffer() {
     let mut retained = service.write_retained(&prepared, 1.into());
     retained.row(&[key]);
     let retained_table = retained.finish();
-    let ownership = Rc::downgrade(retained_table.inner.as_ref().expect("retained"));
+    let ownership = Rc::downgrade(retained_table.inner_rc().expect("retained"));
     let shared = retained_table.clone();
     assert_eq!(ownership.strong_count(), 2);
     service.release(shared);

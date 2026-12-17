@@ -1,7 +1,6 @@
 //! Operations for worker writer.
-use super::types::ValidatedFill;
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
-use std::ops::Deref;
+use crate::tables::concepts::worker_table::types::FilledInner;
 
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
@@ -16,7 +15,9 @@ pub trait WorkerWriterServicePort<C: WorkerTableServicePort> {
     /// Incremental table builder bound to this worker.
     type Writer: TableWriteServicePort<Table = C::Table> + TableFillServicePort;
     /// Shared provider data leased through its originating worker.
-    type Validated: Clone + Deref<Target = ValidatedFill<C>>;
+    type Validated: Clone + AsRef<FilledInner>;
+    /// Share this fill as a table owned by its originating worker.
+    fn publish_fill(&self, slot: &Self::Validated) -> C::Table;
     /// Provider builder capable of validating submitted columns.
     type Filler: FillWriterServicePort<Validated = Self::Validated>;
     /// Take writable columns from the worker pool.

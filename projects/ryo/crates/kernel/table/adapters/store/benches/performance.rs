@@ -10,6 +10,7 @@ use ryo_store::tables::concepts::packed_population::interface::PackedPopulationS
 use ryo_store::tables::concepts::packed_table::interface::PackedTableServicePort as _;
 use ryo_store::tables::concepts::packed_table::types::PackedTable;
 use ryo_store::tables::concepts::packed_words::interface::PackedWordsServicePort as _;
+use ryo_store::tables::concepts::packed_words::types::PackedCell;
 use ryo_store::tables::concepts::prepared_shape::interface::PreparedShapeServicePort;
 use ryo_store::tables::concepts::worker_column::interface::WorkerColumnServicePort as _;
 use ryo_store::tables::concepts::worker_column::types::{ColumnCache, WordTranslation};
@@ -36,7 +37,6 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-use std::cell::RefCell;
 use std::io::{Error, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -313,10 +313,7 @@ fn check_components(
         Off,
     ));
     let indexes = Rc::new(kept_indexes::factory::new(
-        RefCell::new(ryo_table::row_lookup::factory::new(
-            Off,
-            IndexSpare::default(),
-        )),
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
         Off,
     ));
     let population = packed_population::factory::new(Rc::clone(&rooms), Rc::clone(&indexes), Off);
@@ -357,17 +354,7 @@ fn check_components(
     }
     let published = batch.finish();
     let prepared = PreparedShapeServicePort::open(&prepared_shape::factory::new(Off), shape);
-    let factory = graph::bind(
-        pool::new(Off),
-        ryo_table::row_key::factory::new(Off),
-        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
-        ryo_table::factory::new(
-            Off,
-            ryo_table::row_key::factory::new(Off),
-            ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
-        ),
-        Off,
-    );
+    let factory = graph::stores(pool::new(Off), Off);
     let mut store = factory.worker(WorkerShare(1.into()));
     let mut writer = store.write(&prepared, expected.rows);
     for &key in keys {
@@ -383,6 +370,10 @@ fn check_components(
     let inspected = receiver.inspect(&packed);
     let encoder = packed_words::factory::new(Off);
     let payload = encoder.encode(keys);
+    let decoded: Vec<_> = (0_u32..)
+        .zip(keys)
+        .map(|(row, _)| CellWord::from(PackedCell(&payload, row.into())))
+        .collect();
     let observed: Vec<_> = (0_u32..)
         .zip(keys)
         .map(|(row, _)| inspected.cell(row.into(), 1.into()))
@@ -393,7 +384,7 @@ fn check_components(
         .collect();
     if published_keys != keys
         || observed != keys
-        || payload != encoder.encode(&observed)
+        || decoded != keys
         || published.rows() != expected.rows
         || inspected.rows() != expected.rows
     {

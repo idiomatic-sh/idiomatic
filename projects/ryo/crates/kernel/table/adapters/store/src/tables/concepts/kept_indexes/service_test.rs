@@ -22,7 +22,6 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -129,7 +128,7 @@ fn an_index_is_built_once_per_column_and_kept() {
         Err(error) => panic!("filled failed: {error:?}"),
     };
     let bound = store.bound(&validated);
-    if let Some(inner) = bound.inner.as_deref()
+    if let Some(inner) = bound.inner_rc()
         && let TableStorage::Filled(filled) = &inner.storage
     {
         assert!(filled.cache.cells[0].get().is_none());
@@ -166,7 +165,7 @@ fn an_index_is_built_once_per_column_and_kept() {
 #[test]
 fn cached_postings_are_released_for_reuse() {
     let lookup = types_test::table().row_lookup();
-    check(&super::factory::new(RefCell::new(lookup), Off));
+    check(&super::factory::new(lookup, Off));
 }
 
 fn check(service: &impl KeptIndexesServicePort) {
@@ -229,20 +228,25 @@ impl<L: RowLookupServicePort> RowLookupServicePort for ObservedLookup<L> {
 
 #[test]
 fn each_storage_owner_returns_its_postings_once_on_final_release() {
-    let services = types_test::table();
-    let returns = Arc::new(Mutex::new(Vec::new()));
-    let lookup = ObservedLookup {
-        lookup: services.clone().row_lookup(),
-        returns: Arc::clone(&returns),
+    let open = |returns| {
+        let services = types_test::table();
+        let lookup = ObservedLookup {
+            lookup: services.clone().row_lookup(),
+            returns,
+        };
+        types_test::graph::bind(
+            types_test::pool::new(Off),
+            services.clone().row_key(),
+            lookup,
+            services,
+            Off,
+        )
+        .worker(WorkerShare(1.into()))
     };
-    let factory = types_test::graph::bind(
-        types_test::pool::new(Off),
-        services.clone().row_key(),
-        lookup,
-        services,
-        Off,
-    );
-    let mut worker = factory.worker(WorkerShare(1.into()));
+    let returns = Arc::new(Mutex::new(Vec::new()));
+    let other_returns = Arc::new(Mutex::new(Vec::new()));
+    let mut worker = open(Arc::clone(&returns));
+    let other = open(Arc::clone(&other_returns));
     let shape = worker.prepare(&types_test::test_shape(&[("k", CellKind::Number)]));
     let keys = [1_u64, 2, 1, 3].map(CellWord::from);
     let expected = [RowNumber::from(0), RowNumber::from(2)];
@@ -277,8 +281,9 @@ fn each_storage_owner_returns_its_postings_once_on_final_release() {
         let mut filler = worker.write_filled(&shape);
         filler.column(keys.to_vec());
         let slot = filler.filled().expect("valid fill");
-        let bound = worker.bound(&slot);
-        assert_eq!(worker.read(&bound).rows_of(0.into(), 1.into()).0, expected);
+        // Publication through a different store still belongs to the filling worker.
+        let bound = other.bound(&slot);
+        assert_eq!(other.read(&bound).rows_of(0.into(), 1.into()).0, expected);
         let prior = history();
         if slot_last {
             drop(bound);
@@ -290,6 +295,7 @@ fn each_storage_owner_returns_its_postings_once_on_final_release() {
             drop(bound);
         }
         assert_eq!(history(), vec![retained; prior.len() + 1]);
+        assert_eq!(*other_returns.lock().expect("other return history"), []);
     }
 }
 

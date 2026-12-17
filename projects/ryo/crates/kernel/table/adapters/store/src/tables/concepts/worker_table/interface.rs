@@ -69,11 +69,10 @@ pub trait WorkerTableServicePort: Sized {
     fn population(&self) -> &Self::Population;
 }
 
-/// A table on its worker (`!Send`). Cloning shares storage without copying cells; dropping
-/// the last handle gives columns back through `P::give` (or to its `PreparedShape` spare).
-///
+/// Borrowed view of a worker-local table. The owning lease shares storage on
+/// clone and returns it to its originating pool on final release.
 #[derive(Debug)]
 pub struct WorkerTable<C> {
     /// Shared inner table state (`None` only during `Drop`).
-    pub(crate) inner: Option<Rc<WorkerTableInner<C>>>,
+    pub(super) inner: Option<Rc<WorkerTableInner<C>>>,
 }

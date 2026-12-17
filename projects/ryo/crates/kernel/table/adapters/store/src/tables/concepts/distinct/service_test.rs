@@ -42,7 +42,7 @@ where
             CellWord::from(5_u64),
         ]],
     );
-    let storage = &table.inner.as_deref().expect("table inner").storage;
+    let storage = &table.inner_rc().expect("table inner").storage;
     assert_eq!(
         distinct
             .distinct_keys_for(storage, ColumnNumber::from(0))

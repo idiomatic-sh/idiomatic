@@ -1,6 +1,6 @@
 //! `TableService` constructors, indexed row lookups, and metadata accessors for `WorkerTable`.
 use super::interface::{WorkerTable, WorkerTableServicePort};
-use super::types::{FilledInner, OwnedInner, TableId, TableStorage, WorkerTableInner};
+use super::types::{FilledInner, OwnedInner, TableId, TableStorage, TableView, WorkerTableInner};
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
 use crate::tables::concepts::packed_population::interface::PackedPopulationServicePort;
 use crate::tables::concepts::packed_population::types::Population;
@@ -193,20 +193,27 @@ impl<C: WorkerTableServicePort> Deref for TableLease<C> {
 impl<C: WorkerTableServicePort> TableLease<C> {
     /// Wraps a shared `WorkerTableInner` in a `WorkerTable`.
     #[must_use = "discarding the table handle drops its backing storage"]
-    pub(crate) fn from_inner(inner: Rc<WorkerTableInner<C>>) -> Self {
+    fn from_inner(inner: Rc<WorkerTableInner<C>>) -> Self {
         Self(WorkerTable { inner: Some(inner) })
     }
 }
+impl<'a, C: WorkerTableServicePort> From<&'a WorkerTable<C>> for TableView<'a, C> {
+    fn from(table: &'a WorkerTable<C>) -> Self {
+        table
+            .inner
+            .as_deref()
+            .map_or(Self::Released, Self::Attached)
+    }
+}
+#[cfg(test)]
 impl<C: WorkerTableServicePort> WorkerTable<C> {
     /// Borrows the shared `Rc` inner handle in tests asserting zero-copy sharing.
-    #[cfg(test)]
     #[must_use = "discarding the Rc reference drops the sharing assertion"]
     pub(crate) fn inner_rc(&self) -> Option<&Rc<WorkerTableInner<C>>> {
         self.inner.as_ref()
     }
 
     /// Returns a reference to the `Shape` of this `WorkerTable`.
-    #[cfg(test)]
     #[must_use = "discarding the shape ignores table metadata"]
     pub(crate) fn shape(&self) -> Option<&Shape> {
         Some(self.inner.as_deref()?.as_ref())
