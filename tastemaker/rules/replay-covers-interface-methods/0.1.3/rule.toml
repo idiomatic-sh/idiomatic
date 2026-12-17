@@ -168,8 +168,9 @@ let receivers = select t.impl_id as owner,t.file as file,p.target as receiver fr
 let receiver-children = select r.owner as owner,r.file as file,r.receiver as receiver,c.child as id from receivers as r join "syntax-child" as c on r.owner=c.parent;
 let method-lists = select r.owner as owner,r.file as file,r.receiver as receiver,r.id as id from receiver-children as r join assoc-lists as a on r.id=a.id;
 let receiver-items = select l.owner as owner,l.file as file,l.receiver as receiver,c.child as id from method-lists as l join "syntax-child" as c on l.id=c.parent;
-let members = select i.owner as owner,i.file as file,i.receiver as receiver,f.id as id,f.name as method_name from receiver-items as i join "function" as f on i.id=f.id;
-let helper-items = select m.id as id,m.file as file,m.receiver as receiver,m.method_name as method_name from members as m join inherent as i on m.owner=i.id;
+let impl-members = select i.owner as owner,i.file as file,i.receiver as receiver,f.id as id,f.name as method_name from receiver-items as i join "function" as f on i.id=f.id;
+let members = select m.owner as owner,m.file as file,m.receiver as receiver,m.id as id,m.method_name as method_name,f.pkg as pkg from impl-members as m join src-files as f on m.file=f.file;
+let helper-items = select m.id as id,m.file as file,m.receiver as receiver,m.method_name as method_name,m.pkg as pkg from members as m join inherent as i on m.owner=i.id;
 let visibilities = select id from tree-nodes where kind="visibility";
 let local-keyword = select id from tree-tokens where kind="self-kw";
 let local-visibility = axis(from=visibilities,relation="syntax-child",direction=descendant,domain=local-keyword);
@@ -180,8 +181,10 @@ let live-items = antijoin(left=private-items,right=test-only,left-on=["id"],righ
 let self-params = select id from tree-nodes where kind="self-param";
 let receiver-lists = select c.parent as id from self-params as p join "syntax-child" as c on p.id=c.child;
 let receiver-methods = select c.parent as id from receiver-lists as l join "syntax-child" as c on l.id=c.child;
-let receiver-helpers = select m.id as id,m.file as file,m.receiver as receiver,m.method_name as method_name from live-items as m join receiver-methods as r on m.id=r.id;
-let ambiguous-helpers = select l.id as id from receiver-helpers as l join receiver-helpers as r on l.file=r.file and l.receiver=r.receiver and l.method_name=r.method_name where l.id != r.id;
+let receiver-helpers = select m.pkg as pkg,m.id as id,m.file as file,m.receiver as receiver,m.method_name as method_name from live-items as m join receiver-methods as r on m.id=r.id;
+let possible-methods = select m.pkg as pkg,m.id as id,m.receiver as receiver,m.method_name as method_name from members as m join receiver-methods as r on m.id=r.id;
+let competitors = antijoin(left=possible-methods,right=test-only,left-on=["id"],right-on=["id"]);
+let ambiguous-helpers = select l.id as id from receiver-helpers as l join competitors as r on l.pkg=r.pkg and l.receiver=r.receiver and l.method_name=r.method_name where l.id != r.id;
 let helpers = antijoin(left=receiver-helpers,right=ambiguous-helpers,left-on=["id"],right-on=["id"]);
 let receiver-exprs = select c.call as call,c.id as id from method-children as c join tree-nodes as n on c.id=n.id where n.kind="path-expr";
 let receiver-paths = select e.call as call,c.child as id from receiver-exprs as e join "syntax-child" as c on e.id=c.parent;
@@ -982,9 +985,11 @@ scenario = "When a helper has multiple specializations, require direct evidence 
 given.files.'src/post/interface.rs' = 'pub trait PostServicePort { fn post(&self); }'
 given.files.'src/post/service.rs' = '''
 struct Worker<T>(T);
-impl PostServicePort for Worker<u8> { fn post(&self) { self.stage(); } }
-impl Worker<u8> { fn stage(&self) {} }
-impl Worker<u16> { fn stage(&self) { self.cancel(); } }
+impl PostServicePort for Worker<u8> { fn post(&self) { self.stage(); self.prepare(); } }
+trait Prepare { fn prepare(&self); }
+impl Prepare for Worker<u8> { fn prepare(&self) {} }
+impl Worker<u8> { pub(crate) fn stage(&self) {} }
+impl Worker<u16> { fn stage(&self) { self.cancel(); } fn prepare(&self) { self.cancel(); } }
 '''
 given.files.'src/log/interface.rs' = 'pub trait LogServicePort { fn cancel(&self); }'
 given.files.'src/log/service.rs' = 'impl LogServicePort for Worker<u16> { fn cancel(&self) {} }'
