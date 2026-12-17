@@ -2,7 +2,7 @@
 use super::interface::WalkedValuesServicePort;
 use super::types::Gap;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{HtmlFile, TextBuffer};
+use crate::domain::file_view::types::HtmlFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{
     ANCHOR, ARTICLE, ASIDE, BREAK, CODE, HEADINGS, HTML_NAMESPACE, ID, INLINE, NAME, NAV, SCRIPT,
@@ -10,12 +10,19 @@ use crate::domain::syntax::constants::{
 };
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{
-    Anchor, Defined, Flow, Kind, Property, Readability, Reference, Rootness, Section, Wording,
+    Anchor, Defined, Flow, Kind, Property, Readability, Reference, Rootness, Section,
 };
-use ryo_language::{
-    DeclarationKind, DefinesRow, Dictionary, FileColumns, Instruments, NameText, PointName,
-    Position, ProseRow, ReferenceRow, ScopeRow,
-};
+use ryo_language::DeclarationKind;
+use ryo_language::DefinesRow;
+use ryo_language::Dictionary;
+use ryo_language::FileColumns;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::ProseRow;
+use ryo_language::ReferenceRow;
+use ryo_language::ScopeRow;
 
 /// Stream HTML relations through the worker's selected file view.
 #[derive(Clone, Debug)]
@@ -48,7 +55,7 @@ impl<I: Instruments, V: FileViewServicePort<I>> WalkedValuesServicePort<I>
         ));
         let tree = file.tree;
         let file_id = file.file;
-        let scratch = &mut *file.text_scratch;
+
         let rows = self.view.elements(tree).filter_map(move |at| {
             let elem_kind = self.view.kind(tree, at);
             if !matches!(elem_kind, Kind::Node(Node::Element | Node::Attribute)) {
@@ -56,10 +63,12 @@ impl<I: Instruments, V: FileViewServicePort<I>> WalkedValuesServicePort<I>
             }
             let (declared, name) = match self.defined(tree, at) {
                 Defined::Section(heading) => {
-                    self.section_name_into(tree, heading, scratch);
+                    file.text_scratch.0.clear();
+                    self.title_words(file, heading);
                     (
                         DeclarationKind::Section,
-                        self.view.word(words, NameText::from(scratch.0.as_str())),
+                        self.view
+                            .word(words, NameText::from(file.text_scratch.0.as_str())),
                     )
                 }
                 Defined::Label => (
@@ -94,18 +103,25 @@ impl<I: Instruments, V: FileViewServicePort<I>> WalkedValuesServicePort<I>
         ));
         let tree = file.tree;
         let file_id = file.file;
-        let scratch = &mut *file.text_scratch;
+
         let rows = self.view.elements(tree).filter_map(move |at| {
-            if !(self.view.kind(tree, at) == Kind::Node(Node::Element)
-                && self.run_words(tree, at) == Wording::Words)
+            if self.view.kind(tree, at) != Kind::Node(Node::Element)
+                || self.flow(tree, at) == Flow::Inline
+                || self.readable(tree, at) == Readability::Excluded
             {
                 return None;
             }
-            self.run_name_into(tree, at, scratch);
+            file.text_scratch.0.clear();
+            let _: Gap = self.gather(file, at, Gap::Closed);
+            if file.text_scratch.0.is_empty() {
+                return None;
+            }
             Some(ProseRow {
                 id: self.view.node_cell(file_id, at),
                 owner: self.view.node_cell(file_id, self.run_owner(tree, at)),
-                text: self.view.word(words, NameText::from(scratch.0.as_str())),
+                text: self
+                    .view
+                    .word(words, NameText::from(file.text_scratch.0.as_str())),
                 file: file_id,
                 span: self.view.span_at(tree, at),
             })
@@ -200,13 +216,6 @@ impl<I: Instruments, V: FileViewServicePort<I>> WalkedValuesService<I, V> {
         Defined::Nothing
     }
 
-    /// Collect the section title.
-    fn section_name_into(&self, tree: &FileColumns, heading: Position, out: &mut TextBuffer) {
-        out.0.clear();
-        let mut any = Wording::Silent;
-        self.title_words(tree, heading, out, &mut any);
-    }
-
     /// Classify URL attributes.
     fn reference(&self, tree: &FileColumns, at: Position) -> Reference {
         let element = self.view.parent(tree, at);
@@ -229,26 +238,6 @@ impl<I: Instruments, V: FileViewServicePort<I>> WalkedValuesService<I, V> {
         } else {
             self.owner(tree, at)
         }
-    }
-
-    /// Check whether the run contains readable text.
-    fn run_words(&self, tree: &FileColumns, at: Position) -> Wording {
-        if self.view.kind(tree, at) != Kind::Node(Node::Element)
-            || self.flow(tree, at) == Flow::Inline
-            || self.readable(tree, at) == Readability::Excluded
-        {
-            return Wording::Silent;
-        }
-        let mut any = Wording::Silent;
-        self.gather(tree, None, at, &mut any, &mut Gap::Closed);
-        any
-    }
-
-    /// Assemble a prose run in the reusable buffer.
-    fn run_name_into(&self, tree: &FileColumns, at: Position, out: &mut TextBuffer) {
-        out.0.clear();
-        let mut any = Wording::Silent;
-        self.gather(tree, Some(out), at, &mut any, &mut Gap::Closed);
     }
 
     /// An HTML identifier attribute defines an anchor.
@@ -291,50 +280,6 @@ impl<I: Instruments, V: FileViewServicePort<I>> WalkedValuesService<I, V> {
         })
     }
 
-    /// Writes the words of the text the element at `at` holds, one space apart.
-    fn title_words(
-        &self,
-        tree: &FileColumns,
-        at: Position,
-        name: &mut TextBuffer,
-        any: &mut Wording,
-    ) {
-        let space = <&str>::from(WORD_SPACE);
-        for child in self.view.children(tree, at) {
-            match self.view.kind(tree, child) {
-                Kind::Node(Node::Text) => {
-                    for word in <&str>::from(self.view.property(tree, child, Property::Value))
-                        .split_whitespace()
-                    {
-                        if *any == Wording::Words {
-                            name.0.push_str(space);
-                        }
-                        name.0.push_str(word);
-                        *any = Wording::Words;
-                    }
-                }
-                Kind::Node(Node::Element) => self.title_words(tree, child, name, any),
-                Kind::Node(
-                    Node::SourceFile
-                    | Node::Document
-                    | Node::DocumentType
-                    | Node::Attribute
-                    | Node::Comment
-                    | Node::DocumentFragment
-                    | Node::Name
-                    | Node::Namespace
-                    | Node::Prefix
-                    | Node::Value
-                    | Node::PublicId
-                    | Node::SystemId
-                    | Node::DocumentMode,
-                )
-                | Kind::Token(_)
-                | Kind::Extra(_) => {}
-            }
-        }
-    }
-
     /// Human-readable text excludes script and style data and template contents: the element at `at` and what it sits in.
     fn readable(&self, tree: &FileColumns, at: Position) -> Readability {
         let mut cursor = at;
@@ -361,33 +306,75 @@ impl<I: Instruments, V: FileViewServicePort<I>> WalkedValuesService<I, V> {
         }
     }
 
-    /// Walks the text of the run at `at`, writing each word into `name` when it is given, and noting in `any` that a word was read.
-    fn gather(
-        &self,
-        tree: &FileColumns,
-        mut name: Option<&mut TextBuffer>,
-        at: Position,
-        any: &mut Wording,
-        gap: &mut Gap,
-    ) {
+    /// A nested section starts a new heading search.
+    fn section(&self, tree: &FileColumns, at: Position) -> Section {
+        if self.view.kind(tree, at) == Kind::Node(Node::Element)
+            && matches!(
+                <&str>::from(self.view.property(tree, at, Property::Name)),
+                ARTICLE | ASIDE | NAV | SECTION
+            )
+        {
+            Section::Section
+        } else {
+            Section::Other
+        }
+    }
+    /// Join heading words with one space between them.
+    fn title_words(&self, file: &mut HtmlFile<'_>, at: Position) {
+        let tree = file.tree;
+        let space = <&str>::from(WORD_SPACE);
+        for child in self.view.children(tree, at) {
+            match self.view.kind(tree, child) {
+                Kind::Node(Node::Text) => {
+                    for word in <&str>::from(self.view.property(tree, child, Property::Value))
+                        .split_whitespace()
+                    {
+                        if !file.text_scratch.0.is_empty() {
+                            file.text_scratch.0.push_str(space);
+                        }
+                        file.text_scratch.0.push_str(word);
+                    }
+                }
+                Kind::Node(Node::Element) => self.title_words(file, child),
+                Kind::Node(
+                    Node::SourceFile
+                    | Node::Document
+                    | Node::DocumentType
+                    | Node::Attribute
+                    | Node::Comment
+                    | Node::DocumentFragment
+                    | Node::Name
+                    | Node::Namespace
+                    | Node::Prefix
+                    | Node::Value
+                    | Node::PublicId
+                    | Node::SystemId
+                    | Node::DocumentMode,
+                )
+                | Kind::Token(_)
+                | Kind::Extra(_) => {}
+            }
+        }
+    }
+    /// Preserve whitespace across inline descendants and skip excluded subtrees.
+    fn gather(&self, file: &mut HtmlFile<'_>, at: Position, mut gap: Gap) -> Gap {
+        let tree = file.tree;
         let space = <&str>::from(WORD_SPACE);
         for child in self.view.children(tree, at) {
             match self.view.kind(tree, child) {
                 Kind::Node(Node::Text) => {
                     let text = <&str>::from(self.view.property(tree, child, Property::Value));
                     if text.starts_with(char::is_whitespace) {
-                        *gap = Gap::Open;
+                        gap = Gap::Open;
                     }
                     let mut words = text.split_whitespace().peekable();
                     while let Some(word) = words.next() {
-                        if let Some(buffer) = name.as_deref_mut() {
-                            if *gap == Gap::Open && *any == Wording::Words {
-                                buffer.0.push_str(space);
-                            }
-                            buffer.0.push_str(word);
+                        if gap == Gap::Open && !file.text_scratch.0.is_empty() {
+                            file.text_scratch.0.push_str(space);
                         }
-                        *any = Wording::Words;
-                        *gap = if words.peek().is_some() || text.ends_with(char::is_whitespace) {
+                        file.text_scratch.0.push_str(word);
+
+                        gap = if words.peek().is_some() || text.ends_with(char::is_whitespace) {
                             Gap::Open
                         } else {
                             Gap::Closed
@@ -397,9 +384,9 @@ impl<I: Instruments, V: FileViewServicePort<I>> WalkedValuesService<I, V> {
                 Kind::Node(Node::Element) => {
                     let tag = <&str>::from(self.view.property(tree, child, Property::Name));
                     if tag == CODE || tag == BREAK || self.flow(tree, child) == Flow::Block {
-                        *gap = Gap::Open;
+                        gap = Gap::Open;
                     } else if self.readable(tree, child) == Readability::Prose {
-                        self.gather(tree, name.as_deref_mut(), child, any, gap);
+                        gap = self.gather(file, child, gap);
                     } else {
                         // Excluded subtrees (script/style/template) contribute neither words nor gaps.
                     }
@@ -423,19 +410,6 @@ impl<I: Instruments, V: FileViewServicePort<I>> WalkedValuesService<I, V> {
                 | Kind::Extra(_) => {}
             }
         }
-    }
-
-    /// A nested section starts a new heading search.
-    fn section(&self, tree: &FileColumns, at: Position) -> Section {
-        if self.view.kind(tree, at) == Kind::Node(Node::Element)
-            && matches!(
-                <&str>::from(self.view.property(tree, at, Property::Name)),
-                ARTICLE | ASIDE | NAV | SECTION
-            )
-        {
-            Section::Section
-        } else {
-            Section::Other
-        }
+        gap
     }
 }

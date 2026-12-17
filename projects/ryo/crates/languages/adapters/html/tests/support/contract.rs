@@ -1,16 +1,47 @@
 //! Shared integration-test support for `idiomatic-sh-ryo-html`: typed row expectations,
 //! decoding helpers, spelled-kind checks, and quiet measuring kit.
 use super::tables_fake::ColumnSink;
-use ryo_language::author::concepts::targets::service::TargetResolutionService;
-use ryo_language::{
-    BaseRoles, ByteSpan, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet,
-    Demand, DiagnosticRowsService, Dictionary, Element, FactAnswer, FileColumns, FileId,
-    FileSummary, FileTrees, FillExtent, FixedNamesError, Flag, Instruments, Integer, KindBits,
-    LanguageConnection, MeasurementCount, NameText, Offset, OrdinaryRegistration, OutcomeName,
-    PointName, Position, ProjectDependencies, ProjectInputsServicePort as _, Relation,
-    SourceTextService, Symbol, SymbolTableService, TargetsService, Terms as _, TermsService,
-    TextBytes, TextCarriage, TextId, TextRoles, UnknownName, Value, WalkSelection,
-};
+use super::wiring;
+use ryo_language::ByteSpan;
+use ryo_language::CellKind;
+use ryo_language::CellWord;
+use ryo_language::CellsServicePort as _;
+use ryo_language::ColumnNumber;
+use ryo_language::ColumnSet;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::Symbol;
+use ryo_language::TermsServicePort as _;
+use ryo_language::TextBytes;
+use ryo_language::TextCarriage;
+use ryo_language::TextId;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::UnknownName;
+use ryo_language::Value;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
 use std::collections::BTreeSet;
 
 /// Measuring kit that records nothing, for tests that do not inspect instrumentation points.
@@ -400,8 +431,10 @@ struct DecodeContext<'a> {
 
 /// Decodes one `CellWord` of `kind` using `context`.
 fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> Cell {
-    match CellsService.decode(kind, word) {
-        Value::Node(node_id) => Cell::Node(u32::from(CellsService.node_position(node_id))),
+    match ryo_provider_fixtures::cells(QuietKit).decode(kind, word) {
+        Value::Node(node_id) => Cell::Node(u32::from(
+            ryo_provider_fixtures::cells(QuietKit).node_position(node_id),
+        )),
         Value::Symbol(symbol) => decode_symbol(symbol, context),
         Value::Name(_) => Cell::Name(String::new()),
         Value::File(file_id) => {
@@ -422,14 +455,14 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
     if symbol == Symbol::NO_SYMBOL {
         return Cell::Name(String::new());
     }
-    if let Some(term) = TermsService
+    if let Some(term) = ryo_provider_fixtures::terms(QuietKit)
         .declared_terms()
         .find(|each| each.symbol == symbol)
     {
         return Cell::Name(<&str>::from(term.text).to_owned());
     }
     for unknown in context.unknowns {
-        if TermsService.unknown_symbol(unknown.reason) == symbol {
+        if ryo_provider_fixtures::terms(QuietKit).unknown_symbol(unknown.reason) == symbol {
             return Cell::Unknown(<&str>::from(unknown.text).to_owned());
         }
     }
@@ -491,12 +524,12 @@ pub(crate) fn record_spelled_kinds(
     }
 }
 
-/// Verifies that every spelled kind in `linked.walk().vocabulary().kinds` was observed in `seen_spelled`.
+/// Verifies that every spelled kind in `linked.as_ref().walk.as_ref().vocabulary().kinds` was observed in `seen_spelled`.
 pub(crate) fn verify_spelled_kind_coverage(
-    linked: &LanguageConnection,
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     seen_spelled: &BTreeSet<String>,
 ) -> Result<(), String> {
-    let walk = linked.walk();
+    let walk = linked.as_ref().walk.as_ref();
     let vocabulary = walk.vocabulary();
     let mut all_spelled = BTreeSet::new();
     for (idx, name) in vocabulary.kinds.0.iter().enumerate() {
@@ -519,41 +552,51 @@ pub(crate) fn verify_spelled_kind_coverage(
 }
 
 /// Build the provider with the same instrumentation for files and dictionaries.
-pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, FixedNamesError>
+pub(crate) fn provider<I>(
+    kit: I,
+) -> Result<
+    LanguageConnection<impl NumberedServicePort + 'static, impl LinkedServicePort + 'static>,
+    FixedNamesError,
+>
 where
     I: Instruments,
 {
     let project_kit = kit.clone();
     let dependencies = move || ProjectDependencies {
-        files: ryo_language::factory::new(project_kit.clone()).files(),
-        context: ryo_language::factory::new(project_kit.clone()).context(),
+        files: ryo_language::author::concepts::files::factory::new(project_kit.clone()),
+        context: ryo_language::author::concepts::project_context::factory::new(project_kit.clone()),
     };
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
-    let trees = ryo_language::testing::trees::factory::new(kit.clone());
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit.clone());
+    let trees = ryo_provider_fixtures::trees(kit.clone());
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(WalkSelection {
-        instruments: kit.clone(),
-        project: dependencies,
-        worker: move |observer: I| TextRoles {
+    let selected =
+        ryo_language::factory::new(kit.clone(), dependencies, move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: CellsService,
-            source: SourceTextService::owned(observer.clone()),
-            diagnostics: DiagnosticRowsService::new(observer.clone(), words.clone()),
-            relations: BaseRoles {
-                links: TargetsService,
-                base: TargetResolutionService::owned(observer),
-            },
-        },
-    })
-    .registration();
+            cells: ryo_provider_fixtures::cells(observer.clone()),
+            source: wiring::source(observer.clone()),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer.clone(),
+                words.clone(),
+                ryo_provider_fixtures::cells(observer.clone()),
+            ),
+            relations: wiring::base_roles(observer.clone()),
+        });
     ryo_html::factory::new(
-        kit,
         selected,
         dictionaries,
-        &mut OrdinaryRegistration(SymbolTableService, trees),
+        ryo_provider_fixtures::cells(kit.clone()),
+        ryo_provider_fixtures::catalog(kit.clone()),
+        ryo_provider_fixtures::description(kit.clone()),
+        &ryo_language::walk::concepts::registrar::factory::new(
+            ryo_language::author::concepts::token_words::factory::new(
+                wiring::table(kit.clone()),
+                kit.clone(),
+            ),
+            trees,
+            kit,
+        ),
     )
 }
-
 ryo_replay::provider_fixture!(provider);

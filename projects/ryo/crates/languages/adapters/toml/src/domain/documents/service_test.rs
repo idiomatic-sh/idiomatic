@@ -9,10 +9,16 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{
-    ByteSlice, CellsService, Count, FieldCode, FileId, FileTrees, Instruments, Offset, Position,
-    TreeRead, TreeWrite as _,
-};
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
 use ryo_replay::PointProbe;
 
 /// The key token under test.
@@ -50,8 +56,8 @@ fn subject(kind: Input) -> Value {
         QuietKit,
         crate::domain::file_view::factory::new(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            CellsService,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_provider_fixtures::cells(QuietKit),
         ),
     );
     service.keyness(kind)
@@ -64,8 +70,8 @@ fn succeeds() {
             QuietKit,
             crate::domain::file_view::factory::new(
                 QuietKit,
-                ryo_language::testing::dictionaries::factory::new(QuietKit),
-                CellsService,
+                ryo_provider_fixtures::dictionaries(QuietKit),
+                ryo_provider_fixtures::cells(QuietKit),
             ),
         ),
         QuietKit,
@@ -79,8 +85,8 @@ fn succeeds() {
                     point.worker(),
                     crate::domain::file_view::factory::new(
                         point.worker(),
-                        ryo_language::testing::dictionaries::factory::new(point.worker()),
-                        CellsService,
+                        ryo_provider_fixtures::dictionaries(point.worker()),
+                        ryo_provider_fixtures::cells(point.worker()),
                     ),
                 ),
                 point.storage(),
@@ -95,7 +101,7 @@ fn check<I>(service: &impl DocumentsServicePort<I>, storage: I)
 where
     I: Instruments,
 {
-    let mut file = FileTrees::empty(&ryo_language::testing::trees::factory::new(storage));
+    let mut file = FileTrees::empty(&ryo_provider_fixtures::trees(storage));
     let writer = TreeRead::writer(&mut file, Count::from(32_usize));
     let zero = Offset::from(0_u32);
     let empty = FieldCode::from(Field::None);

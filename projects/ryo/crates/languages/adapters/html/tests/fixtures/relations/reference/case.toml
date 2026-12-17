@@ -38,11 +38,11 @@ counts = {}
 "rows.reference" = "ryo_html::domain::walked_values::service::WalkedValuesService.reference_rows"
 
 [entry_clocks]
-"bases.document" = "ryo_html::domain::bases::service::BaseReader.based"
+"bases.document" = "ryo_html::domain::bases::service::BasesService.based"
 
 [[points]]
 operation = "bases.document"
-point = "ryo_html::domain::bases::service::BaseReader.based"
+point = "ryo_html::domain::bases::service::BasesService.based"
 calls = 1
 counts = {}
 
@@ -68,4 +68,11 @@ counts = {}
 operation = "fill.reference"
 point = "tree.text.property"
 calls = 58
+counts = {}
+
+[[points]]
+# One encoded row for each independently expected tuple in expected.rs.
+operation = "fill.reference"
+point = "relations.cells.encode-row"
+calls = 7
 counts = {}

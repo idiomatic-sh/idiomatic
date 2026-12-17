@@ -5,7 +5,6 @@ use crate::domain::file_view::types::TomlFile;
 use crate::domain::walked_documents::interface::WalkedDocumentsServicePort;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
 use ryo_language::SequenceElement;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The filler of the `sequence_element` relation, which reads its rows from a file's tree.
 pub(super) struct SequenceElementItem<I, D, W> {
@@ -28,27 +27,12 @@ impl<I, D, W> SequenceElementItem<I, D, W> {
     }
 }
 
-impl<I, D, W> FillItem for SequenceElementItem<I, D, W>
-where
-    I: Instruments,
-    W: WalkedValuesServicePort<I>,
-    D: WalkedDocumentsServicePort<I>,
-{
-    type Instruments = I;
-    type Relation = SequenceElement;
-    type File<'a> = TomlFile<'a>;
-
-    ryo_language::fills! {
-        method SequenceElementItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            let document = self.walked.modelled(file);
-            for entry in self.values.sequence_element_rows(document, words) {
-                rows.write(entry);
-            }
+ryo_language::fills! {
+    SequenceElementItem<I, D: WalkedDocumentsServicePort<I>, W: WalkedValuesServicePort<I>> => SequenceElement,
+    file<'f>(TomlFile<'f>) |file, words, rows, _kit, owner| {
+        let document = owner.walked.modelled(file);
+        for entry in owner.values.sequence_element_rows(document, words) {
+            rows.write(entry);
         }
     }
 }

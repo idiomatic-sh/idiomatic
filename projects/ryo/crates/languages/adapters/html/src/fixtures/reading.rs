@@ -4,11 +4,15 @@ use crate::domain::file_view::types::HtmlScratch;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::walk::fixtures;
 use crate::inbound::use_cases::walk::fixtures::{FillProbe, FillSummary};
-use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{
-    ByteSlice, CatalogMembership, Count, FactAnswer, FileTrees, Instruments, RelationsItem,
-    SourcePath,
-};
+use ryo_language::CatalogMembership;
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::RelationsItem;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 
 /// The path every source is read as, which a file cell of a row shows.
 pub(crate) const SHOWN: &str = "item.html";
@@ -54,12 +58,12 @@ impl<W: WalkProviderServicePort<Instruments = I>, I: Instruments> Reader<W, I> {
         Item: RelationsItem,
         CatalogMembership: From<[Item; 0]>,
     {
-        let relation = Item::relation();
+        let relation = Item::RELATION;
         let count = Count::from(Item::TYPED_COLUMNS.len());
         match FillProbe::new(
             &self.walk,
             (self.storage).clone(),
-            FileTrees::empty(&ryo_language::testing::trees::factory::new(self.storage)),
+            FileTrees::empty(&ryo_provider_fixtures::trees(self.storage)),
         )
         .fill(
             SourcePath::from(shown),

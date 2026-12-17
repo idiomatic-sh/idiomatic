@@ -1,6 +1,7 @@
 //! The provider recognizes HTML files. The walk use case builds the syntax tree
 //! and lends the parsed file to `ParsedVisitServicePort`.
 use super::readers::fills::interface::FillsServicePort;
+use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::{FileViewReadServicePort as _, FileViewServicePort};
 use crate::domain::file_view::types::{HtmlFile, HtmlScratch};
@@ -11,26 +12,60 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::types::HtmlPoint;
-use ryo_language::walk::interface::{
-    LanguageServicePort, SyntaxOutboundPort, SyntaxReadServicePort as _, SyntaxServicePort,
-    WalkProviderServicePort, WalkScratch, WalkUseCase,
-};
-use ryo_language::{
-    AbsenceCause, Count, Coverage, Demand, Dictionary, Expansions, FileCompleteness, FileNotes,
-    FileRelation, FileSummary, Fill, FillCompleteness, Fillers, Instruments, KindBits, NamedFills,
-    NoSyntaxRenderer, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
-    ParsedVisitServicePort, PointName, ProjectUse, Recognition, Relation, RelationsItem, Rows,
-    SkippedDirectory, SourcePath, SourceWords, SyntaxCompleteness, TableFill, TextCarriage,
-    TreeRead, UnknownName, WalkError, WalkRequest, WalkVocabulary,
-};
+use ryo_language::AbsenceCause;
+use ryo_language::Count;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Expansions;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::KindBits;
+use ryo_language::OptionalCapability;
+use ryo_language::PointName;
+use ryo_language::Relation;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::TableFillServicePort as TableFill;
+use ryo_language::TextCarriage;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::UnknownName;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::fillers::interface::FileNotes;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::fillers::interface::NamedFills;
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
+use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FileCompleteness;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::Fill;
+use ryo_language::connection::types::FillCompleteness;
+use ryo_language::connection::types::ProjectUse;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
 use strum::EnumCount as _;
 
 /// Collaborators injected into the HTML walk use case.
 #[derive(Debug)]
-pub(super) struct WalkPorts<S, I, L, R, F, G>
+pub(super) struct WalkPorts<S, I, L, R, F, G, B>
 where
     I: Instruments,
 {
+    /// Reader-local buffer policy selected by the provider.
+    pub(super) buffers: B,
     /// Native file recognition, bound at provider construction.
     pub(super) language: L,
     /// Syntax parser adapter.
@@ -59,39 +94,28 @@ impl<P> WalkProviderService<P> {
     }
 }
 
-/// Maximum line-start offset capacity retained in `HtmlScratch` across files.
-const SOFT_CAP_LINE_STARTS: usize = 4_096;
-
-/// Maximum text scratch byte capacity retained in `HtmlScratch` across files (`16 KiB`).
-const SOFT_CAP_TEXT_BYTES: usize = 16 * 1024;
-
-impl WalkScratch for HtmlScratch {
-    fn reset_after_file(&mut self) {
-        let Self {
-            line_starts,
-            text_scratch,
-        } = self;
-        line_starts.clear();
-        if line_starts.capacity() > SOFT_CAP_LINE_STARTS {
-            line_starts.shrink_to(SOFT_CAP_LINE_STARTS);
-        }
-        text_scratch.0.clear();
-        if text_scratch.0.capacity() > SOFT_CAP_TEXT_BYTES {
-            text_scratch.0.shrink_to(SOFT_CAP_TEXT_BYTES);
-        }
-    }
-}
-
-impl<S, I, L, R, F, G> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, R, F, G>>
+impl<S, I, L, R, F, G, B, Q> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, I, L, R, F, G, B>>
 where
     R: FillsServicePort<I>,
     F: FileViewServicePort<I> + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     G: SyntaxServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ()>,
+    Q: BuffersServicePort,
+    B: Fn(I, HtmlScratch) -> Q + Send + Sync + 'static,
     I: Instruments,
 {
-    type Scratch = HtmlScratch;
+    type Scratch = Q;
+    fn parser_scratch(&self) -> Self::Scratch {
+        (self.ports.buffers)(
+            self.ports.instruments.clone(),
+            HtmlScratch {
+                parser: self.ports.syntax.scratch(),
+                ..HtmlScratch::default()
+            },
+        )
+    }
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, Tree, Self, V>;
 
@@ -244,8 +268,8 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, R, F, G, V, Tree> WalkUseCase
-    for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, R, F, G>>, V>
+impl<S, I, L, R, F, G, B, Q, V, Tree> WalkUseCase
+    for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, R, F, G, B>>, V>
 where
     Tree: TreeRead,
     R: FillsServicePort<I>,
@@ -253,20 +277,22 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
     G: SyntaxServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ()>,
+    Q: BuffersServicePort,
+    B: Fn(I, HtmlScratch) -> Q + Send + Sync + 'static,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, R, F, G>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, R, F, G, B>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
         let tree = &mut *self.tree;
-        let scratch = &mut *self.scratch;
+        let scratch = self.scratch.state();
         {
             let start = provider
                 .ports
                 .instruments
                 .enter(PointName::from(HtmlPoint::WalkSyntax));
             let syntax_result =
-                S::Reader::from((&provider.ports.syntax, tree, &mut ())).read(&request);
+                S::Reader::from((&provider.ports.syntax, tree, &mut scratch.parser)).read(&request);
             provider.ports.instruments.leave(start, &[]);
             syntax_result?;
         }
@@ -299,8 +325,8 @@ macro_rules! forward {
                 file: &mut Self::File<'_>,
                 words: &mut ryo_language::Dictionary,
                 demand: &ryo_language::Demand,
-                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
-            ) -> ryo_language::Fill {
+                rows: &mut impl Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> Fill {
                 self.ports.fills.$module(file, words, demand, rows)
             }
         )*
@@ -324,10 +350,13 @@ macro_rules! absent {
     };
 }
 
-impl<S, I, L, R, F, G> Fillers for WalkProviderService<WalkPorts<S, I, L, R, F, G>>
+impl<S, I, L, R, F, G, B, Q> FillersServicePort
+    for WalkProviderService<WalkPorts<S, I, L, R, F, G, B>>
 where
     I: Instruments,
     S: SyntaxOutboundPort<I, Scratch = ()>,
+    Q: BuffersServicePort,
+    B: Fn(I, HtmlScratch) -> Q + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     G: SyntaxServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
@@ -419,7 +448,7 @@ where
         workspace_member: WorkspaceMember => NoManifests;
     }
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         // Every diagnostic of the parser says its syntax was recovered, and a recovered tree leaves its token stream in part too.
         let wholeness = if usize::from(FileSummary::from(file.tree).errors) == 0 {
             SyntaxCompleteness::Complete
@@ -436,22 +465,22 @@ where
         self.ports.fills.coverage(relation)
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
-        if Self::completeness(file).syntax == SyntaxCompleteness::Complete {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
+        if self.completeness(file).syntax == SyntaxCompleteness::Complete {
             FillCompleteness::Complete
         } else {
             FillCompleteness::Incomplete
         }
     }
 
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
 
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::Absent
     }
 

@@ -6,69 +6,33 @@ use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
 use crate::fixtures::reading as fixtures_reading;
 use crate::types::TomlPoint;
-use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{
-    CellsService, Comment, DiagnosticRowsService, Dictionaries, FileTrees, FixedNamesError,
-    Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk, PointName,
-    ProjectDependencies, ProjectEngine, ProjectInputsServicePort as _, RegistrationServicePort,
-    SourceTextService, SymbolTableService, TextRoles, WalkFactoryServicePort, WalkSelection,
-};
-
-/// Test registrar verifying that `factory::new` passes concrete walk and project implementations.
-struct CaptureRegistrar<T> {
-    /// File storage selected for this provider.
+use ryo_language::Comment;
+use ryo_language::PointName;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
+/// A typed alternate registrar that retains the caller's storage and token policy.
+struct CaptureRegistrar<T, S> {
+    /// File storage.
     trees: T,
+    /// Policy for token spellings.
+    tokens: S,
 }
-
-/// Inputs held until the provider commits its registration.
-type RegistrationInputs<'a, W, P, T> = (
-    &'a mut CaptureRegistrar<T>,
-    LanguageName,
-    LanguageBuild,
-    W,
-    P,
-);
-
-/// Retain the concrete walk and project together with the test registrar.
-struct PendingRegistration<'a, W, P, T>(RegistrationInputs<'a, W, P, T>);
-
-impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<'a, W, P, T> {
-    fn from(inputs: RegistrationInputs<'a, W, P, T>) -> Self {
-        Self(inputs)
-    }
-}
-
-impl<I: Instruments, T: FileTrees> LanguageRegistration<I> for CaptureRegistrar<T> {
+impl<
+    T: FileTrees,
+    S: TokenWordsServicePort<Table: Send + Sync + 'static> + Clone + Send + Sync + 'static,
+> RegistrarServicePort for CaptureRegistrar<T, S>
+{
     type Trees = T;
     fn trees(&self) -> &T {
         &self.trees
     }
-    type Table = SymbolTableService;
-    fn symbol_table(&self) -> Self::Table {
-        SymbolTableService
-    }
-    type Registered = LanguageName;
-    type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
-    where
-        Self: 'a,
-        F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: Dictionaries<Instruments = I>,
-        P: ProjectEngine + 'static;
-}
-
-impl<I: Instruments, F, P, D, T: FileTrees> RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
-where
-    F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: Dictionaries<Instruments = I>,
-    P: ProjectEngine + 'static,
-{
-    type Registered = LanguageName;
-
-    fn register(self) -> Self::Registered {
-        let (_registrar, name, _build, _walk, _project) = self.0;
-        name
+    type Table = S;
+    fn symbol_table(&self) -> S {
+        self.tokens.clone()
     }
 }
 
@@ -118,7 +82,7 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
     match scenario {
         Scenario::Linked => {
             let connection = crate::fixtures::contracts::linked()?;
-            Ok(if connection.name().as_ref() == "toml" {
+            Ok(if connection.as_ref().identity.name.as_ref() == "toml" {
                 "toml"
             } else {
                 "other"
@@ -170,33 +134,53 @@ fn succeeds() {
 
 /// Register through a typed custom policy.
 fn registered() -> Result<&'static str, FixedNamesError> {
-    let mut registrar = CaptureRegistrar {
-        trees: ryo_language::testing::trees::factory::new(QuietKit),
+    let registrar = CaptureRegistrar {
+        tokens: ryo_language::author::concepts::token_words::factory::new(
+            wiring::table(QuietKit),
+            QuietKit,
+        ),
+        trees: ryo_provider_fixtures::trees(QuietKit),
     };
     let dependencies = || ProjectDependencies {
-        files: ryo_language::factory::new(QuietKit).files(),
-        context: ryo_language::factory::new(QuietKit).context(),
+        files: ryo_language::author::concepts::files::factory::new(QuietKit),
+        context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
     };
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&registrar.trees).clone();
-    let selected = ryo_language::factory::new(WalkSelection {
-        instruments: QuietKit,
-        project: dependencies,
-        worker: move |observer: QuietKit| TextRoles {
+    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+        TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: CellsService,
-            source: SourceTextService::owned(observer),
-            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            cells: ryo_provider_fixtures::cells(observer),
+            source: wiring::source(observer),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer,
+                words.clone(),
+                ryo_provider_fixtures::cells(observer),
+            ),
             relations: (),
-        },
-    })
-    .registration();
-    let name = crate::factory::new(QuietKit, selected, dictionaries, &mut registrar)?;
-    Ok(if name.as_ref() == "toml" {
+        }
+    });
+    let name = crate::factory::new(
+        selected,
+        dictionaries,
+        ryo_provider_fixtures::cells(QuietKit),
+        ryo_provider_fixtures::catalog(QuietKit),
+        ryo_provider_fixtures::description(QuietKit),
+        &registrar,
+    )?;
+    Ok(if name.as_ref().identity.name.as_ref() == "toml" {
         "toml"
     } else {
         "other"
     })
 }
+
+#[cfg(test)]
+#[path = "../tests/support/provider/builder.rs"]
+pub(crate) mod wiring;
+
+#[cfg(test)]
+#[path = "../tests/support/provider/fixtures.rs"]
+pub(crate) mod observe;

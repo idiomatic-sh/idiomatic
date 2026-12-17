@@ -10,11 +10,18 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{BASE, HREF};
 use crate::domain::syntax::types::{Kind, Property};
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{
-    ByteSpan, Instruments, NameText, Offset, PointName, TreeRead, Trees, WalkError, WalkRequest,
-    WrittenTarget,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
+use ryo_language::author::concepts::targets::types::WrittenTarget;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use swc_atoms::Atom;
 use swc_common::BytePos;
 use swc_common::input::StringInput;
@@ -122,9 +129,10 @@ fn base_href(children: &[Child]) -> Option<WrittenTarget<'_>> {
 }
 
 impl<I: Instruments, T: Trees + Send + Sync + 'static, B: BasesServicePort + Send + Sync + 'static>
-    SyntaxOutboundPort<I> for SyntaxSwcHtmlParserAdapter<I, T, B>
+    SyntaxReadServicePort<I> for SyntaxSwcHtmlParserAdapter<I, T, B>
 {
     type Scratch = ();
+    fn scratch(&self) -> Self::Scratch {}
     type Reader<'a, Tree: TreeRead> = SyntaxSwcHtmlParserReader<'a, Tree, I, T, B>;
 }
 
@@ -157,7 +165,7 @@ impl<'a, Tree, I, T, B>
     }
 }
 
-impl<Tree: TreeRead, I: Instruments, T: Trees, B: BasesServicePort> SyntaxReadServicePort
+impl<Tree: TreeRead, I: Instruments, T: Trees, B: BasesServicePort> BoundSyntaxServicePort
     for SyntaxSwcHtmlParserReader<'_, Tree, I, T, B>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {

@@ -1,5 +1,6 @@
 //! The names of the `language` concept: the file names the language reads, text that came from disk.
-use ryo_language::{ManifestName, SkippedDirectory};
+use ryo_language::author::types::ManifestName;
+use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
 
 /// The ending of the paths of TOML files.
 pub(crate) const EXTENSION: &str = ".toml";

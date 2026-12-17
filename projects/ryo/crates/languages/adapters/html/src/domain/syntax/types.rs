@@ -9,8 +9,10 @@ use super::constants::{
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
+use ryo_language::FieldCode;
+use ryo_language::NameText;
 use ryo_language::Position;
-use ryo_language::{FieldCode, NameText, PropertyId};
+use ryo_language::PropertyId;
 
 /// What a node or a token of a html syntax tree is: a node or a token of the standard, or an extra the standard lacks. The element table
 /// holds its number: the nodes first, then the tokens, then the extras, each in the order of its enum.
@@ -147,15 +149,6 @@ pub(crate) enum Reference {
     Url,
     /// Any other form.
     Other,
-}
-
-/// Whether a title has a word yet: the next word is a space after it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Wording {
-    /// No word yet.
-    Silent,
-    /// A word.
-    Words,
 }
 
 impl From<Field> for FieldCode {

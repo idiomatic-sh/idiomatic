@@ -1,28 +1,43 @@
 //! Link or register this provider with caller-supplied dependencies.
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::HtmlScratch;
 use crate::domain::relations::collections::relations;
 use crate::inbound::use_cases::walk::readers::fills::interface::{
     Readers, RelationReadersServicePort,
 };
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{
-    BaseRoles, BoundWalkServicePort as _, Cells as CellsPort, DiagnosticRows, Dictionaries,
-    FilesServicePort, FixedNamesError, Instruments, LanguageRegistration, NoPerFileProject,
-    ProjectContextServicePort, ProjectDependencies, Targets, TextRoles, TreeLookup, Trees,
-    WalkDependenciesServicePort, WalkFactoryServicePort,
-};
+use ryo_language::CatalogServicePort;
+use ryo_language::CellsServicePort as CellsPort;
+use ryo_language::DescriptionServicePort;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::TreeLookupServicePort as TreeLookup;
+use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort as DiagnosticRows;
+use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
+use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
+use ryo_language::author::concepts::targets::interface::TargetsServicePort as Targets;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
+use ryo_language::project::concepts::provider::types::NoPerFileReader as NoPerFileProject;
+use ryo_language::project::interface::ProjectServicePort;
+use ryo_language::project::types::BaseRoles;
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::bound_walk::interface::BoundWalkServicePort as _;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 
 /// Bind the selected inputs once and construct a walk for each reader.
 pub(crate) fn build_walk<I, D, Words, Lookup, Cells, Text, Links, Base, Diagnostics>(
     instruments: I,
     dependencies: D,
-) -> impl WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I, Scratch = HtmlScratch>>
+) -> impl WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>
 where
     I: Instruments,
-    D: WalkDependenciesServicePort<I>,
-    D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, Text, Diagnostics, BaseRoles<Links, Base>>
+    D: Fn(I) -> TextRoles<Words, Lookup, Cells, Text, Diagnostics, BaseRoles<Links, Base>>
         + Send
         + Sync
         + 'static,
@@ -34,7 +49,8 @@ where
     Base: Targets + Send + Sync + 'static,
     Diagnostics: DiagnosticRows + Send + Sync + 'static,
 {
-    let selected = D::Bound::from((
+    let selected = ryo_language::walk::concepts::bound_walk::factory::new(
+        instruments.clone(),
         dependencies,
         (
             crate::outbound::syntax::adapters::swc_html_parser::factory::new,
@@ -43,9 +59,10 @@ where
             crate::inbound::use_cases::walk::readers::fills::factory::new,
             crate::domain::file_view::factory::new,
             crate::domain::bases::factory::new,
+            crate::domain::buffers::factory::new,
             build_readers,
         ),
-    ));
+    );
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
 
@@ -78,7 +95,7 @@ where
 pub(crate) fn build_project<I, F, C>(
     instruments: I,
     dependencies: ProjectDependencies<F, C>,
-) -> impl ProjectUseCase<Derived = (), PerFile = NoPerFileProject>
+) -> impl ProviderServicePort<Derived = (), PerFile = NoPerFileProject>
 where
     I: Instruments,
     F: FilesServicePort + Send + Sync + 'static,
@@ -92,17 +109,84 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if HTML's fixed vocabulary contains an empty or duplicate entry.
-pub fn new<I, F, C, R, D, Words, Lookup, Cells, Text, Links, Base, Diagnostics>(
-    instruments: I,
+pub fn new<
+    I,
+    F,
+    C,
+    R,
+    D,
+    Words,
+    Lookup,
+    Cells,
+    Text,
+    Links,
+    Base,
+    Diagnostics,
+    RegistrationWords,
+    Encoder,
+    Catalog,
+    Description,
+>(
     dependencies: D,
-    dictionaries: impl Dictionaries<Instruments = I>,
-    registrar: &mut R,
-) -> Result<R::Registered, FixedNamesError>
+    dictionaries: RegistrationWords,
+    cells: Encoder,
+    catalog: Catalog,
+    description: Description,
+    registrar: &R,
+) -> Result<
+    LanguageConnection<
+        impl NumberedServicePort
+        + 'static
+        + use<
+            I,
+            F,
+            C,
+            R,
+            D,
+            Words,
+            Lookup,
+            Cells,
+            Text,
+            Links,
+            Base,
+            Diagnostics,
+            RegistrationWords,
+            Encoder,
+            Catalog,
+            Description,
+        >,
+        impl LinkedServicePort
+        + 'static
+        + use<
+            I,
+            F,
+            C,
+            R,
+            D,
+            Words,
+            Lookup,
+            Cells,
+            Text,
+            Links,
+            Base,
+            Diagnostics,
+            RegistrationWords,
+            Encoder,
+            Catalog,
+            Description,
+        >,
+    >,
+    FixedNamesError,
+>
 where
+    Description: DescriptionServicePort + Send + Sync + 'static,
+    Catalog: CatalogServicePort + Send + Sync + 'static,
+    Encoder: CellsPort + Send + Sync + 'static,
+    RegistrationWords: Dictionaries<Instruments = I>,
     I: Instruments,
     F: FilesServicePort + Send + Sync + 'static,
     C: ProjectContextServicePort + Send + Sync + 'static,
-    D: WalkDependenciesServicePort<I>,
+    D: ProjectServicePort<I>,
     D::Project: Fn() -> ProjectDependencies<F, C>,
     D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, Text, Diagnostics, BaseRoles<Links, Base>>
         + Send
@@ -115,16 +199,21 @@ where
     Links: Targets + Send + Sync + 'static,
     Base: Targets + Send + Sync + 'static,
     Diagnostics: DiagnosticRows + Send + Sync + 'static,
-    R: LanguageRegistration<I>,
+    R: RegistrarServicePort,
 {
     let project_inputs = dependencies.project();
-    let walk = build_walk(instruments.clone(), dependencies);
+    let selection = ProjectServicePort::into_worker(dependencies);
+    let instruments = selection.instruments;
+    let walk = build_walk(instruments.clone(), selection.worker);
     let project = build_project(instruments.clone(), project_inputs);
     ryo_language::link!(
         crate::domain::language::constants::NAME,
         walk: walk,
         project: project,
         dictionaries: dictionaries,
+        cells: cells,
+        catalog: catalog,
+        description: description,
         instruments: instruments,
         register: registrar,
     )

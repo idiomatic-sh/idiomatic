@@ -11,14 +11,28 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::{Cell, OracleRows, QuietKit, RelationRows};
 use crate::fixtures::contracts;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
+use crate::lib_test::wiring;
 use crate::outbound::syntax::fixtures::library;
-use ryo_language::author::concepts::targets::service::TargetResolutionService;
-use ryo_language::{
-    Count, Element, ElementForm, FileDiagnostics, FileSummary, FileTrees, Fillers as _, Integer,
-    LosslessTreesService, NameText, Position, PropertyText, Relation, ResolvedTarget, SourcePath,
-    SourceTextService, TargetsService, TextCarriage, TokenText, TreeLookup as _, TreeRead,
-    TreeText as _, WrittenTarget,
-};
+use ryo_language::Count;
+use ryo_language::DiagnosticRows as FileDiagnostics;
+use ryo_language::Element;
+use ryo_language::ElementForm;
+use ryo_language::FileSummary;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::Position;
+use ryo_language::PropertyText;
+use ryo_language::Relation;
+use ryo_language::TextCarriage;
+use ryo_language::TokenText;
+use ryo_language::TreeLookupServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreeReportsServicePort as _;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::targets::types::ResolvedTarget;
+use ryo_language::author::concepts::targets::types::WrittenTarget;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort as _;
 use serde_json::Value as JsonValue;
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -122,7 +136,7 @@ fn succeeds() {
     parser_uses_the_selected_source_reader();
     crate::outbound::syntax::fixtures::contract::check(&contracts::syntax());
     cases::run(CASES, Word::Succeeds, subject);
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut tree, Count::from(64_usize));
     crate::outbound::syntax::fixtures::contract::read(
         &contracts::syntax(),
@@ -151,7 +165,7 @@ fn succeeds() {
 
 /// Projects `syntax_tree` and `syntax_child` rows directly from the `FileColumns` built by `SyntaxSwcHtmlParserAdapter`.
 fn runtime_rows(source: &str) -> Result<OracleRows, String> {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut tree, Count::from(64_usize));
     crate::outbound::syntax::fixtures::contract::read(
         &contracts::syntax(),
@@ -284,10 +298,10 @@ fn parser_uses_the_selected_source_reader() {
         kit.clone(),
         crate::domain::bases::factory::new(
             kit.clone(),
-            TargetsService,
-            TargetResolutionService::owned(kit.clone()),
+            ryo_language::author::concepts::targets::factory::new(QuietKit),
+            ryo_language::author::concepts::targets::factory::new(kit.clone()),
         ),
-        LosslessTreesService,
+        wiring::source(QuietKit),
     );
     let input = "<p>café</p>";
     let expected = [
@@ -315,22 +329,28 @@ fn parser_uses_the_selected_source_reader() {
     assert_eq!(kit.enters.load(Ordering::Relaxed), 0);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 0);
 
+    let reader = CountingKit {
+        selected: Some("language.source.prefix".into()),
+        ..CountingKit::default()
+    };
     let measured = super::factory::new(
         kit.clone(),
         crate::domain::bases::factory::new(
             kit.clone(),
-            TargetsService,
-            TargetResolutionService::owned(kit.clone()),
+            ryo_language::author::concepts::targets::factory::new(QuietKit),
+            ryo_language::author::concepts::targets::factory::new(kit.clone()),
         ),
-        SourceTextService::owned(kit.clone()),
+        wiring::source(reader.clone()),
     );
     let actual =
         crate::outbound::syntax::fixtures::contract::elements_of(&measured, kit.clone(), input)
             .expect("parse with measured source reader");
     tokens(&actual);
     assert_eq!(actual, baseline);
-    assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
-    assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
+    assert_eq!(reader.enters.load(Ordering::Relaxed), 1);
+    assert_eq!(reader.leaves.load(Ordering::Relaxed), 1);
+    assert_eq!(kit.enters.load(Ordering::Relaxed), 0);
+    assert_eq!(kit.leaves.load(Ordering::Relaxed), 0);
 }
 
 /// A caller-selected resolver that checks the document base before handling targets.
@@ -377,8 +397,8 @@ fn selected_targets() {
 }
 
 fn check_targets(base: Option<&'static str>, source: &[u8], expected: &[&str]) {
-    let parser = super::factory::new(QuietKit, Outside(base), LosslessTreesService);
-    let trees = ryo_language::testing::trees::factory::new(QuietKit);
+    let parser = super::factory::new(QuietKit, Outside(base), wiring::source(QuietKit));
+    let trees = ryo_provider_fixtures::trees(QuietKit);
     let mut tree = trees.empty();
     let builder = tree.writer(Count::from(64_usize));
     crate::outbound::syntax::fixtures::contract::read(

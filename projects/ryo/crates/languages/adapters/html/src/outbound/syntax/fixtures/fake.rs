@@ -3,8 +3,14 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{FieldCode, Instruments, Offset, TreeRead, WalkError, WalkRequest};
+use ryo_language::FieldCode;
+use ryo_language::Instruments;
+use ryo_language::Offset;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 
 /// Read nonempty plain text as one character token.
 pub(crate) struct SyntaxFake;
@@ -16,8 +22,9 @@ impl SyntaxFake {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake {
     type Scratch = ();
+    fn scratch(&self) -> Self::Scratch {}
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
@@ -33,7 +40,7 @@ impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut ())> for SyntaxFakeRe
     }
 }
 
-impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
+impl<Tree: TreeRead> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let builder = &mut *self.builder;
         let text: &[u8] = request.source.into();

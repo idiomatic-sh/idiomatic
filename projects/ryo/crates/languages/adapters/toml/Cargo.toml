@@ -25,6 +25,7 @@ toml.workspace = true
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.2.0", features = ["testing"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
 dhat.workspace = true
 divan.workspace = true
 sha2.workspace = true

@@ -38,3 +38,10 @@ operation = "fill.string_literal"
 point = "tree.text.property"
 calls = 4
 counts = {}
+
+[[points]]
+# One encoded row for each independently expected tuple in expected.rs.
+operation = "fill.string_literal"
+point = "relations.cells.encode-row"
+calls = 4
+counts = {}

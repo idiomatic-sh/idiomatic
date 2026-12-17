@@ -3,7 +3,12 @@
 
 use crate::domain::model::types::TomlModel;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{ByteSlice, ByteSpan, Count, FileColumns, FileId, Offset};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
 use std::collections::HashMap;
 
 /// A walked file's syntax: its file tree in place, and its text.

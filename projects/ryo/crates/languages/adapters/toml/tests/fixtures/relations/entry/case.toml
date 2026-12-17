@@ -74,3 +74,10 @@ operation = "fill.entry"
 point = "symbols.intern"
 calls = 42
 counts = {}
+
+[[points]]
+# Each independently expected row passes through the selected encoder once.
+operation = "fill.entry"
+point = "relations.cells.encode-row"
+calls = 20
+counts = {}

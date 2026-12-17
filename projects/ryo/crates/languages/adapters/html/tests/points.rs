@@ -1,6 +1,9 @@
 //! Instrumentation points integration test: verifies every `HtmlPoint` is entered and left in LIFO balanced pairs.
 
-use ryo_replay::{ReplayError, rows::RowProvider as _};
+use ryo_replay::{
+    ReplayError,
+    rows::{RowOracle as _, RowProvider as _},
+};
 use support::replay::Provider;
 
 /// Test support owned by this provider.
@@ -28,7 +31,7 @@ fn relation_item_contracts() -> Result<(), ReplayError> {
                 case.expected.reading.rows,
             )
         },
-        Provider::open,
+        |kit| Provider::open(Provider, kit),
         Provider::read,
         Provider::expected,
     )

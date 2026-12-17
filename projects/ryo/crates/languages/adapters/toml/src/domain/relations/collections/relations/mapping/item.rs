@@ -4,8 +4,8 @@
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{ModelledFile, TomlFile};
 use crate::domain::walked_documents::interface::WalkedDocumentsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
-use ryo_language::{Mapping, MappingRow};
+use ryo_language::Mapping;
+use ryo_language::MappingRow;
 
 /// The filler of the `mapping` relation, which reads its rows from a file's tree.
 pub(super) struct MappingItem<I, V, D> {
@@ -28,33 +28,18 @@ impl<I, V, D> MappingItem<I, V, D> {
     }
 }
 
-impl<I, V, D> FillItem for MappingItem<I, V, D>
-where
-    I: Instruments,
-    D: WalkedDocumentsServicePort<I>,
-    V: FileViewServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = Mapping;
-    type File<'a> = TomlFile<'a>;
-
-    ryo_language::fills! {
-        method MappingItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            _words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            let ModelledFile { model, syntax } = self.walked.modelled(file);
-            for fact in &model.mappings {
-                rows.write(MappingRow {
-                    id: self.view.node_cell(&syntax, fact.id),
-                    kind: fact.kind,
-                    ordinal: fact.ordinal,
-                    owner: self.view.node_cell(&syntax, fact.owner),
-                    file: syntax.file,
-                });
-            }
+ryo_language::fills! {
+    MappingItem<I, V: FileViewServicePort<Instruments = I>, D: WalkedDocumentsServicePort<I>> => Mapping,
+    file<'f>(TomlFile<'f>) |file, _words, rows, _kit, owner| {
+        let ModelledFile { model, syntax } = owner.walked.modelled(file);
+        for fact in &model.mappings {
+            rows.write(MappingRow {
+                id: owner.view.node_cell(&syntax, fact.id),
+                kind: fact.kind,
+                ordinal: fact.ordinal,
+                owner: owner.view.node_cell(&syntax, fact.owner),
+                file: syntax.file,
+            });
         }
     }
 }

@@ -5,7 +5,8 @@ use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::{self as expected, EntryExpectedRow};
 use crate::fixtures::reading;
 use crate::fixtures::reading::SHOWN;
-use ryo_language::{Entry, RelationsItem as _};
+use ryo_language::Entry;
+use ryo_language::RelationsItem as _;
 use ryo_replay::PointProbe;
 
 type Input = Source;
@@ -118,7 +119,7 @@ fn subject(source: Input) -> Value {
         ".fill"
     ));
     let reader = reading::new(point.worker(), point.storage());
-    contract::check_with(source, Entry::kinds(), |path, source| {
+    contract::check_with(source, Entry::KINDS, |path, source| {
         point
             .verify_once(|| reader.read_at::<Entry>(path, source))
             .expect("one worker fill")
@@ -156,7 +157,7 @@ fn worker_measures_entry_dependencies() {
             "entry/input.toml",
             include_bytes!("../../../../../../tests/fixtures/relations/entry/input.toml"),
         );
-        let count = contract::check_with(source, Entry::kinds(), |path, bytes| {
+        let count = contract::check_with(source, Entry::KINDS, |path, bytes| {
             point
                 .verify_calls(calls, || reader.read_at::<Entry>(path, bytes))
                 .expect("expected worker measurements for this entry dependency")

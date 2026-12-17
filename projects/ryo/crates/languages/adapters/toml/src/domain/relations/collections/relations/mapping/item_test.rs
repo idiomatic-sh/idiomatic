@@ -6,7 +6,8 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::MappingExpectedRow;
 use crate::fixtures::reading::SHOWN;
 use crate::fixtures::{contract, reading};
-use ryo_language::{Mapping, RelationsItem as _};
+use ryo_language::Mapping;
+use ryo_language::RelationsItem as _;
 use ryo_replay::PointProbe;
 
 type Input = Source;
@@ -54,7 +55,7 @@ fn subject(source: Input) -> Value {
         ".fill"
     ));
     let reader = reading::new(point.worker(), point.storage());
-    super::super::fixtures::contract::check_with(source, Mapping::kinds(), |path, source| {
+    super::super::fixtures::contract::check_with(source, Mapping::KINDS, |path, source| {
         point
             .verify_once(|| reader.read_at::<Mapping>(path, source))
             .expect("one worker fill")

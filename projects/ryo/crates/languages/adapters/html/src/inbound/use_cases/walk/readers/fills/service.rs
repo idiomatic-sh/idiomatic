@@ -2,10 +2,17 @@
 
 use super::interface::{FillsServicePort, RelationReadersServicePort};
 use crate::domain::file_view::types::HtmlFile;
-use ryo_language::{
-    AbsenceCause, Coverage, Demand, Dictionary, Fill, FillDispatch as _, Instruments, PointName,
-    Relation, RelationsItem, Rows,
-};
+use ryo_language::AbsenceCause;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Relation;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as _;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::Fill;
 
 /// One provider's relation readers and worker recorder.
 pub(super) struct FillsService<I, R> {
@@ -42,7 +49,8 @@ macro_rules! dispatch {
                 let start = self.instruments.enter(PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($method)
                 )));
-                let answer = self.readers.$method().filled(file, words, demand, rows);
+                let mut bound = <R::$relation as ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort>::Reader::from((self.readers.$method(),rows,()));
+                let answer = bound.filled(file, words, demand);
                 self.instruments.leave(start, &[]);
                 answer
             }

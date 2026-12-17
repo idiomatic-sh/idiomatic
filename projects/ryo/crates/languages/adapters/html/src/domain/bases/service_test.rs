@@ -4,8 +4,10 @@ use super::types::{Base, LinkTarget, Whose};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::author::concepts::targets::service::TargetResolutionService;
-use ryo_language::{NameText, ResolvedTarget, SourcePath, TargetsService, WrittenTarget};
+use ryo_language::NameText;
+use ryo_language::author::concepts::targets::types::ResolvedTarget;
+use ryo_language::author::concepts::targets::types::WrittenTarget;
+use ryo_language::author::types::SourcePath;
 
 /// The `href` of the document's `<base>`, if it has one; the URL written in the document, and whose it is.
 type Input = (Option<&'static str>, &'static str, Whose);
@@ -141,8 +143,8 @@ const CASES: &[Case<(Input, &'static str), Value, Failure>] = &[
 fn subject(((base, written, whose), expected): (Input, &'static str)) -> Value {
     let service = crate::domain::bases::factory::new(
         QuietKit,
-        TargetsService,
-        TargetResolutionService::owned(QuietKit),
+        ryo_language::author::concepts::targets::factory::new(QuietKit),
+        ryo_language::author::concepts::targets::factory::new(QuietKit),
     );
     let at = service.based(
         SourcePath::from("docs/a.html"),
@@ -180,8 +182,8 @@ fn check(service: &impl BasesServicePort) {
 fn succeeds() {
     check(&super::factory::new(
         QuietKit,
-        TargetsService,
-        TargetResolutionService::owned(QuietKit),
+        ryo_language::author::concepts::targets::factory::new(QuietKit),
+        ryo_language::author::concepts::targets::factory::new(QuietKit),
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

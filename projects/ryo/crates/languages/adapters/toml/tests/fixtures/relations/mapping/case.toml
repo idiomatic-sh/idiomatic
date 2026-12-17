@@ -70,3 +70,10 @@ operation = "key_slots.clear"
 point = "ryo_toml::domain::key_slots::service::SlotReset.clear"
 calls = 1
 counts = { occupied_slots = 13, remaining_slots = 0 }
+
+[[points]]
+# Each independently expected row passes through the selected encoder once.
+operation = "fill.mapping"
+point = "relations.cells.encode-row"
+calls = 8
+counts = {}

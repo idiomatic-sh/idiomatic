@@ -5,20 +5,43 @@ use super::fixtures::{CountingKit, FillProbe, FillSummary, UnsupportedNamedVisit
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Matched, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::TomlScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
-use ryo_language::{
-    AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
-    FileRelation, FileTrees, FillExtent, Fillers, Flag, KindBits, LanguageNaming, NameRef,
-    NoteRequest, Recognition, Relation, SourcePath, Symbols, TextCarriage, TreeRead, VisitRequest,
-    WalkError, WalkRequest, WordRequest,
-};
+use crate::lib_test::observe::Observe as _;
+use ryo_language::AbsenceCause;
+use ryo_language::Count;
+use ryo_language::Demand;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::KindBits;
+use ryo_language::NameRef;
+use ryo_language::Relation;
+use ryo_language::TextCarriage;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use std::sync::atomic::Ordering;
 
 /// Scenarios exercised against `WalkUseCase` and `Fillers`.
@@ -130,7 +153,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs `spells` for a concrete `Fillers` implementation.
 fn spells_for<W>(walk: &W, kind: KindBits) -> TextCarriage
 where
-    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + FillersServicePort,
 {
     walk.spells(kind)
 }
@@ -138,7 +161,7 @@ where
 /// Runs `coverage` for a concrete `Fillers` implementation.
 fn coverage_for<W>(walk: &W, relation: Relation) -> Coverage
 where
-    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + FillersServicePort,
 {
     walk.coverage(relation)
 }
@@ -157,7 +180,7 @@ fn probe_unsupported_named<W>(
     unknown: FileRelation,
 ) -> Result<&'static str, WalkError>
 where
-    W: WalkProviderServicePort<Instruments = QuietKit, Scratch = TomlScratch>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let request = WalkRequest {
         path: SourcePath::from("Cargo.toml"),
@@ -165,15 +188,15 @@ where
         source: ByteSlice::from(b"name = \"demo\"\n".as_slice()),
         fields: FieldRequest::Wanted,
     };
-    let mut scratch = TomlScratch::default();
-    let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut scratch = instance.parser_scratch();
+    let mut file_tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let tree = TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
         unknown,
         unsupported: Flag::Lowered,
     };
-    ryo_language::walk::factory::new(instance, tree, &mut scratch, &mut visitor).walk(request)?;
+    W::UseCase::from((instance, tree, &mut scratch, &mut visitor)).walk(request)?;
     if visitor.unsupported == Flag::Raised {
         Ok("unsupported")
     } else {
@@ -201,7 +224,7 @@ fn probe_error_closes_span() -> &'static str {
     let result = FillProbe::new(
         &bad,
         storage.clone(),
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(storage.clone())),
+        FileTrees::empty(&ryo_provider_fixtures::trees(storage.clone())),
     )
     .fill(
         SourcePath::from("Cargo.toml"),
@@ -256,7 +279,7 @@ fn probe_selected(instance: &impl WalkProviderServicePort) -> &'static str {
 
 fn probe_declines_other_path() -> Result<&'static str, WalkError> {
     let linked = contracts::linked().map_err(|_err| WalkError::Library)?;
-    let mut reader = linked.walk().open();
+    let mut reader = linked.as_ref().walk.as_ref().open();
     let mut symbols = Symbols::default();
     reader.visit(
         VisitRequest {
@@ -322,7 +345,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             let summary = FillProbe::new(
                 &instance,
                 QuietKit,
-                FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+                FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
             )
             .fill(
                 SourcePath::from("sample.toml"),
@@ -350,7 +373,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 FillProbe::new(
                     &bad,
                     QuietKit,
-                    FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+                    FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
                 )
                 .fill(
                     SourcePath::from("Cargo.toml"),

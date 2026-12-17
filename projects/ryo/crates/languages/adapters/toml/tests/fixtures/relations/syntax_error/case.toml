@@ -50,3 +50,10 @@ operation = "fill.syntax_error"
 point = "symbols.intern"
 calls = 4
 counts = {}
+
+[[points]]
+# Each independently expected row passes through the selected encoder once.
+operation = "fill.syntax_error"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

@@ -1,6 +1,7 @@
 //! The types of the `key_slots` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use ryo_language::{Count, Position};
+use ryo_language::Count;
+use ryo_language::Position;
 
 /// What a key names within its mapping, once the document has said it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
