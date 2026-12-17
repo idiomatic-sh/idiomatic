@@ -1,4 +1,5 @@
 //! Compose host services and collect actual rows for provider tests and benchmarks.
+#![doc = include_str!("../README.md")]
 use instrumentation::Instruments;
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::Relation;
@@ -14,6 +15,9 @@ use ryo_table::row_lookup::types::IndexSpare;
 use ryo_tree::trees::interface::TreesServicePort as FileTrees;
 use std::collections::BTreeMap;
 use std::fmt::{Debug, Formatter, Result as FormatResult};
+
+#[cfg(test)]
+mod lib_test;
 
 /// Bind dictionary operations to the recorder chosen by the fixture.
 pub fn dictionaries<I>(instruments: I) -> impl Dictionaries<Instruments = I>

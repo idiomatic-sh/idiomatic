@@ -10,6 +10,7 @@ description = "Ryo host wiring and typed row observations for provider tests and
 
 [lib]
 name = "ryo_provider_fixtures"
+path = "src/fixtures.rs"
 
 [dependencies]
 idiomatic-instrumentation = { path = "../../../../tools/perf/instrumentation/interface" }
