@@ -16,6 +16,8 @@ mod graph;
 mod prepare;
 #[path = "support/scan_worker/builder.rs"]
 mod scan_worker;
+#[path = "support/scan_measure/builder.rs"]
+mod scan_measure;
 #[path = "support/worker/builder.rs"]
 mod workers;
 

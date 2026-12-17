@@ -14,3 +14,9 @@ mod scan;
 mod screen;
 #[path = "spread/contracts_suite.rs"]
 mod spread;
+#[path = "demand/contracts_suite.rs"]
+mod demand;
+#[path = "file_lend/contracts_suite.rs"]
+mod file_lend;
+#[path = "file_visit/contracts_suite.rs"]
+mod file_visit;

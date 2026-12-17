@@ -38,8 +38,6 @@ use ryo_table::tables::types::WorkerShare;
 
 type HarnessStore = Store;
 
-const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
-
 /// Configuration describing a single-language `ScanService` test harness.
 pub(crate) struct ScanHarnessSpec<'a> {
     pub programs: &'a Programs,
@@ -177,7 +175,11 @@ pub(crate) fn with_scan_worker<F, S>(
         ScreenRequirements::for_programs(spec.programs),
         walk_fixture::demo_connection("alpha", log.clone()),
     );
-    let linked = program_builder::linked_language("alpha", &KIND_NAMES, spec.supplied_relations);
+    let linked = program_builder::linked_language(
+        "alpha",
+        &scan_builder::KIND_NAMES,
+        spec.supplied_relations,
+    );
     let offers: Vec<_> = spec
         .offered_relations
         .iter()
@@ -302,4 +304,67 @@ pub(crate) fn make_hosted_scan_binding(load: usize, rule: u32) -> ScanBinding {
         layout: BindingLayout::NoneNeeded,
         given: Box::new([]),
     }
+}
+
+/// Scan a series of files in a single worker and check each independent answer.
+pub(crate) fn visit_files(files: &[(&[u8], u32, usize)]) -> PointLog {
+    let log = PointLog::default();
+    let rule = program_builder::local_planned_rule(
+        0_u32,
+        vec![
+            program_builder::base(0_u32),
+            scan_builder::function_projection(),
+        ],
+        1_usize,
+        "file",
+        0_u32,
+        &["span"],
+    );
+    let programs = program_builder::build_programs(
+        &[program_builder::catalog_plan_relation(Relation::Function)],
+        &[rule],
+        &scan_builder::KIND_NAMES,
+    );
+    let names: Vec<_> = (0..files.len())
+        .map(|n| format!("src/file_{n:03}.ext"))
+        .collect();
+    let paths: Vec<_> = names
+        .iter()
+        .map(|name| SourcePath::from(name.as_str()))
+        .collect();
+    let spec = ScanHarnessSpec {
+        programs: &programs,
+        supplied_relations: &[Relation::Function],
+        offered_relations: &[Relation::Function],
+        rule_count: 1,
+        unclaimed_count: 0,
+        paths: &paths,
+    };
+    with_scan_worker(
+        &scan_builder::scan_service(log.clone()),
+        &log,
+        &spec,
+        |session| {
+            let enabled = [enabled_rule(
+                session.places[0],
+                SyntaxGate::AcceptedOnly,
+                RowKeeping::EveryRow,
+                0_u32,
+            )];
+            for (idx, &(source, selection, expected)) in files.iter().enumerate() {
+                let (scan, answers) = session.scan_claimed(
+                    u32::try_from(idx).expect("test index"),
+                    source,
+                    ExecutablePermission::NotExecutable,
+                    SelectionNumber::from(selection),
+                    &enabled,
+                    ProjectNotes::Unwanted,
+                );
+                scan.status.expect("file scan");
+                scan_builder::assert_rows(&answers.rules[0].answer, expected, "all functions");
+            }
+        },
+    );
+    log.assert_all_balanced();
+    log
 }

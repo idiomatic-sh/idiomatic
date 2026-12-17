@@ -1,9 +1,9 @@
 //! Tests for `NodeSet`, `ScreenScratch`, `Screens`, and auto-trait guarantees.
-use super::concepts::exact::types::Proof;
-use super::types::RootColumnsIter;
 use super::concepts::compile::types::{BindingWitnessPlan, RootCertificate, RootIndex};
+use super::concepts::exact::types::Proof;
 use super::concepts::witness_run::types::TaggedSlot;
 use super::interface::ScreenCleanupServicePort as _;
+use super::types::RootColumnsIter;
 use super::types::{
     Availability, NodeSet, Numbering, Occupancy, ScreenRequirements, ScreenScratch, Screens,
     Verdict,
@@ -186,7 +186,10 @@ fn uncertified_root_keeps_the_next_certificates_mask_aligned() {
     });
     let mut columns = RootColumnsIter::from((&screens, binding));
     assert!(matches!(columns.next(), Some(Proof::Unproven)));
-    assert!(matches!(columns.next(), Some(Proof::Proven([LocationColumn::Node]))));
+    assert!(matches!(
+        columns.next(),
+        Some(Proof::Proven([LocationColumn::Node]))
+    ));
     assert!(columns.next().is_none());
     let mut scratch = ScreenScratch::default();
     let masks = [3_u32, 67].map(|position| {

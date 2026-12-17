@@ -1,26 +1,24 @@
 //! DHAT heap allocation suite proving `ScanServicePort::scan` has O(1) steady-state per-cell allocations when scaling row/cell count N=64 vs 4N=256 within a file.
-use crate::fake_store::Store;
-use crate::graph;
-use crate::program_builder::{base, col_glob_any, select_where};
+use crate::program_builder::{base, select_where};
 use crate::scan_builder::{DemoHost, DemoProjectTables, RecordingSink};
+use crate::scan_measure::{self, Paths};
 use crate::subject::scan::interface::{
-    ScanPreparationServicePort as _, ScanServicePort, ScanSessionServicePort as _,
-    ScanWorkersServicePort as _, WorkerStateServicePort as _,
+    ScanPreparationServicePort as _, ScanSessionServicePort as _, ScanWorkersServicePort as _,
+    WorkerStateServicePort as _,
 };
 use crate::subject::scan::types::{
     BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
-    FileLanguage, FileRead, JobRules, ProjectNotes, RequestPlace, RowKeeping, ScanInputs,
-    ScanLanguage, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
+    FileLanguage, FileRead, JobRules, ProjectNotes, RequestPlace, RowKeeping, ScanInputs, ScanLoad,
+    ScanTarget, SelectionNumber, SyntaxGate,
 };
 use crate::subject::screen::types::ScreenRequirements;
 use crate::walk_fixture::DemoFileProject;
-use crate::{program_builder, scan_builder, screen_fixture, walk_fixture};
+use crate::{program_builder, scan_builder};
 use dhat::HeapStats;
 use instrumentation::Off;
 use ryo_language::author::types::ProjectSearchScope;
 use ryo_language::author::types::RootPath;
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::PlanConstant;
@@ -29,9 +27,6 @@ use ryo_operators::compare::types::PlanNumber;
 use ryo_operators::compare::types::RowComparison;
 use ryo_operators::compare::types::SourceAlias;
 use ryo_operators::compare::types::WholeNumber;
-use ryo_operators::operator_catalog::types::OperatorCall;
-use ryo_operators::operator_catalog::types::ProjectArguments;
-use ryo_operators::steps::types::StepNumber;
 use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
@@ -45,86 +40,6 @@ const QUAD_ROWS: usize = BASE_ROWS * 4;
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
-fn project_cols(step: usize, columns: &[&str]) -> OperatorCall {
-    OperatorCall::Project(ProjectArguments {
-        from: StepNumber::from(step),
-        columns: columns
-            .iter()
-            .map(|name| ColumnName::from((*name).to_owned()))
-            .collect(),
-    })
-}
-
-fn build_source_with_rows(row_count: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(row_count * 8_usize);
-    for idx in 0_usize..row_count {
-        if idx > 0_usize {
-            out.push(b' ');
-        }
-        let token = format!("fn_{idx:03}");
-        out.extend_from_slice(token.as_bytes());
-    }
-    out
-}
-
-fn measure_scan_file<'a, S>(
-    service: &'a S,
-    scratch: &mut S::Scratch<'a>,
-    file_id: u32,
-    path: SourcePath<'_>,
-    source: &[u8],
-    place: BindingPlace,
-) -> u64
-where
-    S: ScanServicePort<
-            Instruments = Off,
-            Host = DemoHost,
-            Project = DemoProjectTables,
-            Store = Store,
-        >,
-{
-    let (observe, root, projects) = (
-        DemoFileProject(ProjectSearchScope::Undeclared),
-        RootPath::from("/repo".to_owned()),
-        [DemoProjectTables; 0],
-    );
-    let mut sink = RecordingSink::default();
-    let enabled = [EnabledRule {
-        binding: place,
-        syntax: SyntaxGate::AcceptedOnly,
-        rows: RowKeeping::EveryRow,
-        request: RequestPlace::from(0_u32),
-    }];
-    let claimed = FileLanguage::Claimed(LanguageNumber::from(0_u32));
-    let mut answers = FileAnswers::default();
-    answers.rules.reserve(4_usize);
-    let before = crate::blocks();
-    scan_builder::bind(service, &projects, &observe, &mut sink, scratch)
-        .scan(
-            scan_builder::make_scan_file(
-                (FileId::from(file_id), path),
-                claimed,
-                FileRead::Available {
-                    bytes: FileBytes::from(source),
-                    executable: ExecutablePermission::NotExecutable,
-                },
-                EnabledRules {
-                    selection: SelectionNumber::from(0_u32),
-                    rules: &enabled,
-                },
-                ProjectNotes::Unwanted,
-                Ok(ExecutablePermission::NotExecutable),
-                &root,
-            ),
-            &mut answers,
-        )
-        .status
-        .expect("scan ok");
-    let used = crate::blocks() - before;
-    scan_builder::assert_rows(&answers.rules[0].answer, 1_usize, "1 matching fn_000 row");
-    used
-}
-
 #[test]
 fn scan_allocations_do_not_scale_with_row_and_cell_count_across_n_and_4n() {
     if !crate::isolated(concat!(
@@ -135,98 +50,16 @@ fn scan_allocations_do_not_scale_with_row_and_cell_count_across_n_and_4n() {
     }
     let _profiler = crate::profile("scan/row-scaling");
 
-    let service = scan_builder::scan_service(Off);
-    // Project + Select over Function reads all N/4N rows (4*N vs 4*4N cells) through fill,
-    // extent validation, screening, projection, and filtering while emitting 1 kept answer row.
-    let rule_func = program_builder::local_planned_rule(
-        0_u32,
-        vec![
-            base(0_u32),
-            project_cols(0_usize, &["file", "span", "name"]),
-            select_where(1_usize, col_glob_any("name", "fn_000")),
-        ],
-        2_usize,
-        "file",
-        0_u32,
-        &["span"],
-    );
-    let programs = program_builder::build_programs(
-        &[program_builder::catalog_plan_relation(Relation::Function)],
-        &[rule_func],
-        &KIND_NAMES,
-    );
-    let (reqs, conn) = (
-        ScreenRequirements::for_programs(&programs),
-        walk_fixture::demo_connection("alpha", Off),
-    );
-    let linked = program_builder::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
-    let offers = [screen_fixture::available_offer(Relation::Function)];
-    let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
-    let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
-    let languages = [ScanLanguage {
-        vocabulary: &graph::vocabulary(&conn, Off),
-        linked: &linked,
-        screen: &screen_lang,
-    }];
-    let loads = [ScanLoad {
-        programs: &programs,
-        requirements: &reqs,
-    }];
-    let bindings = [scan_builder::make_scan_binding(0_u32)];
-    let places = [BindingPlace(Count::from(0_usize))];
-    let targets = [ScanTarget {
-        language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
-        bindings: &places,
-    }];
-    let paths = [
-        SourcePath::from("src/warm.ext"),
-        SourcePath::from("src/rows_n.ext"),
-        SourcePath::from("src/rows_4n.ext"),
-    ];
-    let hosts: [DemoHost; 0] = [];
-    let shared = scan_builder::prepare(&service, &hosts).share(ScanInputs {
-        loads: &loads,
-        bindings: &bindings,
-        languages: &languages,
-        targets: &targets,
-        paths: &paths,
-    });
-    let mut scratch = service.open(
-        &shared,
-        WorkerShare(Count::from(1_usize)),
-        JobRules(&places),
-    );
-
-    let small_src = build_source_with_rows(BASE_ROWS);
-    let large_src = build_source_with_rows(QUAD_ROWS);
+    let small_src = scan_measure::build_source_with_rows(BASE_ROWS);
+    let large_src = scan_measure::build_source_with_rows(QUAD_ROWS);
 
     // Warm up on 4N so pooled column vectors, FileTree, and symbol dictionary reach steady state.
-    let _warm = measure_scan_file(
-        &service,
-        &mut scratch,
-        0_u32,
-        paths[0],
-        &large_src,
-        places[0],
+    let series = scan_measure::measure(
+        Paths::Distinct,
+        &[(&large_src, 0), (&small_src, 0), (&large_src, 0)],
     );
-    let base_blocks = measure_scan_file(
-        &service,
-        &mut scratch,
-        1_u32,
-        paths[1],
-        &small_src,
-        places[0],
-    );
-    let quad_blocks = measure_scan_file(
-        &service,
-        &mut scratch,
-        2_u32,
-        paths[2],
-        &large_src,
-        places[0],
-    );
-    scratch.close();
-
+    let base_blocks = series[1].blocks;
+    let quad_blocks = series[2].blocks;
     // Any per-row or per-cell allocation bug would add >= (4N - N) = 192 extra blocks.
     let delta = quad_blocks.saturating_sub(base_blocks);
     assert!(

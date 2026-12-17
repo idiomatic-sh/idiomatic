@@ -3,18 +3,18 @@ use super::fake_store::{CrossingCounter, Store};
 use super::graph;
 use core::marker::PhantomData;
 use instrumentation::{Instruments, Off};
+use ryo_engine::file_visit::types::{FilePreparation, GroupPreparation};
 use ryo_engine::host_tables::interface::HostTablesServicePort;
 use ryo_engine::project_tables::interface::ProjectTablesServicePort;
-use ryo_engine::file_visit::types::{FilePreparation, GroupPreparation};
-use ryo_engine::{demand,file_lend,file_visit};
 use ryo_engine::scan::concepts::{
-    catalog_snapshot, crossing_origins, evaluation, fact_access, file_inputs,
-    file_relations, rule_eval, screening_pass, upfront_fill, word_projection,
+    catalog_snapshot, crossing_origins, evaluation, fact_access, file_inputs, file_relations,
+    rule_eval, screening_pass, upfront_fill, word_projection,
 };
 use ryo_engine::scan::interface::ScanServicePort;
 use ryo_engine::scan_family::interface::ScanFamilyServicePort;
 use ryo_engine::screen::interface::ScreenServicePort;
 use ryo_engine::whole_file_openers::interface::WholeFileOpenersServicePort;
+use ryo_engine::{demand, file_lend, file_visit};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_programs::bind::interface::BindServicePort;
 use ryo_symbols::intern::interface::InternServicePort;

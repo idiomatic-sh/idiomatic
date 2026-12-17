@@ -26,7 +26,9 @@ use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::manifest::types::ManifestText;
 use ryo_language::connection::types::{LanguageNaming, NoteRequest};
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_operators::operator_catalog::types::{OperatorCall, ProjectArguments};
 use ryo_operators::prepare::types::{HostedNumber, RuleOrdinal};
+use ryo_operators::steps::types::StepNumber;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_plan::lower::types::BindingSlice;
@@ -36,6 +38,7 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ColumnName;
 use ryo_table::table::types::{Count, RowCount};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -295,4 +298,16 @@ where
     X: CrossFileSinkServicePort<S::Store, S::Instruments>,
 {
     S::Session::from((service, projects, observer, sink, scratch))
+}
+
+/// Kind vocabulary in the order emitted by the test reader.
+pub(crate) const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
+/// Read the same public function columns in the semantic and allocation checks.
+pub(crate) fn function_projection() -> OperatorCall {
+    OperatorCall::Project(ProjectArguments {
+        from: StepNumber::from(0_usize),
+        columns: ["file", "span", "name"]
+            .map(|name| ColumnName::from(name.to_owned()))
+            .into(),
+    })
 }

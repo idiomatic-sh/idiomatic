@@ -14,3 +14,9 @@ mod scan;
 mod screen;
 #[path = "spread/allocations_suite.rs"]
 mod spread;
+#[path = "demand/allocations_suite.rs"]
+mod demand;
+#[path = "file_lend/allocations_suite.rs"]
+mod file_lend;
+#[path = "file_visit/allocations_suite.rs"]
+mod file_visit;
