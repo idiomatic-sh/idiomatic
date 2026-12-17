@@ -1,5 +1,6 @@
 description = "A Ryo domain crate publishes the contracts, types and errors each consumer needs."
 why = "Composition returns an implementation of a public port. Keeping services and nested concepts private lets callers choose a constructor without naming the implementation."
+params.surface = { type = "string", description = "Set by the kernel or provider contract spec." }
 variables.catalog = ["src/catalog/collections/relations"]
 specs = [
   { spec = "idiomatic.arch/domain-collection@0.1.9", include = ["src/{concept}/collections/{collection}"], exclude = [{ variable = "catalog" }], count = { min = 0 }, description = "Place ordinary domain collections and their member proofs." },
@@ -7,7 +8,7 @@ specs = [
   { spec = "idiomatic.ryo/relation-catalog@0.1.5", include = [{ variable = "catalog" }], count = { min = 0 }, description = "Place every typed schema declaration and require an independent encoded-row proof." },
   { spec = "idiomatic.ryo/injected-components@0.2.28", include = ["."], params = { declarations = ["catalog/collections/relations/*/item.rs"], proofs = [] }, description = "Apply dependency inversion (DIP) through service traits and dependency injection (DI) through constructors. The composition root chooses implementations." },
   { spec = "idiomatic.arch/rust-crate@0.2.9", include = ["."], params = { case-layout = "flat_domain_unit" }, description = "Zero-mirror Cargo manifest, README, lib root, UI tests, and flat domain unit layout." },
-  { spec = "idiomatic.arch/domain-structure@0.1.11", include = ["."], params = { adapter-packages = [] }, description = "Domain concepts, public contract boundaries, service injection and adapter exclusion." },
+  { spec = "idiomatic.arch/domain-structure@0.1.12", include = ["."], params = { surface = { param = "surface" }, adapter-packages = [] }, description = "Domain concepts, public contract boundaries, service injection and adapter exclusion." },
   { spec = "idiomatic.ryo/domain-benchmarks@0.3.8", include = ["."], description = "Domain contract tests, allocation suites, and service replay coverage." },
 ]
 templates = [
@@ -22,7 +23,7 @@ files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
 closed = false
 specs = [
-  { spec = "idiomatic.ryo/domain-crate", include = ["alpha"] },
+  { spec = "idiomatic.ryo/domain-crate", params = { surface = "domain" }, include = ["alpha"] },
 ]
 '''
 files.'Cargo.toml' = '''

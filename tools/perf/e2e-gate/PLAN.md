@@ -43,7 +43,7 @@ Use `cargo metadata --locked --no-deps --format-version 1` from `projects/ryo` t
 | 7 | SDK and CLI | 309 + 203 | 4 |
 | Total | 25 crates | 6,955 | 28 |
 
-The Operators contract is pinned for the current RyoQL and language interface migrations. The frame and preparation ownership follow-ups remain open. Keep Plan behind RyoQL and language providers behind the language interface. Recheck previously clean consumers when their dependencies change. The earlier rule-family baseline below is historical.
+The compiler chain through Programs and the Language interface have crate PRs. Migrate the language providers against one contract before Engine, then Query and the two edges. The Operators frame and preparation ownership follow-ups remain open. Keep caller changes in the caller’s own PR.
 
 Measure the change with identical TM scopes. Run focused tests, replay audits, allocation checks, Asymptote and independent adversarial reviews by Claude Code Opus and Agy Neon while the integrated scan runs. Verify previously clean crates stay clean after each consumer migration. Track local results, CI, and suppressions separately. When a spec misses a design requirement, fix its rule and scaffold and prove the new check before migrating its instances.
 
@@ -91,6 +91,19 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 **Incremental tool releases · 2026-12-17**
 
 - The [Ryo 0.2.4 release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-ryo-v0.2.4) published and the checksum-verified Linux ARM binary is installed. Both macOS archives are present in the release. [TM 0.1.10](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.10) published after [all eight target builds passed](https://github.com/idiomatic-sh/idiomatic/actions/runs/49968862777). Verified the release checksum and installed the Linux ARM binary at both executable paths. Updated all nine TM consumer manifests and the Ryo installer pin. Installation was verified only on Linux ARM.
+
+**Compiler and provider boundaries · 2026-12-17**
+
+| Published on stack #1125 | Local package evidence | Full TM workspace evidence |
+|---|---|---|
+| [Language #1144](https://github.com/idiomatic-sh/idiomatic/pull/1144) | 277 unit, 6 allocation, 19 contract, 31 UI tests and a doctest. Four workflows, 48 components and 124 audited captures. | `820a9e252` had 4,937 findings, 12 suppressions and no interface findings. `a28ad50f9` fixed only spacing in five manifests. |
+| [Plan #1145](https://github.com/idiomatic-sh/idiomatic/pull/1145) | 199 tests, 6 doctests, six workflows, 53 components and 236 audited captures. | `655a97b6a` had 4,669 findings, 12 suppressions and no Plan findings. The full scan caught three workspace name collisions and one ignored index parameter missed in isolation. |
+| [Programs #1146](https://github.com/idiomatic-sh/idiomatic/pull/1146) | 103 tests, nine components and 36 audited captures at `7149d3fb2`. The mixed-load gate still allows at most 102 blocks. | `c22b115da` had 4,669 findings, 12 suppressions and no Programs findings. The final change strengthens an order test. All 57 Programs findings cleared. Query tests gained 42 caller findings and Engine tests gained 15. |
+
+- Claude Code Opus and Agy Neon reviewed the implementation patches. Unit regressions now reject missing step mappings and exercise restored plan identities, aliasing, seed mismatches and dense worker order across refusals.
+- The Plan logical replay now includes program assembly. Compare new timing samples only with measurements that include this work. Nested operator points now record through the selected kit. Exact shape and regex counts are checked per workload.
+- Remote CI remains open. The Ryo checks on #1140–#1143 failed on unmigrated callers including Plan and Language. #1144 passed the corrected manifest formatting check but the Ryo job failed. The corrected PR titles passed Commitizen on #1145 and #1146. Verify all required jobs again after the callers migrate.
+- Local provider work is separate from those PRs. A Go integration exposed macro expansions that required direct kernel dependencies. Keep one host dependency, require provider contracts to match the selected ports, and prove construction and replay with real provider builds before claiming integration.
 
 **Operators callers and private replay routes · 2026-12-17**
 

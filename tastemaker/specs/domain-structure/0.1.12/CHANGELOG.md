@@ -1,3 +1,7 @@
+## 0.1.12
+
+Apply the contract-aware crate surface. Only a designated contract can forward named vocabulary.
+
 ## 0.1.11
 
 Check private sub-concept operation files for domain role placement and dependency injection.

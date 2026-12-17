@@ -1,3 +1,7 @@
+## 0.3.19
+
+Apply the contract-aware crate surface. Only a designated contract can forward named vocabulary.
+
 ## 0.3.18
 
 Check for temporary scaffold guidance as well as unfilled Rust slots.

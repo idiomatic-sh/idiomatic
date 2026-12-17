@@ -1,7 +1,7 @@
 description = "A pure domain crate organizes behavior and data by concept. Consumers depend on contracts. The edge selects dependencies and the crate factory forwards them to its entry component."
 why = "Each discovered collection uses the domain item contract and its construction and proof requirements. A domain with no collections still inherits the same service and concept checks."
 specs = [
-  { spec = "idiomatic.arch/domain-structure@0.1.11", include = ["."], params = { adapter-packages = { param = "adapter-packages" } }, description = "Require the standard domain concepts, service boundaries and structural checks." },
+  { spec = "idiomatic.arch/domain-structure@0.1.12", include = ["."], params = { surface = "domain", adapter-packages = { param = "adapter-packages" } }, description = "Require the standard domain concepts, service boundaries and structural checks." },
   { spec = "idiomatic.arch/domain-collection@0.1.9", include = ["src/{concept}/collections/{collection}"], count = { min = 0 }, description = "Each collection owns its interface, entry modules and item proofs." },
 ]
 

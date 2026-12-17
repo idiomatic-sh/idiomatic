@@ -12,7 +12,7 @@ rules = [
   { rule = "idiomatic.arch/factory-calls@0.1.0", include = ["src/*/factory.rs", "src/*/concepts/*/factory.rs", "src/*/collections/*/*/factory.rs"], description = "Bind the supplied collaborators without constructing another component." },
   { rule = "idiomatic.arch/factory-forwarding@0.1.0", include = ["src/factory.rs"], description = "Only the external caller selects collaborators. Forward every input to the owning component factory." },
   { rule = "idiomatic.arch/domain-service-module@0.1.2", include = ["src/*.rs", "src/*/service.rs", "src/*/interface.rs", "src/*/factory.rs", "src/*/concepts/*.rs", "src/*/concepts/*/service.rs", "src/*/concepts/*/interface.rs", "src/*/concepts/*/factory.rs"], description = "Each service declares its contract and constructor beside the private implementation." },
-  { rule = "idiomatic.arch/crate-public-surface@0.1.4", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], params = { role = "domain" }, description = "Expose concept contracts, data, errors and construction. Keep services and nested concepts private." },
+  { rule = "idiomatic.arch/crate-public-surface@0.1.5", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], params = { role = { param = "surface" } }, description = "Expose concept contracts, data, errors and construction. Keep services and nested concepts private." },
   { rule = "idiomatic.arch/contract-type-ownership@0.1.1", include = ["src/*/interface.rs", "src/*/types.rs", "src/*/errors.rs", "src/*/schema.rs"], description = "Public concept contracts and their failures use caller-facing types." },
   { rule = "root-declares", include = ["src/lib.rs"], description = "The crate root declares modules and private imports. The surface rule governs exports." },
   { rule = "no-hex-folders", include = ["src/**"], description = "Each directory directly under src names a domain concept." },
@@ -37,11 +37,13 @@ rules = [
 ]
 
 [params]
+surface = { type = "string", description = "The owning spec selects the domain or contract surface." }
 adapter-packages = { type = "set<string>", description = "Exact internal package identities whose own role is a concrete adapter implementation; [] declares none." }
 
 [given]
 at = "engine"
 params.adapter-packages = []
+params.surface = "domain"
 
 [[scenarios]]
 id = "member-path"

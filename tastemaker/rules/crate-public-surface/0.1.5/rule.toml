@@ -1,6 +1,6 @@
 description = "Only the contract and construction paths of a crate's architectural role are public."
 why = "A private module can still leak through a forwarded name. Keep implementations behind their contracts, including in flat crates without an inbound directory. The factory module exposes constructors, while the consumer chooses implementations."
-params = { role = { type = "string", description = "The enclosing spec selects workflow, domain, domain-adapter, provider, cli or sdk." } }
+params = { role = { type = "string", description = "The enclosing spec selects workflow, domain, contract, domain-adapter, provider, cli or sdk." } }
 
 query = '''
 param role: string;
@@ -30,12 +30,12 @@ let parent-paths = replace(from=domain-constructors, text="path", pattern="^(.*/
 let nested = select relative from parent-paths where matches(relative,"^[^/]+/(concepts|collections)/");
 let shells = replace(from=nested,text="relative",pattern="/(concepts|collections)/.*$",replacement=".rs",output="shell");
 let groups = replace(from=shells,text="relative",pattern="^[^/]+/|/.*$",replacement="",output="group");
-let chosen = select l.id as id from external as l join groups as r on l.path = r.shell and l.name = r.group where glob_any(l.role,"{domain,domain-adapter}") and l.kind = "module";
+let chosen = select l.id as id from external as l join groups as r on l.path = r.shell and l.name = r.group where glob_any(l.role,"{domain,domain-adapter,contract}") and l.kind = "module";
 let ordinary = select id from external where
  (kind = "module" and (
    (path = "lib.rs" and name = "factory") or
    (role = "workflow" and ((path = "lib.rs" and name = "inbound") or (path = "inbound.rs" and name = "use_cases") or path = "inbound/use_cases.rs" or (matches(path,"^inbound/use_cases/[^/]+[.]rs$") and glob_any(name,"{interface,types,errors}")))) or
-   (glob_any(role,"{domain,domain-adapter}") and ((path = "lib.rs" and not glob_any(name,"{composition,cases,fixtures,service,adapters,concepts,collections,application,domain,inbound,outbound}")) or (matches(path,"^[^/]+[.]rs$") and path != "lib.rs" and path != "factory.rs" and path != "composition.rs" and glob_any(name,"{interface,types,errors,schema,factory}")))) or
+   (glob_any(role,"{domain,domain-adapter,contract}") and ((path = "lib.rs" and not glob_any(name,"{composition,cases,fixtures,service,adapters,concepts,collections,application,domain,inbound,outbound}")) or (matches(path,"^[^/]+[.]rs$") and path != "lib.rs" and path != "factory.rs" and path != "composition.rs" and glob_any(name,"{interface,types,errors,schema,factory}")))) or
    (role = "provider" and path = "lib.rs" and name = "settings") or
    (glob_any(role,"{sdk,cli}") and path = "lib.rs" and name = "resources") or
    (role = "sdk" and (path = "resources.rs" or matches(path,"^resources/[^/]+[.]rs$")) and not glob_any(name,"{composition,service,adapters,concepts,application,domain,inbound,outbound,fixtures,macros,types,errors,connections}"))
@@ -46,12 +46,24 @@ let permitted = union(left=ordinary,right=chosen);
 let scopes = select * from placed where path = "lib.rs" or path = "factory.rs" or
  (glob_any(role,"{sdk,cli}") and matches(path,"^resources(/[^/]+){0,2}[.]rs$")) or
  (role = "workflow" and matches(path,"^(composition|inbound|inbound/use_cases|inbound/use_cases/[^/]+)[.]rs$")) or
- (glob_any(role,"{domain,domain-adapter}") and matches(path,"^[^/]+[.]rs$"));
+ (glob_any(role,"{domain,domain-adapter,contract}") and matches(path,"^[^/]+[.]rs$"));
 let blocked = select id from scopes where role != "sdk" or kind != "use" or path = "factory.rs";
-let wrong = antijoin(left=blocked, right=permitted, left-on=["id"], right-on=["id"]);
+let contract-uses = select id from placed where role="contract" and path="lib.rs" and kind="use";
+let names-in-use = select occurrence as id,target,binding from "static-import";
+let vocabulary = axis(from=contract-uses,relation="syntax-child",direction=descendant,domain=names-in-use);
+let leaves = select v.id as id,n.target as target,n.binding as binding from vocabulary as v join names-in-use as n on v.related=n.id;
+let all-bindings = select id,target,binding from leaves;
+let named-bindings = select id,target,binding from leaves where matches(target,"^[a-z][a-z0-9_]*::([a-z0-9_]+::(interface|types|errors|schema)::)?[A-Z][A-Za-z0-9_]*$") and not glob_any(target,"{self,super,crate}::*") and ends_with(target,concat("::",binding));
+let unlisted = antijoin(left=all-bindings,right=named-bindings,left-on=["id","target","binding"],right-on=["id","target","binding"]);
+let forbidden-tokens = select id from "syntax-tree" where text="*" or text="as";
+let renames = axis(from=contract-uses,relation="syntax-child",direction=descendant,domain=forbidden-tokens);
+let direct-names = antijoin(left=named-bindings,right=renames,left-on=["id"],right-on=["id"]);
+let allowed-uses = antijoin(left=direct-names,right=unlisted,left-on=["id"],right-on=["id"]);
+let checked = antijoin(left=blocked,right=allowed-uses,left-on=["id"],right-on=["id"]);
+let wrong = antijoin(left=checked, right=permitted, left-on=["id"], right-on=["id"]);
 let forwards = select id from placed where glob_any(kind,"{use,extern-crate,module}") and (
  (role = "workflow" and matches(path,"^inbound/use_cases/[^/]+/(interface|types|errors)[.]rs$")) or
- (glob_any(role,"{domain,domain-adapter}") and matches(path,"^[^/]+/(interface|types|errors|schema)[.]rs$")));
+ (glob_any(role,"{domain,domain-adapter,contract}") and matches(path,"^[^/]+/(interface|types|errors|schema)[.]rs$")));
 let problems = union(left=wrong, right=forwards);
 let findings = select l.file as file, l.span as span, l.kind as kind, l.role as role from placed as l join problems as r on l.id = r.id;
 emit findings subject "file" key("span");

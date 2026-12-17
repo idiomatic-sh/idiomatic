@@ -42,7 +42,7 @@ spec = "idiomatic.ryo/domain-adapter-crate"
 include = ["crates/engine"]
 
 [[specs]]
-spec = "idiomatic.ryo/domain-crate"
+spec = "idiomatic.ryo/language-contract"
 include = ["crates/languages/interface"]
 
 [[specs]]

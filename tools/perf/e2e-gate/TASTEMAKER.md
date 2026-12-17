@@ -44,6 +44,9 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [ ] **The temporary-directory check confuses storage with a method name.** An in-memory parser worker called `scratch()` triggered `no-temp-in-use-cases`. The worker now names its result `parser_scratch()`. Prove the rule distinguishes file-system capability from an unrelated receiver with the same method name before closing this.
+- [ ] **The provider template and host contract drifted.** A provider could satisfy the old scaffold yet depend directly on kernel packages because exported macros expanded paths in the caller. Validate a real consumer with only the host as its runtime dependency, and reject missing reader implementations and unauthorized imports.
+
 - [x] **A replay route stopped at private methods on the same worker.** [Rule 0.1.3](../../../tastemaker/rules/replay-covers-interface-methods/0.1.3/rule.toml) follows direct calls on `self` to unambiguous private inherent methods in the same file. On an unchanged Plan fixture it removed 132 missing-route findings. Redirecting one call to a field restored 24 findings. The rule proves a written path only. The runtime audit still has to prove execution and independent answers.
 
 See the [DI rule inventory](#di-rule-inventory) for priorities and verification criteria.

@@ -1,3 +1,7 @@
+## 0.1.5
+
+Allow named vocabulary imports in contract roots only. Check every member and reject renames, globs and constructors.
+
 ## 0.1.4
 
 Let the final caller select domain collaborators and verify direct constructor forwarding.

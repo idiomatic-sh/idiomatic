@@ -1,3 +1,7 @@
+## 0.4.22
+
+Apply the contract-aware crate surface. Only a designated contract can forward named vocabulary.
+
 ## 0.4.21
 
 Check marked guidance at the crate boundary, in the service and factory, and in flat and nested owner modules.
