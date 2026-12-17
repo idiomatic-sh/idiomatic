@@ -1,5 +1,5 @@
 //! Validate fragment signatures, import targets and cycles in catalog order.
-use crate::checking::types::{CheckedImports, ImportGraph};
+use crate::checking::types::{ImportGraph, ImportIndexes};
 
 use crate::linking::errors::LinkingError;
 use crate::program::types::FragmentProgram;
@@ -20,5 +20,5 @@ pub trait CheckingServicePort: Send + Sync {
         root: &WrittenProgram,
         fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
         imports: ImportGraph,
-    ) -> Result<CheckedImports, LinkingError>;
+    ) -> Result<ImportIndexes, LinkingError>;
 }

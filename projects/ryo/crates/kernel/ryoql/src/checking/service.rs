@@ -4,7 +4,7 @@ use crate::checking::types::FragmentChecks;
 use crate::checking::types::ImportAlias;
 use crate::checking::types::ImportIndex;
 use crate::checking::types::RefusedImport;
-use crate::checking::types::{CheckedImports, ImportGraph};
+use crate::checking::types::{ImportGraph, ImportIndexes};
 use crate::linking::errors::LinkFault;
 use crate::linking::errors::LinkingError;
 use crate::linking::types::ImportTarget;
@@ -71,18 +71,14 @@ impl<I: Instruments> CheckingService<I> {
                     }
                 }
             }
-            if let Some((source_id, targets)) = resolved.first_key_value() {
-                // Without a resolution there is no token to underline in this source.
-                let span = targets.first().map_or(
-                    QuerySpan {
+            if !resolved.is_empty() {
+                // A graph entry without a declaring fragment has no trustworthy source or span.
+                checks.refused = Some(LinkingError::from(Refusal {
+                    source_id: &bundle.root.id,
+                    span: QuerySpan {
                         start: 0_usize.into(),
                         end: 0_usize.into(),
                     },
-                    |target| target.span,
-                );
-                checks.refused = Some(LinkingError::from(Refusal {
-                    source_id,
-                    span,
                     trace: &[],
                     message: LinkFault::ExtraResolution,
                 }));
@@ -146,10 +142,10 @@ impl<I: Instruments> CheckingServicePort for CheckingService<I> {
         root: &WrittenProgram,
         fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
         imports: ImportGraph,
-    ) -> Result<CheckedImports, LinkingError> {
+    ) -> Result<ImportIndexes, LinkingError> {
         let checks = self.check_fragments(bundle, fragments, imports.fragments);
         let root = Self::validate_root(imports.root, bundle, root, &checks)?;
-        Ok(CheckedImports {
+        Ok(ImportIndexes {
             root,
             fragments: checks.imports,
         })

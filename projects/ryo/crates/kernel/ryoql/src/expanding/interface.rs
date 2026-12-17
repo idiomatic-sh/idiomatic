@@ -1,7 +1,7 @@
 //! Reserve fresh identities and retain checked imports for expansion.
 use super::types::PreparedRootLink;
 use crate::binding::types::Bindings;
-use crate::checking::types::CheckedImports;
+use crate::checking::types::ImportIndexes;
 use crate::linking::errors::LinkingError;
 use crate::program::types::FragmentContract;
 use crate::program::types::FragmentProgram;
@@ -18,7 +18,8 @@ use std::collections::BTreeMap;
 
 /// Reserve fresh identities and retain checked imports for expansion.
 pub trait ExpandingServicePort: Send + Sync {
-    /// Reserve fresh identities and retain checked imports for expansion.
+    /// Reserve fresh identities from the parsed root and retain the selected checker's indexes.
+    /// The next unused identity must remain representable after every reservation.
     ///
     /// # Errors
     /// Returns the located diagnostic for an invalid invocation.
@@ -26,7 +27,7 @@ pub trait ExpandingServicePort: Send + Sync {
         &self,
         bundle: &RyoQlQuery,
         root: &WrittenProgram,
-        checks: Result<CheckedImports, LinkingError>,
+        checks: Result<ImportIndexes, LinkingError>,
     ) -> Result<PreparedRootLink, LinkingError>;
 
     /// Replace source-local identities, preserving the result identity visible at the call.

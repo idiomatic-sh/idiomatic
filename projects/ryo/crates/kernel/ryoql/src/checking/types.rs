@@ -21,15 +21,17 @@ pub struct ImportGraph {
     pub fragments: BTreeMap<QuerySourceId, Vec<ImportTarget>>,
 }
 
-/// The caller-selected checker's import indexes for the root and fragments.
+/// The selected checker supplies these indexes after validating the import graph.
+/// Replacement checkers can construct this result directly and own the same validation duty.
+/// There is no implicit empty result when a caller omits checking.
 /// The parsed program remains the source of step identities.
 ///
 /// ```compile_fail
-/// use ryo_ryoql::checking::types::CheckedImports;
-/// let unchecked = CheckedImports::default();
+/// use ryo_ryoql::checking::types::ImportIndexes;
+/// let unchecked = ImportIndexes::default();
 /// ```
 #[derive(Clone, Debug)]
-pub struct CheckedImports {
+pub struct ImportIndexes {
     /// Imports visible to root steps.
     pub root: ImportIndex,
     /// Imports visible to each fragment.

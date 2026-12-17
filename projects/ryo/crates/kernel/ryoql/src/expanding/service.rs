@@ -2,7 +2,7 @@
 use super::interface::ExpandingServicePort;
 use super::types::PreparedRootLink;
 use crate::binding::types::Bindings;
-use crate::checking::types::CheckedImports;
+use crate::checking::types::ImportIndexes;
 use crate::linking::errors::LinkFault;
 use crate::linking::errors::LinkingError;
 use crate::linking::types::Refusal;
@@ -40,12 +40,12 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
         &self,
         bundle: &RyoQlQuery,
         root: &WrittenProgram,
-        checks: Result<CheckedImports, LinkingError>,
+        checks: Result<ImportIndexes, LinkingError>,
     ) -> Result<PreparedRootLink, LinkingError> {
         let point = concat!(module_path!(), stringify!(::prepare_root_link)).into();
         self.instruments.measure(point, || {
             let source = &bundle.root.id;
-            let CheckedImports {
+            let ImportIndexes {
                 root: root_imports,
                 fragments: fragment_imports,
             } = checks?;
