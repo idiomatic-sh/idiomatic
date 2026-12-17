@@ -313,6 +313,6 @@ fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
     );
 }
 
-fn check(service: impl FillerWriterServicePort<SyntaxError>) -> FillResult {
+fn check(service: impl FillerWriterServicePort<Relation = SyntaxError>) -> FillResult {
     service.run()
 }

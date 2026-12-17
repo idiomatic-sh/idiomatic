@@ -1,6 +1,7 @@
 //! Bind a worker's table storage and recorder.
 use super::interface::{FillerWriterServicePort, ProducerServicePort};
 use super::service::FillerWriterService;
+use super::service::{RowWriter, WriterPolicy};
 use instrumentation::Instruments;
 use ryo_relations::catalog::types::CatalogMembership;
 use ryo_relations::cells::interface::CellsServicePort;
@@ -13,10 +14,20 @@ pub fn new<'a, R: RelationsItem, const WIDTH: usize>(
     cells: &'a impl CellsServicePort,
     producer: impl ProducerServicePort<R> + 'a,
     instruments: &'a impl Instruments,
-) -> impl FillerWriterServicePort<R> + 'a
+) -> impl FillerWriterServicePort<Relation = R> + 'a
 where
     CatalogMembership: From<[R; 0]>,
     R: 'a,
 {
-    FillerWriterService::<R, _, _, _, _, WIDTH>::new(out, cells, producer, instruments)
+    struct Columns;
+    impl<R: RelationsItem> WriterPolicy<R> for Columns
+    where
+        CatalogMembership: From<[R; 0]>,
+    {
+        type Writer<'a, P>
+            = RowWriter<'a, R, P>
+        where
+            P: FnMut(R::Row);
+    }
+    FillerWriterService::<R, _, _, _, _, Columns, WIDTH>::new(out, cells, producer, instruments)
 }

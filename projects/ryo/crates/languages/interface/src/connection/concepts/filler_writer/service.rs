@@ -17,12 +17,23 @@ use ryo_relations::{
 use ryo_table::{table::types::CellWord, table_fill::interface::TableFillServicePort as TableFill};
 
 /// Buffer the relation at its catalog width, taking spares only when needed.
-pub(super) struct FillerWriterService<'o, R, F: ?Sized, E, I, P, const WIDTH: usize> {
+/// A writer family selected by this component's constructor.
+pub(super) trait WriterPolicy<R: RelationsItem>
+where
+    CatalogMembership: From<[R; 0]>,
+{
+    type Writer<'a, P>: Rows<R::Row> + From<(P, &'a mut Option<PartialRows>)>
+    where
+        P: FnMut(R::Row);
+}
+
+/// Buffer one relation directly into the column spares.
+pub(super) struct FillerWriterService<'o, R, F: ?Sized, E, I, P, B, const WIDTH: usize> {
     cells: &'o E,
     instruments: &'o I,
     out: &'o mut F,
     producer: P,
-    relation: PhantomData<fn() -> R>,
+    relation: PhantomData<fn() -> (R, B)>,
 }
 
 impl<
@@ -32,8 +43,9 @@ impl<
     E: CellsServicePort,
     I: Instruments,
     P: ProducerServicePort<R>,
+    B: WriterPolicy<R>,
     const WIDTH: usize,
-> FillerWriterService<'o, R, F, E, I, P, WIDTH>
+> FillerWriterService<'o, R, F, E, I, P, B, WIDTH>
 where
     CatalogMembership: From<[R; 0]>,
 {
@@ -60,16 +72,14 @@ impl<
     E: CellsServicePort,
     I: Instruments,
     P: ProducerServicePort<R>,
+    B: WriterPolicy<R>,
     const WIDTH: usize,
-> FillerWriterServicePort<R> for FillerWriterService<'_, R, F, E, I, P, WIDTH>
+> FillerWriterServicePort for FillerWriterService<'_, R, F, E, I, P, B, WIDTH>
 where
     CatalogMembership: From<[R; 0]>,
 {
+    type Relation = R;
     type Producer = P;
-    type Writer<'a, Push>
-        = RowWriter<'a, R, Push>
-    where
-        Push: FnMut(R::Row);
     fn run(self) -> FillResult {
         let Self {
             out,
@@ -97,7 +107,7 @@ where
                     }
                 }
             };
-            let mut writer = Self::Writer::from((push, &mut partial));
+            let mut writer = B::Writer::from((push, &mut partial));
             P::Session::from((producer, &mut writer)).emit()
         };
         match outcome {

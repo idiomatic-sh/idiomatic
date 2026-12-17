@@ -1,12 +1,9 @@
 //! Regression check for the ownership transfer of a validated batch.
 use crate::subject::connection::concepts::project_rows::factory;
+use crate::subject::connection::concepts::project_rows::interface::ProjectRowsServicePort;
 use crate::subject::connection::concepts::project_rows::types::ProjectFileRows;
 use dhat::Profiler;
 use instrumentation::Off;
-use ryo_relations::catalog::schema::WorkspaceMemberRow;
-use ryo_relations::cells::types::FileId;
-use ryo_relations::rows::interface::RowsServicePort as Rows;
-
 ryo_replay::allocation_cases! {
     fn validated_rows_move_without_a_second_allocation() {
         measure_delivery();
@@ -15,11 +12,7 @@ ryo_replay::allocation_cases! {
 
 fn measure_delivery() {
     let _profiler = Profiler::builder().testing().build();
-    let mut batch = ProjectFileRows::default();
-    batch.write(WorkspaceMemberRow {
-        workspace: FileId::from(1),
-        package: FileId::from(2),
-    });
+    let batch = crate::sample_rows::batch();
     let expected = batch.clone();
     let mut destination = ProjectFileRows::default();
     let service = factory::new(Off);

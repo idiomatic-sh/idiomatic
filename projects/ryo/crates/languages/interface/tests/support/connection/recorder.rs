@@ -30,12 +30,9 @@ use crate::{connection_fake, language_capture};
 use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
 use ryo_language::author::types::{FixedNames, FixedWord};
 use ryo_language::connection::concepts::fixed::interface::FixedServicePort;
-use ryo_language::connection::concepts::language_connection::interface::LanguageConnectionServicePort;
 use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as _;
-use ryo_language::connection::concepts::{
-    language_connection, language_port, languages, project_rows, vocabulary,
-};
+use ryo_language::connection::concepts::{language_port, languages, project_rows, vocabulary};
 use ryo_language::project::concepts::linked::types::LinkedProject;
 use ryo_relations::cells::interface::CellsServicePort as Cells;
 use ryo_relations::description::types::KindVocabularies;
@@ -142,11 +139,7 @@ impl<
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let (kit, name, build, walk, project) = state.take()?;
-        let connection = LanguageConnectionServicePort::connect(
-            language_connection::factory::new(walk, project, kit),
-            name,
-            build,
-        );
+        let connection = crate::suites::connection::register(kit, name, build, walk, project);
         Some(connection)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

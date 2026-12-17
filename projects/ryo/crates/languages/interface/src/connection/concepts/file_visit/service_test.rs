@@ -107,8 +107,8 @@ impl<T: TokenWordsServicePort> TokenWordsServicePort for Observe<'_, T> {
         spellings: impl ExactSizeIterator<Item = TokenSpelling<'s>>,
         words: &'out mut Vec<Symbol>,
     ) -> &'out [Symbol] {
-        sink.0.set(sink.0.get() + 1);
-        sink.1.collect_words(symbols, source, spellings, words)
+        self.0.set(self.0.get() + 1);
+        self.1.collect_words(symbols, source, spellings, words)
     }
 }
 

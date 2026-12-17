@@ -24,6 +24,8 @@ use ryo_language::connection::concepts::fillers::interface::{
 };
 use ryo_language::connection::concepts::fixed::interface::FixedServicePort;
 use ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort as KeyedFillDispatch;
+use ryo_language::connection::concepts::language_connection;
+use ryo_language::connection::concepts::language_connection::interface::LanguageConnectionServicePort;
 use ryo_language::connection::concepts::language_connection::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
 };
@@ -40,6 +42,7 @@ use ryo_language::connection::concepts::project_engine::interface::ProjectEngine
 use ryo_language::connection::concepts::project_rows::interface::ProjectRowsServicePort;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::typed_reader::interface::TypedReaderServicePort;
+use ryo_language::connection::concepts::vocabulary::types::LanguageBuild;
 use ryo_language::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, WalkVocabulary,
 };
@@ -62,6 +65,7 @@ use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells;
 use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::LanguageName;
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::AbsenceCause;
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
@@ -740,4 +744,19 @@ fn named<F: FileFactsServicePort, T: TableFill>(
     output: &mut [&mut T],
 ) -> Vec<Result<FileRows, WalkError>> {
     F::Named::from((facts, output)).named(request)
+}
+
+/// Register a checked pair of engines for the selected identity.
+pub(crate) fn register<W: WalkEngineServicePort, P: ProjectEngineServicePort>(
+    kit: impl Instruments,
+    name: LanguageName,
+    build: LanguageBuild,
+    walk: W,
+    project: P,
+) -> LanguageConnection<W, P> {
+    LanguageConnectionServicePort::connect(
+        language_connection::factory::new(walk, project, kit),
+        name,
+        build,
+    )
 }
