@@ -1,7 +1,7 @@
 //! Modules are checked for repeated step names and import aliases before any call is expanded.
 use super::interface::CheckingServicePort;
-use crate::cases;
-use crate::cases::IMPORT;
+use crate::cases_test as cases;
+use crate::cases_test::IMPORT;
 use crate::check::errors::CheckError;
 use crate::check::interface::CheckServicePort as _;
 use crate::checking::types::FragmentChecks;
@@ -22,6 +22,7 @@ use crate::query_tokens::types::WrittenLiteral;
 use crate::query_tokens::types::WrittenName;
 use crate::query_tokens::types::WrittenRelation;
 use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_operators::compare::types::SourceAlias;
 
@@ -42,7 +43,7 @@ type Failure = LinkingError;
 type Input = Scenario;
 
 fn fixture_span() -> QuerySpan {
-    cases::span(3, 11)
+    crate::cases::span(3, 11)
 }
 
 fn step(name: &str) -> LetStep {
@@ -85,7 +86,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Scenario::RepeatedStep => root.steps = vec![step("one"), step("one")],
         Scenario::RepeatedAlias => root.imports = vec![import("one"), import("two")],
     }
-    super::factory::new(instrumentation::Off)
+    super::factory::new(Off)
         .validate_root(&req.text, &root, &FragmentChecks::default())
         .map(|_| ())
 }

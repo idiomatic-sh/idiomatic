@@ -1,17 +1,17 @@
 //! Original linking phase observations reached through the public checker.
 use super::check;
 use super::check::Input;
-use instrumentation::Instruments;
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
-use ryo_ryoql::{CheckError, CheckedQuery};
-use std::marker::PhantomData;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::query_tokens::types::QueryTraceSite;
 
 /// Replay the authenticated linked origin and trace depth expectation.
-pub(crate) struct LinkingReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for LinkingReplay<I> {
+pub(crate) struct LinkingReplay;
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for LinkingReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.linking");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -43,7 +43,7 @@ impl<I: Instruments> ReplayCase<I> for LinkingReplay<I> {
                         origin.source_id,
                         usize::from(origin.span.start),
                         usize::from(origin.span.end),
-                        ryo_ryoql::ryo_ql_syntax::service::sites(&origin.trace).len()
+                        AsRef::<[QueryTraceSite]>::as_ref(&origin.trace).len()
                     ));
                 }
             },
@@ -53,20 +53,16 @@ impl<I: Instruments> ReplayCase<I> for LinkingReplay<I> {
 
 /// Check the original import and invocation byte ranges on the expanded result.
 pub(crate) struct CallLinkReplay;
-impl ReplayCase<RecordingKit> for CallLinkReplay {
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for CallLinkReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.call-link");
-    type Prepared = Input<ComponentKit>;
+    type Prepared = Input<I>;
     type Expected = Vec<String>;
     type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check::invocation(
-            capture,
-            kit.at_point("ryo_ryoql::linking::service::link_call"),
-            "invocation",
-        )
+        check::invocation(capture, kit, "invocation")
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         check::checked(state)
@@ -82,7 +78,7 @@ impl ReplayCase<RecordingKit> for CallLinkReplay {
             "import-and-call-sites",
             |query, rows| {
                 for origin in query.linked.step_origins.values() {
-                    for site in ryo_ryoql::ryo_ql_syntax::service::sites(&origin.trace) {
+                    for site in AsRef::<[QueryTraceSite]>::as_ref(&origin.trace) {
                         rows.push(format!(
                             "invocation\t{}\t{}\t{}\t{}",
                             site.source_id,

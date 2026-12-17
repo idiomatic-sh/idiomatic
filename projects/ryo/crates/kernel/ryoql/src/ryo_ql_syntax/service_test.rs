@@ -1,6 +1,6 @@
 //! Source admission, catalog identity and borrowed values used by independent consumers.
-use crate::cases;
-use crate::cases::ROOT;
+use crate::cases_test as cases;
+use crate::cases_test::ROOT;
 use crate::program::types::FragmentProgram;
 use crate::program::types::WrittenProgram;
 use crate::program_text::interface::ProgramTextServicePort;
@@ -8,7 +8,7 @@ use crate::query_tokens::types::QueryText;
 use crate::query_tokens::types::QueryView;
 use crate::ryo_ql_syntax::errors::QueryBundleError;
 use crate::ryo_ql_syntax::errors::SyntaxError;
-use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
 use crate::ryo_ql_syntax::schema::QueryBundle;
 use crate::ryo_ql_syntax::schema::QueryModuleCatalog;
 use crate::ryo_ql_syntax::schema::QueryModuleSource;
@@ -16,6 +16,7 @@ use crate::ryo_ql_syntax::schema::RyoQlQuery;
 use crate::ryo_ql_syntax::types::ModuleText;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use std::collections::BTreeMap;
 
 #[test]
 fn blank_inputs_and_root_collisions_keep_their_original_refusals() {
@@ -375,10 +376,7 @@ fn bundle_uses_the_selected_grammar_for_root_and_fragment() {
         crate::ryo_ql_syntax::factory::new(Grammar(root.clone(), module.clone()), kit.clone());
     let actual = parser.read_bundle(&request.text).expect("selected grammar");
     assert_eq!(actual.root, root);
-    assert_eq!(
-        actual.fragments,
-        std::collections::BTreeMap::from([(id.clone(), module)])
-    );
+    assert_eq!(actual.fragments, BTreeMap::from([(id.clone(), module)]));
     let recording = kit.snapshot().expect("replacement balances syntax clocks");
     let points = &recording.threads[&std::thread::current().id()].points;
     for point in [
@@ -389,4 +387,25 @@ fn bundle_uses_the_selected_grammar_for_root_and_fragment() {
     ] {
         assert_eq!(points[point].calls, 1, "{point}");
     }
+}
+
+fn check(service: &impl RyoQlSyntaxServicePort) {
+    assert_eq!(
+        service
+            .read(ROOT.into())
+            .expect("root")
+            .emit
+            .step
+            .0
+            .as_ref(),
+        "hits"
+    );
+    assert!(matches!(
+        service.read("broken".into()),
+        Err(SyntaxError::Unreadable { .. })
+    ));
+}
+#[test]
+fn selected_service_contract() {
+    check(&cases::parser());
 }

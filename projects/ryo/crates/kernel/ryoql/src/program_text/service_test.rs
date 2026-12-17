@@ -1,5 +1,5 @@
 //! Whole-document refusals and fragment source ranges.
-use crate::cases;
+use crate::cases_test as cases;
 use crate::program::interface::ProgramServicePort;
 use crate::program::types::FragmentProgram;
 use crate::program::types::LetStep;
@@ -8,7 +8,7 @@ use crate::program::types::WrittenProgram;
 use crate::program_line::interface::ProgramLineServicePort;
 use crate::program_line::types::FragmentLine;
 use crate::program_line::types::ProgramLine;
-use crate::program_text::interface::ProgramTextServicePort as _;
+use crate::program_text::interface::ProgramTextServicePort;
 use crate::query_syntax::types::Columns;
 use crate::query_syntax::types::Condition;
 use crate::query_syntax::types::Expression;
@@ -597,4 +597,23 @@ fn document_assembly_uses_the_selected_statement_reader() {
         reader.read_module("o s r".into()).expect("marker fragment"),
         module
     );
+}
+
+fn check(service: &impl ProgramTextServicePort) {
+    assert_eq!(
+        service
+            .read_program(cases::ROOT.into())
+            .expect("root")
+            .steps
+            .len(),
+        1
+    );
+    assert!(matches!(
+        service.read_program("broken".into()),
+        Err(SyntaxError::Unreadable { .. })
+    ));
+}
+#[test]
+fn selected_service_contract() {
+    check(&crate::cases_test::grammar(Off));
 }

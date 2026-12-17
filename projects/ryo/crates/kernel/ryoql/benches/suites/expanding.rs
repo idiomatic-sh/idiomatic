@@ -2,17 +2,17 @@
 use super::check;
 use super::check::Input;
 use super::linking::LinkingReplay;
-use instrumentation::Instruments;
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
-use ryo_ryoql::{CheckError, CheckedQuery};
-use std::marker::PhantomData;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::query_tokens::types::QuerySourceId;
 
 /// Replay the authenticated ordered expanded step names expectation.
-pub(crate) struct ExpandingReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for ExpandingReplay<I> {
+pub(crate) struct ExpandingReplay;
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ExpandingReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.expanding");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -50,26 +50,22 @@ fn step_names(query: &CheckedQuery, rows: &mut Vec<String>) {
 
 /// Verify the prepared import table and identity range through expanded steps and their origins.
 pub(crate) struct RootLinkReplay;
-impl ReplayCase<RecordingKit> for RootLinkReplay {
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for RootLinkReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.root-link");
-    type Prepared = Input<ComponentKit>;
+    type Prepared = Input<I>;
     type Expected = (Vec<String>, Vec<String>);
     type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = check::primary(
-            capture,
-            kit.at_point("ryo_ryoql::expanding::service::prepare_root_link"),
-            "linking",
-        )?;
+        let data = check::primary(capture, kit, "linking")?;
         let request = data
             .prepared
             .requests
             .first()
             .ok_or_else(|| ReplayError::new("missing primary query"))?;
-        let id = ryo_ryoql::ryo_ql_syntax::service::root_id(&request.text);
+        let id = <&QuerySourceId>::from(&request.text);
         let prefix = format!("expanding\t{id}\t");
         let names = crate::fixtures::text(capture, "front.capture")?
             .lines()
@@ -93,6 +89,6 @@ impl ReplayCase<RecordingKit> for RootLinkReplay {
             step_names(query, &mut rows);
         }
         check::matches_rows(checks, "ordered-expanded-step-names", &expected.0, &rows);
-        LinkingReplay::<ComponentKit>::verify(&expected.1, actual, checks);
+        <LinkingReplay as ReplayCase<RecordingKit, I>>::verify(&expected.1, actual, checks);
     }
 }

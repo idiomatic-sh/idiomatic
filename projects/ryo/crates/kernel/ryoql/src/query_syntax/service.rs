@@ -1,38 +1,20 @@
 //! Read queries, projections, joins and filter expressions.
 use super::interface::QuerySyntaxServicePort;
-use crate::query_syntax::types::Columns;
-use crate::query_syntax::types::Condition;
-use crate::query_syntax::types::Expression;
-use crate::query_syntax::types::Filter;
-use crate::query_syntax::types::Join;
-use crate::query_syntax::types::JoinKey;
-use crate::query_syntax::types::Joining;
-use crate::query_syntax::types::QuerySource;
-use crate::query_syntax::types::Renaming;
-use crate::query_syntax::types::Select;
-use crate::query_syntax::types::SelectColumn;
-use crate::query_syntax::types::SelectedValue;
-use crate::query_syntax::types::SourceReference;
-use crate::query_syntax::types::WrittenOperand;
-use crate::query_syntax::types::WrittenTest;
+use crate::query_syntax::types::{
+    Columns, Condition, Expression, Filter, Join, JoinKey, Joining, QuerySource, Renaming, Select,
+    SelectColumn, SelectedValue, SourceReference, WrittenOperand, WrittenTest,
+};
 use crate::query_tokens::interface::QueryTokensServicePort;
-use crate::query_tokens::types::Keyword;
-use crate::query_tokens::types::Mark;
-use crate::query_tokens::types::QueryGrammar;
-use crate::query_tokens::types::SourceExtent;
-use crate::query_tokens::types::StepIdentified;
-use crate::query_tokens::types::StepName;
-use crate::query_tokens::types::StepSpelling;
-use crate::query_tokens::types::WrittenRelation;
+use crate::query_tokens::types::{
+    Keyword, Mark, QueryGrammar, SourceExtent, StepIdentified, StepName, StepSpelling,
+    WrittenRelation,
+};
 use instrumentation::Instruments;
-use ryo_operators::compare::types::AliasName;
-use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::compare::types::{AliasName, SourceAlias};
 use ryo_table::table::types::ColumnName;
-use winnow::ascii::multispace0;
-use winnow::ascii::multispace1;
+use winnow::ascii::{multispace0, multispace1};
 use winnow::combinator;
-use winnow::error::ContextError;
-use winnow::error::ErrMode;
+use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
 use winnow::stream::LocatingSlice;
 
@@ -47,19 +29,26 @@ fn conditions_of(mut alternatives: Vec<Vec<Condition>>) -> Vec<Condition> {
 
 /// Parse a step expression.
 #[derive(Debug)]
-pub(super) struct QuerySyntaxService<Tokens, I> {
+pub(super) struct QuerySyntaxService<D> {
+    readers: D,
+}
+/// Retained grammar collaborators.
+#[derive(Debug)]
+pub(super) struct QuerySyntaxReaders<Tokens, I> {
     /// Lexical grammar.
     tokens: Tokens,
     /// Root-selected instrumentation.
     instruments: I,
 }
-impl<Tokens, I: Instruments> QuerySyntaxService<Tokens, I> {
+impl<Tokens, I: Instruments> QuerySyntaxService<QuerySyntaxReaders<Tokens, I>> {
     /// Bind the token grammar used by calls and select expressions.
     #[must_use = "use this reader for syntax operations"]
     pub(super) const fn new(tokens: Tokens, instruments: I) -> Self {
         Self {
-            tokens,
-            instruments,
+            readers: QuerySyntaxReaders {
+                tokens,
+                instruments,
+            },
         }
     }
 }
@@ -68,15 +57,16 @@ impl<
     Tokens: for<'s> QueryTokensServicePort<'s, LocatingSlice<&'s str>, ErrMode<ContextError>>,
     I: Instruments,
 > QuerySyntaxServicePort<LocatingSlice<&'i str>, ErrMode<ContextError>>
-    for QuerySyntaxService<Tokens, I>
+    for QuerySyntaxService<QuerySyntaxReaders<Tokens, I>>
 {
     fn expression(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Expression> {
         let parse_select = |cursor: &mut LocatingSlice<_>| self.select(cursor);
         let point = concat!(module_path!(), stringify!(::expression)).into();
-        self.instruments.measure(point, || {
+        self.readers.instruments.measure(point, || {
             combinator::alt((
                 parse_select.map(Expression::Select),
-                (|cursor: &mut LocatingSlice<_>| self.tokens.call(cursor)).map(Expression::Call),
+                (|cursor: &mut LocatingSlice<_>| self.readers.tokens.call(cursor))
+                    .map(Expression::Call),
             ))
             .parse_next(input)
         })
@@ -85,12 +75,12 @@ impl<
 impl<
     Tokens: for<'i> QueryTokensServicePort<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
     I: Instruments,
-> QuerySyntaxService<Tokens, I>
+> QuerySyntaxService<QuerySyntaxReaders<Tokens, I>>
 {
     fn select<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Select> {
         let parse_select_column = |cursor: &mut LocatingSlice<_>| self.select_column(cursor);
         let parse_join = |cursor: &mut LocatingSlice<_>| self.join(cursor);
-        (self.tokens.keyword(Keyword::Select), multispace1)
+        (self.readers.tokens.keyword(Keyword::Select), multispace1)
             .void()
             .parse_next(input)?;
         let columns = combinator::alt((
@@ -99,7 +89,11 @@ impl<
                 .map(Columns::Listed),
         ))
         .parse_next(input)?;
-        (multispace1, self.tokens.keyword(Keyword::From), multispace1)
+        (
+            multispace1,
+            self.readers.tokens.keyword(Keyword::From),
+            multispace1,
+        )
             .void()
             .parse_next(input)?;
         let from = self.source(input)?;
@@ -115,12 +109,12 @@ impl<
         })
     }
     fn select_column<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<SelectColumn> {
-        let parse_function = |cursor: &mut LocatingSlice<_>| self.tokens.function(cursor);
-        let parse_number = |cursor: &mut LocatingSlice<_>| self.tokens.number(cursor);
+        let parse_function = |cursor: &mut LocatingSlice<_>| self.readers.tokens.function(cursor);
+        let parse_number = |cursor: &mut LocatingSlice<_>| self.readers.tokens.number(cursor);
         let parse_column_reference =
-            |cursor: &mut LocatingSlice<_>| self.tokens.column_reference(cursor);
+            |cursor: &mut LocatingSlice<_>| self.readers.tokens.column_reference(cursor);
         let parse_name_or_string =
-            |cursor: &mut LocatingSlice<_>| self.tokens.name_or_string(cursor);
+            |cursor: &mut LocatingSlice<_>| self.readers.tokens.name_or_string(cursor);
         let column = combinator::alt((
             parse_function.map(SelectedValue::Applied),
             parse_number.map(|value| SelectedValue::Constant(WrittenOperand::Number(value))),
@@ -128,7 +122,11 @@ impl<
         ))
         .parse_next(input)?;
         let rename = combinator::opt(combinator::preceded(
-            (multispace1, self.tokens.keyword(Keyword::As), multispace1),
+            (
+                multispace1,
+                self.readers.tokens.keyword(Keyword::As),
+                multispace1,
+            ),
             parse_name_or_string.map(|name| ColumnName::from(String::from(name.0))),
         ))
         .parse_next(input)?
@@ -136,8 +134,8 @@ impl<
         Ok(SelectColumn { column, rename })
     }
     fn source<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<QuerySource> {
-        let parse_quoted = |cursor: &mut LocatingSlice<_>| self.tokens.quoted(cursor);
-        let parse_word = |cursor: &mut LocatingSlice<_>| self.tokens.word(cursor);
+        let parse_quoted = |cursor: &mut LocatingSlice<_>| self.readers.tokens.quoted(cursor);
+        let parse_word = |cursor: &mut LocatingSlice<_>| self.readers.tokens.word(cursor);
         let ((reference, alias), span) = (
             combinator::alt((
                 parse_quoted
@@ -150,7 +148,11 @@ impl<
                 }),
             )),
             combinator::opt(combinator::preceded(
-                (multispace1, self.tokens.keyword(Keyword::As), multispace1),
+                (
+                    multispace1,
+                    self.readers.tokens.keyword(Keyword::As),
+                    multispace1,
+                ),
                 parse_word,
             )),
         )
@@ -166,30 +168,42 @@ impl<
     }
     fn join<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Join> {
         let parse_join_key = |cursor: &mut LocatingSlice<_>| self.join_key(cursor);
-        (multispace1, self.tokens.keyword(Keyword::Join), multispace1)
+        (
+            multispace1,
+            self.readers.tokens.keyword(Keyword::Join),
+            multispace1,
+        )
             .void()
             .parse_next(input)?;
         let source = self.source(input)?;
-        (multispace1, self.tokens.keyword(Keyword::On), multispace1)
+        (
+            multispace1,
+            self.readers.tokens.keyword(Keyword::On),
+            multispace1,
+        )
             .void()
             .parse_next(input)?;
         let on = combinator::separated(
             1..,
             parse_join_key,
-            (multispace1, self.tokens.keyword(Keyword::And), multispace1),
+            (
+                multispace1,
+                self.readers.tokens.keyword(Keyword::And),
+                multispace1,
+            ),
         )
         .parse_next(input)?;
         Ok(Join { source, on })
     }
     fn join_key<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<JoinKey> {
-        let left = self.tokens.column_reference(input)?;
+        let left = self.readers.tokens.column_reference(input)?;
         (multispace0, '=', multispace0).void().parse_next(input)?;
-        let right = self.tokens.column_reference(input)?;
+        let right = self.readers.tokens.column_reference(input)?;
         Ok(JoinKey { left, right })
     }
     fn filters<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Vec<Condition>> {
         let parse_condition = |cursor: &mut LocatingSlice<_>| self.condition(cursor);
-        if combinator::opt((multispace1, self.tokens.keyword(Keyword::Where)))
+        if combinator::opt((multispace1, self.readers.tokens.keyword(Keyword::Where)))
             .parse_next(input)?
             .is_none()
         {
@@ -207,7 +221,11 @@ impl<
         combinator::separated(
             1..,
             parse_conjunction,
-            (multispace1, self.tokens.keyword(Keyword::Or), multispace1),
+            (
+                multispace1,
+                self.readers.tokens.keyword(Keyword::Or),
+                multispace1,
+            ),
         )
         .parse_next(input)
     }
@@ -216,7 +234,11 @@ impl<
         let factors: Vec<Vec<Condition>> = combinator::separated(
             1..,
             parse_factor,
-            (multispace1, self.tokens.keyword(Keyword::And), multispace1),
+            (
+                multispace1,
+                self.readers.tokens.keyword(Keyword::And),
+                multispace1,
+            ),
         )
         .parse_next(input)?;
         Ok(factors.into_iter().flatten().collect())
@@ -234,7 +256,7 @@ impl<
             parse_filter.map(|test| vec![Condition::Test(test)]),
             // The named negative glob test is a filter in its own right.
             combinator::preceded(
-                (self.tokens.keyword(Keyword::Not), multispace1),
+                (self.readers.tokens.keyword(Keyword::Not), multispace1),
                 parse_factor,
             )
             .map(|negated| vec![Condition::Not(negated)]),
@@ -245,19 +267,22 @@ impl<
         &self,
         input: &mut LocatingSlice<&'i str>,
     ) -> ModalResult<Vec<Condition>> {
-        let parse_operand = |cursor: &mut LocatingSlice<_>| self.tokens.operand(cursor);
-        let parse_string = |cursor: &mut LocatingSlice<_>| self.tokens.string(cursor);
-        let parse_number = |cursor: &mut LocatingSlice<_>| self.tokens.number(cursor);
+        let parse_operand = |cursor: &mut LocatingSlice<_>| self.readers.tokens.operand(cursor);
+        let parse_string = |cursor: &mut LocatingSlice<_>| self.readers.tokens.string(cursor);
+        let parse_number = |cursor: &mut LocatingSlice<_>| self.readers.tokens.number(cursor);
         let ((left, test, values), span) = (
             combinator::terminated(parse_operand, multispace1),
             combinator::alt((
                 (
-                    self.tokens.keyword(Keyword::Not),
+                    self.readers.tokens.keyword(Keyword::Not),
                     multispace1,
-                    self.tokens.keyword(Keyword::In),
+                    self.readers.tokens.keyword(Keyword::In),
                 )
                     .value(WrittenTest::NotEqual),
-                self.tokens.keyword(Keyword::In).value(WrittenTest::Equal),
+                self.readers
+                    .tokens
+                    .keyword(Keyword::In)
+                    .value(WrittenTest::Equal),
             )),
             combinator::preceded(
                 (multispace0, '[', multispace0),
@@ -312,20 +337,24 @@ impl<
         .parse_next(input)
     }
     fn affix_filter<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
-        let parse_operand = |cursor: &mut LocatingSlice<_>| self.tokens.operand(cursor);
+        let parse_operand = |cursor: &mut LocatingSlice<_>| self.readers.tokens.operand(cursor);
         let ((test, left, right), span) = (
             combinator::terminated(
                 combinator::alt((
-                    self.tokens
+                    self.readers
+                        .tokens
                         .keyword(Keyword::NaturalLt)
                         .value(WrittenTest::NaturalLessThan),
-                    self.tokens
+                    self.readers
+                        .tokens
                         .keyword(Keyword::StartsWith)
                         .value(WrittenTest::StartsWith),
-                    self.tokens
+                    self.readers
+                        .tokens
                         .keyword(Keyword::Matches)
                         .value(WrittenTest::Matches),
-                    self.tokens
+                    self.readers
+                        .tokens
                         .keyword(Keyword::EndsWith)
                         .value(WrittenTest::EndsWith),
                 )),
@@ -344,11 +373,11 @@ impl<
         })
     }
     fn float_text_filter<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
-        let parse_operand = |cursor: &mut LocatingSlice<_>| self.tokens.operand(cursor);
+        let parse_operand = |cursor: &mut LocatingSlice<_>| self.readers.tokens.operand(cursor);
         let ((left, right), span) = (
             combinator::preceded(
                 (
-                    self.tokens.keyword(Keyword::FloatTextGte),
+                    self.readers.tokens.keyword(Keyword::FloatTextGte),
                     multispace0,
                     '(',
                     multispace0,
@@ -367,11 +396,11 @@ impl<
         })
     }
     fn numeric_filter<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
-        let parse_operand = |cursor: &mut LocatingSlice<_>| self.tokens.operand(cursor);
+        let parse_operand = |cursor: &mut LocatingSlice<_>| self.readers.tokens.operand(cursor);
         let ((left, right), span) = (
             combinator::preceded(
                 (
-                    self.tokens.keyword(Keyword::NumericGte),
+                    self.readers.tokens.keyword(Keyword::NumericGte),
                     multispace0,
                     '(',
                     multispace0,
@@ -393,11 +422,11 @@ impl<
         &self,
         input: &mut LocatingSlice<&'i str>,
     ) -> ModalResult<Filter> {
-        let parse_operand = |cursor: &mut LocatingSlice<_>| self.tokens.operand(cursor);
+        let parse_operand = |cursor: &mut LocatingSlice<_>| self.readers.tokens.operand(cursor);
         let ((left, right), span) = (
             combinator::preceded(
                 (
-                    self.tokens.keyword(Keyword::IntegerSuccessor),
+                    self.readers.tokens.keyword(Keyword::IntegerSuccessor),
                     multispace0,
                     '(',
                     multispace0,
@@ -416,13 +445,13 @@ impl<
         })
     }
     fn glob_filter<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
-        let parse_operand = |cursor: &mut LocatingSlice<_>| self.tokens.operand(cursor);
+        let parse_operand = |cursor: &mut LocatingSlice<_>| self.readers.tokens.operand(cursor);
         let ((negated, left, right), span) = (
-            combinator::opt((self.tokens.keyword(Keyword::Not), multispace1))
+            combinator::opt((self.readers.tokens.keyword(Keyword::Not), multispace1))
                 .map(|not| not.is_some()),
             combinator::preceded(
                 (
-                    self.tokens.keyword(Keyword::GlobAny),
+                    self.readers.tokens.keyword(Keyword::GlobAny),
                     multispace0,
                     '(',
                     multispace0,
@@ -445,7 +474,7 @@ impl<
         })
     }
     fn comparison_filter<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
-        let parse_operand = |cursor: &mut LocatingSlice<_>| self.tokens.operand(cursor);
+        let parse_operand = |cursor: &mut LocatingSlice<_>| self.readers.tokens.operand(cursor);
         let parse_test = |cursor: &mut LocatingSlice<_>| self.test(cursor);
         let ((left, test, right), span) = (
             combinator::terminated(parse_operand, multispace0),
@@ -465,25 +494,31 @@ impl<
     }
     fn test<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenTest> {
         combinator::alt((
-            self.tokens
+            self.readers
+                .tokens
                 .mark(Mark::Different)
                 .value(WrittenTest::NotEqual),
-            self.tokens
+            self.readers
+                .tokens
                 .mark(Mark::AtMost)
                 .value(WrittenTest::LessThanOrEqual),
-            self.tokens
+            self.readers
+                .tokens
                 .mark(Mark::AtLeast)
                 .value(WrittenTest::GreaterThanOrEqual),
             '='.value(WrittenTest::Equal),
             '<'.value(WrittenTest::LessThan),
             '>'.value(WrittenTest::GreaterThan),
             (
-                self.tokens.keyword(Keyword::Not),
+                self.readers.tokens.keyword(Keyword::Not),
                 multispace1,
-                self.tokens.keyword(Keyword::In),
+                self.readers.tokens.keyword(Keyword::In),
             )
                 .value(WrittenTest::NotIn),
-            self.tokens.keyword(Keyword::In).value(WrittenTest::In),
+            self.readers
+                .tokens
+                .keyword(Keyword::In)
+                .value(WrittenTest::In),
         ))
         .parse_next(input)
     }

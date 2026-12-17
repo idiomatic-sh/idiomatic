@@ -1,10 +1,10 @@
 //! Real source checks, origin projection and recording across admission services.
 use super::errors::CheckError;
-use super::interface::Check as _;
-use crate::cases;
-use crate::cases::FRAGMENT;
-use crate::cases::IMPORT;
-use crate::cases::ROOT;
+use super::interface::CheckServicePort;
+use crate::cases_test as cases;
+use crate::cases_test::FRAGMENT;
+use crate::cases_test::IMPORT;
+use crate::cases_test::ROOT;
 use crate::check::types::BoundObservationInput;
 use crate::check::types::NamedRelationSchema;
 use crate::check::types::RefusedQuery;
@@ -15,10 +15,12 @@ use crate::program::types::WrittenProgram;
 use crate::query_syntax::types::Expression;
 use crate::query_tokens::types::Attribution;
 use crate::query_tokens::types::QueryView;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
 use crate::ryo_ql_syntax::schema::CatalogIdentity;
 use crate::ryo_ql_syntax::types::ParameterType;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::prepare::types::StepScope;
 use ryo_relations::description::types::HostedRelation;
 use ryo_table::table::types::CellKind;
@@ -198,7 +200,7 @@ fn conflicting_named_schemas_are_checked_at_lookup_after_parsing_and_linking() {
         panic!("unexpected error: {error}");
     };
     assert_eq!(message.to_string(), "incompatible named relation custom");
-    assert_eq!(location, cases::span(0, root.len()));
+    assert_eq!(location, crate::cases::span(0, root.len()));
 }
 
 #[test]
@@ -257,7 +259,7 @@ fn checked_query_retains_the_original_root_and_caller_schemas() {
     assert_eq!(checked.source.to_string(), "<query>");
     assert_eq!(
         checked.root,
-        crate::Syntax::read(&cases::parser(), ROOT.into()).expect("written root")
+        RyoQlSyntaxServicePort::read(&cases::parser(), ROOT.into()).expect("written root")
     );
 }
 
@@ -286,7 +288,7 @@ fn front_refusal_rows() {
             .expect_err(name);
         assert_eq!(error.to_string(), *display, "{name}");
         let refused = RefusedQuery::from(error);
-        cases::check_span(refused.span, cases::span(start, end), name);
+        crate::cases::check_span(refused.span, crate::cases::span(start, end), name);
         match refused.origin {
             Attribution::Located(origin) => {
                 assert_eq!(origin.source_id.to_string(), *source, "{name}");
@@ -314,10 +316,7 @@ fn syntax_path_passes_front_check_summary_locate_and_fragment_expansion() {
     );
     assert_eq!(
         summary.operators,
-        [
-            ryo_operators::operator_catalog::types::OperatorName::Select,
-            ryo_operators::operator_catalog::types::OperatorName::Join,
-        ]
+        [OperatorName::Select, OperatorName::Join,]
     );
     assert!(matches!(
         subject.locate(&checked, "fn".into()),

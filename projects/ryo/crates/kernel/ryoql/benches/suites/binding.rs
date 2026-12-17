@@ -1,23 +1,33 @@
 //! Original binding phase observations reached through the public checker.
 use super::check;
 use super::check::Input;
-use instrumentation::Instruments;
+use instrumentation::Off;
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::ryo_ql_syntax::service::{
-    written_literal_text, written_name_text, written_relation_text,
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::query_syntax::types::{
+    ArgumentValue, Condition, Expression, SourceReference, WrittenOperand,
 };
+use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
+use ryo_ryoql::ryo_ql_syntax::schema::{QueryBundle, QueryModuleCatalog, RyoQlQuery};
 use ryo_ryoql::{
-    ArgumentValue, CheckError, CheckedQuery, Condition, Expression, SourceReference, WrittenOperand,
+    binding::{interface::BindingServicePort, types::BoundArguments},
+    checking::interface::CheckingServicePort,
+    expanding::interface::ExpandingServicePort,
+    linking::interface::LinkingServicePort,
+    program::interface::ProgramServicePort,
+    query_tokens::types::QueryTrace,
+    remapping::{interface::RemappingServicePort, types::ParameterCheck},
+    rooting::interface::RootingServicePort,
+    ryo_ql_syntax::interface::RyoQlSyntaxServicePort,
 };
-use std::marker::PhantomData;
 
 /// Replay the authenticated bound fragment input spans expectation.
-pub(crate) struct BindingReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for BindingReplay<I> {
+pub(crate) struct BindingReplay;
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for BindingReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.binding");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -34,17 +44,17 @@ impl<I: Instruments> ReplayCase<I> for BindingReplay<I> {
             .first()
             .ok_or_else(|| ReplayError::new("missing primary captured root"))?
             .clone();
-        let id = ryo_ql_syntax::root_id(&request.text).to_string();
-        let root = <&str>::from(ryo_ryoql::ryo_ql_syntax::service::root(&request.text));
+        let id = <&QuerySourceId>::from(&request.text).to_string();
+        let root = <&str>::from(QueryView::from(&request.text));
         let changed = root.replacen(&mutations.binding_needle, "", 1);
         if changed == root {
             return Err(ReplayError::new("captured scalar binding changed"));
         }
-        request.text = ryo_ql_syntax::with_modules(
-            id.as_str().into(),
-            changed.as_str().into(),
-            ryo_ql_syntax::modules(&request.text),
-        )
+        request.text = RyoQlQuery::try_from(QueryBundle {
+            id: id.as_str().into(),
+            text: changed.as_str().into(),
+            catalog: <&QueryModuleCatalog>::from(&request.text),
+        })
         .map_err(|error| ReplayError::new(error.to_string()))?;
         data.prepared.requests.push(request);
         Ok(data)
@@ -86,7 +96,7 @@ impl<I: Instruments> ReplayCase<I> for BindingReplay<I> {
                             "binding\t{id}\t{}\t{}\t{}\t{}\t{}",
                             u64::from(contract.first),
                             u64::from(contract.result),
-                            <&str>::from(written_name_text(&input.name)),
+                            <&str>::from(QueryView::from((&input.name).as_ref())),
                             usize::from(input.span.start),
                             usize::from(input.span.end)
                         ));
@@ -99,20 +109,18 @@ impl<I: Instruments> ReplayCase<I> for BindingReplay<I> {
 
 /// Verify the contract input, remapped source and substituted filter literal together.
 pub(crate) struct ArgumentsReplay;
-impl ReplayCase<RecordingKit> for ArgumentsReplay {
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ArgumentsReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.arguments");
-    type Prepared = Input<ComponentKit>;
+    type Prepared = Input<I>;
     type Expected = Vec<String>;
     type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check::invocation(
-            capture,
-            kit.at_point("ryo_ryoql::binding::service::bind_arguments"),
-            "bound-call",
-        )
+        super::query_tokens::verify_grammar();
+        verify_invocation(capture)?;
+        check::invocation(capture, kit, "bound-call")
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         check::checked(state)
@@ -138,14 +146,129 @@ impl ReplayCase<RecordingKit> for ArgumentsReplay {
                 {
                     rows.push(format!(
                         "bound-call\t{}\t{}\t{}\t{}\t{}",
-                        <&str>::from(written_name_text(&input.name)),
-                        <&str>::from(written_literal_text(value)),
+                        <&str>::from(QueryView::from((&input.name).as_ref())),
+                        <&str>::from(QueryView::from((value).as_ref())),
                         step.name.0,
-                        <&str>::from(written_relation_text(source)),
-                        <&str>::from(written_literal_text(literal))
+                        <&str>::from(QueryView::from((source).as_ref())),
+                        <&str>::from(QueryView::from((literal).as_ref()))
                     ));
                 }
             },
         );
     }
+}
+
+/// Verify each phase independently on the same authenticated invocation used for the measured call.
+fn verify_invocation(capture: &Capture) -> Result<(), ReplayError> {
+    let request = crate::fixtures::invocation(capture)?;
+    let mut bundle = check::syntax()
+        .read_bundle(&request.text)
+        .expect("captured invocation");
+    let root = &mut bundle.root;
+    let root_id = <&QuerySourceId>::from(&request.text);
+    let program = ryo_ryoql::program::factory::new(Off);
+    program.assign_root(&mut root.steps, &mut root.emit.step, &mut root.observations);
+    let checking = ryo_ryoql::checking::factory::new(Off);
+    let checks = checking.fragments_checked(&request.text, &bundle.fragments);
+    assert_eq!(checks.imports.len(), 1);
+    let imports = checking
+        .validate_root(&request.text, root, &checks)
+        .expect("valid imports");
+    assert!(imports.0.contains_key("keep"));
+    let rooting = ryo_ryoql::rooting::factory::new(check::operators(Off), Off);
+    rooting.assign_root_identities(root);
+    rooting
+        .bind_declared_sources(
+            root,
+            &request.observations,
+            &imports,
+            &bundle.fragments,
+            root_id,
+        )
+        .expect("unshadowed sources");
+    let expand = check::expansion(Off);
+    let mut prepared = expand
+        .prepare_root_link(&request.text, root, &checks)
+        .expect("valid module");
+    assert_eq!(prepared.root_id.as_ref(), "invoke");
+    rooting.attribute_root(root, root_id);
+    assert_eq!(root.step_origins.len(), 1);
+    let step = &mut root.steps[0];
+    let Expression::Call(call) = &mut step.expression else {
+        panic!("expected captured call")
+    };
+    let linked = ryo_ryoql::linking::factory::new(Off)
+        .link_call(root_id, &root.imports[0], call.span, &[])
+        .expect("linked invocation");
+    assert_eq!(linked.target.as_ref(), "shared/filter");
+    let fragment = bundle
+        .fragments
+        .get_mut(&linked.target)
+        .expect("captured module");
+    program.assign_fragment(&mut fragment.steps, &mut fragment.result.step);
+    let binder = ryo_ryoql::binding::factory::new(Off);
+    let inherited = BoundArguments::default();
+    binder
+        .remap_call_with_inputs(
+            &[],
+            call,
+            &inherited,
+            &[],
+            root_id,
+            &[],
+            ParameterCheck::Strict,
+        )
+        .expect("literal inputs");
+    let bound = binder
+        .bind_arguments(
+            &[],
+            &linked.target,
+            fragment,
+            call,
+            &[],
+            &inherited,
+            &linked.trace,
+        )
+        .expect("both inputs");
+    assert_eq!(bound.parameters.0.len(), 1);
+    let identities = expand
+        .identities(
+            fragment,
+            &linked.target,
+            &step.name,
+            &linked.trace,
+            &mut prepared.next,
+            call.span,
+        )
+        .expect("hygienic identities");
+    assert_eq!(identities.len(), 1);
+    let Expression::Select(select) = &mut fragment.steps[0].expression else {
+        panic!("expected module select")
+    };
+    ryo_ryoql::remapping::factory::new(Off)
+        .remap_select(
+            select,
+            &identities,
+            &bound.inputs,
+            &bound.parameters,
+            &linked.target,
+            &linked.trace,
+        )
+        .expect("bound source");
+    assert!(
+        matches!(&select.from.reference,SourceReference::Relation(name) if name.as_ref()=="syntax-tree")
+    );
+    let trace = QueryTrace::from(linked.trace.to_vec());
+    let contract = expand
+        .contract(
+            fragment,
+            &linked.target,
+            &step.name,
+            &trace,
+            &fragment.steps,
+            &bound.inputs,
+        )
+        .expect("module contract");
+    assert_eq!(contract.inputs[0].name.as_ref(), "nodes");
+    Ok(())
 }

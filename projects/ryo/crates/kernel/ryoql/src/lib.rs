@@ -6,6 +6,8 @@ pub mod factory;
 pub mod binding;
 #[cfg(test)]
 mod cases;
+#[cfg(test)]
+mod cases_test;
 pub mod check;
 pub mod checking;
 pub mod conditions;

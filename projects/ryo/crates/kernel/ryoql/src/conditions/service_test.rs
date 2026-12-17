@@ -1,5 +1,5 @@
 //! A kind is attributable only when exactly one comparison names it.
-use crate::cases;
+use crate::cases_test as cases;
 use crate::check::interface::CheckServicePort as _;
 use crate::conditions::interface::ConditionsServicePort as _;
 use crate::query_tokens::types::Attribution;

@@ -2,7 +2,7 @@
 use super::interface::BindingServicePort;
 use crate::binding::types::BoundArguments;
 use crate::binding::types::FragmentBindingKey;
-use crate::cases;
+use crate::cases_test as cases;
 use crate::check::errors::CheckError;
 use crate::check::interface::CheckServicePort as _;
 use crate::query_syntax::types::ArgumentValue;
@@ -13,6 +13,7 @@ use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QueryView;
 use crate::remapping::types::ParameterCheck;
 use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::cells::types::Integer;
 
@@ -51,7 +52,7 @@ fn subject(scenario: Input) -> Value {
         panic!("call")
     };
     let original = call.arguments[0].value.clone();
-    let binder = super::factory::new(instrumentation::Off);
+    let binder = super::factory::new(Off);
     let mut inherited = BoundArguments::default();
     let root = cases::request(&source, &modules);
     let id = QuerySourceId::from(QueryView::from("limits"));
@@ -59,9 +60,26 @@ fn subject(scenario: Input) -> Value {
         .read_bundle(&root.text)
         .expect("parsed inputs");
     match scenario {
-        Scenario::NumberForInteger | Scenario::TextForInteger => binder
-            .bind_arguments(&[], &id, &parsed.fragments[&id], call, &[], &inherited, &[])
-            .is_ok(),
+        Scenario::NumberForInteger | Scenario::TextForInteger => match binder.bind_arguments(
+            &[],
+            &id,
+            &parsed.fragments[&id],
+            call,
+            &[],
+            &inherited,
+            &[],
+        ) {
+            Ok(answer) => {
+                answer.parameters.0.get("limit") == Some(&ArgumentValue::Number(Integer::from(1)))
+            }
+            Err(error) => {
+                assert_eq!(
+                    error.to_string(),
+                    "parameter `limit` has a value of the wrong type"
+                );
+                false
+            }
+        },
         Scenario::BoundParameter | Scenario::UnboundParameter => {
             if matches!(scenario, Scenario::BoundParameter) {
                 let _old = inherited.parameters.0.insert(

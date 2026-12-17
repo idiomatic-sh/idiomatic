@@ -6,11 +6,11 @@ use instrumentation::Off;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
+use ryo_ryoql::check::types::QueryRequest;
 use ryo_ryoql::parse::interface::ParseServicePort;
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax_service;
-use ryo_ryoql::{
-    ParsedModules, QueryRequest, QuerySourceId, RuleProgram, RuleText, UnreadFragment,
-};
+use ryo_ryoql::parse::types::{ParsedModules, RuleProgram, RuleText, UnreadFragment};
+use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use std::hint;
 
 /// Module-admission workload over the original named catalogs.
@@ -49,7 +49,7 @@ impl<P: ParseServicePort + 'static> ReplayCase<RecordingKit, P> for ParseReplay 
             .map(|request| {
                 state
                     .parser
-                    .modules(ryo_ql_syntax_service::modules(&request.text))
+                    .modules(<&QueryModuleCatalog>::from(&request.text))
             })
             .collect()
     }
@@ -84,7 +84,7 @@ pub(crate) fn parse_modules(bencher: Bencher<'_, '_>, size: u16) -> Result<(), R
     bencher.bench_local(|| {
         for doc in docs.iter().cycle().take(usize::from(size)) {
             let _answer = hint::black_box(
-                parser.modules(hint::black_box(ryo_ql_syntax_service::modules(&doc.text))),
+                parser.modules(hint::black_box(<&QueryModuleCatalog>::from(&doc.text))),
             );
         }
     });
@@ -97,13 +97,7 @@ pub(crate) fn parse_rules(bencher: Bencher<'_, '_>, size: u16) -> Result<(), Rep
     let parser = ryo_ryoql::factory::new(check::syntax(), Off);
     let rules = docs
         .iter()
-        .map(|doc| {
-            RuleText::Written(
-                <&str>::from(ryo_ql_syntax_service::root(&doc.text))
-                    .to_owned()
-                    .into(),
-            )
-        })
+        .map(|doc| RuleText::Written(<&str>::from(QueryView::from(&doc.text)).to_owned().into()))
         .collect::<Vec<_>>();
     let batch = rules
         .iter()
@@ -146,10 +140,10 @@ impl<P: ParseServicePort + 'static> ReplayCase<RecordingKit, P> for RulesReplay 
                 })?;
         let ids = pair
             .each_ref()
-            .map(|request| ryo_ryoql::ryo_ql_syntax::service::root_id(&request.text).clone());
+            .map(|request| <&QuerySourceId>::from(&request.text).clone());
         let rules = pair.each_ref().map(|request| {
             RuleText::Written(
-                <&str>::from(ryo_ql_syntax_service::root(&request.text))
+                <&str>::from(QueryView::from(&request.text))
                     .to_owned()
                     .into(),
             )

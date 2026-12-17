@@ -2,40 +2,9 @@
 use super::super::Behavior;
 use cucumber::{given, then, when};
 use instrumentation::Off;
-use ryo_operators::{OperatorCatalogService, OperatorItems};
-use ryo_relations::CatalogService;
-use ryo_ryoql::{
-    Check as _, CheckEnv, CheckService, ConditionSitesService, ObservationInputsService,
-    ProgramIdentityService, ProgramLineService, ProgramTextService, QueryBundleError, QueryRequest,
-    QuerySyntaxService, QueryTokensService, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxService,
-    ValidationService,
-};
-
-/// Uses the production service implementations with observations disabled.
-struct Environment;
-
-impl RyoQlSyntaxEnv for Environment {
-    type Documents = ProgramTextService<
-        ProgramLineService<
-            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
-            QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = Off;
-}
-impl CheckEnv for Environment {
-    type Syntax = RyoQlSyntaxService<Self>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Instruments = Off;
-    type Conditions = ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ObservationInputsService<Self::Instruments>;
-    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-}
-
+use ryo_ryoql::check::{interface::CheckServicePort, types::QueryRequest};
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::errors::QueryBundleError;
 /// Resolve a named legacy fixture into the query it originally supplied.
 #[given(expr = "the typecheck input {string}")]
 fn input(world: &mut Behavior, name: String) -> Result<(), String> {
@@ -55,30 +24,7 @@ fn input(world: &mut Behavior, name: String) -> Result<(), String> {
 /// Parse, link and summarize the retained query.
 #[when("typecheck runs")]
 fn run(world: &mut Behavior) -> Result<(), QueryBundleError> {
-    let checker = CheckService::<Environment>::new(
-        RyoQlSyntaxService::new(
-            ProgramTextService::new(
-                ProgramLineService::new(
-                    QuerySyntaxService::new(QueryTokensService::new(Off), Off),
-                    QueryTokensService::new(Off),
-                    Off,
-                ),
-                ProgramIdentityService::new(Off),
-                Off,
-            ),
-            Off,
-        ),
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), Off),
-        ConditionSitesService::new(Off),
-        ObservationInputsService::new(Off),
-        ValidationService::new(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), Off),
-            Off,
-        ),
-        Off,
-    );
+    let checker = crate::support::syntax::builder::checker(Off);
     let text = QueryView::from(world.source.as_str()).try_into()?;
     let result = checker.check(QueryRequest {
         text,

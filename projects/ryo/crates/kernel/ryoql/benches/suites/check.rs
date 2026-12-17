@@ -2,71 +2,28 @@
 use crate::fixtures;
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_operators::operator_catalog::service::OperatorCatalogService;
-use ryo_operators::{OperatorCatalog as _, OperatorItems};
-use ryo_relations::CatalogService;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
+use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::{CheckedQuery, QueryRequest, QuerySummary};
+use ryo_ryoql::expanding::interface::ExpandingServicePort;
 use ryo_ryoql::parse::interface::ParseServicePort as _;
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{
-    Check as _, CheckEnv, CheckError, CheckService, CheckedQuery, ConditionSitesService,
-    ObservationInputsService, ProgramIdentityService, ProgramLineService, ProgramTextService,
-    QueryRequest, QuerySourceId, QuerySummary, QuerySyntaxService, QueryTokensService,
-    RyoQlSyntaxEnv, RyoQlSyntaxService, Syntax as _, ValidationService,
-};
+use ryo_ryoql::program_text::interface::ProgramTextServicePort;
+use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
+use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
+use ryo_ryoql::validation::interface::ValidationServicePort;
 use std::hint;
-use std::marker::PhantomData;
 
-/// Concrete service types selected for this measured workload.
-pub(crate) struct Environment<I>(PhantomData<I>);
-impl<I: Instruments> RyoQlSyntaxEnv for Environment<I> {
-    type Documents = ProgramTextService<
-        ProgramLineService<
-            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
-            QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = I;
-}
-impl<I: Instruments> CheckEnv for Environment<I> {
-    type Syntax = RyoQlSyntaxService<Self>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<I>;
-    type Instruments = I;
-    type Conditions = ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ObservationInputsService<Self::Instruments>;
-    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-}
-/// Construct the real checker over the supplied recorder.
-pub(crate) fn checker<I>(kit: I) -> CheckService<Environment<I>>
-where
-    I: Instruments,
-{
-    CheckService::new(
-        RyoQlSyntaxService::new(grammar(kit.clone()), kit.clone()),
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
-        ConditionSitesService::new(kit.clone()),
-        ObservationInputsService::new(kit.clone()),
-        ValidationService::new(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
-            kit.clone(),
-        ),
-        kit,
-    )
-}
 /// Render first-use order with the same names used in the original observations.
 fn summary_rows(
     id: &QuerySourceId,
     summary: &QuerySummary,
-    operators: &OperatorCatalogService<Off>,
+    operators: &impl OperatorCatalogServicePort,
 ) -> [String; 2] {
     [
         format!(
@@ -91,11 +48,11 @@ fn summary_rows(
 }
 
 /// Workload measuring complete front admission.
-pub(crate) struct CheckReplay<I>(PhantomData<I>);
+pub(crate) struct CheckReplay;
 /// Bound checker and the original requests.
-pub(crate) struct Input<I: Instruments> {
+pub(crate) struct Input<I: CheckServicePort> {
     /// Checker with all collaborators bound before timing.
-    pub checker: CheckService<Environment<I>>,
+    pub checker: I,
     /// Original queries in capture order.
     pub requests: Vec<QueryRequest>,
 }
@@ -106,7 +63,7 @@ pub(crate) struct Answer {
     /// Public first-use relations and operators.
     summary: QuerySummary,
 }
-impl<I: Instruments> ReplayCase<I> for CheckReplay<I> {
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for CheckReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.check");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -138,7 +95,7 @@ impl<I: Instruments> ReplayCase<I> for CheckReplay<I> {
         }
         Ok(Preparation {
             prepared: Input {
-                checker: checker(kit),
+                checker: kit,
                 requests,
             },
             expected: rows.map(str::to_owned).collect(),
@@ -160,7 +117,7 @@ impl<I: Instruments> ReplayCase<I> for CheckReplay<I> {
         Self::Prepared: 'a,
     {
         let mut result = Vec::new();
-        let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
+        let operators = operators(Off);
         for answer in actual {
             match answer {
                 Ok(answer) => {
@@ -238,12 +195,12 @@ pub(crate) fn restore<I>(
     label: &str,
 ) -> Result<Preparation<Input<I>, Vec<String>>, ReplayError>
 where
-    I: Instruments,
+    I: CheckServicePort,
 {
     let expected = phase_rows(capture, label)?;
     Ok(Preparation {
         prepared: Input {
-            checker: checker(kit),
+            checker: kit,
             requests: fixtures::documents(capture)?,
         },
         expected,
@@ -252,7 +209,7 @@ where
 /// Measure the public checker, leaving projections of the returned trees outside the interval.
 pub(crate) fn checked<I>(state: &mut Input<I>) -> Vec<Result<CheckedQuery, CheckError>>
 where
-    I: Instruments,
+    I: CheckServicePort,
 {
     std::mem::take(&mut state.requests)
         .into_iter()
@@ -324,7 +281,7 @@ pub(crate) fn check_parsed(bencher: Bencher<'_, '_>, size: u16) -> Result<(), Re
         .iter()
         .map(|doc| {
             parser
-                .modules(ryo_ql_syntax::modules(&doc.text))
+                .modules(<&QueryModuleCatalog>::from(&doc.text))
                 .map_err(|error| ReplayError::new(error.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -383,30 +340,30 @@ pub(crate) fn check_summary(bencher: Bencher<'_, '_>, size: u16) -> Result<(), R
 /// One complete pass over the imported fragment population; paired roots repeat equally.
 pub(crate) const BASE_INPUTS: u16 = 12;
 /// Compose the product parser with the zero-observation adapter.
-pub(crate) fn syntax() -> RyoQlSyntaxService<Environment<Off>> {
-    RyoQlSyntaxService::new(grammar(Off), Off)
+pub(crate) fn syntax() -> impl RyoQlSyntaxServicePort {
+    ryo_ryoql::ryo_ql_syntax::factory::new(grammar(Off), Off)
 }
 
 /// Checked primary query and checker with an isolated summary clock.
-pub(crate) struct SummaryInput {
+pub(crate) struct SummaryInput<I> {
     /// The checker selected at composition.
-    checker: CheckService<Environment<ComponentKit>>,
+    checker: I,
     /// Linked before measuring first-use collection.
     query: CheckedQuery,
 }
 
 /// Price relation and operator first-use collection on an already linked document.
 pub(crate) struct SummaryReplay;
-impl ReplayCase<RecordingKit> for SummaryReplay {
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for SummaryReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.summary");
-    type Prepared = SummaryInput;
+    type Prepared = SummaryInput<I>;
     type Output<'a> = (&'a QuerySourceId, QuerySummary);
     type Expected = [String; 2];
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let checker = checker(kit.at_point("ryoql.check.summary"));
+        let checker = kit;
         let request = fixtures::documents(capture)?
             .into_iter()
             .next()
@@ -434,11 +391,7 @@ impl ReplayCase<RecordingKit> for SummaryReplay {
     where
         Self::Prepared: 'a,
     {
-        let rows = summary_rows(
-            actual.0,
-            &actual.1,
-            &OperatorCatalogService::new(OperatorItems::all(), Off),
-        );
+        let rows = summary_rows(actual.0, &actual.1, &operators(Off));
         for ((label, wanted), found) in ["relation-summary", "operator-summary"]
             .into_iter()
             .zip(expected)
@@ -455,11 +408,11 @@ impl ReplayCase<RecordingKit> for SummaryReplay {
 }
 
 /// Prepare a single linked request with the independently captured rows for its source.
-pub(crate) fn primary(
+pub(crate) fn primary<I: CheckServicePort>(
     capture: &Capture,
-    kit: ComponentKit,
+    kit: I,
     label: &str,
-) -> Result<Preparation<Input<ComponentKit>, Vec<String>>, ReplayError> {
+) -> Result<Preparation<Input<I>, Vec<String>>, ReplayError> {
     let mut data = restore(capture, kit, label)?;
     data.prepared.requests.truncate(1);
     let request = data
@@ -467,7 +420,7 @@ pub(crate) fn primary(
         .requests
         .first()
         .ok_or_else(|| ReplayError::new("missing primary query"))?;
-    let id = ryo_ryoql::ryo_ql_syntax::service::root_id(&request.text).to_string();
+    let id = <&QuerySourceId>::from(&request.text).to_string();
     data.expected
         .retain(|row| row.split('\t').nth(1) == Some(id.as_str()));
     if data.expected.is_empty() {
@@ -477,15 +430,15 @@ pub(crate) fn primary(
 }
 
 /// Prepare exactly one fragment invocation with recorded answers for the selected phase.
-pub(crate) fn invocation(
+pub(crate) fn invocation<I: CheckServicePort>(
     capture: &Capture,
-    kit: ComponentKit,
+    kit: I,
     label: &str,
-) -> Result<Preparation<Input<ComponentKit>, Vec<String>>, ReplayError> {
+) -> Result<Preparation<Input<I>, Vec<String>>, ReplayError> {
     let expected = phase_rows(capture, label)?;
     Ok(Preparation {
         prepared: Input {
-            checker: checker(kit),
+            checker: kit,
             requests: vec![fixtures::invocation(capture)?],
         },
         expected,
@@ -507,18 +460,79 @@ fn phase_rows(capture: &Capture, label: &str) -> Result<Vec<String>, ReplayError
     Ok(expected)
 }
 
-/// Bind every grammar stage to the recorder used by this fixture.
-pub(crate) fn grammar<I>(kit: I) -> <Environment<I> as RyoQlSyntaxEnv>::Documents
-where
-    I: Instruments,
-{
-    ProgramTextService::new(
-        ProgramLineService::new(
-            QuerySyntaxService::new(QueryTokensService::new(kit.clone()), kit.clone()),
-            QueryTokensService::new(kit.clone()),
+pub(crate) fn grammar<I: Instruments>(kit: I) -> impl ProgramTextServicePort {
+    ryo_ryoql::program_text::factory::new(
+        ryo_ryoql::program_line::factory::new(
+            ryo_ryoql::query_syntax::factory::new(
+                ryo_ryoql::query_tokens::factory::new(kit.clone()),
+                kit.clone(),
+            ),
+            ryo_ryoql::query_tokens::factory::new(kit.clone()),
             kit.clone(),
         ),
-        ProgramIdentityService::new(kit.clone()),
+        ryo_ryoql::program::factory::new(kit.clone()),
         kit,
     )
+}
+pub(crate) fn relations<I: Instruments>(kit: I) -> impl CatalogServicePort + Send + Sync {
+    let description = ryo_relations::description::factory::new(kit.clone());
+    let terms = ryo_relations::terms::factory::new(
+        kit.clone(),
+        ryo_relations::terms::collections::vocabularies::declaration_kind::factory::new(
+            kit.clone(),
+        ),
+        ryo_relations::terms::collections::vocabularies::parameter_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::value_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::mapping_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::dependency_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::dependency_origin::factory::new(
+            kit.clone(),
+        ),
+    );
+    let cells = ryo_relations::cells::factory::new(kit.clone());
+    let writer = ryo_relations::row_writer::factory::new(kit.clone());
+    let form = ryo_relations::form::factory::new(cells.clone(), writer.clone(), kit.clone());
+    ryo_relations::factory::new(description, terms, cells, writer, form, kit.clone())
+}
+pub(crate) fn operators<I: Instruments>(kit: I) -> impl OperatorCatalogServicePort + Send + Sync {
+    ryo_operators::operator_catalog::factory::new(
+        ryo_operators::operator_catalog::concepts::operator_bindings::factory::new(kit.clone()),
+        kit,
+    )
+}
+pub(crate) fn expansion<I: Instruments>(kit: I) -> impl ExpandingServicePort {
+    ryo_ryoql::expanding::factory::new(
+        ryo_ryoql::rooting::factory::new(operators(kit.clone()), kit.clone()),
+        ryo_ryoql::checking::factory::new(kit.clone()),
+        kit,
+    )
+}
+pub(crate) fn checker<I: Instruments>(kit: I) -> impl CheckServicePort {
+    ryo_ryoql::check::factory::new(
+        ryo_ryoql::ryo_ql_syntax::factory::new(grammar(kit.clone()), kit.clone()),
+        relations(kit.clone()),
+        operators(kit.clone()),
+        ryo_ryoql::conditions::factory::new(kit.clone()),
+        ryo_ryoql::observation_inputs::factory::new(kit.clone()),
+        ryo_ryoql::validation::factory::new(
+            relations(kit.clone()),
+            operators(kit.clone()),
+            kit.clone(),
+        ),
+        ryo_ryoql::binding::factory::new(kit.clone()),
+        ryo_ryoql::checking::factory::new(kit.clone()),
+        expansion(kit.clone()),
+        ryo_ryoql::linking::factory::new(kit.clone()),
+        ryo_ryoql::operation_shapes::factory::new(operators(kit.clone()), kit.clone()),
+        ryo_ryoql::remapping::factory::new(kit.clone()),
+        ryo_ryoql::rooting::factory::new(operators(kit.clone()), kit.clone()),
+        kit,
+    )
+}
+
+pub(crate) fn reader<I: Instruments>(kit: I) -> impl RyoQlSyntaxServicePort {
+    ryo_ryoql::ryo_ql_syntax::factory::new(grammar(kit.clone()), kit)
+}
+pub(crate) fn validator<I: Instruments>(kit: I) -> impl ValidationServicePort {
+    ryo_ryoql::validation::factory::new(relations(kit.clone()), operators(kit.clone()), kit)
 }

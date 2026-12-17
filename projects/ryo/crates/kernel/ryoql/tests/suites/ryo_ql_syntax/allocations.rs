@@ -1,6 +1,9 @@
 //! Count the allocations owned by checked standalone bundle construction.
-use dhat::{HeapStats, Profiler};
-use ryo_ryoql::{QueryBundleError, QueryView, RyoQlQuery};
+use dhat::HeapStats;
+use dhat::Profiler;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::errors::QueryBundleError;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 
 #[test]
 fn borrowed_standalone_allocations() {

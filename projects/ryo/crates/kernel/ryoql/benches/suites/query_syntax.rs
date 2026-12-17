@@ -2,21 +2,21 @@
 use super::check;
 use super::check::Input;
 use super::ryo_ql_syntax::{ReadInput, ReadReplay};
-use instrumentation::Instruments;
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::ryo_ql_syntax::service::operation_name_text;
-use ryo_ryoql::{
-    ArgumentValue, CheckError, CheckedQuery, Expression, QuerySourceId, SyntaxError, WrittenProgram,
-};
-use std::marker::PhantomData;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::program::types::WrittenProgram;
+use ryo_ryoql::query_syntax::types::{ArgumentValue, Expression};
+use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
+use ryo_ryoql::ryo_ql_syntax::errors::SyntaxError;
+use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
 
 /// Replay the authenticated root select and call expressions expectation.
-pub(crate) struct QuerySyntaxReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for QuerySyntaxReplay<I> {
+pub(crate) struct QuerySyntaxReplay;
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for QuerySyntaxReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.query_syntax");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -46,13 +46,16 @@ impl<I: Instruments> ReplayCase<I> for QuerySyntaxReplay<I> {
                         Expression::Select(select) => rows.push(format!(
                             "query_syntax\t{id}\t{}\tselect\t{}\t{}",
                             step.name.0,
-                            matches!(select.join, ryo_ryoql::Joining::Joined(_)),
+                            matches!(
+                                select.join,
+                                ryo_ryoql::query_syntax::types::Joining::Joined(_)
+                            ),
                             select.filters.len()
                         )),
                         Expression::Call(call) => rows.push(format!(
                             "query_syntax\t{id}\t{}\tcall\t{}",
                             step.name.0,
-                            <&str>::from(operation_name_text(&call.name))
+                            <&str>::from(QueryView::from((&call.name).as_ref()))
                         )),
                     }
                 }
@@ -63,22 +66,19 @@ impl<I: Instruments> ReplayCase<I> for QuerySyntaxReplay<I> {
 
 /// Read exactly one call expression and compare all written arguments and offsets.
 pub(crate) struct ExpressionReplay;
-impl ReplayCase<RecordingKit> for ExpressionReplay {
+impl<I: RyoQlSyntaxServicePort + 'static> ReplayCase<RecordingKit, I> for ExpressionReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.expression");
-    type Prepared = ReadInput<ComponentKit>;
+    type Prepared = ReadInput<I>;
     type Expected = Vec<String>;
     type Output<'a> = (&'a QuerySourceId, Result<WrittenProgram, SyntaxError>);
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        super::ryo_ql_syntax::written_call(
-            capture,
-            kit.at_point("ryo_ryoql::query_syntax::service::expression"),
-        )
+        super::ryo_ql_syntax::written_call(capture, kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        ReadReplay::<ComponentKit>::run(state)
+        <ReadReplay as ReplayCase<RecordingKit, I>>::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -91,12 +91,12 @@ impl ReplayCase<RecordingKit> for ExpressionReplay {
         {
             let mut fields = vec![
                 String::from("written-call"),
-                <&str>::from(operation_name_text(&call.name)).to_owned(),
+                <&str>::from(QueryView::from((&call.name).as_ref())).to_owned(),
             ];
             for arg in &call.arguments {
-                fields.push(<&str>::from(ryo_ql_syntax::argument_name_text(&arg.name)).to_owned());
+                fields.push(<&str>::from(QueryView::from((&arg.name).as_ref())).to_owned());
                 if let ArgumentValue::Text(text) = &arg.value {
-                    fields.push(<&str>::from(ryo_ql_syntax::written_literal_text(text)).to_owned());
+                    fields.push(<&str>::from(QueryView::from((text).as_ref())).to_owned());
                 } else {
                     fields.push(String::from("non-text argument"));
                 }

@@ -1,35 +1,35 @@
 //! Replay a truncated assignment refusal and compare checked syntax paths with pinned linked plans.
 use super::check;
-use super::check::Environment;
 use super::ryo_ql_syntax::ReadReplay;
 use crate::fixtures;
-use instrumentation::Instruments;
-use ryo_operators::SourceAlias;
+use ryo_operators::compare::types::SourceAlias;
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::ryo_ql_syntax::service::{type_name_text, written_literal_text};
-use ryo_ryoql::{
-    Check as _, CheckError, CheckService, CheckedQuery, ColumnReference, Columns, Condition,
-    Expression, FragmentProgram, Joining, LetStep, Linking, QueryRequest, QuerySource,
-    QuerySourceId, ReadDocuments as _, Renaming, RyoQlSyntaxEnv, RyoQlSyntaxService, SelectedValue,
-    SourceReference, StepIdentified, StepName, Syntax as _, SyntaxError, WrittenOperand,
-    WrittenProgram, WrittenTest,
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::{CheckedQuery, QueryRequest};
+use ryo_ryoql::program::types::{FragmentProgram, LetStep, WrittenProgram};
+use ryo_ryoql::program_text::interface::ProgramTextServicePort;
+use ryo_ryoql::query_syntax::types::{
+    ColumnReference, Columns, Condition, Expression, Joining, QuerySource, Renaming, SelectedValue,
+    SourceReference, WrittenOperand, WrittenTest,
 };
-use std::marker::PhantomData;
+use ryo_ryoql::query_tokens::types::{Linking, QuerySourceId, QueryView, StepIdentified, StepName};
+use ryo_ryoql::ryo_ql_syntax::errors::SyntaxError;
+use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 
 /// Truncated root and parser with instrumentation retained before timing.
-pub(crate) struct Truncated<I: Instruments> {
+pub(crate) struct Truncated<I: RyoQlSyntaxServicePort> {
     /// Actual root reader.
-    parser: RyoQlSyntaxService<Environment<I>>,
+    parser: I,
     /// The original prefix through the first equals sign.
     source: String,
 }
 /// Replay the authenticated truncated-statement error.
-pub(crate) struct ProgramTextReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for ProgramTextReplay<I> {
+pub(crate) struct ProgramTextReplay;
+impl<I: RyoQlSyntaxServicePort + 'static> ReplayCase<RecordingKit, I> for ProgramTextReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.program_text");
     type Prepared = Truncated<I>;
     type Expected = String;
@@ -42,8 +42,8 @@ impl<I: Instruments> ReplayCase<I> for ProgramTextReplay<I> {
         let control = requests
             .pop()
             .ok_or_else(|| ReplayError::new("missing control captured root"))?;
-        let control_id = ryo_ql_syntax::root_id(&control.text).to_string();
-        let whole = <&str>::from(ryo_ql_syntax::root(&control.text));
+        let control_id = <&QuerySourceId>::from(&control.text).to_string();
+        let whole = <&str>::from(QueryView::from(&control.text));
         let (start, _) = whole
             .split_once('=')
             .ok_or_else(|| ReplayError::new("missing first control assignment"))?;
@@ -55,7 +55,7 @@ impl<I: Instruments> ReplayCase<I> for ProgramTextReplay<I> {
             .to_owned();
         Ok(Preparation {
             prepared: Truncated {
-                parser: RyoQlSyntaxService::new(check::grammar(kit.clone()), kit),
+                parser: kit,
                 source: format!("{start}="),
             },
             expected,
@@ -97,7 +97,7 @@ fn identity(step: &StepName) -> Result<u64, ReplayError> {
 fn source_label(source: &QuerySource) -> Result<String, ReplayError> {
     let name = match &source.reference {
         SourceReference::Relation(relation) => {
-            <&str>::from(ryo_ql_syntax::written_relation_text(relation)).to_owned()
+            <&str>::from(QueryView::from((relation).as_ref())).to_owned()
         }
         SourceReference::Step(step) => format!("#{}", identity(step)?),
     };
@@ -145,7 +145,7 @@ fn describe_step(step: &LetStep) -> Result<String, ReplayError> {
             format!(
                 "where {}={}",
                 column_label(column),
-                <&str>::from(written_literal_text(value))
+                <&str>::from(QueryView::from((value).as_ref()))
             )
         }
         (Joining::Joined(join), []) => {
@@ -176,10 +176,7 @@ fn verify_plan(
     expected: &str,
 ) -> Result<(), ReplayError> {
     let query = output.map_err(|err| ReplayError::new(err.to_string()))?;
-    if <&str>::from(ryo_ryoql::ryo_ql_syntax::service::query_source_id_text(
-        &query.source,
-    )) != source_id
-    {
+    if <&str>::from(QueryView::from((&query.source).as_ref())) != source_id {
         return Err(ReplayError::new(format!(
             "expected {source_id}, got {}",
             query.source
@@ -203,7 +200,7 @@ fn verify_plan(
                 format!(
                     "{}:{}",
                     col.name.as_ref(),
-                    <&str>::from(type_name_text(&col.kind))
+                    <&str>::from(QueryView::from((&col.kind).as_ref()))
                 )
             })
             .collect::<Vec<_>>()
@@ -237,10 +234,10 @@ fn verify_plan(
 }
 
 /// Four checked roots share three pinned answers. The first pair must agree on the full expansion.
-pub(crate) struct SyntaxPathReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for SyntaxPathReplay<I> {
+pub(crate) struct SyntaxPathReplay;
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for SyntaxPathReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.syntax_path");
-    type Prepared = (CheckService<Environment<I>>, [QueryRequest; 4]);
+    type Prepared = (I, [QueryRequest; 4]);
     type Expected = [String; 3];
     type Output<'a> = [Result<CheckedQuery, CheckError>; 4];
 
@@ -262,7 +259,7 @@ impl<I: Instruments> ReplayCase<I> for SyntaxPathReplay<I> {
             ));
         }
         Ok(Preparation {
-            prepared: (check::checker(kit), requests),
+            prepared: (kit, requests),
             expected: [
                 fixtures::text(capture, "repeated.plan")?.to_owned(),
                 fixtures::text(capture, "fragment.plan")?.to_owned(),
@@ -305,20 +302,20 @@ impl<I: Instruments> ReplayCase<I> for SyntaxPathReplay<I> {
 
 /// Isolate the written program parser before syntax desugaring.
 pub(crate) struct ProgramReplay;
-impl ReplayCase<RecordingKit> for ProgramReplay {
+impl<I: ProgramTextServicePort + 'static> ReplayCase<RecordingKit, I> for ProgramReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.root-program");
-    type Prepared = RootInput;
+    type Prepared = RootInput<I>;
     type Expected = (Vec<String>, Vec<String>);
     type Output<'a> = (&'a QuerySourceId, Result<WrittenProgram, SyntaxError>);
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let data = super::ryo_ql_syntax::primary(capture)?;
         Ok(Preparation {
             prepared: RootInput {
                 request: data.prepared,
-                reader: check::grammar(kit.at_point("ryo_ryoql::program_text::service::program")),
+                reader: kit,
             },
             expected: data.expected,
         })
@@ -326,51 +323,52 @@ impl ReplayCase<RecordingKit> for ProgramReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let doc = &state.request.text;
         (
-            ryo_ql_syntax::root_id(doc),
-            state.reader.read_program(ryo_ql_syntax::root(doc)),
+            <&QuerySourceId>::from(doc),
+            state.reader.read_program(QueryView::from(doc)),
         )
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        ReadReplay::<ComponentKit>::verify(expected, actual, checks);
+        <ReadReplay as ReplayCase<RecordingKit, I>>::verify(expected, actual, checks);
     }
 }
 
 /// Read the same primary document through the inner grammar.
-pub(crate) struct RootInput {
+pub(crate) struct RootInput<I> {
     /// Original source bundle.
     request: QueryRequest,
     /// Root-selected document reader.
-    reader: <Environment<ComponentKit> as RyoQlSyntaxEnv>::Documents,
+    reader: I,
 }
 
 /// Read the first named module before the syntax layer attaches its source ID.
 pub(crate) struct ModuleReplay;
 /// Restored module and its dedicated recorder.
-pub(crate) struct ModuleInput {
+pub(crate) struct ModuleInput<I> {
     /// Name in the original catalog.
     id: QuerySourceId,
     /// Original UTF-8 bytes.
     source: String,
     /// Reader selecting just the fragment entry clock.
-    reader: <Environment<ComponentKit> as RyoQlSyntaxEnv>::Documents,
+    reader: I,
 }
-impl ReplayCase<RecordingKit> for ModuleReplay {
+impl<I: ProgramTextServicePort + 'static> ReplayCase<RecordingKit, I> for ModuleReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.module-program");
-    type Prepared = ModuleInput;
+    type Prepared = ModuleInput<I>;
     type Expected = (String, String);
     type Output<'a> = (&'a QuerySourceId, Result<FragmentProgram, SyntaxError>);
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let request = fixtures::documents(capture)?
             .into_iter()
             .next()
             .ok_or_else(|| ReplayError::new("missing primary root"))?;
-        let source = ryo_ql_syntax::sources(ryo_ql_syntax::modules(&request.text))
+        let source = (<&QueryModuleCatalog>::from(&request.text))
+            .into_iter()
             .next()
             .ok_or_else(|| ReplayError::new("missing primary fragment"))?;
         let prefix = format!("FRAGMENT\t{}\t", source.name);
@@ -388,7 +386,7 @@ impl ReplayCase<RecordingKit> for ModuleReplay {
         }
         let column_prefix = format!(
             "checking\t{}\t{}\t",
-            ryo_ryoql::ryo_ql_syntax::service::root_id(&request.text),
+            <&QuerySourceId>::from(&request.text),
             source.name
         );
         let mut outputs = fixtures::text(capture, "front.capture")?
@@ -407,9 +405,7 @@ impl ReplayCase<RecordingKit> for ModuleReplay {
             prepared: ModuleInput {
                 id: source.name.clone(),
                 source: <&str>::from(source.text).to_owned(),
-                reader: check::grammar(
-                    kit.at_point("ryo_ryoql::program_text::service::fragment_program"),
-                ),
+                reader: kit,
             },
             expected: (expected, columns),
         })
@@ -446,7 +442,7 @@ impl ReplayCase<RecordingKit> for ModuleReplay {
                         format!(
                             "{}={}",
                             column.name.as_ref(),
-                            <&str>::from(type_name_text(&column.kind))
+                            <&str>::from(QueryView::from((&column.kind).as_ref()))
                         )
                     })
                     .collect::<Vec<_>>()

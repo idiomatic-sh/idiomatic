@@ -1,23 +1,25 @@
 //! Original observation inputs phase observations reached through the public checker.
 use super::check;
 use super::check::Input;
-use instrumentation::{Instruments, Off};
-use ryo_operators::StepScope;
+use instrumentation::Off;
+use ryo_operators::prepare::types::StepScope;
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
-use ryo_ryoql::{
-    BoundObservationInput, CheckError, CheckedQuery, ObservationColumn, ObservationInputs as _,
-    ObservationInputsError, ObservationInputsService, QueryRequest,
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::{
+    BoundObservationInput, CheckedQuery, ObservationColumn, QueryRequest,
 };
+use ryo_ryoql::observation_inputs::errors::ObservationInputsError;
+use ryo_ryoql::observation_inputs::interface::ObservationInputsServicePort;
+use ryo_ryoql::query_tokens::types::QuerySourceId;
 use ryo_table::table::types::CellKind;
 use std::collections::BTreeSet;
-use std::marker::PhantomData;
 
 /// Replay the authenticated reject shadowed observation source expectation.
-pub(crate) struct ObservationInputsReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for ObservationInputsReplay<I> {
+pub(crate) struct ObservationInputsReplay;
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ObservationInputsReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.observation_inputs");
     type Prepared = Input<I>;
     type Expected = (String, Vec<String>);
@@ -32,7 +34,7 @@ impl<I: Instruments> ReplayCase<I> for ObservationInputsReplay<I> {
             .requests
             .pop()
             .ok_or_else(|| ReplayError::new("missing control captured root"))?;
-        let control_id = ryo_ryoql::ryo_ql_syntax::service::root_id(&request.text).to_string();
+        let control_id = <&QuerySourceId>::from(&request.text).to_string();
         request.observations.push(BoundObservationInput {
             name: "function".to_owned().into(),
             columns: Vec::new(),
@@ -70,20 +72,16 @@ impl<I: Instruments> ReplayCase<I> for ObservationInputsReplay<I> {
 
 /// Verify the local duplicate column refusal after the catalog admits a fresh name.
 pub(crate) struct ColumnsReplay;
-impl ReplayCase<RecordingKit> for ColumnsReplay {
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ColumnsReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.input-columns");
-    type Prepared = Input<ComponentKit>;
+    type Prepared = Input<I>;
     type Expected = Vec<String>;
     type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let mut data = check::restore(
-            capture,
-            kit.at_point("ryo_ryoql::observation_inputs::service::validate_local_input"),
-            "input-columns",
-        )?;
+        let mut data = check::restore(capture, kit, "input-columns")?;
         let mut request = data
             .prepared
             .requests
@@ -129,20 +127,16 @@ fn duplicate_column() -> BoundObservationInput {
 
 /// Measure the local admission policy before the checker projects its diagnostic.
 pub(crate) struct LocalReplay;
-impl ReplayCase<RecordingKit> for LocalReplay {
+impl<I: ObservationInputsServicePort + 'static> ReplayCase<RecordingKit, I> for LocalReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.local-input");
-    type Prepared = (
-        ObservationInputsService<RecordingKit>,
-        QueryRequest,
-        BoundObservationInput,
-    );
+    type Prepared = (I, QueryRequest, BoundObservationInput);
     type Expected = String;
     type Output<'a> = Result<(), ObservationInputsError>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let mut data = check::restore(capture, Off, "input-columns")?;
+        let mut data = check::restore(capture, check::checker(Off), "input-columns")?;
         let request = data
             .prepared
             .requests
@@ -158,11 +152,7 @@ impl ReplayCase<RecordingKit> for LocalReplay {
             .strip_prefix("input-columns\tinvalid observation inputs: ")
             .ok_or_else(|| ReplayError::new("invalid archived duplicate column refusal"))?;
         Ok(Preparation {
-            prepared: (
-                ObservationInputsService::new(kit),
-                request,
-                duplicate_column(),
-            ),
+            prepared: (kit, request, duplicate_column()),
             expected: expected.to_owned(),
         })
     }

@@ -181,3 +181,19 @@ fn select_and_filters_use_the_selected_keywords() {
     assert_eq!(select.filters.len(), 1);
     assert_eq!(*input, "");
 }
+
+fn check(
+    service: &impl for<'i> QueryTokensServicePort<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
+) {
+    let mut source = LocatingSlice::new("rows() tail");
+    let _parsed = service.call(&mut source).expect("accepted");
+    assert_eq!(*source, " tail");
+    assert!(matches!(
+        service.call(&mut LocatingSlice::new("rows(")),
+        Err(ErrMode::Backtrack(_))
+    ));
+}
+#[test]
+fn selected_service_contract() {
+    check(&super::factory::new(Off));
+}

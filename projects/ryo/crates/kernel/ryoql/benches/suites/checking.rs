@@ -1,18 +1,21 @@
 //! Original checking phase observations reached through the public checker.
 use super::check;
 use super::check::Input;
-use instrumentation::Instruments;
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{CheckError, CheckedQuery};
-use std::marker::PhantomData;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
+use ryo_ryoql::ryo_ql_syntax::schema::{
+    QueryBundle, QueryModuleCatalog, QueryModuleSource, RyoQlQuery,
+};
+use ryo_ryoql::ryo_ql_syntax::types::ModuleText;
 
 /// Replay the authenticated checked fragment output columns expectation.
-pub(crate) struct CheckingReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
+pub(crate) struct CheckingReplay;
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for CheckingReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.checking");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -29,45 +32,44 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
             .first()
             .ok_or_else(|| ReplayError::new("missing primary captured root"))?
             .clone();
-        let primary_id = ryo_ql_syntax::root_id(&request.text).to_string();
+        let primary_id = <&QuerySourceId>::from(&request.text).to_string();
         let mut found = false;
-        let documents =
-            ryo_ryoql::ryo_ql_syntax::service::sources(ryo_ql_syntax::modules(&request.text))
-                .map(|source| {
-                    let id = ryo_ryoql::ryo_ql_syntax::service::query_source_id_text(source.id);
-                    if <&str>::from(id).rsplit('/').next()
-                        == Some(mutations.checking_fragment.as_str())
-                    {
-                        if found {
-                            return Err(ReplayError::new("ambiguous captured fragment name"));
-                        }
-                        let original = <&str>::from(source.text);
-                        let changed =
-                            original.replacen(&mutations.checking_from, &mutations.checking_to, 1);
-                        found = changed != original;
-                        ryo_ryoql::ryo_ql_syntax::service::query_module_source_try_new(
-                            id,
-                            changed.as_str().into(),
-                        )
-                    } else {
-                        ryo_ryoql::ryo_ql_syntax::service::query_module_source_try_new(
-                            id,
-                            source.text,
-                        )
+        let documents = (<&QueryModuleCatalog>::from(&request.text))
+            .into_iter()
+            .map(|source| {
+                let id = QueryView::from((source.id).as_ref());
+                if <&str>::from(id).rsplit('/').next() == Some(mutations.checking_fragment.as_str())
+                {
+                    if found {
+                        return Err(ReplayError::new("ambiguous captured fragment name"));
                     }
-                    .map_err(|error| ReplayError::new(error.to_string()))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+                    let original = <&str>::from(source.text);
+                    let changed =
+                        original.replacen(&mutations.checking_from, &mutations.checking_to, 1);
+                    found = changed != original;
+                    QueryModuleSource::try_from(ModuleText {
+                        id: id,
+                        text: changed.as_str().into(),
+                    })
+                } else {
+                    QueryModuleSource::try_from(ModuleText {
+                        id: id,
+                        text: source.text,
+                    })
+                }
+                .map_err(|error| ReplayError::new(error.to_string()))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         if !found {
             return Err(ReplayError::new("captured output declaration changed"));
         }
-        let catalog = ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new(documents)
+        let catalog = QueryModuleCatalog::try_from(Vec::from(documents))
             .map_err(|error| ReplayError::new(error.to_string()))?;
-        request.text = ryo_ql_syntax::with_modules(
-            primary_id.as_str().into(),
-            ryo_ryoql::ryo_ql_syntax::service::root(&request.text),
-            &catalog,
-        )
+        request.text = RyoQlQuery::try_from(QueryBundle {
+            id: primary_id.as_str().into(),
+            text: QueryView::from(&request.text),
+            catalog: &catalog,
+        })
         .map_err(|error| ReplayError::new(error.to_string()))?;
         data.prepared.requests.push(request);
         Ok(data)
@@ -112,9 +114,7 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
                             format!(
                                 "{}={}",
                                 col.name.as_ref(),
-                                <&str>::from(ryo_ryoql::ryo_ql_syntax::service::type_name_text(
-                                    &col.kind
-                                ))
+                                <&str>::from(QueryView::from((&col.kind).as_ref()))
                             )
                         })
                         .collect::<Vec<_>>()
@@ -128,19 +128,16 @@ impl<I: Instruments> ReplayCase<I> for CheckingReplay<I> {
 
 /// Price the declaration checks on the catalog with a duplicate output column.
 pub(crate) struct SignatureReplay;
-impl ReplayCase<RecordingKit> for SignatureReplay {
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for SignatureReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.fragment-signature");
-    type Prepared = Input<ComponentKit>;
+    type Prepared = Input<I>;
     type Expected = Vec<String>;
     type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let mut data = CheckingReplay::prepare(
-            capture,
-            kit.at_point("ryo_ryoql::checking::service::fragments_checked"),
-        )?;
+        let mut data = CheckingReplay::prepare(capture, kit)?;
         let changed = data
             .prepared
             .requests

@@ -11,6 +11,7 @@ use crate::query_tokens::types::QueryTraceSite;
 use crate::query_tokens::types::QueryView;
 use crate::query_tokens::types::WrittenLiteral;
 use crate::query_tokens::types::WrittenName;
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use std::borrow::Cow;
 
@@ -139,4 +140,25 @@ fn nested_calls_append_both_sites_and_balance_failed_resolution() {
     let thread = &snapshot.threads[&std::thread::current().id()];
     let point = &thread.points["ryo_ryoql::linking::service::link_call"];
     assert_eq!(point.calls, 3);
+}
+
+fn check(service: &impl LinkingServicePort) {
+    let id = QuerySourceId::from(QueryView::from("origin"));
+    let answer = service
+        .link_call(&id, &import("dest"), fixture_span(), &[])
+        .expect("named import");
+    assert_eq!(answer.target.as_ref(), "dest");
+    assert_eq!(answer.trace.len(), 2);
+    assert_eq!(
+        service
+            .link_call(&id, &import(" "), fixture_span(), &[])
+            .err()
+            .expect("blank target")
+            .to_string(),
+        "invalid module id: query source id is blank"
+    );
+}
+#[test]
+fn selected_service_contract() {
+    check(&super::factory::new(Off));
 }

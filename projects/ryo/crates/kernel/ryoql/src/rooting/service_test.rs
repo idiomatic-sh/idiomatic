@@ -1,8 +1,8 @@
 //! The root of a bundle is given identities for its steps and an origin for its emit.
 use super::interface::RootingServicePort;
-use crate::cases;
-use crate::cases::FRAGMENT;
-use crate::cases::IMPORT;
+use crate::cases_test as cases;
+use crate::cases_test::FRAGMENT;
+use crate::cases_test::IMPORT;
 use crate::check::interface::CheckServicePort as _;
 use crate::program::types::LetStep;
 use crate::program::types::WrittenEmit;
@@ -20,6 +20,7 @@ use crate::query_tokens::types::StepIdentified;
 use crate::query_tokens::types::StepName;
 use crate::query_tokens::types::StepSpelling;
 use crate::query_tokens::types::WrittenRelation;
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_operators::compare::types::SourceAlias;
 use ryo_table::table::types::ColumnName;
@@ -39,7 +40,7 @@ type Value = bool;
 type Input = Scenario;
 
 fn fixture_span() -> QuerySpan {
-    cases::span(3, 11)
+    crate::cases::span(3, 11)
 }
 
 fn step(name: &str) -> LetStep {
@@ -86,8 +87,7 @@ fn subject(scenario: Input) -> Value {
             span: fixture_span(),
         },
     };
-    super::factory::new(cases::operators(instrumentation::Off), instrumentation::Off)
-        .assign_root_identities(&mut program);
+    super::factory::new(cases::operators(Off), Off).assign_root_identities(&mut program);
     program
         .steps
         .iter()

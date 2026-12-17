@@ -1,5 +1,6 @@
 //! The five build-139 operation shape and first-use summary cases.
-use crate::cases;
+use super::interface::OperationShapesServicePort;
+use crate::cases_test as cases;
 use crate::check::interface::CheckServicePort as _;
 use crate::check::types::CheckedQuery;
 use instrumentation::Off;
@@ -67,4 +68,18 @@ fn sort_is_not_an_operation() {
         operators.find("sort".into()),
         OperatorLookup::Unknown
     ));
+}
+
+fn check(service: &impl OperationShapesServicePort) {
+    let mut program = checked_program().linked;
+    assert_eq!(
+        service.operators_used(&program),
+        [OperatorName::Select, OperatorName::Project]
+    );
+    program.steps.clear();
+    assert!(service.operators_used(&program).is_empty());
+}
+#[test]
+fn selected_service_contract() {
+    check(&super::factory::new(cases::operators(Off), Off));
 }

@@ -1,5 +1,6 @@
 //! Every original grammar production, keyword and punctuation mark has a working example.
 use crate::program_line::interface::ProgramLineServicePort as _;
+use crate::program_text::interface::ProgramTextServicePort;
 use crate::query_syntax::interface::QuerySyntaxServicePort as _;
 use crate::query_tokens::interface::QueryTokensServicePort as _;
 use crate::query_tokens::types::Keyword;
@@ -82,7 +83,7 @@ fn misread(name: &str, text: &str) -> usize {
             .map_or(1, |_| 0)
     }
 
-    let documents = crate::cases::grammar(Off);
+    let documents = crate::cases_test::grammar(Off);
     let tokens = crate::query_tokens::factory::new(Off);
     let expressions =
         crate::query_syntax::factory::new(crate::query_tokens::factory::new(Off), Off);
@@ -91,48 +92,45 @@ fn misread(name: &str, text: &str) -> usize {
         crate::query_tokens::factory::new(Off),
         Off,
     );
+    let expression = |source: &str| whole(|cursor| expressions.expression(cursor), source);
+    let call = |source: &str| whole(|cursor| tokens.call(cursor), source);
     match name {
-        "program" => whole(|input| documents.program(input), text),
-        "fragment_program" => whole(|input| documents.fragment_program(input), text),
-        "fragment_line" => whole(|input| lines.fragment_line(input), text),
-        "fragment_input_line" => whole(|cursor| lines.fragment_input_line(cursor), text),
-        "fragment_output_line" => whole(|cursor| lines.fragment_output_line(cursor), text),
-        "relation_signature" => whole(|cursor| lines.relation_signature(cursor), text),
-        "fragment_return_line" => whole(|cursor| lines.fragment_return_line(cursor), text),
-        "line" => whole(|input| lines.line(input), text),
-        "import_line" => whole(|cursor| lines.import_line(cursor), text),
-        "parameter_line" => whole(|cursor| lines.parameter_line(cursor), text),
-        "step_line" => whole(|input| lines.step_line(input), text),
-        "emit_line" => whole(|input| lines.emit_line(input), text),
-        "observe_line" => whole(|cursor| lines.observe_line(cursor), text),
-        "expression" => whole(|input| expressions.expression(input), text),
-        "select" => whole(|cursor| expressions.select(cursor), text),
-        "select_column" => whole(|cursor| expressions.select_column(cursor), text),
-        "source" => whole(|cursor| expressions.source(cursor), text),
-        "join" => whole(|cursor| expressions.join(cursor), text),
-        "join_key" => whole(|cursor| expressions.join_key(cursor), text),
-        "filters" => whole(|cursor| expressions.filters(cursor), text),
-        "condition" => whole(|cursor| expressions.condition(cursor), text),
-        "conjunction" => whole(|cursor| expressions.conjunction(cursor), text),
-        "factor" => whole(|cursor| expressions.factor(cursor), text),
-        "written_membership" => whole(|cursor| expressions.written_membership(cursor), text),
-        "filter" => whole(|cursor| expressions.filter(cursor), text),
-        "float_text_filter" => whole(|cursor| expressions.float_text_filter(cursor), text),
-        "numeric_filter" => whole(|cursor| expressions.numeric_filter(cursor), text),
-        "integer_successor_filter" => {
-            whole(|cursor| expressions.integer_successor_filter(cursor), text)
+        "program" => documents.read_program(text.into()).map_or(1, |_| 0),
+        "fragment_program" => documents.read_module(text.into()).map_or(1, |_| 0),
+        "fragment_line"
+        | "fragment_input_line"
+        | "fragment_output_line"
+        | "fragment_return_line" => whole(|cursor| lines.fragment_line(cursor), text),
+        "relation_signature" => whole(
+            |cursor| lines.fragment_line(cursor),
+            &format!("output {text};"),
+        ),
+        "line" | "import_line" | "parameter_line" | "step_line" | "emit_line" | "observe_line" => {
+            whole(|cursor| lines.line(cursor), text)
         }
-        "glob_filter" => whole(|cursor| expressions.glob_filter(cursor), text),
-        "affix_filter" => whole(|cursor| expressions.affix_filter(cursor), text),
-        "comparison_filter" => whole(|cursor| expressions.comparison_filter(cursor), text),
-        "test" => whole(|cursor| expressions.test(cursor), text),
+        "expression" | "select" => expression(text),
+        "select_column" => expression(&format!("select {text} from l")),
+        "source" => expression(&format!("select * from {text}")),
+        "join" | "filters" => expression(&format!("select * from l{text}")),
+        "join_key" => expression(&format!("select * from l join r on {text}")),
+        "condition"
+        | "conjunction"
+        | "factor"
+        | "written_membership"
+        | "filter"
+        | "float_text_filter"
+        | "numeric_filter"
+        | "integer_successor_filter"
+        | "glob_filter"
+        | "affix_filter"
+        | "comparison_filter" => expression(&format!("select * from l where {text}")),
+        "test" => expression(&format!("select * from l where kind {text} [1]")),
+        "argument" => call(&format!("project({text})")),
+        "value" | "parameter" => call(&format!("project(from={text})")),
         "operand" => whole(|cursor| tokens.operand(cursor), text),
         "function" => whole(|cursor| tokens.function(cursor), text),
         "column_reference" => whole(|cursor| tokens.column_reference(cursor), text),
         "call" => whole(|input| tokens.call(input), text),
-        "argument" => whole(|cursor| tokens.argument(cursor), text),
-        "value" => whole(|cursor| tokens.value(cursor), text),
-        "parameter" => whole(|cursor| tokens.parameter(cursor), text),
         "number" => whole(|cursor| tokens.number(cursor), text),
         "name_or_string" => whole(|cursor| tokens.name_or_string(cursor), text),
         "quoted" => whole(|cursor| tokens.quoted(cursor), text),

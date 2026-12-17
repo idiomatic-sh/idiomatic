@@ -2,7 +2,7 @@
 use super::interface::RemappingServicePort;
 use crate::binding::types::Bindings;
 use crate::binding::types::FragmentBindingKey;
-use crate::cases;
+use crate::cases_test as cases;
 use crate::check::interface::CheckServicePort as _;
 use crate::linking::errors::LinkingError;
 use crate::query_syntax::types::ArgumentValue;
@@ -13,8 +13,10 @@ use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::QueryView;
 use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::cells::types::Integer;
+use std::collections::BTreeMap;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy)]
@@ -31,7 +33,7 @@ type Failure = LinkingError;
 type Input = Scenario;
 
 fn fixture_span() -> QuerySpan {
-    cases::span(3, 11)
+    crate::cases::span(3, 11)
 }
 
 fn subject(scenario: Input) -> Result<Value, Failure> {
@@ -55,9 +57,9 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         panic!("filter")
     };
     filter.span = fixture_span();
-    super::factory::new(instrumentation::Off).remap_select(
+    super::factory::new(Off).remap_select(
         select,
-        &std::collections::BTreeMap::new(),
+        &BTreeMap::new(),
         &Bindings::default(),
         &bindings,
         &QuerySourceId::from(QueryView::from("module")),

@@ -1,17 +1,16 @@
 //! Original program line phase observations reached through the public checker.
 use super::check;
 use super::check::Input;
-use instrumentation::Instruments;
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
-use ryo_ryoql::{CheckError, CheckedQuery};
-use std::marker::PhantomData;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
 
 /// Replay the authenticated written emit subject key range expectation.
-pub(crate) struct ProgramLineReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for ProgramLineReplay<I> {
+pub(crate) struct ProgramLineReplay;
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ProgramLineReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.program_line");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -58,20 +57,16 @@ impl<I: Instruments> ReplayCase<I> for ProgramLineReplay<I> {
 
 /// Read the measured root's emit and verify its written step, subject, ordered keys and span.
 pub(crate) struct EmitReplay;
-impl ReplayCase<RecordingKit> for EmitReplay {
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for EmitReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.emit-line");
-    type Prepared = Input<ComponentKit>;
+    type Prepared = Input<I>;
     type Expected = Vec<String>;
     type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check::primary(
-            capture,
-            kit.at_point("ryo_ryoql::program_line::service::emit_line"),
-            "program_line",
-        )
+        check::primary(capture, kit, "program_line")
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         check::checked(state)
@@ -80,6 +75,6 @@ impl ReplayCase<RecordingKit> for EmitReplay {
     where
         Self::Prepared: 'a,
     {
-        ProgramLineReplay::<ComponentKit>::verify(expected, actual, checks);
+        <ProgramLineReplay as ReplayCase<RecordingKit, I>>::verify(expected, actual, checks);
     }
 }

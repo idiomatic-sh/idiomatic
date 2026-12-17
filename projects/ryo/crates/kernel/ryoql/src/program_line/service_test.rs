@@ -1,5 +1,5 @@
 //! A generic written call preserves the order of its key list.
-use crate::program_line::interface::ProgramLineServicePort as _;
+use crate::program_line::interface::ProgramLineServicePort;
 use crate::program_line::types::ProgramLine;
 use crate::query_syntax::interface::QuerySyntaxServicePort;
 use crate::query_syntax::types::ArgumentValue as Argument;
@@ -15,7 +15,7 @@ use winnow::stream::LocatingSlice;
 
 #[test]
 fn ordered_dfs_uses_generic_call_and_key_list_grammar() {
-    let program = crate::cases::parser().read("let walks = ordered-dfs(from=roots,root=root,edges=edges,source=source,destination=destination,order=position,edge=base,keys=[context,\"file\"],output=visit); emit walks subject file key(base,visit);".into()).expect("original grammar accepts this input");
+    let program = crate::cases_test::parser().read("let walks = ordered-dfs(from=roots,root=root,edges=edges,source=source,destination=destination,order=position,edge=base,keys=[context,\"file\"],output=visit); emit walks subject file key(base,visit);".into()).expect("original grammar accepts this input");
     assert_eq!(program.steps.len(), 1);
     let Expression::Call(call) = &program.steps[0].expression else {
         panic!("DFS is a generic call");
@@ -96,8 +96,8 @@ impl QuerySyntaxServicePort<LocatingSlice<&str>, ErrMode<ContextError>> for Mark
 
 #[test]
 fn line_reader_uses_the_selected_expression_grammar() {
-    let fixture = crate::cases::parser()
-        .read(crate::cases::ROOT.into())
+    let fixture = crate::cases_test::parser()
+        .read(crate::cases_test::ROOT.into())
         .expect("fixture");
     let expected = &fixture.steps[0].expression;
     let reader = crate::program_line::factory::new(
@@ -111,4 +111,24 @@ fn line_reader_uses_the_selected_expression_grammar() {
     };
     assert_eq!(&step.expression, expected);
     assert_eq!(cursor.as_ref(), &" next");
+}
+
+fn check(
+    service: &impl for<'i> ProgramLineServicePort<LocatingSlice<&'i str>, ErrMode<ContextError>>,
+) {
+    let mut source = LocatingSlice::new("let a=rows(); tail");
+    let _parsed = service.line(&mut source).expect("accepted");
+    assert_eq!(*source, " tail");
+    assert!(matches!(
+        service.line(&mut LocatingSlice::new("let =;")),
+        Err(ErrMode::Backtrack(_))
+    ));
+}
+#[test]
+fn selected_service_contract() {
+    check(&super::factory::new(
+        crate::query_syntax::factory::new(crate::query_tokens::factory::new(Off), Off),
+        crate::query_tokens::factory::new(Off),
+        Off,
+    ));
 }

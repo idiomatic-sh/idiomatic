@@ -1,6 +1,8 @@
 //! External reader for original Ruff documents.
 #![cfg(test)]
-use ryo_ryoql::{QuerySourceId, QueryView, Syntax as _};
+use ryo_ryoql::query_tokens::types::QuerySourceId;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use std::ffi::OsStr;
 use std::path::Path;
 

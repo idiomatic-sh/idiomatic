@@ -1,6 +1,6 @@
 //! Bound input admission proved with typed declarations and real `CheckService`.
 use super::errors::ObservationInputsError;
-use crate::cases;
+use crate::cases_test as cases;
 use crate::check::errors::CheckError;
 use crate::check::interface::CheckServicePort as _;
 use crate::check::types::BoundObservationInput;

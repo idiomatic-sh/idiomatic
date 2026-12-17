@@ -1,6 +1,6 @@
 //! Linking consumes parsed programs and a bundle of sources through `CheckService`.
 use super::interface::ExpandingServicePort;
-use crate::cases;
+use crate::cases_test as cases;
 use crate::check::errors::CheckError;
 use crate::check::interface::CheckServicePort as _;
 use crate::checking::types::FragmentChecks;
@@ -31,7 +31,7 @@ enum Scenario {
 type Input = Scenario;
 
 fn fixture_span() -> QuerySpan {
-    cases::span(3, 11)
+    crate::cases::span(3, 11)
 }
 
 fn subject(scenario: Input) -> Result<bool, CheckError> {

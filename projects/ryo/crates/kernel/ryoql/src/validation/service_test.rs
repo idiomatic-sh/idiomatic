@@ -1,6 +1,6 @@
 //! Validate complete programs through the validation contract and the checker.
 use super::errors::ValidationError;
-use crate::cases;
+use crate::cases_test as cases;
 use crate::check::errors::CheckError;
 use crate::check::interface::CheckServicePort as _;
 use crate::check::types::NamedRelationSchema;
@@ -27,7 +27,7 @@ use crate::query_tokens::types::StepSpelling;
 use crate::query_tokens::types::WrittenLiteral;
 use crate::query_tokens::types::WrittenParameter;
 use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
-use crate::validation::interface::ValidationServicePort as _;
+use crate::validation::interface::ValidationServicePort;
 use instrumentation::Instruments;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -37,7 +37,7 @@ use ryo_table::table::types::ShapeColumn;
 use std::collections::BTreeMap;
 
 fn fixture_span() -> QuerySpan {
-    cases::span(3, 11)
+    crate::cases::span(3, 11)
 }
 
 const SOURCE: &str = "let rows = select * from \"function\"; emit rows subject file key(span);";
@@ -283,7 +283,7 @@ fn conflicting_declarations_reject_the_named_relation_at_the_request_span() {
     let why = validator(Off)
         .validate(&program, &input)
         .expect_err("duplicate mismatched declarations");
-    let root_span = cases::span(0, SOURCE.len());
+    let root_span = crate::cases::span(0, SOURCE.len());
     assert!(
         matches!(why, ValidationError::IncompatibleNamed { name, span } if name.as_ref() == "function" && span == root_span)
     );

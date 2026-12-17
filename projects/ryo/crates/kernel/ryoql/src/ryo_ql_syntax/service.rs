@@ -10,6 +10,7 @@ use crate::program_text::interface::ProgramTextServicePort;
 use crate::query_tokens::types::ArgumentName;
 use crate::query_tokens::types::OperationName;
 use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::QuerySourceId;
 
 use crate::query_tokens::types::QueryText;
 use crate::query_tokens::types::QueryView;

@@ -1,19 +1,19 @@
 //! Compare the authentic first-use operator vocabulary for each fully linked program.
 use super::check;
 use super::check::Input;
-use instrumentation::{Instruments, Off};
-use ryo_operators::operator_catalog::service::OperatorCatalogService;
-use ryo_operators::{OperatorCatalog as _, OperatorItems};
+use instrumentation::Off;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
-use ryo_ryoql::{Check as _, CheckError, QuerySourceId, QuerySummary};
-use std::marker::PhantomData;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::QuerySummary;
+use ryo_ryoql::query_tokens::types::QuerySourceId;
 
 /// Replay public operator names obtained from the linked operation descriptors.
-pub(crate) struct OperationShapesReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for OperationShapesReplay<I> {
+pub(crate) struct OperationShapesReplay;
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for OperationShapesReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.operation_shapes");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -39,7 +39,7 @@ impl<I: Instruments> ReplayCase<I> for OperationShapesReplay<I> {
     where
         Self::Prepared: 'a,
     {
-        let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
+        let catalog = check::operators(Off);
         let found = actual
             .into_iter()
             .map(|result| {
@@ -65,28 +65,24 @@ impl<I: Instruments> ReplayCase<I> for OperationShapesReplay<I> {
 
 /// Time the first-use walk over one complete linked program.
 pub(crate) struct FirstUseReplay;
-impl ReplayCase<RecordingKit> for FirstUseReplay {
+impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for FirstUseReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.first-use");
-    type Prepared = Input<ComponentKit>;
+    type Prepared = Input<I>;
     type Expected = Vec<String>;
     type Output<'a> = Vec<Result<(QuerySourceId, QuerySummary), CheckError>>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        check::primary(
-            capture,
-            kit.at_point("ryo_ryoql::operation_shapes::service::operators_used"),
-            "operation_shapes",
-        )
+        check::primary(capture, kit, "operation_shapes")
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        OperationShapesReplay::<ComponentKit>::run(state)
+        <OperationShapesReplay as ReplayCase<RecordingKit, I>>::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        OperationShapesReplay::<ComponentKit>::verify(expected, actual, checks);
+        <OperationShapesReplay as ReplayCase<RecordingKit, I>>::verify(expected, actual, checks);
     }
 }

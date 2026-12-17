@@ -1,7 +1,7 @@
 //! Exercise admission of an ordered rule batch and a shared module catalog.
-use crate::cases;
-use crate::cases::FRAGMENT;
-use crate::cases::ROOT;
+use crate::cases_test as cases;
+use crate::cases_test::FRAGMENT;
+use crate::cases_test::ROOT;
 use crate::parse::interface::ParseServicePort;
 use crate::parse::types::RuleProgram;
 use crate::parse::types::RuleText;
@@ -107,7 +107,7 @@ fn check(service: &impl ParseServicePort) {
         error: SyntaxError::Located {
             origin: QueryOrigin {
                 source_id: QuerySourceId::from(QueryView::from("beta")),
-                span: cases::span(0, 0),
+                span: crate::cases::span(0, 0),
                 trace: Vec::new().into(),
             },
             message: RefusalMessage::from(
