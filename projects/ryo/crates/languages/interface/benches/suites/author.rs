@@ -1,6 +1,7 @@
 //! Replay and synthetic growth workloads for `author`.
 
 use crate::author_fixture;
+use crate::author_replay::{DiagnosticsReplay, KeyReplay};
 use crate::connection_fake::DiagnosticBatch;
 use crate::language_capture;
 use crate::language_capture::{AuthorObserved, AuthorPrepared, FixtureEvent, FixtureFile};
@@ -17,9 +18,7 @@ use ryo_language::author::concepts::flow::interface::FlowServicePort as _;
 use ryo_language::author::concepts::flow::types::{FlowEdgeKind, FlowStepKind};
 use ryo_language::author::concepts::key_classes::interface::KeyClassesServicePort as _;
 use ryo_language::author::concepts::keys::interface::KeysServicePort as _;
-use ryo_language::author::concepts::keys::types::{
-    InternedKey, KeyBatch, RetainedKeyIndex, ShapeWord, StructuralKeySlot,
-};
+use ryo_language::author::concepts::keys::types::{InternedKey, RetainedKeyIndex, ShapeWord};
 use ryo_language::author::concepts::names::interface::NamesServicePort as _;
 use ryo_language::author::concepts::notes::interface::NotesServicePort as _;
 use ryo_language::author::concepts::notes::types::Noted;
@@ -54,69 +53,10 @@ use ryo_replay::{
 };
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::table::types::{CellWord, Count, NameText, Offset, Position};
+use ryo_table::table::types::{CellWord, NameText, Offset, Position};
 use ryo_tree::tree_read::types::DiagnosticRows as FileDiagnostics;
 use ryo_tree::tree_read::types::{ExpansionId, FieldCode, KindBits, PropertyId};
 use ryo_tree::trees::interface::TreesServicePort as FileTrees;
-
-/// Runs `BuildersService` events for one file into `elements` and `symbols`.
-pub(crate) fn populate_file(elements: &mut Elements, symbols: &mut Symbols, file: &FixtureFile) {
-    let builders = author_fixture::writer(Off);
-    builders.clear_elements(elements);
-    let mut table =
-        builders.table_builder(elements, symbols, ByteSlice::from(file.source.as_slice()));
-    for event in &file.events {
-        match event {
-            FixtureEvent::EnterNode { kind, start } => {
-                builders.enter_node(&mut table, KindBits::from(*kind), Offset::from(*start));
-            }
-            FixtureEvent::Token { kind, start, end } => {
-                builders.token(
-                    &mut table,
-                    KindBits::from(*kind),
-                    Offset::from(*start),
-                    Offset::from(*end),
-                );
-            }
-            FixtureEvent::DecodedToken {
-                kind,
-                start,
-                end,
-                decoded,
-            } => {
-                builders.decoded_token(
-                    &mut table,
-                    KindBits::from(*kind),
-                    Offset::from(*start),
-                    Offset::from(*end),
-                    NameText::from(decoded.as_str()),
-                );
-            }
-            FixtureEvent::NodeProperty { property, value } => {
-                builders.node_property(
-                    &mut table,
-                    PropertyId::from(*property),
-                    NameText::from(value.as_str()),
-                );
-            }
-            FixtureEvent::LeaveNode { end } => {
-                builders.leave_node(&mut table, Offset::from(*end));
-            }
-            FixtureEvent::Diagnose {
-                start,
-                end,
-                message,
-            } => {
-                builders.diagnose(
-                    &mut table,
-                    ReportText::from(message.as_str()),
-                    Offset::from(*start),
-                    Offset::from(*end),
-                );
-            }
-        }
-    }
-}
 
 /// Exercises `ShapesService` and `KeysService` over the built `elements` of one file.
 pub(crate) fn index_shapes_and_keys(
@@ -414,7 +354,7 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
     let name_svc = author_fixture::names();
     let project_ctx = crate::fixture_inputs::context(Off);
     let sym_svc = author_fixture::table();
-    let mut trees_svc = ryo_language::author::concepts::trees::factory::new(
+    let trees_svc = ryo_language::author::concepts::trees::factory::new(
         Off,
         author_fixture::writer(Off),
         emit_gap,
@@ -566,7 +506,7 @@ impl<I: Instruments> ReplayCase<I> for AuthorReplay {
         assert_eq!(batch, [Symbol::from(0_u32), Symbol::from(1_u32)]);
         let mut observed = AuthorObserved::default();
         for file in &state.fixture.files {
-            populate_file(&mut state.elements, &mut state.symbols, file);
+            file.populate_file(&mut state.elements, &mut state.symbols);
             let file_elements = u64::from(u32::from(reads.end_of(&state.elements)));
             observed.elements = observed.elements.saturating_add(file_elements);
 
@@ -633,7 +573,7 @@ impl<const SELECT: bool, const CLEAR: bool> ReplayCase<RecordingKit>
         language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let (file, expected) = language_capture::shape_input(capture)?;
         let mut elements = Elements::default();
-        populate_file(&mut elements, &mut Symbols::default(), &file);
+        file.populate_file(&mut elements, &mut Symbols::default());
         let point = if CLEAR {
             "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
         } else if SELECT {
@@ -790,5 +730,67 @@ impl DiagnosticsReplay {
             RowsServicePort::write(rows, row);
         }
         (rows, words)
+    }
+}
+
+impl FixtureFile {
+    /// Runs `BuildersService` events for one file into `elements` and `symbols`.
+    pub(crate) fn populate_file(&self, elements: &mut Elements, symbols: &mut Symbols) {
+        let file = self;
+        let builders = author_fixture::writer(Off);
+        builders.clear_elements(elements);
+        let mut table =
+            builders.table_builder(elements, symbols, ByteSlice::from(file.source.as_slice()));
+        for event in &file.events {
+            match event {
+                FixtureEvent::EnterNode { kind, start } => {
+                    builders.enter_node(&mut table, KindBits::from(*kind), Offset::from(*start));
+                }
+                FixtureEvent::Token { kind, start, end } => {
+                    builders.token(
+                        &mut table,
+                        KindBits::from(*kind),
+                        Offset::from(*start),
+                        Offset::from(*end),
+                    );
+                }
+                FixtureEvent::DecodedToken {
+                    kind,
+                    start,
+                    end,
+                    decoded,
+                } => {
+                    builders.decoded_token(
+                        &mut table,
+                        KindBits::from(*kind),
+                        Offset::from(*start),
+                        Offset::from(*end),
+                        NameText::from(decoded.as_str()),
+                    );
+                }
+                FixtureEvent::NodeProperty { property, value } => {
+                    builders.node_property(
+                        &mut table,
+                        PropertyId::from(*property),
+                        NameText::from(value.as_str()),
+                    );
+                }
+                FixtureEvent::LeaveNode { end } => {
+                    builders.leave_node(&mut table, Offset::from(*end));
+                }
+                FixtureEvent::Diagnose {
+                    start,
+                    end,
+                    message,
+                } => {
+                    builders.diagnose(
+                        &mut table,
+                        ReportText::from(message.as_str()),
+                        Offset::from(*start),
+                        Offset::from(*end),
+                    );
+                }
+            }
+        }
     }
 }

@@ -1,10 +1,11 @@
 //! Worker-bound walk requests with separately decoded answers.
-use crate::author_fixture;
-use crate::connection_fake::ConnProject;
 use crate::language_capture;
 use crate::language_capture::{FixtureEvent, FixtureFile};
 use crate::numbered_fake::BatchWalkFactory;
-use instrumentation::Off;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::walk::concepts::parse_memory::errors::{ParseMemoryError, ScratchShrinkError};
 use ryo_language::walk::concepts::parse_memory::types::{
@@ -63,7 +64,7 @@ impl ReplayCase<RecordingKit> for KeyReplay {
     }
 
     fn run((declared, requested, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        Self::measure_key(kit,declared,*requested)
+        Self::measure_key(kit, declared, *requested)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -150,10 +151,18 @@ fn fixture_file(source: &[u8]) -> Result<FixtureFile, ReplayError> {
 /// Replay the adapter's budget contract using pinned readings instead of a process allocator.
 pub(crate) struct ParseMemoryReplay;
 
-impl ReplayCase<RecordingKit> for ParseMemoryReplay {
+impl<
+    W: WalkEngineServicePort + 'static,
+    P: LinkedServicePort + 'static,
+    F: FnOnce(
+        ComponentKit,
+        BatchWalkFactory<ComponentKit>,
+    ) -> Result<LanguageConnection<W, P>, FixedNamesError>,
+> ReplayCase<RecordingKit, (RecordingKit, F)> for ParseMemoryReplay
+{
     const OPERATION: OperationId = OperationId::new("language.walk.parse_memory");
     type Prepared = (
-        LanguageConnection,
+        LanguageConnection<W, P>,
         Vec<u8>,
         ParseMemoryMultiplier,
         [usize; 2],
@@ -164,9 +173,13 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
 
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        (kit, bind): (RecordingKit, F),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(
+            capture,
+            <Self as ReplayCase<RecordingKit, (RecordingKit, F)>>::OPERATION,
+            1,
+        )?;
         let [repeat, ceiling, during, after]: [usize; 4] =
             std::str::from_utf8(capture.file("request.txt.capture")?)
                 .map_err(|err| ReplayError::new(err.to_string()))?
@@ -189,18 +202,11 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
             "ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_multiplier",
         );
         let walk = BatchWalkFactory::new(kit.clone(), HashMap::from([(0_u32, file)]));
-        let linked = ryo_language::link!(
-            "bench-lang",
-            walk: walk,
-            project: ConnProject,
-            dictionaries: crate::fixture_symbols::new(kit.clone()),
-            cells:ryo_relations::cells::factory::new(instrumentation::Off),instruments: kit.clone(),
-            register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
-        )
-        .map_err(|err| ReplayError::new(err.to_string()))?;
+        let linked = bind(kit.clone(), walk).map_err(|err| ReplayError::new(err.to_string()))?;
         let expected = std::str::from_utf8(capture.file("report.txt.capture")?)
             .map_err(|err| ReplayError::new(err.to_string()))?
             .to_owned();
+        Self::check_contracts(&linked, &source)?;
         Ok(Preparation {
             prepared: (linked, source, ceiling, [during, after], kit),
             expected,
@@ -229,8 +235,8 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
                         usize::from(report.peak_heap_bytes),
                         usize::from(report.element_count),
                         u32::from(report.max_multiplier),
-                        usize::from(report.budget_bytes()),
-                        usize::from(report.multiplier_hundredths())
+                        usize::from(HeapBytes::from(&report)),
+                        usize::from(Count::from(&report))
                     );
                     (result == *expected).then_some(()).ok_or_else(|| {
                         ReplayError::new(format!("unexpected parse report {result}"))
@@ -243,10 +249,18 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
 /// Warm up, visit the large file and return to a tiny one on the same reader.
 pub(crate) struct ScratchReplay;
 
-impl ReplayCase<RecordingKit> for ScratchReplay {
+impl<
+    W: WalkEngineServicePort + 'static,
+    P: LinkedServicePort + 'static,
+    F: FnOnce(
+        ComponentKit,
+        BatchWalkFactory<ComponentKit>,
+    ) -> Result<LanguageConnection<W, P>, FixedNamesError>,
+> ReplayCase<RecordingKit, (RecordingKit, F)> for ScratchReplay
+{
     const OPERATION: OperationId = OperationId::new("language.walk.scratch_shrink");
     type Prepared = (
-        LanguageConnection,
+        LanguageConnection<W, P>,
         Vec<u8>,
         Vec<u8>,
         HeapBytes,
@@ -258,9 +272,13 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
 
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        (kit, bind): (RecordingKit, F),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
+        language_capture::check_operation_count(
+            capture,
+            <Self as ReplayCase<RecordingKit, (RecordingKit, F)>>::OPERATION,
+            1,
+        )?;
         let [repeat, limit, baseline, after_large, after_tiny]: [usize; 5] =
             std::str::from_utf8(capture.file("request.txt.capture")?)
                 .map_err(|err| ReplayError::new(err.to_string()))?
@@ -285,15 +303,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
                 (2_u32, fixture_file(&tiny)?),
             ]),
         );
-        let linked = ryo_language::link!(
-            "bench-lang",
-            walk: walk,
-            project: ConnProject,
-            dictionaries: crate::fixture_symbols::new(kit.clone()),
-            cells:ryo_relations::cells::factory::new(instrumentation::Off),instruments: kit.clone(),
-            register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
-        )
-        .map_err(|err| ReplayError::new(err.to_string()))?;
+        let linked = bind(kit.clone(), walk).map_err(|err| ReplayError::new(err.to_string()))?;
         let expected = std::str::from_utf8(capture.file("report.txt.capture")?)
             .map_err(|err| ReplayError::new(err.to_string()))?
             .to_owned();

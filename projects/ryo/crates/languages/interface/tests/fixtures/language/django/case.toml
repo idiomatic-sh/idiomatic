@@ -64,11 +64,13 @@ roles = ["expected"]
 sha256 = "c0d65b1c443edc93012547fb014438042ee9a49a9862e7cc465d891581dfe632"
 
 [entry_clocks]
+"language.registrar.select" = "ryo_language::walk::concepts::registrar::service::RegistrarService.symbol_table"
 "language.shapes.clear" = "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
 "language.keys.clear" = "ryo_language::author::concepts::keys::service::KeysService.clear_keys"
 "language.project_inputs.shapes" = "ryo_language::author::concepts::shapes::service::ShapesService.new"
 
 [components]
+"language.registrar.select" = "src/walk/concepts/registrar/service.rs"
 "language.shapes.clear" = "src/author/concepts/shapes/service.rs"
 "language.keys.clear" = "src/author/concepts/keys/service.rs"
 "language.project_inputs.shapes" = "src/author/concepts/shapes/service.rs"
@@ -89,6 +91,7 @@ sha256 = "c0d65b1c443edc93012547fb014438042ee9a49a9862e7cc465d891581dfe632"
 "language.project.file_rows" = "src/project/concepts/linked/service.rs"
 
 [operations]
+"language.registrar.select" = 1
 "language.project_inputs.shapes" = 1
 "language.project.append" = 1
 "language.keys.classify" = 1
@@ -458,6 +461,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"language.registrar.select" = ["fact-slots", "named-slots", "private-file-spelling"]
 "language.project_inputs.shapes" = ["representatives"]
 "language.project.append" = ["ordered-provider-paths"]
 "language.keys.classify" = ["complete", "representatives"]
@@ -480,3 +484,9 @@ counts = {}
 "language.connection.fill_and_read" = ["filled-rows", "keyed-rows", "named-rows", "syntax-errors", "rendered", "project-rows", "linked-count", "linked-declarations", "fixed-words"]
 "language.walk.visit_batch" = ["files-walked", "elements", "token-words", "filled-rows", "projections"]
 "language.project.resolve_manifests" = ["entries", "workspace-rows", "dep-rows", "file-rows", "refused", "coverage"]
+
+[[points]]
+operation = "language.registrar.select"
+point = "ryo_language::walk::concepts::registrar::service::RegistrarService.symbol_table"
+calls = 1
+counts = {}

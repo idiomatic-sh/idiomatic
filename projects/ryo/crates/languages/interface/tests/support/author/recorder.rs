@@ -47,7 +47,7 @@ impl<const CLEAR: bool> ReplayCase<RecordingKit> for KeyReplay<CLEAR> {
         language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let (file, expected) = language_capture::shape_input(capture)?;
         let mut elements = Elements::default();
-        crate::suites::author::populate_file(&mut elements, &mut Symbols::default(), &file);
+        file.populate_file(&mut elements, &mut Symbols::default());
         let count = Count::from(author_fixture::reads().positions(&elements).count());
         Ok(Preparation {
             prepared: (

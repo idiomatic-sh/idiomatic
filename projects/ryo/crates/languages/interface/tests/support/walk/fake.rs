@@ -49,7 +49,7 @@ use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
 use ryo_tree::tree_read::types::KindBits;
 use ryo_tree::tree_read::types::{Element, FieldCode, FileColumns, FileSummary};
 use std::path::Path;
-use std::sync::{ OnceLock};
+use std::sync::OnceLock;
 
 /// Grammar kind for the file root node.
 const KIND_ROOT: u16 = 1;
