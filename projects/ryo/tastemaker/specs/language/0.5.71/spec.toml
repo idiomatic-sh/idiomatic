@@ -22,6 +22,8 @@ templates = [
   { template = "tree-oracle", file = "src/outbound/syntax/fixtures/trees/{case}.rs", count = { min = 0 }, description = "Supply a hand-written syntax tree for a source family." },
   { template = "manifest-oracle", file = "src/fixtures/manifest/{case}.rs", count = { min = 0 }, description = "Supply independent manifest rows for one inventory." },
   { alias = "invalid-note-input", template = "language-tree", file = "tests/fixtures/relations/static_import/truncated.bin", count = { min = 0, max = 1 }, description = "Pin malformed note bytes as a replay input." },
+  { alias = "keyed-input", template = "language-tree", file = "tests/fixtures/relations/{relation}/key.{column}.txt", count = { min = 0 }, description = "Column-specific key for an independently pinned lookup." },
+  { alias = "profile-outputs", template = "language-tree", file = ".gitignore", count = { min = 0, max = 1 }, description = "Exclude generated benchmark profiles from version control." },
   { alias = "manifest-text-input", template = "language-tree", file = "tests/fixtures/relations/static_import/manifest.txt", count = { min = 0, max = 1 }, description = "Pin manifest contents used when replaying a source note." },
   { template = "parser-pass-module", file = "src/outbound/syntax/adapters/{library}/passes.rs", count = { min = 0 }, description = "Group the private traversals of a multi-pass parser." },
   { template = "parser-pass", file = "src/outbound/syntax/adapters/{library}/passes/{pass}.rs", count = { min = 0 }, description = "Each traversal supplies its own trait and implementation in one module." },
@@ -147,7 +149,7 @@ templates = [
 ]
 rules = [
   { rule = "parser-pass-layout", include = ["src/outbound/syntax/adapters/*/passes.rs", "src/outbound/syntax/adapters/*/passes/*.rs"], description = "Keep passes private and declared by their parser." },
-  { rule = "parser-pass-contract", include = ["src/outbound/syntax/adapters/*/passes/*.rs"], description = "Reject arbitrary helpers and unrelated implementations in the parser pass collection." },
+  { rule = "parser-pass-contract", include = ["src/outbound/syntax/adapters/*/passes/*.rs", "src/outbound/syntax/adapters/*/passes.rs"], description = "Reject arbitrary helpers and unrelated implementations in the parser pass collection." },
   { rule = "provider-syntax-kinds", include = ["src/domain/syntax.rs", "src/domain/syntax/types.rs", "src/domain/syntax/service.rs"], description = "Declare provider-specific kind conversions beside Kind and collect names under the syntax service point." },
   { rule = "external-oracles", include = [{ placed-by = "language-relations" }], description = "Require the unit registry to use the external fixture modules." },
   { rule = "idiomatic.ryo/provider-fixture-owners@0.1.0", include = ["src/fixtures/relations/*.rs", "tests/fixtures/relations/*/expected.rs"], description = "Require each unit relation module to have its own local expected rows." },
@@ -159,7 +161,7 @@ rules = [
   { alias = "root-value-shape", rule = "idiomatic.arch/hollow-types@0.1.0", include = ["src/types.rs"], description = "Only storage types and their representation conversions are part of the provider data." },
   { alias = "extra-domain-declarations", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "extra-domain-module" }], params = { case-table = "refused" }, description = "Implementations live in role files, never inside a directory declaration." },
   { alias = "relation-declarations", rule = "idiomatic.arch/component-module@0.1.0", include = ["src/domain/relations/collections/relations/*.rs"], exclude = ["src/domain/relations/collections/relations/fixtures.rs"], params = { implementation = "item" }, description = "Each relation exposes its factory and keeps the executable item and its proof private." },
-  { rule = "note-captures", include = ["tests/fixtures/relations/static_import/case.toml", "tests/fixtures/relations/static_import/note.bin", "tests/fixtures/relations/static_import/analyzed.txt", "tests/fixtures/relations/static_import/manifest.txt", "tests/fixtures/relations/static_import/truncated.bin"], description = "Each retained note capture has pinned evidence in its own replay manifest." },
+  { rule = "note-captures", include = ["tests/fixtures/relations/*/key.*.txt","tests/fixtures/relations/*/case.toml", "tests/fixtures/relations/static_import/note.bin", "tests/fixtures/relations/static_import/analyzed.txt", "tests/fixtures/relations/static_import/manifest.txt", "tests/fixtures/relations/static_import/truncated.bin"], description = "Each retained note capture has pinned evidence in its own replay manifest." },
   { rule = "replay-route", include = ["tests/conformance.rs", "tests/support.rs", "tests/support/replay.rs"], description = "Route selected replay invocations to provider registration." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = ["src/domain/syntax/factory.rs"], params = { contracts = ["*ServicePort"] }, description = "Expose one constructor returning the component contract." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = [{ placed-by = "nodes-component-construction" }, { placed-by = "tokens-component-construction" }], params = { contracts = ["*ServicePort"] }, description = "Return the service port." },

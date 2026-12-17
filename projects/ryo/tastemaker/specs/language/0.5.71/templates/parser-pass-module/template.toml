@@ -5,6 +5,7 @@ content = '''
 compile_error!("TM: supply the parser traversal");
 // tastemaker-delete: Wire the private traversal into the parser and remove this reminder.
 pub(super) mod traversal;
+pub(super) struct ParserReader;
 {% endif -%}
 '''
 

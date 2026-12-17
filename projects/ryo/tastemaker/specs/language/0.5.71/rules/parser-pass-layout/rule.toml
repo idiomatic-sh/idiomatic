@@ -5,13 +5,21 @@ let files = select path from "filesystem.file" where glob_any(path,"**/passes/*.
 let roots = select path from "filesystem.file" where glob_any(path,"**/passes.rs");
 let bases = replace(from=files,text="path",pattern="/[^/]+[.]rs$",replacement="",output="index");
 let names = replace(from=bases,text="path",pattern="^.*/|[.]rs$",replacement="",output="leaf");
-let declarations = select id,file from "syntax-tree" where kind="module";
+let tree = select id,kind,file from "syntax-tree";
+let sources = select id from tree where kind="source-file";
+let direct = select r.child as id from sources as l join "syntax-child" as r on l.id=r.parent;
+let top = select l.id as id,l.file as file,l.kind as kind from tree as l join direct as r on l.id=r.id where l.kind="module";
+let parts = select l.id as id, l.file as file,r.child as child from top as l join "syntax-child" as r on l.id=r.parent;
+let declarations = select l.id as id,l.file as file from parts as l join tree as r on l.child=r.id where r.kind="semicolon";
 let modules = select l.file as file,r.name as name from declarations as l join "defines" as r on l.id=r.id;
 let lists = replace(from=modules,text="file",pattern="[.]rs$",replacement="",output="base");
 let bound = select l.path as path,r.file as root from names as l join lists as r on l.index=r.base and l.leaf=r.name;
 let missing = antijoin(left=files,right=bound,left-on=["path"],right-on=["path"]);
 let empty = antijoin(left=roots,right=bound,left-on=["path"],right-on=["root"]);
-let exposed = select file as path from "visibility" where glob_any(text,"{pub,pub(crate)}");
+let restricted = select file as path,text from "visibility" where glob_any(file,"**/passes.rs") and text != "pub(super)" and text != "pub(self)";
+let wide = select file as path,text from "visibility" where glob_any(file,"**/passes/*.rs") and text != "pub(super)" and text != "pub(self)" and text != "pub(in super::super)";
+let leaks = union(left=restricted,right=wide);
+let exposed = select path from leaks;
 let incomplete = union(left=missing,right=empty);
 let denied = union(left=incomplete,right=exposed);
 emit denied subject "path" key("path");
@@ -44,4 +52,25 @@ id = "public"
 scenario = "A parser traversal stays inside its owning adapter."
 given.files.'parser/passes.rs' = 'pub mod scan;'
 given.files.'parser/passes/scan.rs' = 'pub trait Scan {}'
+then.findings = [{ path = "parser/passes.rs" }, { path = "parser/passes/scan.rs" }]
+
+[[scenarios]]
+id = "restricted"
+scenario = "Reject an invalid external module declaration (restricted)."
+given.files.'parser/passes.rs' = 'pub(in crate) mod scan;'
+given.files.'parser/passes/scan.rs' = 'pub(in super::super) trait Scan {}'
+then.findings = [{ path = "parser/passes.rs" }]
+
+[[scenarios]]
+id = "inline"
+scenario = "Reject an invalid external module declaration (inline)."
+given.files.'parser/passes.rs' = 'mod scan {}'
+given.files.'parser/passes/scan.rs' = 'pub(in super::super) trait Scan {}'
+then.findings = [{ path = "parser/passes.rs" }, { path = "parser/passes/scan.rs" }]
+
+[[scenarios]]
+id = "nested"
+scenario = "Reject an invalid external module declaration (nested)."
+given.files.'parser/passes.rs' = 'mod other { mod scan; }'
+given.files.'parser/passes/scan.rs' = 'pub(in super::super) trait Scan {}'
 then.findings = [{ path = "parser/passes.rs" }, { path = "parser/passes/scan.rs" }]

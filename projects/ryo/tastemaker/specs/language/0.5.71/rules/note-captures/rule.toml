@@ -16,11 +16,12 @@ let answers = select r.owner as owner from roles as r join elements as e on r.en
 let pinned = select p.file as file, p.owner as owner, p.value as value from paths as p join hashes as h on p.owner = h.owner;
 let expected = select p.file as file, p.value as value from pinned as p join answers as a on p.owner = a.owner;
 let inputs = select r.owner as owner from roles as r join elements as e on r.entry = e.owner where e.kind = "string" and e.decoded = "input";
-let sources = select p.file as file, p.value as value from pinned as p join inputs as i on p.owner = i.owner where glob_any(p.value,"{truncated.bin,manifest.txt}");
+let only-inputs = antijoin(left=inputs,right=answers,left-on=["owner"],right-on=["owner"]);
+let sources = select p.file as file, p.value as value from pinned as p join only-inputs as i on p.owner = i.owner where glob_any(p.value,"{truncated.bin,manifest.txt,key.*.txt}");
 let comparisons = select file,value from expected where glob_any(value,"{note.bin,analyzed.txt}");
 let accepted = union(left=sources,right=comparisons);
 let manifests = capture(from=accepted, path="file", pattern="{*dir}/case.toml", captures=["dir"]);
-let targets = select path as file from "filesystem.file" where glob_any(path,"{**/note.bin,**/analyzed.txt,**/truncated.bin,**/manifest.txt}");
+let targets = select path as file from "filesystem.file" where glob_any(path,"{**/note.bin,**/analyzed.txt,**/truncated.bin,**/manifest.txt,**/key.*.txt}");
 let files = capture(from=targets, path="file", pattern="{*dir}/{name}", captures=["dir","name"]);
 let absent = antijoin(left=files, right=manifests, left-on=["dir","name"], right-on=["dir","value"]);
 emit absent subject file key(file);
@@ -86,7 +87,7 @@ sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 [[scenarios]]
 id = "malformed-expected"
-scenario = "Malformed bytes must be pinned as input evidence."
+scenario = "An expected answer cannot replace malformed input."
 given.files."case/truncated.bin" = "bad"
 given.files."case/case.toml" = '''
 [[files]]
@@ -99,3 +100,18 @@ roles = ["expected"]
 sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 '''
 then.findings = [{ path = "case/truncated.bin" }]
+[[scenarios]]
+id = "key-conflict"
+scenario = "A lookup key cannot double as its expected answer."
+given.files."case/key.identifier.txt" = "bad"
+given.files."case/case.toml" = '''
+[[files]]
+path = "note.bin"
+roles = ["expected"]
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+[[files]]
+path = "key.identifier.txt"
+roles = ["input", "expected"]
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+'''
+then.findings = [{ path = "case/key.identifier.txt" }]
