@@ -3,10 +3,10 @@ use crate::support::syntax::builder;
 use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
-use ryo_ryoql::linking::interface::LinkingServicePort;
+use ryo_ryoql::linking::interface::LinkingServicePort as _;
 use ryo_ryoql::query_tokens::types::QuerySourceId;
 use ryo_ryoql::query_tokens::types::QueryView;
-use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 #[test]
 fn allocation_budget() {
     if !crate::isolated(concat!(module_path!(), "::allocation_budget")) {
@@ -14,7 +14,7 @@ fn allocation_budget() {
     }
     let service = ryo_ryoql::linking::factory::new(Off);
     let id = QuerySourceId::from(QueryView::from("sample"));
-    let parser = builder::reader();
+    let parser = builder::reader(Off);
     let root = parser
         .read(r#"import get from "module"; let hit=get(); emit hit subject file key(file);"#.into())
         .expect("root");

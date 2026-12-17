@@ -63,7 +63,7 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
                     return Err(LinkingError::from(Refusal {
                         source_id: source,
                         span: call.span,
-                        trace: trace,
+                        trace,
                         message: format!(
                             "argument `{}` is given more than once",
                             argument.name.as_ref()
@@ -78,7 +78,7 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
                     LinkingError::from(Refusal {
                         source_id: source,
                         span: call.span,
-                        trace: trace,
+                        trace,
                         message: format!("missing relation input `{}`", input.name.as_ref()),
                     })
                 })?;
@@ -90,7 +90,7 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
                     return Err(LinkingError::from(Refusal {
                         source_id: source,
                         span: call.span,
-                        trace: trace,
+                        trace,
                         message: format!(
                             "relation input `{}` must name a relation or step",
                             input.name.as_ref()
@@ -107,7 +107,7 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
                     LinkingError::from(Refusal {
                         source_id: source,
                         span: call.span,
-                        trace: trace,
+                        trace,
                         message: format!(
                             "missing scalar parameter `{}`",
                             parameter.parameter.as_ref()
@@ -120,7 +120,7 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
                     return Err(LinkingError::from(Refusal {
                         source_id: source,
                         span: call.span,
-                        trace: trace,
+                        trace,
                         message: format!(
                             "parameter `{}` has a value of the wrong type",
                             parameter.parameter.as_ref()
@@ -157,7 +157,7 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
             return Err(LinkingError::from(Refusal {
                 source_id: source,
                 span: call.span,
-                trace: trace,
+                trace,
                 message: format!(
                     "fragment parameter `${}` is not declared",
                     parameter.as_ref()
@@ -193,7 +193,7 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
                 return Err(LinkingError::from(Refusal {
                     source_id: source,
                     span: call.span,
-                    trace: trace,
+                    trace,
                     message: format!(
                         "relation input `{}` must name a relation or step",
                         argument.name.as_ref()
@@ -343,7 +343,7 @@ fn validate_names(
         return Err(LinkingError::from(Refusal {
             source_id: source,
             span: call.span,
-            trace: trace,
+            trace,
             message: format!(
                 "fragment has no input or parameter named `{}`",
                 unexpected.0

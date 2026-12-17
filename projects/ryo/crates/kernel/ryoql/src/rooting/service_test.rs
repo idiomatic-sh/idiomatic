@@ -1,5 +1,5 @@
 //! The root of a bundle is given identities for its steps and an origin for its emit.
-use super::interface::RootingServicePort;
+use super::interface::RootingServicePort as _;
 use crate::cases_test as cases;
 use crate::cases_test::FRAGMENT;
 use crate::cases_test::IMPORT;

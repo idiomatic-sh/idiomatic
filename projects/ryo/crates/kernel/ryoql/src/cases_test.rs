@@ -1,5 +1,4 @@
 //! Compose the real grammar and checker over the selected instrument.
-use crate::cases;
 use crate::check::interface::CheckServicePort;
 use crate::check::types::QueryRequest;
 use crate::expanding::interface::ExpandingServicePort;
@@ -17,7 +16,10 @@ pub(crate) const IMPORT: &str =
     "import pick from \"fragment\"; let hits=pick(); emit hits subject file key(file);";
 pub(crate) const PARAMETERIZED_FILTER: &str = "param wanted: string; output relation<file:file>; let hits=select file from \"function\" where kind=$wanted; return hits;";
 pub(crate) const FRAGMENT: &str = "output relation<file:file>; let hits=select file from \"function\" where kind=\"node\"; return hits;";
-pub(crate) fn relations<I: Instruments>(kit: I) -> impl CatalogServicePort + Send + Sync {
+pub(crate) fn relations<I>(kit: I) -> impl CatalogServicePort + Send + Sync
+where
+    I: Instruments,
+{
     let description = ryo_relations::description::factory::new(kit.clone());
     let terms = ryo_relations::terms::factory::new(
         kit.clone(),
@@ -35,22 +37,31 @@ pub(crate) fn relations<I: Instruments>(kit: I) -> impl CatalogServicePort + Sen
     let cells = ryo_relations::cells::factory::new(kit.clone());
     let writer = ryo_relations::row_writer::factory::new(kit.clone());
     let form = ryo_relations::form::factory::new(cells.clone(), writer.clone(), kit.clone());
-    ryo_relations::factory::new(description, terms, cells, writer, form, kit.clone())
+    ryo_relations::factory::new(description, terms, cells, writer, form, kit)
 }
-pub(crate) fn operators<I: Instruments>(kit: I) -> impl OperatorCatalogServicePort + Send + Sync {
+pub(crate) fn operators<I>(kit: I) -> impl OperatorCatalogServicePort + Send + Sync
+where
+    I: Instruments,
+{
     ryo_operators::operator_catalog::factory::new(
         ryo_operators::operator_catalog::concepts::operator_bindings::factory::new(kit.clone()),
         kit,
     )
 }
-pub(crate) fn expansion<I: Instruments>(kit: I) -> impl ExpandingServicePort {
+pub(crate) fn expansion<I>(kit: I) -> impl ExpandingServicePort
+where
+    I: Instruments,
+{
     crate::expanding::factory::new(
         crate::rooting::factory::new(operators(kit.clone()), kit.clone()),
         crate::checking::factory::new(kit.clone()),
         kit,
     )
 }
-pub(crate) fn checker<I: Instruments>(kit: I) -> impl CheckServicePort {
+pub(crate) fn checker<I>(kit: I) -> impl CheckServicePort
+where
+    I: Instruments,
+{
     crate::check::factory::new(
         crate::ryo_ql_syntax::factory::new(grammar(kit.clone()), kit.clone()),
         relations(kit.clone()),
@@ -72,7 +83,10 @@ pub(crate) fn checker<I: Instruments>(kit: I) -> impl CheckServicePort {
         kit,
     )
 }
-pub(crate) fn grammar<I: Instruments>(kit: I) -> impl ProgramTextServicePort {
+pub(crate) fn grammar<I>(kit: I) -> impl ProgramTextServicePort
+where
+    I: Instruments,
+{
     crate::program_text::factory::new(
         crate::program_line::factory::new(
             crate::query_syntax::factory::new(
@@ -104,7 +118,7 @@ pub(crate) fn catalog(modules: &[(&str, &str)]) -> QueryModuleCatalog {
 }
 pub(crate) fn request(root: &str, catalog: &QueryModuleCatalog) -> QueryRequest {
     QueryRequest {
-        text: cases::query(root, catalog),
+        text: crate::cases::query(root, catalog),
         observations: vec![],
         hosted: vec![],
         named: vec![],
@@ -120,6 +134,6 @@ fn succeeds() {
         "hits"
     );
     let query = request(ROOT, &catalog(&[]));
-    assert_eq!(usize::from(cases::span(5, 9).start), 5);
+    assert_eq!(usize::from(crate::cases::span(5, 9).start), 5);
     assert_eq!(<&str>::from(QueryView::from(&query.text)), ROOT);
 }

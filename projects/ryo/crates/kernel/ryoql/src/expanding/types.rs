@@ -1,7 +1,6 @@
 //! Runtime data for module expansion.
 use crate::binding::types::BoundArguments;
 use crate::checking::types::ImportIndex;
-use crate::linking::interface as linking;
 use crate::program::types::FragmentContract;
 use crate::program::types::FragmentProgram;
 use crate::program::types::ParameterDeclaration;
@@ -62,6 +61,7 @@ pub(crate) struct FragmentInvocation<'a> {
 }
 
 /// Validated root linking state before expanding fragment calls.
+#[derive(Debug)]
 pub struct PreparedRootLink {
     /// Logical source id of the root query.
     pub root_id: QuerySourceId,

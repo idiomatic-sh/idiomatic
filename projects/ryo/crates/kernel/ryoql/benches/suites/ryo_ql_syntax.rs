@@ -71,19 +71,27 @@ impl<I: RyoQlSyntaxServicePort + 'static> ReplayCase<RecordingKit, I> for Syntax
     where
         Self::Prepared: 'a,
     {
-        let mut roots = vec![];
-        let mut steps = vec![];
-        for (id, result) in actual {
-            match result {
-                Ok(program) => {
-                    record_root(id, &program, &mut roots, &mut steps);
-                }
-                Err(error) => roots.push(format!("{id}: {error}")),
-            }
-        }
-        check::matches_rows(checks, "parsed-roots", &expected.0, &roots);
-        check::matches_rows(checks, "step-names-and-source-offsets", &expected.1, &steps);
+        verify_ryo_ql_syntax(expected, actual, checks);
     }
+}
+/// Compare recorded observations for both readers.
+pub(crate) fn verify_ryo_ql_syntax(
+    expected: &RootRows,
+    actual: Vec<(&QuerySourceId, Result<WrittenProgram, SyntaxError>)>,
+    checks: &mut OracleChecks,
+) {
+    let mut roots = vec![];
+    let mut steps = vec![];
+    for (id, result) in actual {
+        match result {
+            Ok(program) => {
+                record_root(id, &program, &mut roots, &mut steps);
+            }
+            Err(error) => roots.push(format!("{id}: {error}")),
+        }
+    }
+    check::matches_rows(checks, "parsed-roots", &expected.0, &roots);
+    check::matches_rows(checks, "step-names-and-source-offsets", &expected.1, &steps);
 }
 
 /// Render all root and step fields compared with the original parser observations.
@@ -220,10 +228,13 @@ impl<I: RyoQlSyntaxServicePort + 'static> ReplayCase<RecordingKit, I> for ReadRe
 }
 
 /// Restore the one-step call document and its independently recorded written arguments.
-pub(crate) fn written_call<I: RyoQlSyntaxServicePort>(
+pub(crate) fn written_call<I>(
     capture: &Capture,
     kit: I,
-) -> Result<Preparation<ReadInput<I>, Vec<String>>, ReplayError> {
+) -> Result<Preparation<ReadInput<I>, Vec<String>>, ReplayError>
+where
+    I: RyoQlSyntaxServicePort,
+{
     let expected: Vec<_> = fixtures::text(capture, "front.capture")?
         .lines()
         .filter(|line| line.starts_with("written-call\t"))

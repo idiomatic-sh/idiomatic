@@ -10,9 +10,10 @@ use crate::query_syntax::types::{
     WrittenOperand, WrittenTest,
 };
 use crate::query_tokens::types::{
-    Attribution, ByteOffset, Linking, QueryGrammar, QuerySpan, QueryView, StepIdentified, StepName,
-    StepSpelling, WrittenLiteral, WrittenRelation,
+    Attribution, ByteOffset, Linking, QuerySpan, QueryView, StepIdentified, StepName, StepSpelling,
+    WrittenLiteral, WrittenRelation,
 };
+use crate::query_tokens::types::{GrammarFault, QueryCursor};
 use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
 use crate::ryo_ql_syntax::constants::{
     SYNTAX_CHILD_RELATION, SYNTAX_PATH_STEP_PREFIX, SYNTAX_PATH_STEP_SEP, SYNTAX_TREE_RELATION,
@@ -564,6 +565,7 @@ fn build_join_step(
 /// Read written documents and expand syntax paths.
 #[derive(Debug)]
 pub(super) struct ProgramTextService<D> {
+    /// Grammar components selected at construction.
     readers: D,
 }
 /// Retained grammar collaborators.
@@ -590,12 +592,13 @@ impl<Lines, Ids, I: Instruments> ProgramTextService<ProgramTextReaders<Lines, Id
     }
 }
 impl<
-    Lines: for<'source> ProgramLineServicePort<LocatingSlice<&'source str>, ErrMode<ContextError>>,
+    Lines: for<'source> ProgramLineServicePort<QueryCursor<'source>, GrammarFault>,
     Ids: ProgramServicePort,
     I: Instruments,
 > ProgramTextService<ProgramTextReaders<Lines, Ids, I>>
 {
-    fn program<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenProgram> {
+    /// The whole text: lines until the end, put together as parameters, steps and the one `emit`.
+    fn program(&self, input: &mut LocatingSlice<&str>) -> ModalResult<WrittenProgram> {
         let point = concat!(module_path!(), stringify!(::program)).into();
         self.readers.instruments.measure(point, || {
             let mut parameters = Vec::new();
@@ -608,7 +611,11 @@ impl<
                 if combinator::opt(eof).parse_next(input)?.is_some() {
                     break;
                 }
-                match self.readers.lines.line(input)? {
+                match {
+                    let mut at = QueryCursor::from(*input);
+                    let statement = self.readers.lines.line(&mut at);
+                    ryo_ql_syntax_constants::advance(input, at, statement)
+                }? {
                     ProgramLine::Import(import) => imports.push(import),
                     ProgramLine::Parameter(parameter) => parameters.push(parameter),
                     ProgramLine::Step(step) => steps.push(step),
@@ -644,10 +651,8 @@ impl<
             }
         })
     }
-    fn fragment_program<'i>(
-        &self,
-        input: &mut LocatingSlice<&'i str>,
-    ) -> ModalResult<FragmentProgram> {
+    /// A fragment module document: signature, steps and the one returned step.
+    fn fragment_program(&self, input: &mut LocatingSlice<&str>) -> ModalResult<FragmentProgram> {
         let point = concat!(module_path!(), stringify!(::fragment_program)).into();
         self.readers.instruments.measure(point, || {
             let mut imports = Vec::new();
@@ -662,7 +667,11 @@ impl<
                 if combinator::opt(eof).parse_next(input)?.is_some() {
                     break;
                 }
-                match self.readers.lines.fragment_line(input)? {
+                match {
+                    let mut at = QueryCursor::from(*input);
+                    let statement = self.readers.lines.fragment_line(&mut at);
+                    ryo_ql_syntax_constants::advance(input, at, statement)
+                }? {
                     FragmentLine::Import(value) => imports.push(value),
                     FragmentLine::Input(value) => inputs.push(value),
                     FragmentLine::Parameter(value) => parameters.push(value),
@@ -743,7 +752,7 @@ impl<Lines, Ids, I> ProgramTextService<ProgramTextReaders<Lines, Ids, I>> {
 }
 
 impl<
-    Lines: for<'source> ProgramLineServicePort<LocatingSlice<&'source str>, ErrMode<ContextError>>,
+    Lines: for<'source> ProgramLineServicePort<QueryCursor<'source>, GrammarFault>,
     Ids: ProgramServicePort,
     I: Instruments,
 > ProgramTextServicePort for ProgramTextService<ProgramTextReaders<Lines, Ids, I>>
@@ -760,16 +769,4 @@ impl<
             .map_err(|error| unreadable(&error))?;
         self.desugar_fragment(fragment)
     }
-}
-/// Type family used by all productions in a grammar.
-pub trait ProgramTextEnv: Send + Sync {
-    /// Current input position.
-    type Cursor<'i>;
-    /// Recoverable or committed failure.
-    type Fault;
-}
-
-impl ProgramTextEnv for QueryGrammar {
-    type Cursor<'i> = LocatingSlice<&'i str>;
-    type Fault = ErrMode<ContextError>;
 }

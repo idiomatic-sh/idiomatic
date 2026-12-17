@@ -142,17 +142,25 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for LocationRepl
     where
         Self::Prepared: 'a,
     {
-        let row = match actual {
-            Attribution::Located(origin) => format!(
-                "locate\t{}\t{}\t{}",
-                origin.source_id,
-                usize::from(origin.span.start),
-                usize::from(origin.span.end)
-            ),
-            Attribution::Unlocated => String::from("locate\tunlocated"),
-        };
-        check::matches_rows(checks, "comparison-location", expected, &[row]);
+        verify_conditions(expected, actual, checks);
     }
+}
+/// Compare recorded observations for both readers.
+pub(crate) fn verify_conditions(
+    expected: &[String],
+    actual: Attribution,
+    checks: &mut OracleChecks,
+) {
+    let row = match actual {
+        Attribution::Located(origin) => format!(
+            "locate\t{}\t{}\t{}",
+            origin.source_id,
+            usize::from(origin.span.start),
+            usize::from(origin.span.end)
+        ),
+        Attribution::Unlocated => String::from("locate\tunlocated"),
+    };
+    check::matches_rows(checks, "comparison-location", expected, &[row]);
 }
 
 /// Directly measure attribution on the already checked program. The existing
@@ -180,6 +188,6 @@ impl<I: ConditionsServicePort + 'static> ReplayCase<RecordingKit, I> for SiteRep
     where
         Self::Prepared: 'a,
     {
-        <LocationReplay as ReplayCase<RecordingKit, I>>::verify(expected, actual, checks);
+        verify_conditions(expected, actual, checks);
     }
 }

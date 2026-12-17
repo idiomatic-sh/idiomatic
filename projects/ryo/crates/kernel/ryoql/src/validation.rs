@@ -1,4 +1,4 @@
-//! ValidationServicePort of written RyoQL programs.
+//! `ValidationServicePort` of written RyoQL programs.
 pub mod errors;
 #[cfg(test)]
 mod errors_test;

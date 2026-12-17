@@ -59,6 +59,7 @@ pub struct CatalogSource<'a> {
 }
 
 /// Unchecked root and validated imports.
+#[derive(Debug)]
 pub struct QueryBundle<'a> {
     /// Logical identifier.
     pub id: QueryView<'a>,
@@ -68,6 +69,7 @@ pub struct QueryBundle<'a> {
     pub catalog: &'a QueryModuleCatalog,
 }
 /// Borrowed iteration in module identifier order.
+#[derive(Debug)]
 pub struct CatalogSources<'a>(pub(crate) Iter<'a, QuerySourceId, QueryModuleSource>);
 /// A source identifier checked for both imported modules and directly supplied documents.
 pub(crate) struct CheckedSourceId<'a>(QueryView<'a>);

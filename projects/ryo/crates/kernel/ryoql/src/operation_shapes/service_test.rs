@@ -77,7 +77,7 @@ fn check(service: &impl OperationShapesServicePort) {
         [OperatorName::Select, OperatorName::Project]
     );
     program.steps.clear();
-    assert!(service.operators_used(&program).is_empty());
+    assert_eq!(service.operators_used(&program), Vec::<OperatorName>::new());
 }
 #[test]
 fn selected_service_contract() {

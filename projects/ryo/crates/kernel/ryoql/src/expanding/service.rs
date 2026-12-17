@@ -32,14 +32,15 @@ pub(super) struct ExpandingService<R, C, I> {
     checking: C,
     /// Selected by the caller.
     rooting: R,
+    /// Record calls for the selected instrumentation kit.
     instruments: I,
 }
 impl<R: RootingServicePort, C: CheckingServicePort, I: Instruments> ExpandingService<R, C, I> {
     /// Bind the checker instrumentation before any query is admitted.
     pub(super) const fn new(rooting: R, checking: C, instruments: I) -> Self {
         Self {
-            rooting,
             checking,
+            rooting,
             instruments,
         }
     }
@@ -90,7 +91,7 @@ impl<R: RootingServicePort, C: CheckingServicePort, I: Instruments> ExpandingSer
                 LinkingError::from(Refusal {
                     source_id: source,
                     span: fragment.result.span,
-                    trace: trace,
+                    trace,
                     message: LinkFault::UndeclaredReturnedStep,
                 })
             })?;
@@ -100,7 +101,7 @@ impl<R: RootingServicePort, C: CheckingServicePort, I: Instruments> ExpandingSer
                 LinkingError::from(Refusal {
                     source_id: source,
                     span: step.span,
-                    trace: trace,
+                    trace,
                     message: LinkFault::MissingStepIdentity,
                 })
             })?;
@@ -109,7 +110,7 @@ impl<R: RootingServicePort, C: CheckingServicePort, I: Instruments> ExpandingSer
                     LinkingError::from(Refusal {
                         source_id: source,
                         span: call_span,
-                        trace: trace,
+                        trace,
                         message: LinkFault::MissingCallIdentity,
                     })
                 })?

@@ -1,4 +1,5 @@
 //! Public behavior of the caller-selected parser on shipped inputs.
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_ryoql::parse::interface::ParseServicePort;
 use ryo_ryoql::parse::types::RuleProgram;
@@ -40,7 +41,7 @@ fn check(parser: &impl ParseServicePort) {
 #[test]
 fn admits_original_documents_and_retains_the_callers_recorder() {
     let kit = Recorder::default();
-    let parser = ryo_ryoql::factory::new(crate::support::syntax::builder::reader(), kit.clone());
+    let parser = ryo_ryoql::factory::new(crate::support::syntax::builder::reader(Off), kit.clone());
     check(&parser);
     let report = kit.snapshot().expect("all admission spans closed");
     let points = &report.threads[&std::thread::current().id()].points;

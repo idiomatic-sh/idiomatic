@@ -196,7 +196,7 @@ impl<I: ValidationServicePort + 'static> ReplayCase<RecordingKit, I> for LinkedR
             .next()
             .ok_or_else(|| ReplayError::new("missing primary query"))?;
         let id = <&QuerySourceId>::from(&request.text);
-        let expected = linked_expected(capture, &id.to_string())?;
+        let expected = linked_expected(capture, id.as_ref())?;
         let linked = check::checker(Off)
             .check(request.clone())
             .map_err(|error| ReplayError::new(error.to_string()))?

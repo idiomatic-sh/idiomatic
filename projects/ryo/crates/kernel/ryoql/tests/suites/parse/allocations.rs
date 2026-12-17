@@ -14,7 +14,7 @@ fn retained_program_shares_its_storage() {
     )) {
         return;
     }
-    let parser = ryo_ryoql::factory::new(crate::support::syntax::builder::reader(), Off);
+    let parser = ryo_ryoql::factory::new(crate::support::syntax::builder::reader(Off), Off);
     let source = RuleText::Written(
         include_str!("../../fixtures/check/django/rule.ryoql")
             .to_owned()

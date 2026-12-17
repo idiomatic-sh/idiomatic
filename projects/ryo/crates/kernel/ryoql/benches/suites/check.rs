@@ -13,7 +13,7 @@ use ryo_ryoql::check::types::{CheckedQuery, QueryRequest, QuerySummary};
 use ryo_ryoql::expanding::interface::ExpandingServicePort;
 use ryo_ryoql::parse::interface::ParseServicePort as _;
 use ryo_ryoql::program_text::interface::ProgramTextServicePort;
-use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
+use ryo_ryoql::query_tokens::types::QuerySourceId;
 use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
 use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use ryo_ryoql::validation::interface::ValidationServicePort;
@@ -73,7 +73,9 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for CheckReplay 
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let requests = fixtures::documents(capture)?;
-        if u64::try_from(requests.len()).ok() != Some(capture.operation_count(Self::OPERATION)?) {
+        if u64::try_from(requests.len()).ok()
+            != Some(capture.operation_count(<Self as ReplayCase<RecordingKit, I>>::OPERATION)?)
+        {
             return Err(ReplayError::new("input root count differs from capture"));
         }
         // The archive ends with a separate parser rejection. Validate it before
@@ -408,11 +410,14 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for SummaryRepla
 }
 
 /// Prepare a single linked request with the independently captured rows for its source.
-pub(crate) fn primary<I: CheckServicePort>(
+pub(crate) fn primary<I>(
     capture: &Capture,
     kit: I,
     label: &str,
-) -> Result<Preparation<Input<I>, Vec<String>>, ReplayError> {
+) -> Result<Preparation<Input<I>, Vec<String>>, ReplayError>
+where
+    I: CheckServicePort,
+{
     let mut data = restore(capture, kit, label)?;
     data.prepared.requests.truncate(1);
     let request = data
@@ -430,11 +435,14 @@ pub(crate) fn primary<I: CheckServicePort>(
 }
 
 /// Prepare exactly one fragment invocation with recorded answers for the selected phase.
-pub(crate) fn invocation<I: CheckServicePort>(
+pub(crate) fn invocation<I>(
     capture: &Capture,
     kit: I,
     label: &str,
-) -> Result<Preparation<Input<I>, Vec<String>>, ReplayError> {
+) -> Result<Preparation<Input<I>, Vec<String>>, ReplayError>
+where
+    I: CheckServicePort,
+{
     let expected = phase_rows(capture, label)?;
     Ok(Preparation {
         prepared: Input {
@@ -460,7 +468,11 @@ fn phase_rows(capture: &Capture, label: &str) -> Result<Vec<String>, ReplayError
     Ok(expected)
 }
 
-pub(crate) fn grammar<I: Instruments>(kit: I) -> impl ProgramTextServicePort {
+/// Assemble the root and fragment grammar.
+pub(crate) fn grammar<I>(kit: I) -> impl ProgramTextServicePort
+where
+    I: Instruments,
+{
     ryo_ryoql::program_text::factory::new(
         ryo_ryoql::program_line::factory::new(
             ryo_ryoql::query_syntax::factory::new(
@@ -474,7 +486,11 @@ pub(crate) fn grammar<I: Instruments>(kit: I) -> impl ProgramTextServicePort {
         kit,
     )
 }
-pub(crate) fn relations<I: Instruments>(kit: I) -> impl CatalogServicePort + Send + Sync {
+/// Assemble the relation catalog with its vocabulary.
+pub(crate) fn relations<I>(kit: I) -> impl CatalogServicePort + Send + Sync
+where
+    I: Instruments,
+{
     let description = ryo_relations::description::factory::new(kit.clone());
     let terms = ryo_relations::terms::factory::new(
         kit.clone(),
@@ -492,22 +508,34 @@ pub(crate) fn relations<I: Instruments>(kit: I) -> impl CatalogServicePort + Sen
     let cells = ryo_relations::cells::factory::new(kit.clone());
     let writer = ryo_relations::row_writer::factory::new(kit.clone());
     let form = ryo_relations::form::factory::new(cells.clone(), writer.clone(), kit.clone());
-    ryo_relations::factory::new(description, terms, cells, writer, form, kit.clone())
+    ryo_relations::factory::new(description, terms, cells, writer, form, kit)
 }
-pub(crate) fn operators<I: Instruments>(kit: I) -> impl OperatorCatalogServicePort + Send + Sync {
+/// Look up registered operations.
+pub(crate) fn operators<I>(kit: I) -> impl OperatorCatalogServicePort + Send + Sync
+where
+    I: Instruments,
+{
     ryo_operators::operator_catalog::factory::new(
         ryo_operators::operator_catalog::concepts::operator_bindings::factory::new(kit.clone()),
         kit,
     )
 }
-pub(crate) fn expansion<I: Instruments>(kit: I) -> impl ExpandingServicePort {
+/// Assemble expansion with the selected root and fragment checks.
+pub(crate) fn expansion<I>(kit: I) -> impl ExpandingServicePort
+where
+    I: Instruments,
+{
     ryo_ryoql::expanding::factory::new(
         ryo_ryoql::rooting::factory::new(operators(kit.clone()), kit.clone()),
         ryo_ryoql::checking::factory::new(kit.clone()),
         kit,
     )
 }
-pub(crate) fn checker<I: Instruments>(kit: I) -> impl CheckServicePort {
+/// Build a checker using the selected instruments throughout.
+pub(crate) fn checker<I>(kit: I) -> impl CheckServicePort
+where
+    I: Instruments,
+{
     ryo_ryoql::check::factory::new(
         ryo_ryoql::ryo_ql_syntax::factory::new(grammar(kit.clone()), kit.clone()),
         relations(kit.clone()),
@@ -530,9 +558,17 @@ pub(crate) fn checker<I: Instruments>(kit: I) -> impl CheckServicePort {
     )
 }
 
-pub(crate) fn reader<I: Instruments>(kit: I) -> impl RyoQlSyntaxServicePort {
+/// Read documents through the selected grammar.
+pub(crate) fn reader<I>(kit: I) -> impl RyoQlSyntaxServicePort
+where
+    I: Instruments,
+{
     ryo_ryoql::ryo_ql_syntax::factory::new(grammar(kit.clone()), kit)
 }
-pub(crate) fn validator<I: Instruments>(kit: I) -> impl ValidationServicePort {
+/// Check semantic constraints using the real catalogs.
+pub(crate) fn validator<I>(kit: I) -> impl ValidationServicePort
+where
+    I: Instruments,
+{
     ryo_ryoql::validation::factory::new(relations(kit.clone()), operators(kit.clone()), kit)
 }

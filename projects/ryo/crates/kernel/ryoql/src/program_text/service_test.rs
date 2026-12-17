@@ -17,6 +17,8 @@ use crate::query_syntax::types::Renaming;
 use crate::query_syntax::types::SourceReference;
 use crate::query_syntax::types::WrittenOperand;
 use crate::query_syntax::types::WrittenTest;
+use crate::query_tokens::types::GrammarFault;
+use crate::query_tokens::types::QueryCursor;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QueryView;
 use crate::query_tokens::types::StepIdentified;
@@ -31,11 +33,6 @@ use crate::ryo_ql_syntax::schema::RyoQlQuery;
 use crate::ryo_ql_syntax::types::ModuleText;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use winnow::ModalResult;
-use winnow::Parser as _;
-use winnow::error::ContextError;
-use winnow::error::ErrMode;
-use winnow::stream::LocatingSlice;
 use winnow::stream::Stream as _;
 
 const FRAGMENT_DOCUMENT: &str = "import nested from \"shared/predicate\";\ninput candidates: relation<id: node, file: file, span: span, line: number>;\nparam inline-pattern: string;\nparam range-pattern: string;\noutput relation<id: node, file: file, span: span>;\nlet violations = select id, file, span from candidates;\nreturn violations;";
@@ -58,7 +55,7 @@ fn fragment_emit_is_rejected_at_its_original_module_span() {
         .read_bundle(&bundle)
         .expect_err("fragment modules have return, not emit");
     assert!(
-        matches!(error, SyntaxError::Located { origin, .. } if <&str>::from(QueryView::from((&origin.source_id).as_ref())) == "fragment" && usize::from(origin.span.start) > 0)
+        matches!(error, SyntaxError::Located { origin, .. } if <&str>::from(QueryView::from(origin.source_id.as_ref())) == "fragment" && usize::from(origin.span.start) > 0)
     );
 }
 #[test]
@@ -551,24 +548,32 @@ struct StatementMarkers {
     root: WrittenProgram,
     module: FragmentProgram,
 }
-impl ProgramLineServicePort<LocatingSlice<&str>, ErrMode<ContextError>> for StatementMarkers {
-    fn line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<ProgramLine> {
-        Ok(match input.next_token() {
-            Some('s') => ProgramLine::Step(self.root.steps[0].clone()),
-            Some('e') => ProgramLine::Emit(self.root.emit.clone()),
-            other => panic!("unexpected root marker {other:?}"),
-        })
-    }
-    fn fragment_line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<FragmentLine> {
-        Ok(match input.next_token() {
-            Some('o') => FragmentLine::Output {
-                signature: self.module.output.clone(),
-                span: self.module.output_span,
+impl ProgramLineServicePort<QueryCursor<'_>, GrammarFault> for StatementMarkers {
+    fn line(&self, input: &mut QueryCursor<'_>) -> Result<ProgramLine, GrammarFault> {
+        Ok(
+            match crate::ryo_ql_syntax::constants_test::read(input, |stream| {
+                Ok(stream.next_token())
+            })? {
+                Some('s') => ProgramLine::Step(self.root.steps[0].clone()),
+                Some('e') => ProgramLine::Emit(self.root.emit.clone()),
+                other => panic!("unexpected root marker {other:?}"),
             },
-            Some('s') => FragmentLine::Step(self.module.steps[0].clone()),
-            Some('r') => FragmentLine::Return(self.module.result.clone()),
-            other => panic!("unexpected module marker {other:?}"),
-        })
+        )
+    }
+    fn fragment_line(&self, input: &mut QueryCursor<'_>) -> Result<FragmentLine, GrammarFault> {
+        Ok(
+            match crate::ryo_ql_syntax::constants_test::read(input, |stream| {
+                Ok(stream.next_token())
+            })? {
+                Some('o') => FragmentLine::Output {
+                    signature: self.module.output.clone(),
+                    span: self.module.output_span,
+                },
+                Some('s') => FragmentLine::Step(self.module.steps[0].clone()),
+                Some('r') => FragmentLine::Return(self.module.result.clone()),
+                other => panic!("unexpected module marker {other:?}"),
+            },
+        )
     }
 }
 

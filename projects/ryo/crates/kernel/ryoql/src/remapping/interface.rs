@@ -6,10 +6,6 @@ use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QueryTraceSite;
 use crate::query_tokens::types::StepIdentity;
 use std::collections::BTreeMap;
-///
-/// # Errors
-/// Returns the located diagnostic for an invalid invocation.
-
 /// Rewrites step and relation sources in a select to their caller bindings.
 pub trait RemappingServicePort: Send + Sync {
     /// Rewrites step and relation sources in a select to their caller bindings.

@@ -2,7 +2,7 @@
 use instrumentation::Off;
 use ryo_operators::prepare::types::StepScope;
 use ryo_ryoql::check::types::BoundObservationInput;
-use ryo_ryoql::observation_inputs::interface::ObservationInputsServicePort;
+use ryo_ryoql::observation_inputs::interface::ObservationInputsServicePort as _;
 use std::collections::BTreeSet;
 
 #[test]

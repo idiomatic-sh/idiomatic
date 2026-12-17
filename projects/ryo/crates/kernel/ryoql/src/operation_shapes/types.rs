@@ -15,7 +15,7 @@ pub(crate) enum ArgumentRole {
 /// The arguments a call can name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ArgumentSlot {
-    /// RyoQlSyntaxServicePort node whose text is requested.
+    /// `Syntax` node whose text is requested.
     Node,
     /// Embedding role for rendered syntax.
     Context,

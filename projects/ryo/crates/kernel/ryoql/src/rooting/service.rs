@@ -7,7 +7,6 @@ use crate::linking::errors::LinkingError;
 use crate::linking::schema::ResolvedImport;
 use crate::linking::types::ImportSource;
 use crate::linking::types::Refusal;
-use crate::operation_shapes::constants as operation_shapes;
 use crate::operation_shapes::types::ArgumentRole;
 use crate::operation_shapes::types::OperationShape;
 use crate::program::types::FragmentProgram;
@@ -26,7 +25,6 @@ use crate::query_tokens::types::StepIdentified;
 use crate::query_tokens::types::StepIdentity;
 use crate::query_tokens::types::WrittenLiteral;
 use crate::query_tokens::types::WrittenRelation;
-use crate::rooting::interface::RootingServicePort;
 use instrumentation::Instruments;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_operators::operator_catalog::types::OperatorLookup;
@@ -39,6 +37,7 @@ pub(super) struct RootingService<O, I> {
     /// Instruments supplied by the checker.
     /// Selected by the caller.
     operators: O,
+    /// Record calls for the selected instrumentation kit.
     instruments: I,
 }
 impl<O: OperatorCatalogServicePort + Send + Sync, I: Instruments> RootingService<O, I> {

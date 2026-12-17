@@ -32,10 +32,13 @@ use std::fmt::Result as FmtResult;
 /// Retains the dependencies selected by the caller.
 #[derive(Debug)]
 pub(super) struct RyoQlSyntaxService<S, C> {
+    /// Parse standalone and fragment documents.
     documents: S,
+    /// Record calls for the selected instrumentation kit.
     instruments: C,
 }
 impl<S: ProgramTextServicePort, C: Instruments> RyoQlSyntaxService<S, C> {
+    /// Retain the selected dependencies for subsequent requests.
     pub(super) const fn new(documents: S, instruments: C) -> Self {
         Self {
             documents,

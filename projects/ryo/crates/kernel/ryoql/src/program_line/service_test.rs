@@ -4,14 +4,12 @@ use crate::program_line::types::ProgramLine;
 use crate::query_syntax::interface::QuerySyntaxServicePort;
 use crate::query_syntax::types::ArgumentValue as Argument;
 use crate::query_syntax::types::Expression;
+use crate::query_tokens::types::GrammarFault;
+use crate::query_tokens::types::QueryCursor;
 use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use winnow::ModalResult;
 use winnow::Parser as _;
-use winnow::error::ContextError;
-use winnow::error::ErrMode;
-use winnow::stream::LocatingSlice;
 
 #[test]
 fn ordered_dfs_uses_generic_call_and_key_list_grammar() {
@@ -33,15 +31,15 @@ fn ordered_dfs_uses_generic_call_and_key_list_grammar() {
 #[test]
 fn step_line_reports_the_original_span_and_emits_the_written_name() {
     let text = "let rows=project(from=items);";
-    let row = (|cursor: &mut LocatingSlice<&str>| {
+    let mut cursor = QueryCursor::from(text);
+    let row = {
         crate::program_line::factory::new(
             crate::query_syntax::factory::new(crate::query_tokens::factory::new(Off), Off),
             crate::query_tokens::factory::new(Off),
             Off,
         )
-        .line(cursor)
-    })
-    .parse(LocatingSlice::new(text))
+        .line(&mut cursor)
+    }
     .expect("valid step");
     let ProgramLine::Step(row) = row else {
         panic!("unexpected line")
@@ -62,7 +60,7 @@ fn emit_requires_a_key_and_preserves_column_order() {
         kit.clone(),
     );
     let emit = reader
-        .line(&mut LocatingSlice::new(
+        .line(&mut QueryCursor::from(
             "emit hits subject file key(path, span);",
         ))
         .expect("ordered keys");
@@ -74,8 +72,8 @@ fn emit_requires_a_key_and_preserves_column_order() {
         ["path", "span"]
     );
     assert!(matches!(
-        reader.line(&mut LocatingSlice::new("emit hits subject file key();")),
-        Err(ErrMode::Backtrack(_))
+        reader.line(&mut QueryCursor::from("emit hits subject file key();")),
+        Err(GrammarFault::Backtrack)
     ));
     let snapshot = kit.snapshot().expect("balanced emit reads");
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -87,9 +85,9 @@ fn emit_requires_a_key_and_preserves_column_order() {
 
 /// Interpret a marker as the fixture expression, independent of the normal call syntax.
 struct Marker(Expression);
-impl QuerySyntaxServicePort<LocatingSlice<&str>, ErrMode<ContextError>> for Marker {
-    fn expression(&self, input: &mut LocatingSlice<&str>) -> ModalResult<Expression> {
-        '?'.void().parse_next(input)?;
+impl QuerySyntaxServicePort<QueryCursor<'_>, GrammarFault> for Marker {
+    fn expression(&self, input: &mut QueryCursor<'_>) -> Result<Expression, GrammarFault> {
+        crate::ryo_ql_syntax::constants_test::read(input, |stream| '?'.void().parse_next(stream))?;
         Ok(self.0.clone())
     }
 }
@@ -105,23 +103,21 @@ fn line_reader_uses_the_selected_expression_grammar() {
         crate::query_tokens::factory::new(Off),
         Off,
     );
-    let mut cursor = LocatingSlice::new("let replacement=?; next");
+    let mut cursor = QueryCursor::from("let replacement=?; next");
     let ProgramLine::Step(step) = reader.line(&mut cursor).expect("marker accepted") else {
         panic!("unexpected line")
     };
     assert_eq!(&step.expression, expected);
-    assert_eq!(cursor.as_ref(), &" next");
+    assert_eq!(&<&str>::from(cursor), &" next");
 }
 
-fn check(
-    service: &impl for<'i> ProgramLineServicePort<LocatingSlice<&'i str>, ErrMode<ContextError>>,
-) {
-    let mut source = LocatingSlice::new("let a=rows(); tail");
+fn check(service: &impl for<'i> ProgramLineServicePort<QueryCursor<'i>, GrammarFault>) {
+    let mut source = QueryCursor::from("let a=rows(); tail");
     let _parsed = service.line(&mut source).expect("accepted");
-    assert_eq!(*source, " tail");
+    assert_eq!(<&str>::from(source), " tail");
     assert!(matches!(
-        service.line(&mut LocatingSlice::new("let =;")),
-        Err(ErrMode::Backtrack(_))
+        service.line(&mut QueryCursor::from("let =;")),
+        Err(GrammarFault::Backtrack)
     ));
 }
 #[test]

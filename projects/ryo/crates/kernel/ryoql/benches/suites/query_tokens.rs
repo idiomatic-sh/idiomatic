@@ -12,21 +12,21 @@ use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CheckedQuery;
 use ryo_ryoql::program::types::WrittenProgram;
 use ryo_ryoql::query_syntax::types::Expression;
+use ryo_ryoql::query_tokens::types::QueryCursor;
 use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
 use ryo_ryoql::ryo_ql_syntax::errors::SyntaxError;
 use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
 use ryo_ryoql::{
     program_line::{
-        interface::ProgramLineServicePort,
+        interface::ProgramLineServicePort as _,
         types::{FragmentLine, ProgramLine},
     },
-    query_syntax::{interface::QuerySyntaxServicePort, types::WrittenOperand},
+    query_syntax::{interface::QuerySyntaxServicePort as _, types::WrittenOperand},
     query_tokens::{
-        interface::QueryTokensServicePort,
+        interface::QueryTokensServicePort as _,
         types::{Keyword, Mark},
     },
 };
-use winnow::stream::LocatingSlice;
 
 /// Replay the authenticated written call argument labels expectation.
 pub(crate) struct QueryTokensReplay;
@@ -57,11 +57,11 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for QueryTokensR
                 let id = &query.source;
                 for step in &query.root.steps {
                     if let Expression::Call(call) = &step.expression {
-                        let operation = <&str>::from(QueryView::from((&call.name).as_ref()));
+                        let operation = <&str>::from(QueryView::from(call.name.as_ref()));
                         for arg in &call.arguments {
                             rows.push(format!(
                                 "query_tokens\t{id}\t{operation}\t{}",
-                                <&str>::from(QueryView::from((&arg.name).as_ref()))
+                                <&str>::from(QueryView::from(arg.name.as_ref()))
                             ));
                         }
                     }
@@ -96,50 +96,116 @@ impl<I: RyoQlSyntaxServicePort + 'static> ReplayCase<RecordingKit, I> for CallRe
 }
 
 /// Check independent token and expression boundaries before timing the integrated parser.
-pub(super) fn verify_grammar() {
+pub(super) fn verify_grammar() -> Result<(), ReplayError> {
     let tokens = ryo_ryoql::query_tokens::factory::new(Off);
-    let mut input = LocatingSlice::new("select rows");
+    let mut input = QueryCursor::from("select rows");
     let keyword_result = tokens.keyword(Keyword::Select)(&mut input);
-    assert_eq!(keyword_result.expect("keyword").0, "select");
-    assert_eq!(*input, " rows");
-    let mark_result = tokens.mark(Mark::Different);
-    assert_eq!(
-        mark_result(&mut LocatingSlice::new("!=")).expect("mark").0,
-        "!="
-    );
-    let word_result = tokens.word(&mut LocatingSlice::new("abc-1"));
-    assert_eq!(word_result.expect("word").0, "abc-1");
-    let name_or_string_result = tokens.name_or_string(&mut LocatingSlice::new("rows"));
-    assert_eq!(name_or_string_result.expect("name").0, "rows");
-    let quoted_result = tokens.quoted(&mut LocatingSlice::new("\"a b\""));
-    assert_eq!(quoted_result.expect("quoted").0, "a b");
-    let string_result = tokens.string(&mut LocatingSlice::new("\"tree\""));
-    assert_eq!(string_result.expect("literal").as_ref(), "tree");
-    let number_result = tokens.number(&mut LocatingSlice::new("43"));
-    assert_eq!(i64::from(number_result.expect("number")), 43);
-    let column_reference_result = tokens.column_reference(&mut LocatingSlice::new("d.kind"));
-    assert_eq!(
-        column_reference_result.expect("column").column.as_ref(),
-        "kind"
-    );
-    let operand_result = tokens.operand(&mut LocatingSlice::new("$wanted"));
-    assert!(
-        matches!(operand_result,Ok(WrittenOperand::Parameter(name)) if name.as_ref()=="wanted")
-    );
-    let function_result = tokens.function(&mut LocatingSlice::new("concat(a,b)"));
-    assert_eq!(function_result.expect("function").arguments.len(), 2);
-    let call_result = tokens.call(&mut LocatingSlice::new("keep(nodes=rows)"));
-    assert_eq!(call_result.expect("call").arguments.len(), 1);
+    if keyword_result
+        .map_err(|error| ReplayError::new(format!("expected keyword: {error:?}")))?
+        .0
+        != "select"
+    {
+        return Err(ReplayError::new("unexpected keyword_result"));
+    }
+    if <&str>::from(input) != " rows" {
+        return Err(ReplayError::new("unexpected input"));
+    }
+    let mut mark_result = tokens.mark(Mark::Different);
+    if mark_result(&mut QueryCursor::from("!="))
+        .map_err(|error| ReplayError::new(format!("expected mark: {error:?}")))?
+        .0
+        != "!="
+    {
+        return Err(ReplayError::new("unexpected comparison mark"));
+    }
+    drop(mark_result);
+    let word_result = tokens.word(&mut QueryCursor::from("abc-1"));
+    if word_result
+        .map_err(|error| ReplayError::new(format!("expected word: {error:?}")))?
+        .0
+        != "abc-1"
+    {
+        return Err(ReplayError::new("unexpected word_result"));
+    }
+    let name_or_string_result = tokens.name_or_string(&mut QueryCursor::from("rows"));
+    if name_or_string_result
+        .map_err(|error| ReplayError::new(format!("expected name: {error:?}")))?
+        .0
+        != "rows"
+    {
+        return Err(ReplayError::new("unexpected name_or_string_result"));
+    }
+    let quoted_result = tokens.quoted(&mut QueryCursor::from("\"a b\""));
+    if quoted_result
+        .map_err(|error| ReplayError::new(format!("expected quoted: {error:?}")))?
+        .0
+        != "a b"
+    {
+        return Err(ReplayError::new("unexpected quoted_result"));
+    }
+    let string_result = tokens.string(&mut QueryCursor::from("\"tree\""));
+    if string_result
+        .map_err(|error| ReplayError::new(format!("expected literal: {error:?}")))?
+        .as_ref()
+        != "tree"
+    {
+        return Err(ReplayError::new("unexpected string_result"));
+    }
+    let number_result = tokens.number(&mut QueryCursor::from("43"));
+    if i64::from(
+        number_result.map_err(|error| ReplayError::new(format!("expected number: {error:?}")))?,
+    ) != 43
+    {
+        return Err(ReplayError::new("unexpected i64 from number_result"));
+    }
+    let column_reference_result = tokens.column_reference(&mut QueryCursor::from("d.kind"));
+    if column_reference_result
+        .map_err(|error| ReplayError::new(format!("expected column: {error:?}")))?
+        .column
+        .as_ref()
+        != "kind"
+    {
+        return Err(ReplayError::new("unexpected column_reference_result"));
+    }
+    let operand_result = tokens.operand(&mut QueryCursor::from("$wanted"));
+    if !(matches!(operand_result,Ok(WrittenOperand::Parameter(name)) if name.as_ref()=="wanted")) {
+        return Err(ReplayError::new("unexpected operand_result"));
+    }
+    let function_result = tokens.function(&mut QueryCursor::from("concat(a,b)"));
+    if function_result
+        .map_err(|error| ReplayError::new(format!("expected function: {error:?}")))?
+        .arguments
+        .len()
+        != 2
+    {
+        return Err(ReplayError::new("unexpected function_result"));
+    }
+    let call_result = tokens.call(&mut QueryCursor::from("keep(nodes=rows)"));
+    if call_result
+        .map_err(|error| ReplayError::new(format!("expected call: {error:?}")))?
+        .arguments
+        .len()
+        != 1
+    {
+        return Err(ReplayError::new("unexpected call_result"));
+    }
     let expressions = ryo_ryoql::query_syntax::factory::new(tokens, Off);
-    let expression_result = expressions.expression(&mut LocatingSlice::new("select * from nodes"));
-    assert!(matches!(expression_result, Ok(Expression::Select(_))));
+    let expression_result = expressions.expression(&mut QueryCursor::from("select * from nodes"));
+    if !(matches!(expression_result, Ok(Expression::Select(_)))) {
+        return Err(ReplayError::new("unexpected expression_result"));
+    }
     let lines = ryo_ryoql::program_line::factory::new(
         expressions,
         ryo_ryoql::query_tokens::factory::new(Off),
         Off,
     );
-    let line_result = lines.line(&mut LocatingSlice::new("let x=keep();"));
-    assert!(matches!(line_result, Ok(ProgramLine::Step(_))));
-    let parsed = lines.fragment_line(&mut LocatingSlice::new("return x;"));
-    assert!(matches!(parsed, Ok(FragmentLine::Return(_))));
+    let line_result = lines.line(&mut QueryCursor::from("let x=keep();"));
+    if !(matches!(line_result, Ok(ProgramLine::Step(_)))) {
+        return Err(ReplayError::new("unexpected line_result"));
+    }
+    let parsed = lines.fragment_line(&mut QueryCursor::from("return x;"));
+    if !(matches!(parsed, Ok(FragmentLine::Return(_)))) {
+        return Err(ReplayError::new("unexpected parsed"));
+    }
+    Ok(())
 }

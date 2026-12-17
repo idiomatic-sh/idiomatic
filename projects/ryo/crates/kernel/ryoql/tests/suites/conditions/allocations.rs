@@ -3,8 +3,9 @@ use crate::support::syntax::builder;
 use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
+use ryo_ryoql::check::interface::CheckServicePort as _;
 use ryo_ryoql::check::types::QueryRequest;
-use ryo_ryoql::conditions::interface::ConditionsServicePort;
+use ryo_ryoql::conditions::interface::ConditionsServicePort as _;
 use ryo_ryoql::query_tokens::types::QueryView;
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 

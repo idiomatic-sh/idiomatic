@@ -10,6 +10,7 @@ use crate::program::types::WrittenObservation;
 use crate::query_tokens::types::QuerySpan;
 
 /// One line of a program, before the lines are put together.
+#[derive(Debug)]
 pub enum ProgramLine {
     /// An import declaration.
     Import(ImportDeclaration),
@@ -24,6 +25,7 @@ pub enum ProgramLine {
 }
 
 /// One fragment module line before the module document is assembled.
+#[derive(Debug)]
 pub enum FragmentLine {
     /// A module dependency declaration.
     Import(ImportDeclaration),

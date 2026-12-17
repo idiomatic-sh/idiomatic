@@ -10,10 +10,6 @@ use crate::query_tokens::types::QueryTraceSite;
 use crate::query_tokens::types::StepName;
 use crate::remapping::types::ParameterCheck;
 
-///
-/// # Errors
-/// Returns the located diagnostic for an invalid invocation.
-
 /// Binds a call's named inputs and scalar parameters to a fragment signature.
 pub trait BindingServicePort: Send + Sync {
     /// Binds a call's named inputs and scalar parameters to a fragment signature.

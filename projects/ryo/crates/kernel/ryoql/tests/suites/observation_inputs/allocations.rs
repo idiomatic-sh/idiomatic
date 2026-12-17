@@ -1,11 +1,10 @@
 //! Exercise observation inputs on a checked query fixture.
-use crate::support::syntax::builder;
 use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
 use ryo_operators::prepare::types::StepScope;
 use ryo_ryoql::check::types::BoundObservationInput;
-use ryo_ryoql::observation_inputs::interface::ObservationInputsServicePort;
+use ryo_ryoql::observation_inputs::interface::ObservationInputsServicePort as _;
 use std::collections::BTreeSet;
 
 #[test]
@@ -30,6 +29,7 @@ fn allocation_budget() {
             seen.len()
         });
     }
+    drop(seen);
     let after = HeapStats::get();
     let allocated = after.total_blocks - before.total_blocks;
     assert!(allocated <= 1, "allocated {allocated} blocks");

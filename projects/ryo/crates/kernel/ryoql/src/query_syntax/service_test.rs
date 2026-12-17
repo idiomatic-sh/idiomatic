@@ -14,6 +14,8 @@ use crate::query_syntax::types::SourceReference;
 use crate::query_syntax::types::WrittenFunction;
 use crate::query_syntax::types::WrittenOperand;
 use crate::query_syntax::types::WrittenTest;
+use crate::query_tokens::types::GrammarFault;
+use crate::query_tokens::types::QueryCursor;
 use crate::query_tokens::types::QueryView;
 use crate::query_tokens::types::WrittenLiteral;
 use crate::query_tokens::types::WrittenParameter;
@@ -22,9 +24,6 @@ use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::ColumnName;
-use winnow::error::ContextError;
-use winnow::error::ErrMode;
-use winnow::stream::LocatingSlice;
 
 /// The test at `place` of a select's `where`, which the row writes with no `or`.
 fn test_at(select: &Select, place: usize) -> &Filter {
@@ -316,12 +315,12 @@ fn where_is_optional_but_a_written_where_requires_a_condition() {
     assert_eq!(select.filters, Vec::<Condition>::new());
     for suffix in [" where", " where ", " where kind ="] {
         let expression = format!("select * from \"function\"{suffix};");
-        let mut input = LocatingSlice::new(expression.as_str());
+        let mut input = QueryCursor::from(expression.as_str());
         assert!(
             matches!(
                 crate::query_syntax::factory::new(crate::query_tokens::factory::new(Off), Off)
                     .expression(&mut input),
-                Err(ErrMode::Cut(_))
+                Err(GrammarFault::Cut)
             ),
             "a written where cannot backtrack into a call for {suffix:?}"
         );
@@ -346,16 +345,16 @@ fn expression_balances_both_alternatives_and_a_refusal() {
         kit.clone(),
     );
     assert!(matches!(
-        reader.expression(&mut LocatingSlice::new("select * from rows")),
+        reader.expression(&mut QueryCursor::from("select * from rows")),
         Ok(Expression::Select(_))
     ));
     assert!(matches!(
-        reader.expression(&mut LocatingSlice::new("keep()")),
+        reader.expression(&mut QueryCursor::from("keep()")),
         Ok(Expression::Call(_))
     ));
     assert!(matches!(
-        reader.expression(&mut LocatingSlice::new("keep(")),
-        Err(ErrMode::Backtrack(_))
+        reader.expression(&mut QueryCursor::from("keep(")),
+        Err(GrammarFault::Backtrack)
     ));
     let snapshot = kit.snapshot().expect("balanced expressions");
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -365,15 +364,13 @@ fn expression_balances_both_alternatives_and_a_refusal() {
     );
 }
 
-fn check(
-    service: &impl for<'i> QuerySyntaxServicePort<LocatingSlice<&'i str>, ErrMode<ContextError>>,
-) {
-    let mut source = LocatingSlice::new("rows() tail");
+fn check(service: &impl for<'i> QuerySyntaxServicePort<QueryCursor<'i>, GrammarFault>) {
+    let mut source = QueryCursor::from("rows() tail");
     let _parsed = service.expression(&mut source).expect("accepted");
-    assert_eq!(*source, " tail");
+    assert_eq!(<&str>::from(source), " tail");
     assert!(matches!(
-        service.expression(&mut LocatingSlice::new("!")),
-        Err(ErrMode::Backtrack(_))
+        service.expression(&mut QueryCursor::from("!")),
+        Err(GrammarFault::Backtrack)
     ));
 }
 #[test]

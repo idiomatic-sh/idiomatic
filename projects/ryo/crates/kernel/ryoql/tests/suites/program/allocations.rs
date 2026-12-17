@@ -3,9 +3,9 @@ use crate::support::syntax::builder;
 use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
-use ryo_ryoql::program::interface::ProgramServicePort;
+use ryo_ryoql::program::interface::ProgramServicePort as _;
 use ryo_ryoql::query_tokens::types::StepIdentified;
-use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 const ROOT: &str =
     r#"let hits=select * from "function" where kind="node"; emit hits subject file key(file);"#;
 #[test]
@@ -14,7 +14,7 @@ fn allocation_budget() {
         return;
     }
     let service = ryo_ryoql::program::factory::new(Off);
-    let mut program = builder::reader().read(ROOT.into()).expect("root");
+    let mut program = builder::reader(Off).read(ROOT.into()).expect("root");
     program.emit.step.1 = StepIdentified::Unassigned;
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();

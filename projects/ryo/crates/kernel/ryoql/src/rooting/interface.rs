@@ -5,7 +5,6 @@ use crate::linking::errors::LinkingError;
 use crate::program::types::FragmentProgram;
 use crate::program::types::WrittenProgram;
 use crate::query_tokens::types::QuerySourceId;
-use crate::rooting::interface::RootingServicePort;
 use std::collections::BTreeMap;
 
 /// Assigns root source locations to parser nodes not already attributed to fragments.

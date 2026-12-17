@@ -69,19 +69,33 @@ use std::sync::Arc;
 /// Retains the dependencies selected by the caller.
 #[derive(Debug)]
 pub(super) struct CheckService<S, C, O, T, V, A, B, D, F, G, L, M, R, I> {
+    /// Read root and fragment documents.
     syntax: S,
+    /// Resolve built-in relation descriptions.
     catalog: C,
+    /// Look up registered operations.
     operators: O,
+    /// Locate bound comparison sites.
     conditions: T,
+    /// Validate observation inputs.
     inputs: V,
+    /// Check references and argument types.
     validation: A,
+    /// Bind fragment arguments to parameters.
     binding: B,
+    /// Check fragment names and imports.
     checking: D,
+    /// Expand hygienic fragment calls.
     expanding: F,
+    /// Resolve module targets and traces.
     linking: G,
+    /// Inspect operator input and output shapes.
     operation_shapes: L,
+    /// Rewrite references after expansion.
     remapping: M,
+    /// Attribute the root and assign identities.
     rooting: R,
+    /// Record calls for the selected instrumentation kit.
     instruments: I,
 }
 impl<
@@ -101,6 +115,7 @@ impl<
     I: Instruments,
 > CheckService<S, C, O, T, V, A, B, D, F, G, L, M, R, I>
 {
+    /// Retain the selected dependencies for subsequent requests.
     pub(super) const fn new(
         syntax: S,
         catalog: C,
@@ -398,7 +413,7 @@ impl<
             LinkingError::from(Refusal {
                 source_id: source,
                 span: call.span,
-                trace: trace,
+                trace,
                 message: format!("query module `{}` was not parsed", source.as_ref()),
             })
         })?;

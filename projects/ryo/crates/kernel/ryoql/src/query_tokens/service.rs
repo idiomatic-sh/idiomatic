@@ -1,6 +1,6 @@
 //! Read arguments, operands, calls, literals and punctuation.
 use super::interface::QueryTokensServicePort;
-use crate::query_tokens::types::QueryGrammar;
+use crate::query_tokens::types::{GrammarFault, QueryCursor};
 
 use crate::query_syntax::types::Argument;
 use crate::query_syntax::types::ArgumentValue;
@@ -29,8 +29,6 @@ use std::ops::RangeInclusive;
 use winnow::ascii::digit1;
 use winnow::ascii::multispace0;
 use winnow::combinator;
-use winnow::error::ContextError;
-use winnow::error::ErrMode;
 use winnow::prelude::*;
 use winnow::stream::LocatingSlice;
 use winnow::token;
@@ -60,17 +58,89 @@ pub(super) struct QueryTokensService<I> {
     /// Root-selected instrumentation.
     instruments: I,
 }
+impl<'i, I: Instruments> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>
+    for QueryTokensService<I>
+{
+    fn operand(&self, input: &mut QueryCursor<'i>) -> Result<WrittenOperand, GrammarFault> {
+        let mut stream = LocatingSlice::from(*input);
+        let result = self.operand(&mut stream);
+        ryo_ql_syntax_constants::finish(input, stream, result)
+    }
+    fn function(&self, input: &mut QueryCursor<'i>) -> Result<WrittenApplied, GrammarFault> {
+        let mut stream = LocatingSlice::from(*input);
+        let result = self.function(&mut stream);
+        ryo_ql_syntax_constants::finish(input, stream, result)
+    }
+    fn column_reference(
+        &self,
+        input: &mut QueryCursor<'i>,
+    ) -> Result<ColumnReference, GrammarFault> {
+        let mut stream = LocatingSlice::from(*input);
+        let result = self.column_reference(&mut stream);
+        ryo_ql_syntax_constants::finish(input, stream, result)
+    }
+    fn call(&self, input: &mut QueryCursor<'i>) -> Result<Call, GrammarFault> {
+        let mut stream = LocatingSlice::from(*input);
+        let result = self.call(&mut stream);
+        ryo_ql_syntax_constants::finish(input, stream, result)
+    }
+    fn number(&self, input: &mut QueryCursor<'i>) -> Result<Integer, GrammarFault> {
+        let mut stream = LocatingSlice::from(*input);
+        let result = self.number(&mut stream);
+        ryo_ql_syntax_constants::finish(input, stream, result)
+    }
+    fn name_or_string(&self, input: &mut QueryCursor<'i>) -> Result<BareWord<'i>, GrammarFault> {
+        let mut stream = LocatingSlice::from(*input);
+        let result = self.name_or_string(&mut stream);
+        ryo_ql_syntax_constants::finish(input, stream, result)
+    }
+    fn quoted(&self, input: &mut QueryCursor<'i>) -> Result<BareWord<'i>, GrammarFault> {
+        let mut stream = LocatingSlice::from(*input);
+        let result = self.quoted(&mut stream);
+        ryo_ql_syntax_constants::finish(input, stream, result)
+    }
+    fn string(&self, input: &mut QueryCursor<'i>) -> Result<WrittenLiteral, GrammarFault> {
+        let mut stream = LocatingSlice::from(*input);
+        let result = self.string(&mut stream);
+        ryo_ql_syntax_constants::finish(input, stream, result)
+    }
+    fn word(&self, input: &mut QueryCursor<'i>) -> Result<BareWord<'i>, GrammarFault> {
+        let mut stream = LocatingSlice::from(*input);
+        let result = self.word(&mut stream);
+        ryo_ql_syntax_constants::finish(input, stream, result)
+    }
+    fn keyword(
+        &self,
+        expected: Keyword,
+    ) -> impl FnMut(&mut QueryCursor<'i>) -> Result<BareWord<'i>, GrammarFault> {
+        let mut parser = self.keyword(expected);
+        move |input| {
+            let mut stream = LocatingSlice::from(*input);
+            let result = parser(&mut stream);
+            ryo_ql_syntax_constants::finish(input, stream, result)
+        }
+    }
+    fn mark(
+        &self,
+        expected: Mark,
+    ) -> impl FnMut(&mut QueryCursor<'i>) -> Result<BareWord<'i>, GrammarFault> {
+        let mut parser = self.mark(expected);
+        move |input| {
+            let mut stream = LocatingSlice::from(*input);
+            let result = parser(&mut stream);
+            ryo_ql_syntax_constants::finish(input, stream, result)
+        }
+    }
+}
 impl<I: Instruments> QueryTokensService<I> {
     /// Record operation calls with the selected instruments.
     #[must_use = "use this reader for syntax operations"]
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
-}
-impl<'i, I: Instruments> QueryTokensServicePort<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>
-    for QueryTokensService<I>
-{
-    fn operand(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenOperand> {
+
+    /// One side of a comparison: a parameter, a text, a number, a function's call or a column.
+    fn operand(&self, input: &mut LocatingSlice<&str>) -> ModalResult<WrittenOperand> {
         let parse_parameter = |cursor: &mut LocatingSlice<_>| self.parameter(cursor);
         let parse_string = |cursor: &mut LocatingSlice<_>| self.string(cursor);
         let parse_number = |cursor: &mut LocatingSlice<_>| self.number(cursor);
@@ -85,7 +155,8 @@ impl<'i, I: Instruments> QueryTokensServicePort<'i, LocatingSlice<&'i str>, ErrM
         ))
         .parse_next(input)
     }
-    fn function(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenApplied> {
+    /// `concat(a, b)`, `pascal(pkg)`: a function applied to operands.
+    fn function(&self, input: &mut LocatingSlice<&str>) -> ModalResult<WrittenApplied> {
         let parse_operand = |cursor: &mut LocatingSlice<_>| self.operand(cursor);
         let ((function, arguments), span) = (
             combinator::terminated(
@@ -112,7 +183,8 @@ impl<'i, I: Instruments> QueryTokensServicePort<'i, LocatingSlice<&'i str>, ErrM
             span: SourceExtent(span).into(),
         })
     }
-    fn column_reference(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<ColumnReference> {
+    /// `alias.column`, or `column`; a column is a word or a string.
+    fn column_reference(&self, input: &mut LocatingSlice<&str>) -> ModalResult<ColumnReference> {
         let parse_name_or_string = |cursor: &mut LocatingSlice<_>| self.name_or_string(cursor);
         let can_qualify = !input.starts_with('"');
         let name = self.name_or_string(input)?;
@@ -131,7 +203,8 @@ impl<'i, I: Instruments> QueryTokensServicePort<'i, LocatingSlice<&'i str>, ErrM
             column: ColumnName::from(name.0.to_owned()),
         })
     }
-    fn call(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Call> {
+    /// `name(argument=value, ...)`.
+    fn call(&self, input: &mut LocatingSlice<&str>) -> ModalResult<Call> {
         let parse_word = |cursor: &mut LocatingSlice<_>| self.word(cursor);
         let parse_argument = |cursor: &mut LocatingSlice<_>| self.argument(cursor);
         let point = concat!(module_path!(), stringify!(::call)).into();
@@ -152,29 +225,34 @@ impl<'i, I: Instruments> QueryTokensServicePort<'i, LocatingSlice<&'i str>, ErrM
             })
         })
     }
-    fn number(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Integer> {
+    /// A whole number.
+    fn number(&self, input: &mut LocatingSlice<&str>) -> ModalResult<Integer> {
         digit1
             .try_map(str::parse::<i64>)
             .map(Integer::from)
             .parse_next(input)
     }
-    fn name_or_string(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
+    /// A word, or a string in quotes: how a column or a key is written.
+    fn name_or_string<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
         let parse_quoted = |cursor: &mut LocatingSlice<_>| self.quoted(cursor);
         let parse_word = |cursor: &mut LocatingSlice<_>| self.word(cursor);
         combinator::alt((parse_quoted, parse_word)).parse_next(input)
     }
-    fn quoted(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
+    /// Borrow a quoted spelling until its owning AST field is known.
+    fn quoted<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
         combinator::delimited('"', token::take_till(0.., '"'), '"')
             .map(BareWord)
             .parse_next(input)
     }
-    fn string(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenLiteral> {
+    /// Store a text literal in the returned AST.
+    fn string(&self, input: &mut LocatingSlice<&str>) -> ModalResult<WrittenLiteral> {
         let parse_quoted = |cursor: &mut LocatingSlice<_>| self.quoted(cursor);
         parse_quoted
             .map(|value| WrittenLiteral(Box::from(value.0)))
             .parse_next(input)
     }
-    fn word(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
+    /// Letters, digits, `_` and `-`: `trait-files`, `max-lines`, `emit`.
+    fn word<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
         let bytes = input.as_bytes();
         let end = bytes
             .iter()
@@ -185,7 +263,8 @@ impl<'i, I: Instruments> QueryTokensServicePort<'i, LocatingSlice<&'i str>, ErrM
         }
         Ok(BareWord(input.next_slice(end)))
     }
-    fn keyword(
+    /// Compare only the expected spelling when alternatives try a keyword. A longer word with this prefix belongs to the next alternative, and must leave the stream untouched.
+    fn keyword<'i>(
         &self,
         expected: Keyword,
     ) -> impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
@@ -203,7 +282,8 @@ impl<'i, I: Instruments> QueryTokensServicePort<'i, LocatingSlice<&'i str>, ErrM
             }
         }
     }
-    fn mark(
+    /// A mark of more than one character.
+    fn mark<'i>(
         &self,
         expected: Mark,
     ) -> impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
@@ -213,9 +293,8 @@ impl<'i, I: Instruments> QueryTokensServicePort<'i, LocatingSlice<&'i str>, ErrM
                 .parse_next(input)
         }
     }
-}
-impl<I: Instruments> QueryTokensService<I> {
-    fn argument<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Argument> {
+    /// One named argument of a call, `name = value` or `name: value`.
+    fn argument(&self, input: &mut LocatingSlice<&str>) -> ModalResult<Argument> {
         let parse_name_or_string = |cursor: &mut LocatingSlice<_>| self.name_or_string(cursor);
         let parse_value = |cursor: &mut LocatingSlice<_>| self.value(cursor);
         let (name, value) = (
@@ -231,7 +310,8 @@ impl<I: Instruments> QueryTokensService<I> {
             value,
         })
     }
-    fn value<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<ArgumentValue> {
+    /// The value of an argument: a text, a number, a parameter, a list, a map or a word.
+    fn value(&self, input: &mut LocatingSlice<&str>) -> ModalResult<ArgumentValue> {
         let parse_string = |cursor: &mut LocatingSlice<_>| self.string(cursor);
         let parse_number = |cursor: &mut LocatingSlice<_>| self.number(cursor);
         let parse_parameter = |cursor: &mut LocatingSlice<_>| self.parameter(cursor);
@@ -258,7 +338,8 @@ impl<I: Instruments> QueryTokensService<I> {
         ))
         .parse_next(input)
     }
-    fn parameter<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenParameter> {
+    /// `$name`.
+    fn parameter(&self, input: &mut LocatingSlice<&str>) -> ModalResult<WrittenParameter> {
         let parse_word = |cursor: &mut LocatingSlice<_>| self.word(cursor);
         combinator::preceded('$', parse_word)
             .map(|name| WrittenParameter(Box::from(name.0)))
@@ -266,15 +347,16 @@ impl<I: Instruments> QueryTokensService<I> {
     }
 }
 
-/// Type family used by all productions in a grammar.
-pub trait QueryTokensEnv: Send + Sync {
-    /// Current input position.
-    type Cursor<'i>;
-    /// Recoverable or committed failure.
-    type Fault;
+impl<'i> From<&'i str> for QueryCursor<'i> {
+    fn from(original: &'i str) -> Self {
+        Self {
+            original: original.into(),
+            remaining: original.into(),
+        }
+    }
 }
-
-impl QueryTokensEnv for QueryGrammar {
-    type Cursor<'i> = LocatingSlice<&'i str>;
-    type Fault = ErrMode<ContextError>;
+impl<'i> From<QueryCursor<'i>> for &'i str {
+    fn from(cursor: QueryCursor<'i>) -> Self {
+        cursor.remaining.into()
+    }
 }

@@ -5,6 +5,7 @@ use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::QueryTraceSite;
 use std::sync::Arc;
 /// Target and complete trace for a call crossing a module boundary.
+#[derive(Debug)]
 pub struct LinkedCall {
     /// Resolved module identity.
     pub target: QuerySourceId,
@@ -14,13 +15,19 @@ pub struct LinkedCall {
 
 /// Source and import whose target must be resolved.
 pub(crate) struct ImportSource<'a> {
+    /// Source document declaring the import.
     pub source: &'a QuerySourceId,
+    /// Import declaration identifying the target.
     pub import: &'a ImportDeclaration,
 }
 /// The source location and cause of a refusal.
 pub(crate) struct Refusal<'a, T> {
+    /// Document containing the refusal.
     pub source_id: &'a QuerySourceId,
+    /// Byte range in the original source.
     pub span: QuerySpan,
+    /// Import and call path from the root.
     pub trace: &'a [QueryTraceSite],
+    /// Explanation of the refusal.
     pub message: T,
 }

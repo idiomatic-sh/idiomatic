@@ -21,6 +21,7 @@ pub enum ParameterType {
 }
 
 /// Unchecked name and text of one input document.
+#[derive(Debug)]
 pub struct ModuleText<'a> {
     /// Logical identifier.
     pub id: QueryView<'a>,

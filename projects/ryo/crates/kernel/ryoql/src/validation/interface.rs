@@ -1,4 +1,4 @@
-//! CheckServicePort the linked program against its original request.
+//! `CheckServicePort` the linked program against its original request.
 use super::errors::ValidationError;
 use crate::check::types::PlanParameter;
 use crate::check::types::QueryRequest;

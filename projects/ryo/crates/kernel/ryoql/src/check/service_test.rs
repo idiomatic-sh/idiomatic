@@ -1,6 +1,6 @@
 //! Real source checks, origin projection and recording across admission services.
 use super::errors::CheckError;
-use super::interface::CheckServicePort;
+use super::interface::CheckServicePort as _;
 use crate::cases_test as cases;
 use crate::cases_test::FRAGMENT;
 use crate::cases_test::IMPORT;

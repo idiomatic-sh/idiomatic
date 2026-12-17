@@ -5,8 +5,8 @@ use ryo_ryoql::binding::types::Bindings;
 use ryo_ryoql::query_syntax::types::Expression;
 use ryo_ryoql::query_tokens::types::QuerySourceId;
 use ryo_ryoql::query_tokens::types::QueryView;
-use ryo_ryoql::remapping::interface::RemappingServicePort;
-use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use ryo_ryoql::remapping::interface::RemappingServicePort as _;
+use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use std::collections::BTreeMap;
 const ROOT: &str =
     r#"let hits=select * from "function" where kind="node"; emit hits subject file key(file);"#;
@@ -14,7 +14,7 @@ const ROOT: &str =
 fn public_contract() {
     let service = ryo_ryoql::remapping::factory::new(Off);
     let id = QuerySourceId::from(QueryView::from("sample"));
-    let mut program = builder::reader().read(ROOT.into()).expect("root");
+    let mut program = builder::reader(Off).read(ROOT.into()).expect("root");
     let Expression::Select(select) = &mut program.steps[0].expression else {
         panic!("select")
     };

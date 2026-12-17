@@ -2,7 +2,7 @@
 use super::super::Behavior;
 use cucumber::{given, then, when};
 use instrumentation::Off;
-use ryo_ryoql::check::{interface::CheckServicePort, types::QueryRequest};
+use ryo_ryoql::check::{interface::CheckServicePort as _, types::QueryRequest};
 use ryo_ryoql::query_tokens::types::QueryView;
 use ryo_ryoql::ryo_ql_syntax::errors::QueryBundleError;
 /// Resolve a named legacy fixture into the query it originally supplied.

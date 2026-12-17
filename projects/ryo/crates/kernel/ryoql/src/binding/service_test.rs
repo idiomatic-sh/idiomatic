@@ -1,5 +1,5 @@
 //! A call's arguments are read as the types their parameters declare, and bound parameters are substituted.
-use super::interface::BindingServicePort;
+use super::interface::BindingServicePort as _;
 use crate::binding::types::BoundArguments;
 use crate::binding::types::FragmentBindingKey;
 use crate::cases_test as cases;
@@ -12,7 +12,7 @@ use crate::query_syntax::types::WrittenOperand;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QueryView;
 use crate::remapping::types::ParameterCheck;
-use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::cells::types::Integer;

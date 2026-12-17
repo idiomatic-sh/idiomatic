@@ -1,6 +1,6 @@
 //! Replay a truncated assignment refusal and compare checked syntax paths with pinned linked plans.
 use super::check;
-use super::ryo_ql_syntax::ReadReplay;
+
 use crate::fixtures;
 use ryo_operators::compare::types::SourceAlias;
 use ryo_replay::{
@@ -176,7 +176,7 @@ fn verify_plan(
     expected: &str,
 ) -> Result<(), ReplayError> {
     let query = output.map_err(|err| ReplayError::new(err.to_string()))?;
-    if <&str>::from(QueryView::from((&query.source).as_ref())) != source_id {
+    if <&str>::from(QueryView::from(query.source.as_ref())) != source_id {
         return Err(ReplayError::new(format!(
             "expected {source_id}, got {}",
             query.source
@@ -200,7 +200,7 @@ fn verify_plan(
                 format!(
                     "{}:{}",
                     col.name.as_ref(),
-                    <&str>::from(QueryView::from((&col.kind).as_ref()))
+                    <&str>::from(QueryView::from(col.kind.as_ref()))
                 )
             })
             .collect::<Vec<_>>()
@@ -253,7 +253,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for SyntaxPathRe
                     roots.len()
                 ))
             })?;
-        if capture.operation_count(Self::OPERATION)? != 4 {
+        if capture.operation_count(<Self as ReplayCase<RecordingKit, I>>::OPERATION)? != 4 {
             return Err(ReplayError::new(
                 "syntax path operation count must match the four captured roots",
             ));
@@ -331,7 +331,7 @@ impl<I: ProgramTextServicePort + 'static> ReplayCase<RecordingKit, I> for Progra
     where
         Self::Prepared: 'a,
     {
-        <ReadReplay as ReplayCase<RecordingKit, I>>::verify(expected, actual, checks);
+        super::ryo_ql_syntax::verify_ryo_ql_syntax(expected, vec![actual], checks);
     }
 }
 
@@ -442,7 +442,7 @@ impl<I: ProgramTextServicePort + 'static> ReplayCase<RecordingKit, I> for Module
                         format!(
                             "{}={}",
                             column.name.as_ref(),
-                            <&str>::from(QueryView::from((&column.kind).as_ref()))
+                            <&str>::from(QueryView::from(column.kind.as_ref()))
                         )
                     })
                     .collect::<Vec<_>>()

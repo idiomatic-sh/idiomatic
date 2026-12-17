@@ -150,8 +150,8 @@ fn remap_operand(
             let value = parameters.0.get(parameter.as_ref()).ok_or_else(|| {
                 LinkingError::from(Refusal {
                     source_id: source,
-                    span: span,
-                    trace: trace,
+                    span,
+                    trace,
                     message: format!("fragment parameter `${}` was not bound", parameter.as_ref()),
                 })
             })?;
@@ -165,8 +165,8 @@ fn remap_operand(
                 | ArgumentValue::Map(_) => {
                     return Err(LinkingError::from(Refusal {
                         source_id: source,
-                        span: span,
-                        trace: trace,
+                        span,
+                        trace,
                         message: LinkFault::InvalidFilterParameter,
                     }));
                 }

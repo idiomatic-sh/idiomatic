@@ -1,5 +1,5 @@
 //! A fragment's parameters are replaced by what its call binds them to, and a parameter nothing binds is refused.
-use super::interface::RemappingServicePort;
+use super::interface::RemappingServicePort as _;
 use crate::binding::types::Bindings;
 use crate::binding::types::FragmentBindingKey;
 use crate::cases_test as cases;
@@ -12,7 +12,7 @@ use crate::query_syntax::types::WrittenOperand;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::QueryView;
-use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::cells::types::Integer;

@@ -6,6 +6,7 @@ use crate::query_tokens::types::QueryView;
 use crate::query_tokens::types::StepIdentified;
 use crate::query_tokens::types::StepIdentity;
 use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
+use crate::ryo_ql_syntax::schema::CatalogDigest;
 use crate::ryo_ql_syntax::schema::CatalogIdentity;
 use crate::ryo_ql_syntax::schema::QueryModuleCatalog;
 use instrumentation::Off;

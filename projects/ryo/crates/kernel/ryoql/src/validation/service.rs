@@ -1,4 +1,4 @@
-//! CheckServicePort step references, parameters, observations, and non-catalog relation declarations.
+//! `CheckServicePort` step references, parameters, observations, and non-catalog relation declarations.
 use super::errors;
 use super::errors::ValidationError;
 use super::interface::ValidationServicePort;
@@ -32,7 +32,6 @@ use crate::query_tokens::types::QueryView;
 use crate::query_tokens::types::StepIdentified;
 use crate::query_tokens::types::StepIdentity;
 use crate::query_tokens::types::StepName;
-use crate::validation::errors::ValidationError;
 use crate::validation::types::DeclaredRelationStatus;
 use crate::validation::types::Known;
 use instrumentation::Instruments;
@@ -352,7 +351,7 @@ fn check_step_reference(
     }
 }
 
-/// CheckServicePort all matching declarations before falling back to the built-in catalog.
+/// `Check` all matching declarations before falling back to the built-in catalog.
 fn check_declared_relation(
     text: QueryView<'_>,
     known: &Known<'_>,
@@ -451,7 +450,7 @@ fn check_required_arguments(call: &Call, shape: &OperationShape) -> Result<(), V
     Ok(())
 }
 
-/// CheckServicePort parameter declarations throughout a filter expression.
+/// `Check` parameter declarations throughout a filter expression.
 fn check_conditions(
     conditions: &[Condition],
     parameters: &[ParameterDeclaration],
@@ -470,7 +469,7 @@ fn check_conditions(
     Ok(())
 }
 
-/// CheckServicePort parameter references in a scalar, list or map argument.
+/// `Check` parameter references in a scalar, list or map argument.
 fn check_value(
     value: &ArgumentValue,
     parameters: &[ParameterDeclaration],

@@ -1,4 +1,4 @@
-//! The checks of a catalog's fragments, in the order a link makes them: each fragment's step names, signature and
+//! Validate fragment signatures, import targets and cycles in catalog order.
 use crate::checking::types::FragmentChecks;
 use crate::checking::types::ImportIndex;
 use crate::linking::errors::LinkingError;
@@ -8,10 +8,7 @@ use crate::query_tokens::types::QuerySourceId;
 use crate::ryo_ql_syntax::schema::RyoQlQuery;
 use std::collections::BTreeMap;
 
-/// aliases, stopping at the first refused; then each fragment's import targets against the bundle's modules; then the
-/// import cycles among the fragments.
-
-/// The checks of a catalog's fragments, in the order a link makes them: each fragment's step names, signature and
+/// Validate fragment signatures, import targets and cycles in catalog order.
 pub trait CheckingServicePort: Send + Sync {
     /// The checks of a catalog's fragments, in the order a link makes them: each fragment's step names, signature and
     /// aliases, stopping at the first refused; then each fragment's import targets against the bundle's modules; then the

@@ -16,9 +16,12 @@ use std::ops::ControlFlow;
 
 /// Visit matching comparisons until the caller has enough evidence.
 struct Match<'a> {
+    /// Step containing the matched comparison.
     step: &'a LetStep,
+    /// Byte range in the original source.
     span: QuerySpan,
 }
+/// Stop at the first matching comparison in the selected step.
 fn visit<'a>(
     conditions: &[Condition],
     word: QueryView<'_>,
@@ -30,18 +33,16 @@ fn visit<'a>(
             Condition::Test(filter) => {
                 let kind = |operand: &WrittenOperand| matches!(operand, WrittenOperand::Column(read) if read.column.as_ref() == crate::ryo_ql_syntax::constants::KIND_COLUMN);
                 let text = |operand: &WrittenOperand| matches!(operand, WrittenOperand::Text(literal) if literal.as_ref() == <&str>::from(word));
-                if (kind(&filter.left) && text(&filter.right))
-                    || (kind(&filter.right) && text(&filter.left))
-                {
-                    if selected
+                if ((kind(&filter.left) && text(&filter.right))
+                    || (kind(&filter.right) && text(&filter.left)))
+                    && selected
                         .replace(Match {
                             step,
                             span: filter.span,
                         })
                         .is_some()
-                    {
-                        return ControlFlow::Break(());
-                    }
+                {
+                    return ControlFlow::Break(());
                 }
             }
             Condition::Any(alternatives) => {

@@ -1,10 +1,9 @@
 //! Exercise query syntax on a checked query fixture.
-use crate::support::syntax::builder;
 use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
-use ryo_ryoql::query_syntax::interface::QuerySyntaxServicePort;
-use winnow::stream::LocatingSlice;
+use ryo_ryoql::query_syntax::interface::QuerySyntaxServicePort as _;
+use ryo_ryoql::query_tokens::types::QueryCursor;
 
 #[test]
 fn allocation_budget() {
@@ -17,9 +16,9 @@ fn allocation_budget() {
     let before = HeapStats::get();
     {
         let _answer = std::hint::black_box({
-            let mut input = LocatingSlice::new("rows() tail");
+            let mut input = QueryCursor::from("rows() tail");
             let _parsed = service.expression(&mut input).expect("read prefix");
-            *input
+            <&str>::from(input)
         });
     }
     let after = HeapStats::get();

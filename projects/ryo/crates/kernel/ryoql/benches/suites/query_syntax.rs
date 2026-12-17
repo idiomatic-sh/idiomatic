@@ -55,7 +55,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for QuerySyntaxR
                         Expression::Call(call) => rows.push(format!(
                             "query_syntax\t{id}\t{}\tcall\t{}",
                             step.name.0,
-                            <&str>::from(QueryView::from((&call.name).as_ref()))
+                            <&str>::from(QueryView::from(call.name.as_ref()))
                         )),
                     }
                 }
@@ -91,10 +91,10 @@ impl<I: RyoQlSyntaxServicePort + 'static> ReplayCase<RecordingKit, I> for Expres
         {
             let mut fields = vec![
                 String::from("written-call"),
-                <&str>::from(QueryView::from((&call.name).as_ref())).to_owned(),
+                <&str>::from(QueryView::from(call.name.as_ref())).to_owned(),
             ];
             for arg in &call.arguments {
-                fields.push(<&str>::from(QueryView::from((&arg.name).as_ref())).to_owned());
+                fields.push(<&str>::from(QueryView::from(arg.name.as_ref())).to_owned());
                 if let ArgumentValue::Text(text) = &arg.value {
                     fields.push(<&str>::from(QueryView::from((text).as_ref())).to_owned());
                 } else {

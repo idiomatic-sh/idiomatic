@@ -90,7 +90,7 @@ fn an_import_of_a_blank_module_id_is_refused_at_the_import() {
 fn a_located_refusal_keeps_its_source_span_and_message() {
     let error = &subject(Scenario::LocatedRefusal).expect_err("original case is refused");
     assert!(
-        matches!(error, LinkingError::Located { origin, message } if origin.span == fixture_span() && <&str>::from(QueryView::from((&origin.source_id).as_ref())) == "root" && message.as_ref() == "refused")
+        matches!(error, LinkingError::Located { origin, message } if origin.span == fixture_span() && <&str>::from(QueryView::from(origin.source_id.as_ref())) == "root" && message.as_ref() == "refused")
     );
 }
 
@@ -152,8 +152,7 @@ fn check(service: &impl LinkingServicePort) {
     assert_eq!(
         service
             .link_call(&id, &import(" "), fixture_span(), &[])
-            .err()
-            .expect("blank target")
+            .expect_err("blank target")
             .to_string(),
         "invalid module id: query source id is blank"
     );

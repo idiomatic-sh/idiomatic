@@ -1,5 +1,5 @@
 //! Modules are checked for repeated step names and import aliases before any call is expanded.
-use super::interface::CheckingServicePort;
+use super::interface::CheckingServicePort as _;
 use crate::cases_test as cases;
 use crate::cases_test::IMPORT;
 use crate::check::errors::CheckError;
@@ -21,7 +21,7 @@ use crate::query_tokens::types::StepSpelling;
 use crate::query_tokens::types::WrittenLiteral;
 use crate::query_tokens::types::WrittenName;
 use crate::query_tokens::types::WrittenRelation;
-use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_operators::compare::types::SourceAlias;

@@ -22,7 +22,7 @@ fn validate_input_columns(input: &BoundObservationInput) -> Result<(), Observati
     Ok(())
 }
 
-/// CheckServicePort bound names and column uniqueness within the request.
+/// `Check` bound names and column uniqueness within the request.
 #[derive(Debug)]
 pub(super) struct ObservationInputsService<I> {
     /// Instruments supplied by the checker.

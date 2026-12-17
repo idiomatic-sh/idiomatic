@@ -48,12 +48,12 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for CheckingRepl
                         original.replacen(&mutations.checking_from, &mutations.checking_to, 1);
                     found = changed != original;
                     QueryModuleSource::try_from(ModuleText {
-                        id: id,
+                        id,
                         text: changed.as_str().into(),
                     })
                 } else {
                     QueryModuleSource::try_from(ModuleText {
-                        id: id,
+                        id,
                         text: source.text,
                     })
                 }
@@ -63,7 +63,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for CheckingRepl
         if !found {
             return Err(ReplayError::new("captured output declaration changed"));
         }
-        let catalog = QueryModuleCatalog::try_from(Vec::from(documents))
+        let catalog = QueryModuleCatalog::try_from(documents)
             .map_err(|error| ReplayError::new(error.to_string()))?;
         request.text = RyoQlQuery::try_from(QueryBundle {
             id: primary_id.as_str().into(),
@@ -114,7 +114,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for CheckingRepl
                             format!(
                                 "{}={}",
                                 col.name.as_ref(),
-                                <&str>::from(QueryView::from((&col.kind).as_ref()))
+                                <&str>::from(QueryView::from(col.kind.as_ref()))
                             )
                         })
                         .collect::<Vec<_>>()

@@ -1,10 +1,11 @@
 //! Every original grammar production, keyword and punctuation mark has a working example.
 use crate::program_line::interface::ProgramLineServicePort as _;
-use crate::program_text::interface::ProgramTextServicePort;
+use crate::program_text::interface::ProgramTextServicePort as _;
 use crate::query_syntax::interface::QuerySyntaxServicePort as _;
 use crate::query_tokens::interface::QueryTokensServicePort as _;
 use crate::query_tokens::types::Keyword;
 use crate::query_tokens::types::Mark;
+use crate::query_tokens::types::{GrammarFault, QueryCursor};
 use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
 use crate::ryo_ql_syntax::service_test::GRAMMAR;
 use instrumentation::Off;
@@ -75,10 +76,10 @@ enum Coverage {
 /// Whether the parser fn `name` reads `text` to its end: 0 when it does, 1 when it does not or no parser fn has the name.
 fn misread(name: &str, text: &str) -> usize {
     fn whole<'i, O>(
-        parser: impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<O>,
+        parser: impl FnMut(&mut QueryCursor<'i>) -> Result<O, GrammarFault>,
         text: &'i str,
     ) -> usize {
-        combinator::terminated(parser, eof)
+        combinator::terminated(delegate(parser), eof)
             .parse(LocatingSlice::new(text))
             .map_or(1, |_| 0)
     }
@@ -175,5 +176,23 @@ fn uncovered(coverage: Coverage) -> usize {
                 arms("Keyword::").abs_diff(KEYWORDS.len()) + arms("Mark::").abs_diff(MARKS.len());
             missing + unlisted
         }
+    }
+}
+
+pub(crate) fn read<'i, T>(
+    cursor: &mut QueryCursor<'i>,
+    mut production: impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<T>,
+) -> Result<T, GrammarFault> {
+    let mut input = LocatingSlice::from(*cursor);
+    let result = production(&mut input);
+    ryo_ql_syntax_constants::finish(cursor, input, result)
+}
+fn delegate<'i, T>(
+    mut operation: impl FnMut(&mut QueryCursor<'i>) -> Result<T, GrammarFault>,
+) -> impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<T> {
+    move |input| {
+        let mut cursor = QueryCursor::from(*input);
+        let result = operation(&mut cursor);
+        ryo_ql_syntax_constants::advance(input, cursor, result)
     }
 }

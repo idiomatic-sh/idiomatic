@@ -108,8 +108,7 @@ fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog
             .map_err(|error| ReplayError::new(error.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    QueryModuleCatalog::try_from(Vec::from(fragments))
-        .map_err(|error| ReplayError::new(error.to_string()))
+    QueryModuleCatalog::try_from(fragments).map_err(|error| ReplayError::new(error.to_string()))
 }
 /// Rebuild the two original document bundles and any declared named schema.
 pub(crate) fn documents(capture: &Capture) -> Result<Vec<QueryRequest>, ReplayError> {

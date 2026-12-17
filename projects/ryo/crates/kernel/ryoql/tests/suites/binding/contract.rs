@@ -1,17 +1,17 @@
 //! Exercise binding on a checked query fixture.
 use crate::support::syntax::builder;
 use instrumentation::Off;
-use ryo_ryoql::binding::interface::BindingServicePort;
+use ryo_ryoql::binding::interface::BindingServicePort as _;
 use ryo_ryoql::binding::types::BoundArguments;
 use ryo_ryoql::query_syntax::types::Expression;
 use ryo_ryoql::query_tokens::types::QuerySourceId;
 use ryo_ryoql::query_tokens::types::QueryView;
-use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 #[test]
 fn public_contract() {
     let service = ryo_ryoql::binding::factory::new(Off);
     let id = QuerySourceId::from(QueryView::from("sample"));
-    let parser = builder::reader();
+    let parser = builder::reader(Off);
     let root = parser
         .read(r#"import get from "module"; let hit=get(); emit hit subject file key(file);"#.into())
         .expect("root");

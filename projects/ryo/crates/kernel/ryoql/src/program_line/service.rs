@@ -7,14 +7,17 @@ use crate::program::types::{
 use crate::program_line::types::{FragmentLine, ProgramLine};
 use crate::query_syntax::interface::QuerySyntaxServicePort;
 use crate::query_tokens::interface::QueryTokensServicePort;
+use crate::query_tokens::types::BareWord;
+use crate::query_tokens::types::WrittenLiteral;
 use crate::query_tokens::types::{
-    Attribution, Keyword, ObservationName, QueryGrammar, SourceExtent, StepIdentified, StepName,
-    StepSpelling, TypeName, WrittenName, WrittenParameter,
+    Attribution, Keyword, ObservationName, SourceExtent, StepIdentified, StepName, StepSpelling,
+    TypeName, WrittenName, WrittenParameter,
 };
+use crate::query_tokens::types::{GrammarFault, QueryCursor};
+use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
 use instrumentation::Instruments;
 use ryo_table::table::types::ColumnName;
 use winnow::ascii::{multispace0, multispace1};
-use winnow::error::{ContextError, ErrMode};
 use winnow::prelude::*;
 use winnow::stream::LocatingSlice;
 use winnow::{combinator, token};
@@ -22,6 +25,7 @@ use winnow::{combinator, token};
 /// Read one root or fragment statement.
 #[derive(Debug)]
 pub(super) struct ProgramLineService<D> {
+    /// Grammar components selected at construction.
     readers: D,
 }
 /// Retained grammar collaborators.
@@ -51,13 +55,31 @@ impl<Expressions, Tokens, I: Instruments>
 }
 impl<
     'i,
-    Expressions: for<'s> QuerySyntaxServicePort<LocatingSlice<&'s str>, ErrMode<ContextError>>,
-    Tokens: for<'s> QueryTokensServicePort<'s, LocatingSlice<&'s str>, ErrMode<ContextError>>,
+    Expressions: for<'s> QuerySyntaxServicePort<QueryCursor<'s>, GrammarFault>,
+    Tokens: for<'s> QueryTokensServicePort<'s, QueryCursor<'s>, GrammarFault>,
     I: Instruments,
-> ProgramLineServicePort<LocatingSlice<&'i str>, ErrMode<ContextError>>
+> ProgramLineServicePort<QueryCursor<'i>, GrammarFault>
     for ProgramLineService<ProgramLineReaders<Expressions, Tokens, I>>
 {
-    fn line(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<ProgramLine> {
+    fn line(&self, input: &mut QueryCursor<'i>) -> Result<ProgramLine, GrammarFault> {
+        let mut stream = LocatingSlice::from(*input);
+        let result = self.line(&mut stream);
+        ryo_ql_syntax_constants::finish(input, stream, result)
+    }
+    fn fragment_line(&self, input: &mut QueryCursor<'i>) -> Result<FragmentLine, GrammarFault> {
+        let mut stream = LocatingSlice::from(*input);
+        let result = self.fragment_line(&mut stream);
+        ryo_ql_syntax_constants::finish(input, stream, result)
+    }
+}
+impl<
+    Expressions: for<'i> QuerySyntaxServicePort<QueryCursor<'i>, GrammarFault>,
+    Tokens: for<'i> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFault>,
+    I: Instruments,
+> ProgramLineService<ProgramLineReaders<Expressions, Tokens, I>>
+{
+    /// One line of a program: a parameter declaration, a `let` step or an `emit`.
+    fn line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<ProgramLine> {
         let parse_import_line = |cursor: &mut LocatingSlice<_>| self.import_line(cursor);
         let parse_parameter_line = |cursor: &mut LocatingSlice<_>| self.parameter_line(cursor);
         let parse_observe_line = |cursor: &mut LocatingSlice<_>| self.observe_line(cursor);
@@ -70,7 +92,8 @@ impl<
         ))
         .parse_next(input)
     }
-    fn fragment_line(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<FragmentLine> {
+    /// Parses one import, signature, declaration, step, or return line in a module.
+    fn fragment_line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<FragmentLine> {
         let parse_import_line = |cursor: &mut LocatingSlice<_>| self.import_line(cursor);
         let parse_fragment_input_line =
             |cursor: &mut LocatingSlice<_>| self.fragment_input_line(cursor);
@@ -89,22 +112,13 @@ impl<
         ))
         .parse_next(input)
     }
-}
-impl<
-    Expressions: for<'i> QuerySyntaxServicePort<LocatingSlice<&'i str>, ErrMode<ContextError>>,
-    Tokens: for<'i> QueryTokensServicePort<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
-    I: Instruments,
-> ProgramLineService<ProgramLineReaders<Expressions, Tokens, I>>
-{
-    fn fragment_input_line<'i>(
-        &self,
-        input: &mut LocatingSlice<&'i str>,
-    ) -> ModalResult<FragmentInput> {
-        let parse_word = |cursor: &mut LocatingSlice<_>| self.readers.tokens.word(cursor);
+    /// `input candidates: relation<id: node, file: file, span: span>;`.
+    fn fragment_input_line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<FragmentInput> {
+        let parse_word = self.word();
         let parse_relation_signature =
             |cursor: &mut LocatingSlice<_>| self.relation_signature(cursor);
         let ((name, relation), span) = combinator::delimited(
-            (self.readers.tokens.keyword(Keyword::Input), multispace1),
+            (self.keyword(Keyword::Input), multispace1),
             (
                 combinator::terminated(parse_word, (multispace0, ':', multispace0)),
                 parse_relation_signature,
@@ -119,14 +133,12 @@ impl<
             span: SourceExtent(span).into(),
         })
     }
-    fn fragment_output_line<'i>(
-        &self,
-        input: &mut LocatingSlice<&'i str>,
-    ) -> ModalResult<FragmentLine> {
+    /// `output relation<id: node, file: file, span: span>;`.
+    fn fragment_output_line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<FragmentLine> {
         let parse_relation_signature =
             |cursor: &mut LocatingSlice<_>| self.relation_signature(cursor);
         combinator::delimited(
-            (self.readers.tokens.keyword(Keyword::Output), multispace1),
+            (self.keyword(Keyword::Output), multispace1),
             parse_relation_signature,
             (multispace0, ';'),
         )
@@ -137,14 +149,15 @@ impl<
         })
         .parse_next(input)
     }
-    fn relation_signature<'i>(
+    /// Parses an ordered relation signature with byte spans for each declared column.
+    fn relation_signature(
         &self,
-        input: &mut LocatingSlice<&'i str>,
+        input: &mut LocatingSlice<&str>,
     ) -> ModalResult<RelationSignature> {
-        let parse_word = |cursor: &mut LocatingSlice<_>| self.readers.tokens.word(cursor);
+        let parse_word = self.word();
         let (columns, span) = combinator::delimited(
             (
-                self.readers.tokens.keyword(Keyword::Relation),
+                self.keyword(Keyword::Relation),
                 multispace0,
                 '<',
                 multispace0,
@@ -172,13 +185,11 @@ impl<
             span: SourceExtent(span).into(),
         })
     }
-    fn fragment_return_line<'i>(
-        &self,
-        input: &mut LocatingSlice<&'i str>,
-    ) -> ModalResult<FragmentReturn> {
-        let parse_word = |cursor: &mut LocatingSlice<_>| self.readers.tokens.word(cursor);
+    /// `return step;`.
+    fn fragment_return_line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<FragmentReturn> {
+        let parse_word = self.word();
         let (step, span) = combinator::delimited(
-            (self.readers.tokens.keyword(Keyword::Return), multispace1),
+            (self.keyword(Keyword::Return), multispace1),
             parse_word
                 .map(|name| StepName(StepSpelling(name.0.into()), StepIdentified::Unassigned)),
             (multispace0, ';'),
@@ -190,23 +201,16 @@ impl<
             span: SourceExtent(span).into(),
         })
     }
-    fn observe_line<'i>(
-        &self,
-        input: &mut LocatingSlice<&'i str>,
-    ) -> ModalResult<WrittenObservation> {
-        let parse_word = |cursor: &mut LocatingSlice<_>| self.readers.tokens.word(cursor);
-        let parse_name_or_string =
-            |cursor: &mut LocatingSlice<_>| self.readers.tokens.name_or_string(cursor);
+    /// `observe matched as "usage";`: a semantic output that never becomes a diagnostic by itself.
+    fn observe_line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<WrittenObservation> {
+        let parse_word = self.word();
+        let parse_name_or_string = self.name_or_string();
         let ((step, name), span) = combinator::delimited(
-            (self.readers.tokens.keyword(Keyword::Observe), multispace1),
+            (self.keyword(Keyword::Observe), multispace1),
             (
                 combinator::terminated(
                     parse_word,
-                    (
-                        multispace1,
-                        self.readers.tokens.keyword(Keyword::As),
-                        multispace1,
-                    ),
+                    (multispace1, self.keyword(Keyword::As), multispace1),
                 ),
                 parse_name_or_string,
             ),
@@ -221,22 +225,16 @@ impl<
             origin: Attribution::Unlocated,
         })
     }
-    fn import_line<'i>(
-        &self,
-        input: &mut LocatingSlice<&'i str>,
-    ) -> ModalResult<ImportDeclaration> {
-        let parse_word = |cursor: &mut LocatingSlice<_>| self.readers.tokens.word(cursor);
-        let parse_string = |cursor: &mut LocatingSlice<_>| self.readers.tokens.string(cursor);
+    /// `import suppress from "shared/suppress";`.
+    fn import_line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<ImportDeclaration> {
+        let parse_word = self.word();
+        let parse_string = self.string();
         let ((alias, module), span) = combinator::delimited(
-            (self.readers.tokens.keyword(Keyword::Import), multispace1),
+            (self.keyword(Keyword::Import), multispace1),
             (
                 combinator::terminated(
                     parse_word,
-                    (
-                        multispace1,
-                        self.readers.tokens.keyword(Keyword::From),
-                        multispace1,
-                    ),
+                    (multispace1, self.keyword(Keyword::From), multispace1),
                 ),
                 parse_string,
             ),
@@ -250,13 +248,11 @@ impl<
             span: SourceExtent(span).into(),
         })
     }
-    fn parameter_line<'i>(
-        &self,
-        input: &mut LocatingSlice<&'i str>,
-    ) -> ModalResult<ParameterDeclaration> {
-        let parse_word = |cursor: &mut LocatingSlice<_>| self.readers.tokens.word(cursor);
+    /// `param max-lines: integer;`.
+    fn parameter_line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<ParameterDeclaration> {
+        let parse_word = self.word();
         let ((name, kind), span) = combinator::delimited(
-            (self.readers.tokens.keyword(Keyword::Param), multispace1),
+            (self.keyword(Keyword::Param), multispace1),
             (
                 combinator::terminated(parse_word, (multispace0, ':', multispace0)),
                 token::take_while(1.., ('a'..='z', 'A'..='Z', '0'..='9', '<', '>', '-', '_')),
@@ -271,30 +267,22 @@ impl<
             span: SourceExtent(span).into(),
         })
     }
-    fn emit_line<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenEmit> {
-        let parse_word = |cursor: &mut LocatingSlice<_>| self.readers.tokens.word(cursor);
-        let parse_name_or_string =
-            |cursor: &mut LocatingSlice<_>| self.readers.tokens.name_or_string(cursor);
+    /// `emit step subject column key(columns);`.
+    fn emit_line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<WrittenEmit> {
+        let parse_word = self.word();
+        let parse_name_or_string = self.name_or_string();
         let point = concat!(module_path!(), stringify!(::emit_line)).into();
         self.readers.instruments.measure(point, || {
             let ((step, subject, key), span) = combinator::delimited(
-                (self.readers.tokens.keyword(Keyword::Emit), multispace1),
+                (self.keyword(Keyword::Emit), multispace1),
                 (
                     combinator::terminated(
                         parse_word,
-                        (
-                            multispace1,
-                            self.readers.tokens.keyword(Keyword::Subject),
-                            multispace1,
-                        ),
+                        (multispace1, self.keyword(Keyword::Subject), multispace1),
                     ),
                     combinator::terminated(
                         parse_name_or_string.map(|name| ColumnName::from(String::from(name.0))),
-                        (
-                            multispace1,
-                            self.readers.tokens.keyword(Keyword::Key),
-                            multispace0,
-                        ),
+                        (multispace1, self.keyword(Keyword::Key), multispace0),
                     ),
                     combinator::delimited(
                         ('(', multispace0),
@@ -319,13 +307,18 @@ impl<
             })
         })
     }
-    fn step_line<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<LetStep> {
-        let parse_word = |cursor: &mut LocatingSlice<_>| self.readers.tokens.word(cursor);
+    /// `let name = expression;`.
+    fn step_line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<LetStep> {
+        let parse_word = self.word();
         let ((name, expression), span) = combinator::delimited(
-            (self.readers.tokens.keyword(Keyword::Let), multispace1),
+            (self.keyword(Keyword::Let), multispace1),
             (
                 combinator::terminated(parse_word, (multispace0, '=', multispace0)),
-                |cursor: &mut LocatingSlice<_>| self.readers.expressions.expression(cursor),
+                |cursor: &mut LocatingSlice<_>| {
+                    let mut at = QueryCursor::from(*cursor);
+                    let result = self.readers.expressions.expression(&mut at);
+                    ryo_ql_syntax_constants::advance(cursor, at, result)
+                },
             ),
             (multispace0, ';'),
         )
@@ -337,16 +330,49 @@ impl<
             span: SourceExtent(span).into(),
         })
     }
-}
-/// Type family used by all productions in a grammar.
-pub trait ProgramLineEnv: Send + Sync {
-    /// Current input position.
-    type Cursor<'i>;
-    /// Recoverable or committed failure.
-    type Fault;
-}
 
-impl ProgramLineEnv for QueryGrammar {
-    type Cursor<'i> = LocatingSlice<&'i str>;
-    type Fault = ErrMode<ContextError>;
+    /// Read a keyword using the selected lexical grammar.
+    fn keyword<'i>(
+        &self,
+        expected: Keyword,
+    ) -> impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> + Copy {
+        move |input| {
+            let mut at = QueryCursor::from(*input);
+            let result = self.readers.tokens.keyword(expected)(&mut at);
+            ryo_ql_syntax_constants::advance(input, at, result)
+        }
+    }
+
+    /// Read a name or string using the selected lexical grammar.
+    fn name_or_string<'i>(
+        &self,
+    ) -> impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> + Copy {
+        move |input| {
+            let mut at = QueryCursor::from(*input);
+            let result = self.readers.tokens.name_or_string(&mut at);
+            ryo_ql_syntax_constants::advance(input, at, result)
+        }
+    }
+
+    /// Read a string using the selected lexical grammar.
+    fn string<'i>(
+        &self,
+    ) -> impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<WrittenLiteral> + Copy {
+        move |input| {
+            let mut at = QueryCursor::from(*input);
+            let result = self.readers.tokens.string(&mut at);
+            ryo_ql_syntax_constants::advance(input, at, result)
+        }
+    }
+
+    /// Read a word using the selected lexical grammar.
+    fn word<'i>(
+        &self,
+    ) -> impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> + Copy {
+        move |input| {
+            let mut at = QueryCursor::from(*input);
+            let result = self.readers.tokens.word(&mut at);
+            ryo_ql_syntax_constants::advance(input, at, result)
+        }
+    }
 }

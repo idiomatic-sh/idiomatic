@@ -1,5 +1,4 @@
 //! Structured refusals preserve the local span, deep origin and display bytes.
-use crate::cases_test as cases;
 use crate::check::errors::CheckError;
 use crate::check::types::RefusedKind;
 use crate::check::types::RefusedQuery;

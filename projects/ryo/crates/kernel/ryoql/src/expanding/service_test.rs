@@ -1,5 +1,5 @@
 //! Linking consumes parsed programs and a bundle of sources through `CheckService`.
-use super::interface::ExpandingServicePort;
+use super::interface::ExpandingServicePort as _;
 use crate::cases_test as cases;
 use crate::check::errors::CheckError;
 use crate::check::interface::CheckServicePort as _;

@@ -3,7 +3,7 @@ use crate::support::syntax::builder;
 use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
-use ryo_ryoql::program_text::interface::ProgramTextServicePort;
+use ryo_ryoql::program_text::interface::ProgramTextServicePort as _;
 
 const ROOT: &str =
     r#"let hits=select * from "function" where kind="node"; emit hits subject file key(file);"#;

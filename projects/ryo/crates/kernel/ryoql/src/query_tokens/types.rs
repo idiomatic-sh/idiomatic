@@ -226,6 +226,7 @@ impl AsRef<str> for ObservationName {
 }
 
 /// Borrowed source word recognised by the lexer.
+#[derive(Debug)]
 pub struct BareWord<'i>(pub &'i str);
 
 /// Half-open source interval from a successful grammar production.
@@ -317,5 +318,20 @@ pub enum Mark {
     AtLeast,
 }
 
-/// Type family of the RyoQL source grammar.
-pub struct QueryGrammar;
+/// A position within the original source. The suffix always ends at the end of the source.
+#[derive(Clone, Copy, Debug)]
+pub struct QueryCursor<'i> {
+    /// Complete source text used to compute offsets.
+    pub(crate) original: QueryView<'i>,
+    /// Unconsumed suffix of that source.
+    pub(crate) remaining: QueryView<'i>,
+}
+
+/// Whether another grammar alternative can be attempted on complete source text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrammarFault {
+    /// This production did not match.
+    Backtrack,
+    /// This production matched but the rest of it was malformed.
+    Cut,
+}

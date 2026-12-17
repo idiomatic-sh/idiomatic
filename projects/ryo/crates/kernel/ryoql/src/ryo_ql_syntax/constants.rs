@@ -3,6 +3,10 @@
 use crate::query_tokens::types::Keyword;
 use crate::query_tokens::types::Mark;
 use crate::query_tokens::types::QueryView;
+use crate::query_tokens::types::{GrammarFault, QueryCursor};
+use winnow::ModalResult;
+use winnow::error::{ContextError, ErrMode};
+use winnow::stream::{LocatingSlice, Stream as _};
 
 /// The text of a keyword.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
@@ -154,7 +158,7 @@ pub(crate) enum SyntaxPathColumn {
     Parent,
     /// Edge child node (`child`).
     Child,
-    /// RyoQlSyntaxServicePort node kind (`kind`).
+    /// `Syntax` node kind (`kind`).
     Kind,
     /// Source file (`file`).
     File,
@@ -176,4 +180,55 @@ pub(crate) fn syntax_path_column_text(column: SyntaxPathColumn) -> &'static str 
         SyntaxPathColumn::Span => "span",
         SyntaxPathColumn::Text => "text",
     }
+}
+
+impl<'i> From<QueryCursor<'i>> for LocatingSlice<&'i str> {
+    fn from(cursor: QueryCursor<'i>) -> Self {
+        let original = <&str>::from(cursor.original);
+        let mut input = Self::new(original);
+        let _prefix = input.next_slice(original.len() - <&str>::from(cursor).len());
+        input
+    }
+}
+impl<'i> From<LocatingSlice<&'i str>> for QueryCursor<'i> {
+    fn from(mut input: LocatingSlice<&'i str>) -> Self {
+        let remaining = (*input).into();
+        input.reset_to_start();
+        Self {
+            original: (*input).into(),
+            remaining,
+        }
+    }
+}
+/// Preserve the absolute source offsets and committed failure of a native parser.
+pub(crate) fn finish<'i, T>(
+    cursor: &mut QueryCursor<'i>,
+    input: LocatingSlice<&'i str>,
+    answer: ModalResult<T>,
+) -> Result<T, GrammarFault> {
+    cursor.remaining = (*input).into();
+    answer.map_err(|error| match error {
+        ErrMode::Backtrack(_) => GrammarFault::Backtrack,
+        ErrMode::Cut(_) | ErrMode::Incomplete(_) => GrammarFault::Cut,
+    })
+}
+/// Advance a native production by the exact prefix the selected reader consumed.
+pub(crate) fn advance<'i, T>(
+    input: &mut LocatingSlice<&'i str>,
+    cursor: QueryCursor<'i>,
+    answer: Result<T, GrammarFault>,
+) -> ModalResult<T> {
+    let rest = <&str>::from(cursor);
+    let Some(consumed) = input
+        .len()
+        .checked_sub(rest.len())
+        .filter(|&end| input.is_char_boundary(end))
+    else {
+        return Err(ErrMode::Cut(ContextError::new()));
+    };
+    let _prefix = input.next_slice(consumed);
+    answer.map_err(|failure| match failure {
+        GrammarFault::Backtrack => ErrMode::Backtrack(ContextError::new()),
+        GrammarFault::Cut => ErrMode::Cut(ContextError::new()),
+    })
 }

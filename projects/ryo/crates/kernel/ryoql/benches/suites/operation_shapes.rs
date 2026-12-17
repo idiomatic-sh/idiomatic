@@ -2,7 +2,7 @@
 use super::check;
 use super::check::Input;
 use instrumentation::Off;
-use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as _;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };

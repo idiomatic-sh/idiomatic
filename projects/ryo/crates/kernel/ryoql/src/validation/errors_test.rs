@@ -1,7 +1,6 @@
 //! Source attribution retains the actual validation fault and optional source.
 use super::errors::ValidationError;
 use super::errors::attributed;
-use crate::cases_test as cases;
 use crate::query_tokens::types::QueryOrigin;
 use crate::query_tokens::types::QueryView;
 

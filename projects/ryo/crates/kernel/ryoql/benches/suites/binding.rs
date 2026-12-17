@@ -14,15 +14,15 @@ use ryo_ryoql::query_syntax::types::{
 use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
 use ryo_ryoql::ryo_ql_syntax::schema::{QueryBundle, QueryModuleCatalog, RyoQlQuery};
 use ryo_ryoql::{
-    binding::{interface::BindingServicePort, types::BoundArguments},
-    checking::interface::CheckingServicePort,
-    expanding::interface::ExpandingServicePort,
-    linking::interface::LinkingServicePort,
-    program::interface::ProgramServicePort,
+    binding::{interface::BindingServicePort as _, types::BoundArguments},
+    checking::interface::CheckingServicePort as _,
+    expanding::interface::ExpandingServicePort as _,
+    linking::interface::LinkingServicePort as _,
+    program::interface::ProgramServicePort as _,
     query_tokens::types::QueryTrace,
-    remapping::{interface::RemappingServicePort, types::ParameterCheck},
-    rooting::interface::RootingServicePort,
-    ryo_ql_syntax::interface::RyoQlSyntaxServicePort,
+    remapping::{interface::RemappingServicePort as _, types::ParameterCheck},
+    rooting::interface::RootingServicePort as _,
+    ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _,
 };
 
 /// Replay the authenticated bound fragment input spans expectation.
@@ -96,7 +96,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for BindingRepla
                             "binding\t{id}\t{}\t{}\t{}\t{}\t{}",
                             u64::from(contract.first),
                             u64::from(contract.result),
-                            <&str>::from(QueryView::from((&input.name).as_ref())),
+                            <&str>::from(QueryView::from(input.name.as_ref())),
                             usize::from(input.span.start),
                             usize::from(input.span.end)
                         ));
@@ -118,7 +118,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ArgumentsRep
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        super::query_tokens::verify_grammar();
+        super::query_tokens::verify_grammar()?;
         verify_invocation(capture)?;
         check::invocation(capture, kit, "bound-call")
     }
@@ -146,7 +146,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ArgumentsRep
                 {
                     rows.push(format!(
                         "bound-call\t{}\t{}\t{}\t{}\t{}",
-                        <&str>::from(QueryView::from((&input.name).as_ref())),
+                        <&str>::from(QueryView::from(input.name.as_ref())),
                         <&str>::from(QueryView::from((value).as_ref())),
                         step.name.0,
                         <&str>::from(QueryView::from((source).as_ref())),
@@ -163,18 +163,22 @@ fn verify_invocation(capture: &Capture) -> Result<(), ReplayError> {
     let request = crate::fixtures::invocation(capture)?;
     let mut bundle = check::syntax()
         .read_bundle(&request.text)
-        .expect("captured invocation");
+        .map_err(|error| ReplayError::new(format!("expected captured invocation: {error:?}")))?;
     let root = &mut bundle.root;
     let root_id = <&QuerySourceId>::from(&request.text);
     let program = ryo_ryoql::program::factory::new(Off);
     program.assign_root(&mut root.steps, &mut root.emit.step, &mut root.observations);
     let checking = ryo_ryoql::checking::factory::new(Off);
     let checks = checking.fragments_checked(&request.text, &bundle.fragments);
-    assert_eq!(checks.imports.len(), 1);
+    if checks.imports.len() != 1 {
+        return Err(ReplayError::new("unexpected checks"));
+    }
     let imports = checking
         .validate_root(&request.text, root, &checks)
-        .expect("valid imports");
-    assert!(imports.0.contains_key("keep"));
+        .map_err(|error| ReplayError::new(format!("expected valid imports: {error:?}")))?;
+    if !(imports.0.contains_key("keep")) {
+        return Err(ReplayError::new("missing keep import"));
+    }
     let rooting = ryo_ryoql::rooting::factory::new(check::operators(Off), Off);
     rooting.assign_root_identities(root);
     rooting
@@ -185,26 +189,42 @@ fn verify_invocation(capture: &Capture) -> Result<(), ReplayError> {
             &bundle.fragments,
             root_id,
         )
-        .expect("unshadowed sources");
+        .map_err(|error| ReplayError::new(format!("expected unshadowed sources: {error:?}")))?;
     let expand = check::expansion(Off);
     let mut prepared = expand
         .prepare_root_link(&request.text, root, &checks)
-        .expect("valid module");
-    assert_eq!(prepared.root_id.as_ref(), "invoke");
+        .map_err(|error| ReplayError::new(format!("expected valid module: {error:?}")))?;
+    if prepared.root_id.as_ref() != "invoke" {
+        return Err(ReplayError::new("unexpected prepared"));
+    }
     rooting.attribute_root(root, root_id);
-    assert_eq!(root.step_origins.len(), 1);
-    let step = &mut root.steps[0];
+    if root.step_origins.len() != 1 {
+        return Err(ReplayError::new("unexpected root"));
+    }
+    let step = root
+        .steps
+        .first_mut()
+        .ok_or_else(|| ReplayError::new("missing invocation step"))?;
     let Expression::Call(call) = &mut step.expression else {
-        panic!("expected captured call")
+        return Err(ReplayError::new("expected captured call"));
     };
     let linked = ryo_ryoql::linking::factory::new(Off)
-        .link_call(root_id, &root.imports[0], call.span, &[])
-        .expect("linked invocation");
-    assert_eq!(linked.target.as_ref(), "shared/filter");
+        .link_call(
+            root_id,
+            root.imports
+                .first()
+                .ok_or_else(|| ReplayError::new("missing invocation import"))?,
+            call.span,
+            &[],
+        )
+        .map_err(|error| ReplayError::new(format!("expected linked invocation: {error:?}")))?;
+    if linked.target.as_ref() != "shared/filter" {
+        return Err(ReplayError::new("unexpected linked"));
+    }
     let fragment = bundle
         .fragments
         .get_mut(&linked.target)
-        .expect("captured module");
+        .ok_or_else(|| ReplayError::new("missing captured module"))?;
     program.assign_fragment(&mut fragment.steps, &mut fragment.result.step);
     let binder = ryo_ryoql::binding::factory::new(Off);
     let inherited = BoundArguments::default();
@@ -218,7 +238,7 @@ fn verify_invocation(capture: &Capture) -> Result<(), ReplayError> {
             &[],
             ParameterCheck::Strict,
         )
-        .expect("literal inputs");
+        .map_err(|error| ReplayError::new(format!("expected literal inputs: {error:?}")))?;
     let bound = binder
         .bind_arguments(
             &[],
@@ -229,8 +249,10 @@ fn verify_invocation(capture: &Capture) -> Result<(), ReplayError> {
             &inherited,
             &linked.trace,
         )
-        .expect("both inputs");
-    assert_eq!(bound.parameters.0.len(), 1);
+        .map_err(|error| ReplayError::new(format!("expected both inputs: {error:?}")))?;
+    if bound.parameters.0.len() != 1 {
+        return Err(ReplayError::new("unexpected bound"));
+    }
     let identities = expand
         .identities(
             fragment,
@@ -240,10 +262,17 @@ fn verify_invocation(capture: &Capture) -> Result<(), ReplayError> {
             &mut prepared.next,
             call.span,
         )
-        .expect("hygienic identities");
-    assert_eq!(identities.len(), 1);
-    let Expression::Select(select) = &mut fragment.steps[0].expression else {
-        panic!("expected module select")
+        .map_err(|error| ReplayError::new(format!("expected hygienic identities: {error:?}")))?;
+    if identities.len() != 1 {
+        return Err(ReplayError::new("unexpected identities"));
+    }
+    let Expression::Select(select) = &mut fragment
+        .steps
+        .first_mut()
+        .ok_or_else(|| ReplayError::new("missing fragment step"))?
+        .expression
+    else {
+        return Err(ReplayError::new("expected module select"));
     };
     ryo_ryoql::remapping::factory::new(Off)
         .remap_select(
@@ -254,10 +283,11 @@ fn verify_invocation(capture: &Capture) -> Result<(), ReplayError> {
             &linked.target,
             &linked.trace,
         )
-        .expect("bound source");
-    assert!(
-        matches!(&select.from.reference,SourceReference::Relation(name) if name.as_ref()=="syntax-tree")
-    );
+        .map_err(|error| ReplayError::new(format!("expected bound source: {error:?}")))?;
+    if !(matches!(&select.from.reference,SourceReference::Relation(name) if name.as_ref()=="syntax-tree"))
+    {
+        return Err(ReplayError::new("unexpected select.from.reference"));
+    }
     let trace = QueryTrace::from(linked.trace.to_vec());
     let contract = expand
         .contract(
@@ -268,7 +298,16 @@ fn verify_invocation(capture: &Capture) -> Result<(), ReplayError> {
             &fragment.steps,
             &bound.inputs,
         )
-        .expect("module contract");
-    assert_eq!(contract.inputs[0].name.as_ref(), "nodes");
+        .map_err(|error| ReplayError::new(format!("expected module contract: {error:?}")))?;
+    if contract
+        .inputs
+        .first()
+        .ok_or_else(|| ReplayError::new("empty contract"))?
+        .name
+        .as_ref()
+        != "nodes"
+    {
+        return Err(ReplayError::new("unexpected contract"));
+    }
     Ok(())
 }

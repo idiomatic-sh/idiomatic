@@ -1,8 +1,6 @@
 //! Every nominal query spelling round-trips its original UTF-8.
 use super::types::*;
 use crate::check::types::ObservationBindingName;
-use crate::query_tokens::types::QueryView;
-use crate::query_tokens::types::RefusalMessage;
 #[test]
 fn every_written_name_lends_its_exact_utf8_spelling() {
     fn round_trip<T>()
