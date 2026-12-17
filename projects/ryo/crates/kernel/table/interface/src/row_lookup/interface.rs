@@ -9,17 +9,10 @@ pub trait RowLookupServicePort: Clone + Send + Sync {
     /// # Panics
     /// The input length must fit 32-bit posting offsets and agree with the iterator.
     fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex;
-    /// Build an index in a file's own posting buffers.
-    ///
-    /// # Panics
-    /// The input length must fit 32-bit posting offsets and agree with the iterator.
-    fn build_in(
-        &self,
-        buffers: &mut IndexSpare,
-        keys: impl ExactSizeIterator<Item = IndexKey>,
-    ) -> ColumnIndex;
-    /// Return released posting arrays to the file that supplied their storage.
-    fn recycle_in(&self, buffers: &mut IndexSpare, index: ColumnIndex) -> Count;
+    /// Bind this worker and an exclusive loan of one file's retained storage.
+    type File<'a>: FilePostingsServicePort + From<(&'a Self, &'a mut IndexSpare)> + 'a
+    where
+        Self: 'a;
     /// Borrow matching zero-based row numbers in input order. Missing keys yield an empty slice.
     ///
     /// # Examples
@@ -30,9 +23,9 @@ pub trait RowLookupServicePort: Clone + Send + Sync {
     ///     interface::RowLookupServicePort as _,
     ///     types::{IndexKey, IndexSpare},
     /// };
-    /// use ryo_table::table::{interface::TableServicePort as _, types::RowNumber};
+    /// use ryo_table::table::types::RowNumber;
     ///
-    /// let mut lookup = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
+    /// let mut lookup = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
     /// let keys = [7, 3, 7, 5, 7].map(IndexKey::from);
     /// let index = lookup.build(keys.into_iter());
     ///
@@ -45,4 +38,15 @@ pub trait RowLookupServicePort: Clone + Send + Sync {
     fn give_back(&mut self, index: ColumnIndex) -> Count;
     /// Combine a row's cells in column order.
     fn key_of(&self, cells: impl Iterator<Item = CellWord>) -> IndexKey;
+}
+
+/// A file's posting storage bound to the selected lookup worker.
+pub trait FilePostingsServicePort {
+    /// Build ordered postings in this file's storage.
+    ///
+    /// # Panics
+    /// The input length must fit 32-bit posting offsets and agree with the iterator.
+    fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex;
+    /// Retain a released index for the next build on this file.
+    fn give_back(&mut self, index: ColumnIndex) -> Count;
 }

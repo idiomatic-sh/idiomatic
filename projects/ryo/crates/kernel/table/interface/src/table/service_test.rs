@@ -15,7 +15,11 @@ use table::{NameText as TableNameText, ReservedWords, WordMap};
 
 #[test]
 fn a_word_map_answers_base_own_reserved_and_absent_words() {
-    let service = crate::factory::new(Off, IndexSpare::default());
+    let service = crate::factory::new(
+        Off,
+        crate::row_key::factory::new(Off),
+        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
     let absent = CellWord::from(999);
     let mut reserved = service.reserved_words(absent);
     service.reserve(&mut reserved, 0xffff_0017.into(), 401.into());
@@ -52,7 +56,11 @@ fn a_word_map_answers_base_own_reserved_and_absent_words() {
 
 #[test]
 fn a_column_past_the_row_is_refused() {
-    let service = crate::factory::new(Off, IndexSpare::default());
+    let service = crate::factory::new(
+        Off,
+        crate::row_key::factory::new(Off),
+        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
     let shape = Shape::from(vec![ShapeColumn {
         name: "b".to_owned().into(),
         kind: CellKind::Flag,
@@ -77,9 +85,17 @@ fn column_name_literals_preserve_valid_utf8_in_const_contexts() {
 
 #[test]
 fn column_translation_preserves_duplicate_words_and_skips_empty_work() {
-    let service = crate::factory::new(Off, IndexSpare::default());
+    let service = crate::factory::new(
+        Off,
+        crate::row_key::factory::new(Off),
+        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
     let recorder = Recorder::default();
-    let translator = crate::factory::new(recorder.clone(), IndexSpare::default());
+    let translator = crate::factory::new(
+        recorder.clone(),
+        crate::row_key::factory::new(Off),
+        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
     let map = service.word_map(
         WordRenumbering(&[Half::from(7)]),
         service.reserved_words(99.into()),
@@ -99,14 +115,22 @@ fn column_translation_preserves_duplicate_words_and_skips_empty_work() {
 #[test]
 #[should_panic(expected = "dictionary word exceeds a 32-bit identifier")]
 fn oversized_absent_word_is_refused() {
-    let service = crate::factory::new(Off, IndexSpare::default());
+    let service = crate::factory::new(
+        Off,
+        crate::row_key::factory::new(Off),
+        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
     let _reserved = service.reserved_words(CellWord::from(1_u64 << 32_u32));
 }
 
 #[test]
 #[should_panic(expected = "dictionary word exceeds a 32-bit identifier")]
 fn oversized_reserved_file_word_is_refused() {
-    let service = crate::factory::new(Off, IndexSpare::default());
+    let service = crate::factory::new(
+        Off,
+        crate::row_key::factory::new(Off),
+        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
     let mut reserved = service.reserved_words(0.into());
     service.reserve(&mut reserved, CellWord::from(1_u64 << 32_u32), 1.into());
 }
@@ -114,7 +138,11 @@ fn oversized_reserved_file_word_is_refused() {
 #[test]
 #[should_panic(expected = "dictionary word exceeds a 32-bit identifier")]
 fn oversized_reserved_run_word_is_refused() {
-    let service = crate::factory::new(Off, IndexSpare::default());
+    let service = crate::factory::new(
+        Off,
+        crate::row_key::factory::new(Off),
+        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
     let mut reserved = service.reserved_words(0.into());
     service.reserve(&mut reserved, 0.into(), CellWord::from(1_u64 << 32_u32));
 }
@@ -122,14 +150,22 @@ fn oversized_reserved_run_word_is_refused() {
 #[test]
 #[should_panic(expected = "dictionary word exceeds a 32-bit identifier")]
 fn oversized_owned_word_is_refused() {
-    let service = crate::factory::new(Off, IndexSpare::default());
+    let service = crate::factory::new(
+        Off,
+        crate::row_key::factory::new(Off),
+        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
     let mut map = service.word_map(WordRenumbering(&[]), service.reserved_words(0.into()));
     service.own(&mut map, 0.into(), CellWord::from(1_u64 << 32_u32));
 }
 
 #[test]
 fn overflowing_dictionary_ids_never_alias_an_existing_or_absent_slot() {
-    let service = crate::factory::new(Off, IndexSpare::default());
+    let service = crate::factory::new(
+        Off,
+        crate::row_key::factory::new(Off),
+        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
 
     let overflow = CellWord::from(1_u64 << 32_u32);
     let max = CellWord::from(u64::from(u32::MAX));

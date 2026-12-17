@@ -1,6 +1,6 @@
 //! Construct and borrow grouping keys for table rows.
 mod constants;
-pub(crate) mod factory;
+pub mod factory;
 pub mod interface;
 mod service;
 #[cfg(test)]

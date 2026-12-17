@@ -21,7 +21,11 @@ fn a_shape_is_send_and_sync() {
 
 #[test]
 fn a_cloned_shape_shares_its_columns() {
-    let service = crate::factory::new(Off, IndexSpare::default());
+    let service = crate::factory::new(
+        Off,
+        crate::row_key::factory::new(Off),
+        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
     let columns: Vec<_> = (0_u32..200)
         .map(|i| ShapeColumn {
             name: format!("column{i}").into(),
@@ -49,7 +53,11 @@ fn a_cloned_shape_shares_its_columns() {
 
 #[test]
 fn a_wide_shape_keeps_first_match_across_shared_lookups() {
-    let service = crate::factory::new(Off, IndexSpare::default());
+    let service = crate::factory::new(
+        Off,
+        crate::row_key::factory::new(Off),
+        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
     let declarations = || {
         (0_u32..256)
             .map(|ordinal| ShapeColumn {
@@ -119,7 +127,11 @@ fn a_wide_shape_keeps_first_match_across_shared_lookups() {
 
 #[test]
 fn a_power_of_two_width_charges_one_more_comparison_per_indexed_lookup() {
-    let service = crate::factory::new(Off, IndexSpare::default());
+    let service = crate::factory::new(
+        Off,
+        crate::row_key::factory::new(Off),
+        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
 
     for (width, comparisons) in [(255_usize, 8_usize), (256, 9), (257, 9)] {
         let shape = Shape::from(
