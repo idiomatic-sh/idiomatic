@@ -119,6 +119,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 pub(crate) use workers::{dictionaries, runner};
 
+#[cfg(test)]
 #[path = "../../tests/support/tables/fake.rs"]
 pub(crate) mod fake_store;
 #[cfg(test)]
