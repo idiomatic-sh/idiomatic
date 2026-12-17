@@ -48,7 +48,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
         Input::Text(text, dump) => vec![(text.to_owned(), dump.to_owned())],
     };
     assert!(!cases.is_empty(), "the standard must supply cases");
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     let adapter = super::factory::new(QuietKit);
     let mut scratch = adapter.scratch();
     let mut matches = true;

@@ -1,11 +1,11 @@
 description = "Capture rows with an explicitly supplied cell encoder."
-why = "The replay runner supplies shared fixture services. The test composition edge owns provider-specific choices."
+why = "The provider fixtures crate supplies shared services. The test composition edge owns provider-specific choices."
 content = '''
 {% if scaffold | default(false) -%}
 //! Capture table writes using the fixture's selected row encoder.
 
 use ryo_language::CellsServicePort;
-use ryo_replay::provider::Collect;
+use ryo_provider_fixtures::Collect;
 
 /// Keep captured rows and the encoder on the same fixture.
 pub(crate) fn collect<C: CellsServicePort>(cells: C) -> Collect<C> {
@@ -24,7 +24,7 @@ given.files."tests/support/tables_fake.rs" = '''
 //! Capture table writes using the fixture's selected row encoder.
 
 use ryo_language::CellsServicePort;
-use ryo_replay::provider::Collect;
+use ryo_provider_fixtures::Collect;
 
 /// Keep captured rows and the encoder on the same fixture.
 pub(crate) fn collect<C: CellsServicePort>(cells: C) -> Collect<C> {

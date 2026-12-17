@@ -282,7 +282,7 @@ rules = [
   { rule = "idiomatic.ryo/language-parts@0.2.1", include = ["Cargo.toml", "tastemaker.toml", "src/**", "benchmarks/provider/bench.rs", "tests/fixtures/relations/**", "tests/fixtures/manifests/**", "tests/fixtures/allocation/**"], description = "What a placement cannot say of a language, held over its tree: no directory of kinds, the manifest reading adapter and its cases when it has manifest items, the sample files its allocation test reads, and the `model` concept when its file model is not `()`." },
   { rule = "idiomatic.ryo/extras-iff-variant@0.1.0", include = ["src/domain/syntax/types.rs", "src/domain/extras/**"], description = "A language has the concept `extras` exactly when its kind enum has an `Extra` variant." },
   { rule = "idiomatic.ryo/readers-in-items@0.3.0", include = ["src/**/*.rs"], exclude = ["**/fixtures/**", "**/*_test.rs"], description = "Every catalog fill belongs to the discovered relation collection with its factory and measured tests." },
-  { rule = "idiomatic.ryo/language-depends-on-ryo-only@0.3.1", include = ["Cargo.toml"], description = "A language depends on the SDK, `ryo`, and on no other crate of ryo: the engine's macros and types are the engine's, so that a relation added to the catalog is a compile error in every language until it answers it." },
+  { rule = "idiomatic.ryo/language-depends-on-ryo-only@0.3.2", include = ["Cargo.toml"], description = "A language depends on the SDK, `ryo`, and on no other crate of ryo: the engine's macros and types are the engine's, so that a relation added to the catalog is a compile error in every language until it answers it." },
   { rule = "idiomatic.ryo/language-test-entries@0.1.1", include = ["Cargo.toml"], description = "A language's manifest declares its closed tests, `conformance`, `allocation` and `routes`, as targets without the libtest harness: a file Cargo never builds proves nothing." },
   { rule = "idiomatic.arch/dhat-leak-and-scale@0.1.1", include = ["tests/allocation.rs", "tests/support/allocation.rs"], description = "A language's allocation test proves both zero retained heap leaks (`curr_bytes`) and bounded scaling (`total_blocks` or `total_bytes`) under DHAT without hollow print-only output." },
   { rule = "idiomatic.arch/io-at-boundary@0.3.0", include = ["src/**"], exclude = ["**/outbound/*/adapters/**", "**/tests/**", "**/*_test.rs"], description = "A language reaches the file system, the network, the environment and processes only in the adapters of its outbound ports; the domain reads what it is given." },
@@ -367,7 +367,7 @@ use symbol_table::interface::SymbolTableServicePort;
 
 /// Share the selected kit between interning and spelling.
 pub(crate) fn table(kit: impl Instruments) -> impl SymbolTableServicePort + Clone + Send + Sync {
-    symbol_table::factory::new(ryo_replay::provider::terms(kit.clone()), kit)
+    symbol_table::factory::new(ryo_provider_fixtures::terms(kit.clone()), kit)
 }
 
 /// Use the provider's own token stream when reading source text.
@@ -400,7 +400,8 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface"
 
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay", features = ["provider-fixtures"] }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
 dhat.workspace = true
 divan.workspace = true
 
@@ -916,8 +917,8 @@ fn succeeds() {
     let item = super::factory::new(point.worker());
     let reader = BoundReader::new(
         item,
-        ryo_replay::provider::trees(point.storage()),
-        ryo_replay::provider::dictionaries(point.storage()),
+        ryo_provider_fixtures::trees(point.storage()),
+        ryo_provider_fixtures::dictionaries(point.storage()),
     );
     check(&reader);
     run(CASES, Word::Succeeds, |source| {
@@ -1009,8 +1010,8 @@ fn succeeds() {
     );
     let reader = BoundReader::new(
         item,
-        ryo_replay::provider::trees(point.storage()),
-        ryo_replay::provider::dictionaries(point.storage()),
+        ryo_provider_fixtures::trees(point.storage()),
+        ryo_provider_fixtures::dictionaries(point.storage()),
     );
     check(&reader);
     run(CASES, Word::Succeeds, |source| {
@@ -1413,13 +1414,13 @@ pub(crate) fn linked() -> Result<
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = ryo_replay::provider::dictionaries(kit);
-    let trees = ryo_replay::provider::trees(QuietKit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
+    let trees = ryo_provider_fixtures::trees(QuietKit);
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
-    let cells = ryo_replay::provider::cells(kit);
+    let cells = ryo_provider_fixtures::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = ryo_replay::provider::cells(observer);
+        let worker_cells = ryo_provider_fixtures::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
@@ -1430,15 +1431,15 @@ pub(crate) fn linked() -> Result<
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: ryo_replay::provider::terms(observer),
+            relations: ryo_provider_fixtures::terms(observer),
         }
     });
     crate::factory::new(
         selected,
         dictionaries,
         cells,
-        ryo_replay::provider::catalog(kit),
-        ryo_replay::provider::description(kit),
+        ryo_provider_fixtures::catalog(kit),
+        ryo_provider_fixtures::description(kit),
         ryo_language::walk::concepts::registrar::factory::new(
             ryo_language::author::concepts::token_words::factory::new(
                 wiring::table(kit),
@@ -2738,7 +2739,7 @@ where
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -2752,7 +2753,7 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
@@ -2956,7 +2957,7 @@ files.'demo/tests/support/tables_fake.rs' = '''
 //! Capture table writes using the fixture's selected row encoder.
 
 use ryo_language::CellsServicePort;
-use ryo_replay::provider::Collect;
+use ryo_provider_fixtures::Collect;
 
 /// Keep captured rows and the encoder on the same fixture.
 pub(crate) fn collect<C: CellsServicePort>(cells: C) -> Collect<C> {
@@ -3061,6 +3062,8 @@ use ryo_language::CellWord;
 use ryo_language::ColumnNumber;
 use ryo_language::TableFillServicePort as TableFill;
 use ryo_language::TreesServicePort as FileTrees;
+
+use crate::wiring as fixture;
 
 #[path = "../../tests/support/provider/builder.rs"]
 mod wiring;
@@ -3307,37 +3310,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = ryo_replay::provider::dictionaries(kit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
-        ryo_replay::provider::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(fixture::table(kit), kit),
+        ryo_provider_fixtures::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = ryo_replay::provider::cells(kit);
+    let cells = ryo_provider_fixtures::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = ryo_replay::provider::cells(observer);
+        let worker_cells = ryo_provider_fixtures::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: crate::wiring::source(observer),
+            source: fixture::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: ryo_replay::provider::terms(observer),
+            relations: ryo_provider_fixtures::terms(observer),
         }
     });
-    let catalog = ryo_replay::provider::catalog(kit);
+    let catalog = ryo_provider_fixtures::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        ryo_replay::provider::description(kit),
+        ryo_provider_fixtures::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -5443,6 +5446,8 @@ use ryo_language::ColumnNumber;
 use ryo_language::TableFillServicePort as TableFill;
 use ryo_language::TreesServicePort as FileTrees;
 
+use crate::wiring as fixture;
+
 #[path = "../../tests/support/provider/builder.rs"]
 mod wiring;
 
@@ -5688,37 +5693,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = ryo_replay::provider::dictionaries(kit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
-        ryo_replay::provider::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(fixture::table(kit), kit),
+        ryo_provider_fixtures::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = ryo_replay::provider::cells(kit);
+    let cells = ryo_provider_fixtures::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = ryo_replay::provider::cells(observer);
+        let worker_cells = ryo_provider_fixtures::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: crate::wiring::source(observer),
+            source: fixture::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: ryo_replay::provider::terms(observer),
+            relations: ryo_provider_fixtures::terms(observer),
         }
     });
-    let catalog = ryo_replay::provider::catalog(kit);
+    let catalog = ryo_provider_fixtures::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        ryo_replay::provider::description(kit),
+        ryo_provider_fixtures::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -6196,6 +6201,8 @@ use ryo_language::ColumnNumber;
 use ryo_language::TableFillServicePort as TableFill;
 use ryo_language::TreesServicePort as FileTrees;
 
+use crate::wiring as fixture;
+
 #[path = "../../tests/support/provider/builder.rs"]
 mod wiring;
 
@@ -6441,37 +6448,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = ryo_replay::provider::dictionaries(kit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
-        ryo_replay::provider::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(fixture::table(kit), kit),
+        ryo_provider_fixtures::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = ryo_replay::provider::cells(kit);
+    let cells = ryo_provider_fixtures::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = ryo_replay::provider::cells(observer);
+        let worker_cells = ryo_provider_fixtures::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: crate::wiring::source(observer),
+            source: fixture::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: ryo_replay::provider::terms(observer),
+            relations: ryo_provider_fixtures::terms(observer),
         }
     });
-    let catalog = ryo_replay::provider::catalog(kit);
+    let catalog = ryo_provider_fixtures::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        ryo_replay::provider::description(kit),
+        ryo_provider_fixtures::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -6790,6 +6797,8 @@ use ryo_language::ColumnNumber;
 use ryo_language::TableFillServicePort as TableFill;
 use ryo_language::TreesServicePort as FileTrees;
 
+use crate::wiring as fixture;
+
 #[path = "../../tests/support/provider/builder.rs"]
 mod wiring;
 
@@ -7035,37 +7044,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = ryo_replay::provider::dictionaries(kit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
-        ryo_replay::provider::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(fixture::table(kit), kit),
+        ryo_provider_fixtures::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = ryo_replay::provider::cells(kit);
+    let cells = ryo_provider_fixtures::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = ryo_replay::provider::cells(observer);
+        let worker_cells = ryo_provider_fixtures::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: crate::wiring::source(observer),
+            source: fixture::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: ryo_replay::provider::terms(observer),
+            relations: ryo_provider_fixtures::terms(observer),
         }
     });
-    let catalog = ryo_replay::provider::catalog(kit);
+    let catalog = ryo_provider_fixtures::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        ryo_replay::provider::description(kit),
+        ryo_provider_fixtures::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -7486,6 +7495,8 @@ use ryo_language::ColumnNumber;
 use ryo_language::TableFillServicePort as TableFill;
 use ryo_language::TreesServicePort as FileTrees;
 
+use crate::wiring as fixture;
+
 #[path = "../../tests/support/provider/builder.rs"]
 mod wiring;
 
@@ -7731,37 +7742,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = ryo_replay::provider::dictionaries(kit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
-        ryo_replay::provider::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(fixture::table(kit), kit),
+        ryo_provider_fixtures::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = ryo_replay::provider::cells(kit);
+    let cells = ryo_provider_fixtures::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = ryo_replay::provider::cells(observer);
+        let worker_cells = ryo_provider_fixtures::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: crate::wiring::source(observer),
+            source: fixture::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: ryo_replay::provider::terms(observer),
+            relations: ryo_provider_fixtures::terms(observer),
         }
     });
-    let catalog = ryo_replay::provider::catalog(kit);
+    let catalog = ryo_provider_fixtures::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        ryo_replay::provider::description(kit),
+        ryo_provider_fixtures::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -10245,7 +10256,8 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface"
 
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay", features = ["provider-fixtures"] }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
 dhat.workspace = true
 divan.workspace = true
 
@@ -11032,7 +11044,8 @@ name = "ryo_demo"
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../outbound/idiomatic-sh-ryo-language" }
 
 [dev-dependencies]
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay", features = ["provider-fixtures"] }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../outbound/idiomatic-sh-ryo-language", features = ["testing"] }
 dhat.workspace = true
 divan.workspace = true
@@ -11494,6 +11507,8 @@ use ryo_language::ColumnNumber;
 use ryo_language::TableFillServicePort as TableFill;
 use ryo_language::TreesServicePort as FileTrees;
 
+use crate::wiring as fixture;
+
 #[path = "../../tests/support/provider/builder.rs"]
 mod wiring;
 
@@ -11739,37 +11754,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = ryo_replay::provider::dictionaries(kit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
-        ryo_replay::provider::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(fixture::table(kit), kit),
+        ryo_provider_fixtures::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = ryo_replay::provider::cells(kit);
+    let cells = ryo_provider_fixtures::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = ryo_replay::provider::cells(observer);
+        let worker_cells = ryo_provider_fixtures::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: crate::wiring::source(observer),
+            source: fixture::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: ryo_replay::provider::terms(observer),
+            relations: ryo_provider_fixtures::terms(observer),
         }
     });
-    let catalog = ryo_replay::provider::catalog(kit);
+    let catalog = ryo_provider_fixtures::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        ryo_replay::provider::description(kit),
+        ryo_provider_fixtures::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -12249,6 +12264,8 @@ use ryo_language::ColumnNumber;
 use ryo_language::TableFillServicePort as TableFill;
 use ryo_language::TreesServicePort as FileTrees;
 
+use crate::wiring as fixture;
+
 #[path = "../../tests/support/provider/builder.rs"]
 mod wiring;
 
@@ -12494,37 +12511,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = ryo_replay::provider::dictionaries(kit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
-        ryo_replay::provider::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(fixture::table(kit), kit),
+        ryo_provider_fixtures::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = ryo_replay::provider::cells(kit);
+    let cells = ryo_provider_fixtures::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = ryo_replay::provider::cells(observer);
+        let worker_cells = ryo_provider_fixtures::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: crate::wiring::source(observer),
+            source: fixture::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: ryo_replay::provider::terms(observer),
+            relations: ryo_provider_fixtures::terms(observer),
         }
     });
-    let catalog = ryo_replay::provider::catalog(kit);
+    let catalog = ryo_provider_fixtures::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        ryo_replay::provider::description(kit),
+        ryo_provider_fixtures::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -13012,6 +13029,8 @@ use ryo_language::ColumnNumber;
 use ryo_language::TableFillServicePort as TableFill;
 use ryo_language::TreesServicePort as FileTrees;
 
+use crate::wiring as fixture;
+
 #[path = "../../tests/support/provider/builder.rs"]
 mod wiring;
 
@@ -13257,37 +13276,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = ryo_replay::provider::dictionaries(kit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
-        ryo_replay::provider::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(fixture::table(kit), kit),
+        ryo_provider_fixtures::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = ryo_replay::provider::cells(kit);
+    let cells = ryo_provider_fixtures::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = ryo_replay::provider::cells(observer);
+        let worker_cells = ryo_provider_fixtures::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: crate::wiring::source(observer),
+            source: fixture::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: ryo_replay::provider::terms(observer),
+            relations: ryo_provider_fixtures::terms(observer),
         }
     });
-    let catalog = ryo_replay::provider::catalog(kit);
+    let catalog = ryo_provider_fixtures::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        ryo_replay::provider::description(kit),
+        ryo_provider_fixtures::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -13769,6 +13788,8 @@ use ryo_language::ColumnNumber;
 use ryo_language::TableFillServicePort as TableFill;
 use ryo_language::TreesServicePort as FileTrees;
 
+use crate::wiring as fixture;
+
 #[path = "../../tests/support/provider/builder.rs"]
 mod wiring;
 
@@ -14014,37 +14035,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = ryo_replay::provider::dictionaries(kit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
-        ryo_replay::provider::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(fixture::table(kit), kit),
+        ryo_provider_fixtures::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = ryo_replay::provider::cells(kit);
+    let cells = ryo_provider_fixtures::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = ryo_replay::provider::cells(observer);
+        let worker_cells = ryo_provider_fixtures::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: crate::wiring::source(observer),
+            source: fixture::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: ryo_replay::provider::terms(observer),
+            relations: ryo_provider_fixtures::terms(observer),
         }
     });
-    let catalog = ryo_replay::provider::catalog(kit);
+    let catalog = ryo_provider_fixtures::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        ryo_replay::provider::description(kit),
+        ryo_provider_fixtures::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -18947,7 +18968,7 @@ where
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -18961,7 +18982,7 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
@@ -19923,7 +19944,7 @@ where
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -19937,7 +19958,7 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
@@ -20654,7 +20675,7 @@ where
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -20668,7 +20689,7 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
@@ -21629,7 +21650,7 @@ where
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -21643,7 +21664,7 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
@@ -22604,7 +22625,7 @@ where
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -22618,7 +22639,7 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
@@ -24025,7 +24046,8 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface"
 
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay", features = ["provider-fixtures"] }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
 dhat.workspace = true
 divan.workspace = true
 
