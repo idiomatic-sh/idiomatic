@@ -1,0 +1,72 @@
+description = "Name the package, explain its purpose and demonstrate the public API in one Rust example."
+why = "The README also supplies the crate documentation. Its example shows how a caller connects the language to Ryo."
+content = '''
+# idiomatic-sh-ryo-{{ lang }}
+
+Ryo reads {{ lang }} files so queries can inspect their syntax trees and the relationships between source elements.
+
+## Usage example
+
+```rust
+{% if scaffold | default(false) -%}
+compile_error!("TM: call ryo_{{ lang }}::factory::new with instruments, ProjectDependencies for file classification and project context, dictionaries and a registrar, then check a result");
+{% else -%}
+use ryo_language::Connected as _;
+fn check<I: ryo_language::Instruments>(
+    kit: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    registrar: &mut impl ryo_language::LanguageRegistration<I, Registered = ryo_language::connection::types::LanguageConnection>,
+) -> Result<(), ryo_language::author::errors::FixedNamesError> {
+    let dependencies = ryo_language::author::types::ProjectDependencies {
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit.clone())),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit.clone())),
+    };
+    let language = ryo_{{ lang }}::factory::new(kit, dependencies, dictionaries, registrar)?;
+    assert_eq!(language.name().as_ref(), "{{ lang }}");
+    Ok(())
+}
+{% endif -%}
+```
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The language, its directory's name." }
+
+[given]
+file = 'README.md'
+params = { lang = 'demo' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'README.md' = '''
+# idiomatic-sh-ryo-demo
+
+Ryo reads demo files so queries can inspect their syntax trees and the relationships between source elements.
+
+## Usage example
+
+```rust
+use ryo_language::Connected as _;
+fn check<I: ryo_language::Instruments>(
+    kit: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    registrar: &mut impl ryo_language::LanguageRegistration<I, Registered = ryo_language::connection::types::LanguageConnection>,
+) -> Result<(), ryo_language::author::errors::FixedNamesError> {
+    let dependencies = ryo_language::author::types::ProjectDependencies {
+        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit.clone())),
+        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit.clone())),
+    };
+    let language = ryo_demo::factory::new(kit, dependencies, dictionaries, registrar)?;
+    assert_eq!(language.name().as_ref(), "demo");
+    Ok(())
+}
+```
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-readme#count', path = '.' },
+]

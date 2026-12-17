@@ -1,0 +1,405 @@
+description = "The concrete type that implements a behavior contract names its implementation role and stays out of the public interface."
+why = "A passive record can have a neutral name. Implementing a role gives its owner a responsibility that should be visible at construction and use, including when the contract supplies default operations. Compare the outer type on each side of impl, following direct imports, references, parentheses and type aliases reached by direct imports, crate paths or sibling paths within a source tree. Check public top-level declarations in interface.rs only when an actual implementation resolves to the declared outer type. A blanket impl over a type parameter has no concrete owner to name. Tuples, arrays, slices, pointers and trait objects need a named wrapper to implement a role. Unrelated data and marker traits impose no naming obligation. This syntax check does not expand macros, resolve glob imports or reexports, or infer generic substitutions."
+
+query = '''
+param sdk-roles: list<table>;
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let children = select l.parent as parent, l.ordinal as pos, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let gated = axis(from=test-only, relation="syntax-child", direction=descendant, domain=nodes);
+let descendants = select related as id from gated;
+let tests = union(left=test-only, right=descendants);
+let live = antijoin(left=nodes, right=tests, left-on=["id"], right-on=["id"]);
+let impls = select id, file, span from live where kind = "impl";
+let tokens = select l.parent as id, l.ordinal as pos, r.text as word from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "for-kw" or r.text = "!";
+let negative = select id from tokens where word = "!";
+let positive = antijoin(left=impls, right=negative, left-on=["id"], right-on=["id"]);
+let separators = select l.id as id, l.file as file, l.span as span, r.pos as sep from positive as l join tokens as r on l.id = r.id where r.word = "for";
+let headers = select l.id as id, l.file as file, l.span as span, l.sep as sep, r.pos as pos, r.id as ty from separators as l join children as r on l.id = r.parent where ends_with(r.kind,"-type");
+
+let wrappers = select l.id as src, r.id as dst from nodes as l join children as r on l.id = r.parent where glob_any(l.kind,"{ref-type,paren-type}") and ends_with(r.kind,"-type");
+let paths = select l.id as ty, r.id as path from children as l join children as r on l.id = r.parent where l.kind = "path-type" and r.kind = "path";
+let written = select l.ty as ty, r.file as file, r.target as target from paths as l join "reference" as r on l.path = r.occurrence;
+let bindings = select occurrence as id, file, binding, target from "static-import";
+let imports = antijoin(left=bindings, right=tests, left-on=["id"], right-on=["id"]);
+let imported = select l.ty as ty, l.file as file, r.target as target from written as l join imports as r on l.file = r.file and l.target = r.binding;
+let direct = antijoin(left=written, right=imported, left-on=["ty"], right-on=["ty"]);
+let resolved = union(left=direct, right=imported);
+let names = replace(from=resolved, text="target", pattern="^.*::", replacement="", output="name");
+
+let aliases = select l.id as id, l.file as file, r.name as name from live as l join "defines" as r on l.id = r.id where l.kind = "type-alias";
+let associated = select r.id as id from children as l join children as r on l.id = r.parent where l.kind = "assoc-item-list" and r.kind = "type-alias";
+let local = antijoin(left=aliases, right=associated, left-on=["id"], right-on=["id"]);
+let values = select l.file as file, l.name as name, r.id as ty from local as l join children as r on l.id = r.parent where ends_with(r.kind,"-type");
+let files = select file from nodes where kind = "source-file";
+let packages = replace(from=files, text="file", pattern="(^|/)src/.*$", replacement="", output="package");
+let relative = replace(from=packages, text="file", pattern="^(.*/)?src/|[.]rs$", replacement="", output="relative");
+let modules = replace(from=relative, text="relative", pattern="^(lib|main)$|/mod$", replacement="", output="module");
+let prefixes = replace(from=modules, text="module", pattern="/", replacement="::", output="prefix");
+let locations = replace(from=prefixes, text="prefix", pattern="(^|::)[^:]+$", replacement="", output="parent");
+let exported = select l.id as id, l.file as file, l.span as span from live as l join "visibility" as r on l.id = r.declaration where r.text = "pub" and glob_any(l.kind,"{struct,enum,union}") and glob_any(l.file,"**/interface.rs");
+let file-items = select r.id as id from nodes as l join children as r on l.id = r.parent where l.kind = "source-file";
+let top-level = select l.id as id, l.file as file, l.span as span from exported as l join file-items as r on l.id = r.id;
+let declarations = select l.id as ty, l.file as file, r.name as name from top-level as l join "defines" as r on l.id = r.id;
+let candidates = union(left=values, right=declarations);
+let catalog = select l.ty as decl, l.file as file, l.name as name, r.package as package, r.prefix as prefix from candidates as l join locations as r on l.file = r.file;
+let located = select l.ty as ref, l.file as site, l.target as target, l.name as name, r.package as package, r.parent as parent from names as l join locations as r on l.file = r.file;
+let options = select l.ref as ref, l.site as site, l.target as target, l.name as name, l.parent as parent, r.decl as decl, r.file as file, r.prefix as prefix from located as l join catalog as r on l.package = r.package and l.name = r.name;
+let nearby = replace(from=options, text="target", pattern="^super::|::[^:]+$", replacement="", output="sibling");
+let explicit = select ref, decl from nearby where (site = file and (target = name or target = concat("self::",name))) or target = concat("crate::",prefix,"::",name) or (prefix = "" and target = concat("crate::",name)) or (starts_with(target,"super::") and ((target = concat("super::",name) and parent = prefix) or (parent = "" and sibling = prefix) or prefix = concat(parent,"::",sibling)));
+let qualified = select * from options where glob_any(target,"*::*");
+let suffixes = replace(from=qualified, text="target", pattern="^[^:]+::", replacement="", output="suffix");
+let renamed = select l.ref as ref, l.decl as decl, l.prefix as prefix, l.parent as parent, l.name as name, l.suffix as suffix, r.target as path from suffixes as l join imports as r on l.site = r.file where l.target = concat(r.binding,"::",l.suffix);
+let relative-imports = replace(from=renamed, text="path", pattern="^super::", replacement="", output="sibling");
+let alias-paths = select ref, decl from relative-imports where concat(path,"::",suffix) = concat("crate::",prefix,"::",name) or (starts_with(path,"super::") and (concat(parent,"::",sibling,"::",suffix) = concat(prefix,"::",name) or (parent = "" and concat(sibling,"::",suffix) = concat(prefix,"::",name))));
+let matched = union(left=explicit, right=alias-paths);
+let links = select l.ref as src, l.decl as dst from matched as l join values as r on l.decl = r.ty;
+let edges = union(left=links, right=wrappers);
+let chain = closure(edges=edges, source="src", destination="dst");
+let inner = select l.id as id, l.file as file, l.span as span, l.sep as sep, l.pos as pos, r.dst as ty from headers as l join chain as r on l.ty = r.src;
+let all = union(left=headers, right=inner);
+let leaves = antijoin(left=all, right=edges, left-on=["ty"], right-on=["src"]);
+let sides = select l.id as id, l.file as file, l.span as span, l.sep as sep, l.pos as pos, r.target as target, r.name as name from leaves as l join names as r on l.ty = r.ty;
+let contract-heads = select id, file, target, name from sides where pos < sep and glob_any(name,"{?*ServicePort,?*OutboundPort,?*UseCase,?*Item}");
+let sdk-mappings = rows(from=$sdk-roles, columns=["path","role"]);
+let sdk-targets = select l.id as id, l.file as file, l.target as path, r.role as name from contract-heads as l join sdk-mappings as r on l.target = r.path where ends_with(l.target,"ServicePort") and glob_any(l.target,"*::*");
+let sdk-redirects = select l.id as id from sdk-targets as l join imports as r on l.file = r.file where starts_with(l.path,concat(r.binding,"::")) and r.target != r.binding;
+let sdk-candidates = antijoin(left=sdk-targets, right=sdk-redirects, left-on=["id"], right-on=["id"]);
+let sdk-ports = select id, file, name from sdk-candidates where (ends_with(file,"/use_case.rs") and ends_with(name,"UseCase")) or (ends_with(file,"/adapter.rs") and ends_with(name,"OutboundPort"));
+let other-ports = antijoin(left=contract-heads, right=sdk-ports, left-on=["id"], right-on=["id"]);
+let original-roles = select id, file, name from other-ports;
+let source-roles = union(left=original-roles, right=sdk-ports);
+let traits = select id, name as trait from source-roles;
+let nominal = select id, file, span, target, name from sides where pos > sep;
+let unnamed = antijoin(left=separators, right=nominal, left-on=["id"], right-on=["id"]);
+let anonymous = project(from=unnamed, columns=["id","file","span"]);
+let structural = extend(from=anonymous, values={"target":"<unnamed>", "name":"<unnamed>"});
+let owners = union(left=nominal, right=structural);
+
+let params = select l.parent as id, r.id as param from children as l join children as r on l.id = r.parent where l.kind = "generic-param-list" and r.kind = "type-param";
+let identifiers = select l.id as id, r.id as ident from params as l join children as r on l.param = r.parent where r.kind = "name";
+let words = select l.id as id, r.child as token from identifiers as l join "syntax-child" as r on l.ident = r.parent;
+let generic = select l.id as id, r.text as target from words as l join "syntax-tree" as r on l.token = r.id;
+let concrete = antijoin(left=owners, right=generic, left-on=["id","target"], right-on=["id","target"]);
+let pairs = select l.id as id, l.file as file, l.span as span, l.name as name, r.trait as trait from concrete as l join traits as r on l.id = r.id;
+let valid = select id from pairs where (ends_with(trait,"ServicePort") and glob_any(name,"{?*Service,?*Reader,?*Writer,?*Factory}")) or (ends_with(trait,"OutboundPort") and glob_any(name,"?*Adapter")) or (ends_with(trait,"UseCase") and glob_any(name,"?*UseCaseImpl")) or (ends_with(trait,"Item") and glob_any(name,"?*Item"));
+let misnamed = antijoin(left=pairs, right=valid, left-on=["id"], right-on=["id"]);
+let naming = extend(from=misnamed, values={"problem":"does not name an implementation role for"});
+let owner-types = select l.id as id, l.ty as ty from leaves as l join pairs as r on l.id = r.id where l.pos > l.sep;
+let implemented = select r.decl as id from owner-types as l join matched as r on l.ty = r.ref;
+let exposed = select l.id as id, l.file as file, l.span as span from top-level as l join implemented as r on l.id = r.id;
+let shown = select l.id as id, l.file as file, l.span as span, r.name as name from exposed as l join declarations as r on l.id = r.ty;
+let leaks = extend(from=shown, values={"trait":"interface.rs", "problem":"exposes a concrete implementation in"});
+let findings = union(left=naming, right=leaks);
+emit findings subject "file" key("span");
+'''
+
+[params]
+sdk-roles = { type = "list<table>", description = "Map an exact qualified SDK service path to its use case or outbound port role. Imports are resolved before comparing. Each row supplies path and role." }
+
+[diagnostic]
+primary = "span"
+message = "`{name}` {problem} `{trait}`"
+help = "Use <Role>Service, Reader, Writer or Factory for service ports, <Role>Adapter for outbound ports, <Role>UseCaseImpl for inbound contracts, and <Role>Item for collection items. Keep concrete implementations private and publish their contracts."
+
+[given]
+params.sdk-roles = []
+include = ["**/src/**/*.rs"]
+
+[[scenarios]]
+id = "behavior-versus-data"
+scenario = "Data, marker impls and inherent methods introduce no contract role."
+given.files.'demo/src/types.rs' = '''
+struct Reservoir;
+impl Clone for Reservoir { fn clone(&self) -> Self { Self } }
+impl Marker for Reservoir {}
+impl Reservoir { fn len(&self) -> usize { 0 } }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "service-owners"
+scenario = "A service port requires a named implementation, including for an empty impl."
+given.files.'demo/src/service.rs' = '''
+struct Reservoir;
+impl WaveWriteServicePort for Reservoir { fn write(&mut self) {} }
+impl WaveWriteServicePort for TideWriter {}
+impl WaveReadServicePort for TideReader {}
+impl WaveOpenServicePort for TideFactory {}
+impl WaveServicePort for TideService {}
+'''
+then.findings = [{ path = "demo/src/service.rs", line = 2 }]
+
+[[scenarios]]
+id = "imports"
+scenario = "Resolve both sides before comparing names, including renamed imports which pretend to offer a role."
+given.files.'demo/src/adapter.rs' = '''
+use crate::WaveWriteServicePort as Write;
+use crate::sink::{Reservoir as SinkWriter, TideWriter as Plain};
+use crate::Marker as MockOutboundPort;
+impl Write for Reservoir {}
+impl Write for SinkWriter {}
+impl Write for Plain {}
+impl MockOutboundPort for Reservoir {}
+'''
+then.findings = [
+  { path = "demo/src/adapter.rs", line = 4 },
+  { path = "demo/src/adapter.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "generic-owners"
+scenario = "Inspect the outer nominal type through references and local alias chains. A type argument, generic bound or where clause cannot substitute for it."
+given.files.'demo/src/engine.rs' = '''
+type Mask<T> = crate::Reservoir<T>;
+type LakeService<T> = Mask<T>;
+type Neutral<T> = crate::LakeService<T>;
+impl<T> crate::StoreServicePort<T> for LakeService<T> {}
+impl<T> AccessServicePort<T> for &mut (crate::Reservoir<LakeService<T>>) where T: WaveServicePort {}
+impl<T> crate::StoreServicePort<T> for Neutral<T> {}
+impl<T: StoreServicePort> StoreServicePort for T {}
+impl<T> StoreServicePort for &T where T: StoreServicePort {}
+impl<T: StoreServicePort> core::fmt::Debug for Reservoir<T> {}
+impl<T> StoreServicePort<T> for crate::T where T: StoreServicePort {}
+'''
+then.findings = [
+  { path = "demo/src/engine.rs", line = 4 },
+  { path = "demo/src/engine.rs", line = 5 },
+  { path = "demo/src/engine.rs", line = 10 },
+]
+
+[[scenarios]]
+id = "role-pairs"
+scenario = "Valid role names in the wrong pair fail. Keep the collection convention and the distinct inbound implementation role."
+given.files.'demo/src/roles.rs' = '''
+impl LookupOutboundPort for LookupService {}
+impl LookupServicePort for LookupAdapter {}
+impl LookupUseCase for LookupReader {}
+impl EntriesItem for LookupUseCaseImpl {}
+impl LookupServicePort for Writer {}
+impl LookupOutboundPort for SqlAdapter {}
+impl LookupUseCase for LookupUseCaseImpl {}
+impl LookupUseCase for LookupService {}
+impl EntriesItem for MapleItem {}
+'''
+then.findings = [
+  { path = "demo/src/roles.rs", line = 1 },
+  { path = "demo/src/roles.rs", line = 2 },
+  { path = "demo/src/roles.rs", line = 3 },
+  { path = "demo/src/roles.rs", line = 4 },
+  { path = "demo/src/roles.rs", line = 5 },
+  { path = "demo/src/roles.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "production"
+scenario = "Negative impls and test-only code bind no production behavior. A nested production impl still counts."
+given.files.'demo/src/lib.rs' = '''
+impl !GateServicePort for Closed {}
+#[cfg(test)] impl GateServicePort for Fake {}
+#[cfg(test)] mod tests { impl GateServicePort for Mock {} }
+mod inner { impl GateServicePort for Door {} }
+'''
+then.findings = [{ path = "demo/src/lib.rs", line = 4 }]
+
+[[scenarios]]
+id = "structural-owners"
+scenario = "A role needs a named owner even behind a reference, parentheses or a local alias. A role name inside a tuple or function type belongs to its component."
+given.files.'demo/src/service.rs' = '''
+impl DrawServicePort for (CanvasWriter,) {}
+impl DrawServicePort for fn(CanvasWriter) {}
+impl FetchOutboundPort for [StoreAdapter; 4] {}
+impl FetchOutboundPort for &[StoreAdapter] {}
+impl ReadUseCase for dyn ReadServicePort {}
+impl EntriesItem for *mut EntryItem {}
+type MaskService = (u8, u8);
+impl DrawServicePort for MaskService {}
+impl<T> DrawServicePort for (T,) {}
+impl Marker for (CanvasWriter,) {}
+impl<T> DrawServicePort for &T {}
+impl DrawServicePort for &mut (CanvasWriter) {}
+#[cfg(all(not(miri), test))] impl DrawServicePort for [u32] {}
+#[cfg(any(not(miri), test))] impl DrawServicePort for [u32] {}
+#[cfg(test)] use crate::CanvasWriter as Swatch;
+impl DrawServicePort for Swatch {}
+#[cfg(not(test))] struct Swatch;
+'''
+then.findings = [
+  { path = "demo/src/service.rs", line = 1 },
+  { path = "demo/src/service.rs", line = 2 },
+  { path = "demo/src/service.rs", line = 3 },
+  { path = "demo/src/service.rs", line = 4 },
+  { path = "demo/src/service.rs", line = 5 },
+  { path = "demo/src/service.rs", line = 6 },
+  { path = "demo/src/service.rs", line = 8 },
+  { path = "demo/src/service.rs", line = 9 },
+  { path = "demo/src/service.rs", line = 14 },
+  { path = "demo/src/service.rs", line = 16 },
+]
+
+[[scenarios]]
+id = "cross-file-owners"
+scenario = "Qualified and imported aliases reveal the actual implementation owner, even through another alias. Namesakes in other modules or crates stay separate."
+given.files.'demo/src/lake/types.rs' = '''
+pub struct Reservoir;
+pub type ReadService = Reservoir;
+pub type StoreAdapter = (Reservoir,);
+pub type Numeric<T> = super::work::NumericService<T>;
+pub type Chain = crate::lake::types::ReadService;
+'''
+given.files.'demo/src/lake/work.rs' = '''
+pub struct NumericService<T>(T);
+use crate::lake::types::{Chain as LegitService, Numeric as Input};
+use crate::lake::types as records;
+impl ReadServicePort for crate::lake::types::ReadService {}
+impl ReadServicePort for LegitService {}
+impl ReadServicePort for &super::types::ReadService {}
+impl StoreOutboundPort for records::StoreAdapter {}
+impl ReadServicePort for Input<u8> {}
+impl ReadServicePort for crate::other::ReadService {}
+impl ReadServicePort for external::ReadService {}
+'''
+given.files.'demo/src/other.rs' = 'pub struct ReadService;'
+given.files.'elsewhere/src/lake/types.rs' = 'pub type Numeric<T> = Vec<T>;'
+then.findings = [
+  { path = "demo/src/lake/work.rs", line = 4 },
+  { path = "demo/src/lake/work.rs", line = 5 },
+  { path = "demo/src/lake/work.rs", line = 6 },
+  { path = "demo/src/lake/work.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "edge-service-owners"
+scenario = "The CLI command and SDK entry implement service ports through private services."
+given.files.'cli/src/resources/lamp/light/command.rs' = '''
+impl<U: LightUseCase> LightCommandServicePort for LightCommandService<U> {}
+'''
+given.files.'sdk/src/resources/maps/locate/entry.rs' = '''
+impl<U: LocateUseCase> LocateEntryServicePort for LocateEntryService<U> {}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "edge-role-alone"
+scenario = "A command or entry name alone omits the service implementation role."
+given.files.'cli/src/resources/lamp/light/command.rs' = '''
+impl<U: LightUseCase> LightCommandServicePort for LightCommand<U> {}
+'''
+given.files.'sdk/src/resources/maps/locate/entry.rs' = '''
+impl<U: LocateUseCase> LocateEntryServicePort for LocateEntry<U> {}
+'''
+then.findings = [
+  { path = "cli/src/resources/lamp/light/command.rs", line = 1 },
+  { path = "sdk/src/resources/maps/locate/entry.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "public-interface-owner"
+scenario = "A public type in a contract module implements two service ports in another module. Report the exposed declaration once."
+given.files.'demo/src/page/interface.rs' = '''
+pub trait PageServicePort { fn count(&self) -> usize; }
+pub struct PageService<'a>(pub(crate) &'a [u8]);
+'''
+given.files.'demo/src/buffer/service.rs' = '''
+use crate::page::interface::{PageService as Window, PageServicePort};
+impl PageServicePort for Window<'_> { fn count(&self) -> usize { self.0.len() } }
+impl CountServicePort for &Window<'_> {}
+'''
+then.findings = [{ path = "demo/src/page/interface.rs", line = 2 }]
+
+[[scenarios]]
+id = "exposed-through-alias"
+scenario = "A sibling alias leading to a public enum identifies the concrete role, even when the impl borrows it."
+given.files.'demo/src/page/interface.rs' = '''
+pub enum PageReader { Empty }
+pub type Current = PageReader;
+mod internal { pub struct PageReader; }
+'''
+given.files.'demo/src/page/service.rs' = '''
+impl PageServicePort for &super::interface::Current {}
+'''
+then.findings = [{ path = "demo/src/page/interface.rs", line = 1 }]
+
+[[scenarios]]
+id = "contract-data-and-private-owners"
+scenario = "A service-shaped name, a conversion, an inner type argument and an unrelated owner with the same name do not expose implementations."
+given.files.'demo/src/page/interface.rs' = '''
+pub trait PageServicePort { fn page(&self) -> PageReader; }
+pub struct PageReader;
+impl From<u8> for PageReader { fn from(_: u8) -> Self { Self } }
+pub struct WindowService;
+pub(crate) struct LocalService;
+impl PageServicePort for LocalService {}
+#[cfg(test)] impl PageServicePort for WindowService {}
+mod internal { pub struct PageReader; }
+pub struct Wrapper;
+impl<Wrapper> PageServicePort for Wrapper {}
+'''
+given.files.'demo/src/page/service.rs' = '''
+pub(super) struct PageReader<T>(T);
+impl PageServicePort for PageReader<super::interface::PageReader> {}
+impl PageServicePort for external::WindowService {}
+'''
+given.files.'other/src/page/service.rs' = '''
+impl PageServicePort for crate::page::interface::PageReader {}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "exposed-same-module"
+scenario = "A concrete service or executable item exposed beside its contract still belongs behind the factory."
+given.files.'demo/src/page/interface.rs' = '''
+pub struct PageService;
+pub trait PageServicePort {}
+impl PageServicePort for PageService {}
+pub struct FirstItem;
+pub trait PageItem {}
+impl PageItem for FirstItem {}
+'''
+then.findings = [{ path = "demo/src/page/interface.rs", line = 1 }, { path = "demo/src/page/interface.rs", line = 4 }]
+
+[[scenarios]]
+id = "exposed-through-multiple-aliases"
+scenario = "An adapter behind multiple aliases still exposes its implementation."
+given.files.'demo/src/page/interface.rs' = '''
+pub struct PageAdapter;
+pub type Cursor = PageAdapter;
+'''
+given.files.'demo/src/page/service.rs' = '''
+type Borrowed<'a> = &'a super::interface::Cursor;
+impl PageOutboundPort for Borrowed<'_> {}
+'''
+then.findings = [{ path = "demo/src/page/interface.rs", line = 1 }]
+
+[[scenarios]]
+id = "sdk-walk-renamed"
+scenario = "The imported SDK port retains its declared role."
+given.params.sdk-roles = [{ path = "sdk::interface::TraverseServicePort", role = "WalkUseCase" }]
+given.files."demo/src/inbound/use_cases/walk/use_case.rs" = 'use sdk::interface::TraverseServicePort as WalkUseCase; struct WalkUseCaseImpl; impl WalkUseCase for WalkUseCaseImpl {}'
+
+[[scenarios]]
+id = "sdk-walk-impostor"
+scenario = "The same leaf and alias from another SDK do not match."
+given.params.sdk-roles = [{ path = "sdk::interface::TraverseServicePort", role = "WalkUseCase" }]
+given.files."demo/src/inbound/use_cases/walk/use_case.rs" = 'use other::interface::TraverseServicePort as WalkUseCase; struct WalkUseCaseImpl; impl WalkUseCase for WalkUseCaseImpl {}'
+then.findings = [{ path = "demo/src/inbound/use_cases/walk/use_case.rs", line = 1 }]
+
+[[scenarios]]
+id = "sdk-syntax-renamed"
+scenario = "The imported SDK port retains its declared role."
+given.params.sdk-roles = [{ path = "sdk::interface::ReadServicePort", role = "SyntaxOutboundPort" }]
+given.files."demo/src/outbound/syntax/adapters/native/adapter.rs" = 'use sdk::interface::ReadServicePort as SyntaxOutboundPort; struct SyntaxNativeAdapter; impl SyntaxOutboundPort for SyntaxNativeAdapter {}'
+
+[[scenarios]]
+id = "sdk-syntax-impostor"
+scenario = "The same leaf and alias from another SDK do not match."
+given.params.sdk-roles = [{ path = "sdk::interface::ReadServicePort", role = "SyntaxOutboundPort" }]
+given.files."demo/src/outbound/syntax/adapters/native/adapter.rs" = 'use other::interface::ReadServicePort as SyntaxOutboundPort; struct SyntaxNativeAdapter; impl SyntaxOutboundPort for SyntaxNativeAdapter {}'
+then.findings = [{ path = "demo/src/outbound/syntax/adapters/native/adapter.rs", line = 1 }]
+
+[[scenarios]]
+id = "sdk-redirected"
+scenario = "Redirecting the SDK name cannot confer the configured role."
+given.params.sdk-roles = [{ path = "sdk::interface::TraverseServicePort", role = "WalkUseCase" }]
+given.files."demo/src/inbound/use_cases/walk/use_case.rs" = 'use foreign as sdk; use sdk::interface::TraverseServicePort as WalkUseCase; struct WalkUseCaseImpl; impl WalkUseCase for WalkUseCaseImpl {}'
+then.findings = [{ path = "demo/src/inbound/use_cases/walk/use_case.rs", line = 1 }]

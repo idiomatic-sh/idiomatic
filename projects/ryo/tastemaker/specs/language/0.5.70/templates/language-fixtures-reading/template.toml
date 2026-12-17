@@ -1,0 +1,170 @@
+description = "Reading a source with the language's own parse, for the tests of the items of a relation: every row the item writes for it and the causes for which it reads the relation only in part."
+why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
+content = '''
+//! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
+//! item's relation, each in full, and the causes for which it says the relation is read only in part.
+
+use crate::domain::syntax::types::RelationFile;
+use crate::fixtures::contract::Reading;
+{% if not (scaffold | default(false)) %}use crate::fixtures::contract::QuietKit;{% endif %}
+
+{% if scaffold | default(false) %}
+use crate::fixtures::contract::{DecodedRow, PartialCause};
+use ryo_language::{FileId, Missing, ReportText, Rows};
+
+struct Capture<R> {
+    rows: Vec<R>,
+    reports: Vec<(Option<FileId>, String, Missing)>,
+}
+
+impl<R> Rows<R> for Capture<R> {
+    fn write(&mut self, row: R) {
+        self.rows.push(row);
+    }
+
+    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
+        self.reports.push((None, <&str>::from(report).to_owned(), missing));
+    }
+
+    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
+        self.reports.push((Some(file), <&str>::from(report).to_owned(), missing));
+    }
+}
+
+pub(crate) const SHOWN: &str = compile_error!("TM: supply the path used for relation samples");
+{% endif %}
+
+{% if scaffold | default(false) -%}
+/// A selected reader and its separately instrumented file and dictionary owners.
+pub(crate) struct BoundReader<T, Trees, Words> {
+    item: T,
+    trees: Trees,
+    dictionaries: Words,
+}
+
+impl<T, Trees, Words> BoundReader<T, Trees, Words>
+where
+    Trees: ryo_language::FileTrees,
+    Words: ryo_language::Dictionaries<Instruments = ryo_replay::RecordingKit>,
+    for<'a> T: ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<Instruments = ryo_replay::RecordingKit, File<'a> = RelationFile<'a>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
+    /// Bind storage once at the test edge.
+    pub(crate) fn new(item: T, trees: Trees, dictionaries: Words) -> Self {
+        Self { item, trees, dictionaries }
+    }
+
+    /// Decode all cells and the complete evidence of any partial answer.
+    pub(crate) fn reading(&self, source: &'static str) -> Reading {
+        let path = ryo_language::SourcePath::from(SHOWN);
+        let mut parsed = compile_error!("TM: parse source through the production worker at path with self.trees and self.dictionaries");
+        let (mut file, mut words) = compile_error!("TM: borrow the RelationFile and its writable Dictionary from parsed");
+        let mut capture = Capture { rows: Vec::new(), reports: Vec::new() };
+        self.item.fill(&mut file, &mut words, &mut capture);
+        let Capture { rows, reports } = capture;
+        let decoded = compile_error!("TM: decode each emitted row through words independently of expected rows");
+        let causes = compile_error!("TM: decode each report's scope, text and cause");
+        reading(decoded, causes)
+    }
+}
+
+/// Assemble the rows and partial evidence without borrowing the worker.
+pub(crate) fn reading(rows: Vec<DecodedRow>, causes: Vec<PartialCause>) -> Reading {
+    Reading { rows: rows.into(), causes: causes.into() }
+}
+{% else -%}
+/// What the item writes for `source`, read with the language's own parse.
+///
+/// # Panics
+///
+/// When the source cannot be read.
+pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
+where
+    for<'a> T: ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
+    crate::fixtures::contract::reading(
+        item,
+        &crate::fixtures::contracts::linked().expect("the provider links"),
+        ryo_language::SourcePath::from(SHOWN),
+        ryo_language::SampleText(source),
+    )
+    .expect("the source is read")
+}
+{% endif %}
+'''
+
+[given]
+file = 'src/fixtures/reading.rs'
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/fixtures/reading.rs' = '''
+//! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
+//! item's relation, each in full, and the causes for which it says the relation is read only in part.
+
+use crate::domain::syntax::types::RelationFile;
+use crate::fixtures::contract::{QuietKit, Reading};
+
+
+/// What the item writes for `source`, read with the language's own parse.
+///
+/// # Panics
+///
+/// When the source cannot be read.
+pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
+where
+    for<'a> T: ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
+    crate::fixtures::contract::reading(
+        item,
+        &crate::fixtures::contracts::linked().expect("the provider links"),
+        ryo_language::SourcePath::from(SHOWN),
+        ryo_language::SampleText(source),
+    )
+    .expect("the source is read")
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'src/fixtures/reading.rs' = '''
+//! Reading a source with the language's own parse, for the tests of the items of a relation: the rows the language writes of the
+//! item's relation, each in full, and the causes for which it says the relation is read only in part.
+
+use crate::domain::syntax::types::RelationFile;
+use crate::fixtures::contract::{QuietKit, Reading};
+
+
+/// What the item writes for `source`, read with the language's own parse.
+///
+/// # Panics
+///
+/// When the source cannot be read.
+#[must_use = "the reading holds the rows to assert on"]
+pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
+where
+    for<'a> T: ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
+    ryo_language::CatalogMembership: From<[T::Relation; 0]>,
+{
+    crate::fixtures::contract::reading(
+        item,
+        &crate::fixtures::contracts::linked().expect("the provider links"),
+        ryo_language::SourcePath::from(SHOWN),
+        ryo_language::SampleText(source),
+    )
+    .expect("the source is read")
+}
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-fixtures-reading#count', path = '.' },
+]

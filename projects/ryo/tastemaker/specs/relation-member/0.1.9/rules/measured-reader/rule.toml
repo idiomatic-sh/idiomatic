@@ -1,0 +1,588 @@
+description = "Measure the relation reader in its local success cases."
+why = "The worker and storage must report to the same probe that checks the reader call. A probe in an unused helper leaves the tested reader unmeasured."
+query = '''
+let files = select path as file from "filesystem.file" where glob_any(path, "{item_test.rs,**/item_test.rs}");
+let source = select id, file, kind, text from "syntax-tree" where glob_any(file, "{item.rs,factory.rs,**/item.rs,**/factory.rs}");
+let implementations = select id, file from source where kind = "impl";
+let headers = select i.id as id, i.file as file, e.child as node, e.ordinal as pos from implementations as i join "syntax-child" as e on i.id = e.parent;
+let separators = select h.id as id, h.pos as pos from headers as h join source as s on h.node = s.id where s.kind = "for-kw";
+let traits = select h.file as file, h.node as id from headers as h join separators as f on h.id = f.id where h.pos < f.pos;
+let trait-types = select t.file as file, t.id as id from traits as t join source as s on t.id = s.id where s.kind = "path-type";
+let trait-paths = select t.file as file, e.child as id from trait-types as t join "syntax-child" as e on t.id = e.parent;
+let factory-functions = select id, file from "function" where name = "new" and glob_any(file, "{factory.rs,**/factory.rs}");
+let structure = select c.parent as parent, s.id as id, s.kind as kind from "syntax-child" as c join source as s on c.child = s.id;
+let returns = select f.file as file, e.id as id from factory-functions as f join structure as e on f.id = e.parent where e.kind = "ret-type";
+let opaque = select f.file as file, e.id as id from returns as f join structure as e on f.id = e.parent where e.kind = "impl-trait-type";
+let limits = select f.file as file, e.id as id from opaque as f join structure as e on f.id = e.parent where e.kind = "type-bound-list";
+let constraints = select f.file as file, e.id as id from limits as f join structure as e on f.id = e.parent where e.kind = "type-bound";
+let contracts = select f.file as file, e.id as id from constraints as f join structure as e on f.id = e.parent where e.kind = "path-type";
+let result-paths = select f.file as file, e.id as id from contracts as f join structure as e on f.id = e.parent where e.kind = "path";
+let candidates = union(left=trait-paths, right=result-paths);
+let written = select p.file as file, r.target as target from candidates as p join "reference" as r on p.id = r.occurrence;
+let aliases = select w.file as file, i.target as target from written as w join "static-import" as i on w.file = i.file and w.target = i.binding;
+let names = union(left=written, right=aliases);
+let explicit = select file from names where glob_any(target, "{KeyedFillItem,*::KeyedFillItem}");
+let macros = select id, file from source where kind = "macro-call";
+let parts = select m.id as call, m.file as file, c.child as id from macros as m join "syntax-child" as c on m.id = c.parent;
+let fills = select p.call as call from parts as p join "reference" as r on p.id = r.occurrence where glob_any(r.target, "{fills,*::fills}");
+let trees = select p.call as call, p.file as file, p.id as id from parts as p join source as s on p.id = s.id where s.kind = "token-tree";
+let fill-trees = select t.file as file, t.id as id from trees as t join fills as f on t.call = f.call;
+let members = select t.file as file, e.child as id from fill-trees as t join "syntax-child" as e on t.id = e.parent;
+let shorthand = select m.file as file from members as m join source as s on m.id = s.id where s.kind = "ident" and glob_any(s.text, "{key,keys}");
+let declared = union(left=explicit, right=shorthand);
+let keyed = capture(from=declared, path="file", pattern="{*dir}/{role}.rs", captures=["dir","role"]);
+let siblings = capture(from=files, path="file", pattern="{*dir}/item_test.rs", captures=["dir"]);
+let nested = select s.file as file from siblings as s join keyed as k on s.dir = k.dir;
+let local = select file from declared where file = "item.rs" or file = "factory.rs";
+let roots-with-key = extend(from=local, values={"test":"item_test.rs"});
+let local-tests = select file from files where file = "item_test.rs";
+let local-named = extend(from=local-tests, values={"test":"item_test.rs"});
+let standalone = select f.file as file from local-named as f join roots-with-key as k on f.test = k.test;
+let required = union(left=nested, right=standalone);
+let nodes = select id, kind from "syntax-tree" where text = "";
+let edges = select e.parent as parent, n.id as id, n.kind as kind from "syntax-child" as e join nodes as n on e.child = n.id;
+let roots = select id from nodes where kind = "source-file";
+let top = select e.id as id from roots as r join edges as e on r.id = e.parent where e.kind = "fn";
+let functions = select f.id as id, f.file as file, f.name as name from "function" as f join top as e on f.id = e.id;
+let disabled = select declaration as id from "decorates" where glob_any(target, "{ignore,cfg,cfg_attr,should_panic}");
+let active = antijoin(left=functions, right=disabled, left-on=["id"], right-on=["id"]);
+let tests = select f.id as id, f.file as file from active as f join "decorates" as d on f.id = d.declaration where f.name = "succeeds" and d.target = "test";
+let calls = select id from nodes where kind = "call-expr";
+let all-functions = select id from nodes where kind = "fn";
+let subject-paths = select occurrence as id from "reference" where target = "subject";
+let expressions = select e.parent as id from subject-paths as p join edges as e on p.id = e.id;
+let parents = select e.parent as id from expressions as p join edges as e on p.id = e.id;
+let mentions = select p.id as id from parents as p join nodes as n on p.id = n.id where glob_any(n.kind, "{arg-list,call-expr}");
+let references = axis(from=tests, relation="syntax-child", direction=descendant, domain=mentions);
+let subjects = select f.id as id, f.file as file from active as f join references as r on f.file = r.file where f.name = "subject";
+let proofs = union(left=tests, right=subjects);
+
+let constructors = select occurrence as id, owner from "static-call" where glob_any(target, "{PointProbe::new,ryo_replay::PointProbe::new}");
+let values = axis(from=constructors, relation="syntax-child", direction=nearest-ancestor, domain=calls);
+let bindings = select v.owner as owner, e.parent as id from values as v join edges as e on v.related = e.id;
+let patterns = select b.owner as owner, e.id as id from bindings as b join edges as e on b.id = e.parent where e.kind = "ident-pat";
+let identifiers = select id, text from "syntax-tree" where kind = "ident";
+let labels = axis(from=patterns, relation="syntax-child", direction=descendant, domain=identifiers);
+let probes = select l.owner as owner, i.text as name from labels as l join identifiers as i on l.related = i.id;
+
+let methods = select id from nodes where kind = "method-call-expr";
+let owners = axis(from=methods, relation="syntax-child", direction=nearest-ancestor, domain=all-functions);
+let receivers = select o.related as owner, o.id as call, e.id as id from owners as o join edges as e on o.id = e.parent where e.kind = "path-expr";
+let paths = select r.owner as owner, r.call as call, e.id as id from receivers as r join edges as e on r.id = e.parent where e.kind = "path";
+let targets = select p.owner as owner, p.call as call, r.target as name from paths as p join "reference" as r on p.id = r.occurrence;
+let bound = select t.owner as owner, t.call as call, t.name as name from targets as t join probes as p on t.owner = p.owner and t.name = p.name;
+let fields = select b.owner as owner, b.call as call, b.name as name, e.id as id from bound as b join edges as e on b.call = e.parent where e.kind = "name-ref";
+let tokens = axis(from=fields, relation="syntax-child", direction=descendant, domain=identifiers);
+let used = select t.owner as owner, t.call as call, t.name as name, i.text as method from tokens as t join identifiers as i on t.related = i.id;
+let lists = select id from nodes where kind = "arg-list";
+let passed = select e.id as id from lists as a join edges as e on a.id = e.parent where e.kind = "method-call-expr";
+let instruments = select u.owner as owner, u.name as name, u.method as method from used as u join passed as p on u.call = p.id where glob_any(u.method, "{worker,storage}");
+let supplied = group-count(from=instruments, keys=["owner","name"], count="total", distinct="method");
+let checks = select u.owner as owner, u.call as call, u.name as probe, u.method as method from used as u join supplied as s on u.owner = s.owner and u.name = s.name where glob_any(u.method, "{verify_once,verify_keyed_once}") and s.total = 2;
+let results = select c.call as call, e.parent as id from checks as c join edges as e on c.call = e.id;
+let propagated = select r.call as call from results as r join nodes as n on r.id = n.id where n.kind = "try-expr";
+let handlers = select r.call as call, e.id as id from results as r join edges as e on r.id = e.parent where e.kind = "name-ref";
+let handler-names = axis(from=handlers, relation="syntax-child", direction=descendant, domain=identifiers);
+let asserted = select h.call as call from handler-names as h join identifiers as i on h.related = i.id where glob_any(i.text, "{expect,unwrap}");
+let handled = union(left=asserted, right=propagated);
+let verified = select c.owner as owner, c.call as call from checks as c join handled as h on c.call = h.call;
+let arguments = select c.owner as owner, c.call as call, e.id as id from verified as c join edges as e on c.call = e.parent where e.kind = "arg-list";
+let closures = select a.owner as owner, a.call as call, e.id as id from arguments as a join edges as e on a.id = e.parent where e.kind = "closure-expr";
+let direct = select c.owner as owner, c.call as call, e.id as id from closures as c join edges as e on c.id = e.parent where glob_any(e.kind, "{call-expr,method-call-expr}");
+let blocks = select c.owner as owner, c.call as call, e.id as id from closures as c join edges as e on c.id = e.parent where e.kind = "block-expr";
+let bodies = select b.owner as owner, b.call as call, e.id as id from blocks as b join edges as e on b.id = e.parent where e.kind = "stmt-list";
+let tails = select b.owner as owner, b.call as call, e.id as id from bodies as b join edges as e on b.id = e.parent where glob_any(e.kind, "{call-expr,method-call-expr}");
+let measured = union(left=direct, right=tails);
+let complete = select c.owner as owner, c.probe as probe, c.method as method, c.call as call from checks as c join measured as m on c.call = m.call;
+let ordinary = select owner, probe from complete where method = "verify_once";
+let specialized = select owner, probe, call from complete where method = "verify_keyed_once";
+let groups = select occurrence as id from "static-call" where glob_any(target, "{check_keys,*::check_keys}");
+let invocations = axis(from=groups, relation="syntax-child", direction=nearest-ancestor, domain=calls);
+let checks-by-key = select related as id from invocations;
+let group-args = select e.id as id from checks-by-key as g join edges as e on g.id = e.parent where e.kind = "arg-list";
+let check-bodies = select e.id as id from group-args as g join edges as e on g.id = e.parent where e.kind = "closure-expr";
+let callbacks = axis(from=check-bodies, relation="syntax-child", direction=descendant, domain=methods);
+let exercised = select s.owner as owner, s.probe as probe from specialized as s join callbacks as b on s.call = b.related;
+let paired = select w.owner as owner from ordinary as w join exercised as k on w.owner = k.owner and w.probe = k.probe;
+let covered = select p.file as file from proofs as p join ordinary as m on p.id = m.owner;
+let keyed-covered = select p.file as file from proofs as p join paired as m on p.id = m.owner;
+let without-keys = antijoin(left=required, right=keyed-covered, left-on=["file"], right-on=["file"]);
+let missing = antijoin(left=files, right=covered, left-on=["file"], right-on=["file"]);
+let failures = union(left=missing, right=without-keys);
+emit failures subject file key(file);
+'''
+
+[diagnostic]
+primary = "file"
+message = "The relation success cases lack a measured whole or declared keyed read."
+help = "Create a PointProbe in succeeds or its subject. Bind its worker() and storage() to the reader and check the call with verify_once(|| ...). For keyed readers also use check_keys with the same probe and verify_keyed_once(slot, || ...)."
+
+[given]
+include = ["**/item_test.rs", "**/item.rs", "**/factory.rs"]
+
+[[scenarios]]
+id = "subject"
+scenario = "A case runs the measured subject with both instruments."
+given.files.'item_test.rs' = '''
+fn subject(source: Input) -> Value {
+    let trace = ryo_replay::PointProbe::new(concat!("reader", ".fill"));
+    let reader = probe(trace.worker(), trace.storage());
+    check(source, |p,s| trace.verify_once(|| reader.reading::<Function>(p,s)).expect("ok"))
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, |src| Ok(subject(src))); }
+'''
+
+[[scenarios]]
+id = "direct"
+scenario = "A test binds the item and measures each read directly."
+given.files.'item_test.rs' = '''
+use ryo_replay::PointProbe;
+#[test] fn succeeds() {
+    let meter = PointProbe::new(POINT);
+    let mut item = super::factory::new(meter.worker());
+    check(&mut item, meter.storage());
+    run(CASES, Word::Succeeds, |src| Ok(meter.verify_once(|| reading(&mut item, src)).expect("reader")));
+}
+'''
+
+[[scenarios]]
+id = "unmeasured"
+scenario = "An ordinary read alone cannot establish attribution."
+given.files.'item_test.rs' = '#[test] fn succeeds() { read(); }'
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "callback"
+scenario = "The case runner accepts a measured subject as its callback."
+given.files.'item_test.rs' = '''
+fn subject(input: Input) -> Result<Value, Failure> {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    Ok(p.verify_once(|| reader.read(input)).expect("read"))
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "ignored"
+scenario = "A skipped test proves no measurement."
+given.files.'item_test.rs' = '''
+#[test] #[ignore] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "unused-subject"
+scenario = "A disconnected subject cannot supply the measurement."
+given.files.'item_test.rs' = '''
+fn subject() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+#[test] fn succeeds() { run(CASES, Word::Succeeds, other); }
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "nested-helper"
+scenario = "An unused nested function cannot measure the enclosing test."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    fn helper() {
+        let p = PointProbe::new(POINT);
+        let reader = build(p.worker(), p.storage());
+        p.verify_once(|| reader.read()).expect("read");
+    }
+    read();
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "wrong-constructor"
+scenario = "A different recorder with the same methods cannot supply attribution."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = Fake::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "missing-worker"
+scenario = "A quiet worker loses the reader point."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(QuietKit, p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "missing-storage"
+scenario = "Quiet storage loses attribution for the reader's dependencies."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), QuietKit);
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "split-probes"
+scenario = "Worker and storage must belong to one probe."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let q = PointProbe::new(POINT);
+    let reader = build(p.worker(), q.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "unchecked-whole"
+scenario = "Instrumented construction alone leaves the call count unchecked."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    reader.read();
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "outside-closure"
+scenario = "Returning a previous result cannot measure the original read."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let result = build(p.worker(), p.storage()).read();
+    p.verify_once(|| result).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "discarded"
+scenario = "Dropping the probe result would hide a failed attribution check."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    let _ = p.verify_once(|| reader.read());
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "unused-reference"
+scenario = "A bare function reference does not run the subject."
+given.files.'item_test.rs' = '''
+fn subject() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+#[test] fn succeeds() { let _ = subject; read(); }
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+
+[[scenarios]]
+id = "discarded-recorders"
+scenario = "Merely requesting recorders does not supply them to any collaborators."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let _ = p.worker();
+    let _ = p.storage();
+    let reader = build(QuietKit, QuietKit);
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "discarded-operation"
+scenario = "The measured closure must return the operation result, even in a block."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| { let _ = reader.read(); cached }).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "block-result"
+scenario = "A multi-line read can return the call directly from its block."
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| { reader.read() }).expect("read");
+}
+'''
+
+[[scenarios]]
+id = "keyed"
+scenario = "Keyed and whole calls use the same worker probe."
+given.files.'item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+    check_keys::<Thing>(&source, |path, text, key, slot| {
+        p.verify_keyed_once(slot, || reader.keyed(path, text, key)).expect("key");
+    });
+}
+'''
+
+[[scenarios]]
+id = "keyed-direct"
+scenario = "An ordinary read cannot stand in for a keyed one."
+given.files.'item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "keyed-factory"
+scenario = "An opaque return still exposes the keyed contract."
+given.files.'factory.rs' = 'pub fn new() -> impl ryo_language::KeyedFillItem { Thing }'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "keyed-alias"
+scenario = "An imported alias cannot hide the capability."
+given.files.'item.rs' = 'use ryo_language::KeyedFillItem as Fast; impl Fast for Thing {}'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "keyed-macro"
+scenario = "The fill macro can implement the keyed contract."
+given.files.'item.rs' = 'ryo_language::fills! { Thing<I> => Rel, file(a) |b| {} key(Column::Name) |c| {} }'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "plain-macro"
+scenario = "A local variable is not a key declaration."
+given.files.'item.rs' = 'fills! { Thing<I> => Rel, file(a) |b| { let key = 1; } }'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+
+[[scenarios]]
+id = "unchecked"
+scenario = "A discarded verification result proves nothing."
+given.files.'item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+    check_keys::<Thing>(&source, |path, text, key, slot| {
+        p.verify_keyed_once(slot, || reader.keyed(path, text, key));
+    });
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "cached-key"
+scenario = "A cached answer is not an operation."
+given.files.'item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+    check_keys::<Thing>(&source, |path, text, key, slot| {
+        p.verify_keyed_once(slot, || cached).expect("key");
+    });
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "no-table"
+scenario = "The keyed call must run in the shared check."
+given.files.'item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+    other::<Thing>(&source, |path, text, key, slot| {
+        p.verify_keyed_once(slot, || reader.keyed(path, text, key)).expect("key");
+    });
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "sibling"
+scenario = "A keyed reader does not require a plain sibling to prove keyed calls."
+given.files.'names/item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'names/item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+    check_keys::<Thing>(&source, |path, text, key, slot| {
+        p.verify_keyed_once(slot, || reader.keyed(path, text, key)).expect("key");
+    });
+}
+'''
+given.files.'other/item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+
+[[scenarios]]
+id = "wrong-sibling"
+scenario = "A measured sibling cannot cover a missing keyed proof."
+given.files.'names/item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'other/item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+    check_keys::<Thing>(&source, |path, text, key, slot| {
+        p.verify_keyed_once(slot, || reader.keyed(path, text, key)).expect("key");
+    });
+}
+'''
+given.files.'names/item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "names/item_test.rs" }]
+
+[[scenarios]]
+id = "unrelated-bound"
+scenario = "A dependency with keyed reads does not make this item keyed."
+given.files.'item.rs' = 'use ryo_language::KeyedFillItem; impl<T> FillBindingServicePort for Thing<T> where T: KeyedFillItem {}'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+
+[[scenarios]]
+id = "eager"
+scenario = "An eager lookup outside the shared checker callback cannot cover the cases."
+given.files.'item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+    check_keys(p.verify_keyed_once(slot, || reader.keyed(key)).expect("key"), || cached);
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "helper"
+scenario = "A helper cannot declare the factory contract."
+given.files.'factory.rs' = 'fn helper() -> impl KeyedFillItem { Thing }'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+
+[[scenarios]]
+id = "nested-factory"
+scenario = "A nested dependency is not the factory contract."
+given.files.'factory.rs' = 'pub(crate) fn new() -> impl FillBindingServicePort<File = Wrapper<KeyedFillItem>> { Thing }'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+
+[[scenarios]]
+id = "keyed-qualified"
+scenario = "Qualified implementations are also measured."
+given.files.'item.rs' = 'impl ryo_language::KeyedFillItem for Thing {}'
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
+
+[[scenarios]]
+id = "bounded-factory"
+scenario = "The keyed trait may follow another bound on a nested factory."
+given.files.'names/factory.rs' = 'pub(crate) fn new() -> impl Send + KeyedFillItem { Thing }'
+given.files.'names/item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "names/item_test.rs" }]

@@ -1,0 +1,2212 @@
+description = "One contract's body: the implementation of the engine's `WalkServicePort` or `ProviderServicePort` trait, imported by its path."
+why = "The provider imports the engine trait and implements it for the owner in use_case.rs. Each provider binds WalkPorts once. The reader supplies scratch, the writer and a scoped visitor at construction. WalkProviderService delegates coverage and each typed fill to the selected FillsServicePort. WalkUseCaseImpl receives just the request and propagates parser failures before handing off the file. ProjectUseCaseImpl owns the selected file classifier and observation context. Each successful resolution uses the context's receipt."
+content = '''
+{% if scaffold | default(false) -%}
+//! The provider's {{ part }} use case.
+{% if trait == "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" %}
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use super::readers::fills::interface::FillsServicePort;
+use crate::domain::syntax::types::RelationFile;
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::{
+    Count, Expansions, FileRelation, Instruments, OptionalCapability, ParseConfigurationIdentity,
+    ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath,
+    SourceWords, UnknownName, WalkError, WalkRequest,
+};
+
+pub(super) struct WalkPorts<S, I, L, V> {
+    pub(crate) language: L,
+    pub(crate) syntax: S,
+    pub(crate) instruments: I,
+    pub(crate) fills: V,
+}
+
+pub(super) struct WalkProviderService<P> {
+    ports: P,
+}
+
+impl<P> WalkProviderService<P> {
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
+
+/// Forward supported catalog requests through the typed readers selected for this worker.
+macro_rules! forward {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut ryo_language::Dictionary,
+                demand: &ryo_language::Demand,
+                rows: &mut impl ryo_language::RowsServicePort<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::connection::types::Fill {
+                self.ports.fills.$module(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
+impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+{
+    type Instruments = I;
+    type File<'f> = RelationFile<'f> where Self: 'f;
+    type Renderer = compile_error!("TM: select the syntax renderer for this provider");
+
+    fn instruments(&self) -> &I {
+        &self.ports.instruments
+    }
+
+    fn coverage(&self, relation: Relation) -> ryo_language::connection::types::Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    each_reader!(forward);
+    compile_error!("TM: implement the remaining catalog methods with the absence cause for each relation");
+
+    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FileCompleteness {
+        compile_error!("TM: report syntax and lexical completeness of the file")
+    }
+
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FillCompleteness {
+        compile_error!("TM: report known completeness without building deferred indexes")
+    }
+
+    fn named<Sink: ryo_language::TableFillServicePort + ?Sized>(&self) -> ryo_language::connection::concepts::fillers::interface::NamedFills<Self, Sink> {
+        compile_error!("TM: select the named relation writer or declare no named relations")
+    }
+
+    fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+        compile_error!("TM: select the note writer and its required file inputs")
+    }
+
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        compile_error!("TM: identify which token kinds carry source text")
+    }
+
+    fn vocabulary(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
+        compile_error!("TM: return the registered kinds, fields and fixed names")
+    }
+}
+
+impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    V: FillsServicePort<I>,
+    I: Instruments,
+    L: LanguageServicePort + Send + Sync + 'static,
+{
+    type UseCase<'a, Tree: TreeRead, C: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, C>;
+    type Scratch = compile_error!("TM: supply the provider WalkScratchServicePort type containing parser: ParserScratch");
+    const KIND_COUNT: Count = compile_error!("TM: derive the complete provider vocabulary count");
+
+    fn capabilities(&self) -> &'static [OptionalCapability] {
+        compile_error!("TM: declare the supported walk capabilities")
+    }
+
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        compile_error!("TM: identify the parser configuration used by this worker")
+    }
+
+    fn includes_expansions(&self, relation: Relation) -> Expansions {
+        compile_error!("TM: specify expansion coverage for the requested relation")
+    }
+
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        compile_error!("TM: declare the named file relations")
+    }
+
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.ports.language.recognizes(path)
+    }
+
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        crate::domain::language::constants::SKIPS
+    }
+
+    fn source_words(&self) -> SourceWords {
+        compile_error!("TM: specify source word support")
+    }
+
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        crate::domain::language::constants::UNKNOWN_REASONS
+    }
+
+    fn uses_project(&self) -> ProjectUse {
+        compile_error!("TM: declare the project's role in each file visit")
+    }
+}
+
+/// Walks a file with the provider and the caller's borrowed state.
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
+    /// Language services shared across files.
+    provider: &'a W,
+    /// Destination for the file's syntax tree.
+    tree: &'a mut Tree,
+    /// Reusable per-file working storage.
+    scratch: &'a mut W::Scratch,
+    /// Consumer of the completed tree and its facts.
+    visit: &'a mut V,
+}
+
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
+    From<(
+        &'a W,
+        &'a mut Tree,
+        &'a mut W::Scratch,
+        &'a mut V,
+    )> for WalkUseCaseImpl<'a, Tree, W, V>
+{
+    fn from(
+        (provider, tree, scratch, visit): (
+            &'a W,
+            &'a mut Tree,
+            &'a mut W::Scratch,
+            &'a mut V,
+        ),
+    ) -> Self {
+        Self {
+            provider,
+            tree,
+            scratch,
+            visit,
+        }
+    }
+}
+
+impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
+where
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+    C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
+    I: Instruments,
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let provider = self.provider;
+        let tree = &mut *self.tree;
+        let scratch = &mut *self.scratch;
+        provider.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request),
+        )?;
+        let finished_tree = tree.finished().as_ref();
+        let mut model = compile_error!("TM: build the borrowed RelationFile from the completed tree, request and provider scratch");
+        self.visit.visit(ParsedFile {
+            tree: finished_tree,
+            request,
+            model: &mut model,
+        });
+        Ok(())
+    }
+}
+{% else %}
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::{
+    AnalyzedSource, FilePackage, Instruments, ManifestDiagnostic, ManifestName, ManifestReader,
+    ModuleIdentity, PackageDependency, PerFileHandle, PrimaryFileRole, ProjectEntrySource,
+    ProjectError, ProjectNamespaceMembership, ProjectRequest, Resolved, SourceDependency,
+    SourcePath, Support, WorkspaceMember,
+};
+
+pub(super) struct ProjectUseCaseImpl<I, F, C> {
+    /// The measuring kit selected for this provider.
+    instruments: I,
+    /// Classifies paths against the provider's manifests.
+    files: F,
+    /// Supplies the observation receipt for each resolution.
+    context: C,
+}
+
+impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
+    /// Bind the project reader to the caller's choices.
+    pub(super) const fn new(instruments: I, files: F, context: C) -> Self {
+        Self { instruments, files, context }
+    }
+}
+
+impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+where
+    I: Instruments,
+    F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
+    C: ryo_language::author::concepts::project_context::interface::ProjectContextServicePort + Send + Sync,
+{
+    type Derived = compile_error!("TM: specify the derived project state");
+    type PerFile = compile_error!("TM: specify the per-file project state");
+
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
+        compile_error!("TM: expose the provider's per-file project capability")
+    }
+
+    fn manifests(&self) -> &'static [ManifestName] {
+        crate::domain::language::constants::MANIFESTS
+    }
+
+    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectUseCaseImpl.primary_role)
+            )),
+            || self.files.primary_role_from_manifests(path, self.manifests().iter().copied()),
+        )
+    }
+
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self> {
+        compile_error!("TM: specify how to obtain project entries")
+    }
+
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::author::types::ObservedEntries) -> &'a [ryo_language::author::types::EntryObservation] {
+        self.context.receipt(observed)
+    }
+
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Self::Derived>, ProjectError> {
+        Ok(Resolved {
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
+            refused: compile_error!("TM: report refused project inputs"),
+            unlisted: compile_error!("TM: report unlisted project inputs"),
+            consulted: compile_error!("TM: report consulted project inputs"),
+            derived: compile_error!("TM: resolve project entries and report failures"),
+        })
+    }
+{% for relation in ["manifest_diagnostic", "module_identity", "project_namespace_membership", "package_dependency", "workspace_member", "source_dependency", "file_package", "analyzed_source"] %}
+    fn {{ relation }}<Worker>(&self) -> Support<ManifestReader<{{ relation | pascal }}, Self::Derived, Worker>>
+    where
+        Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort,
+    {
+        compile_error!("TM: supply the {{ relation }} reader or document its reason for absence")
+    }
+{% endfor %}
+}
+{% endif %}
+{% else -%}
+{% if trait == "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" -%}
+//! The `{{ part }}` use case implementing `{{ trait }}`.
+
+use crate::domain::extras::types::Extra;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use super::readers::fills::interface::FillsServicePort;
+use crate::domain::syntax::types::RelationFile;
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::{
+    Count, Expansions, FileRelation, Instruments,
+    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
+    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    count_from_le_bytes,
+};
+use strum::EnumCount as _;
+
+/// The worker-bound implementation of the provider's walk.
+pub(super) struct WalkProviderService<P> {
+    ports: P,
+}
+
+impl<P> WalkProviderService<P> {
+    /// Bind this provider's ports once.
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
+
+/// The ports the walk calls, which the edge injects.
+pub(super) struct WalkPorts<S, I, L, V> {
+    /// The provider's path recognition policy.
+    pub(crate) language: L,
+    /// The parser adapter.
+    pub(crate) syntax: S,
+    /// The measuring kit.
+    pub(crate) instruments: I,
+    /// The provider’s lazy fact reader, bound for the lifetime of the worker.
+    pub(crate) fills: V,
+}
+
+/// Forward supported catalog requests through the typed readers selected for this worker.
+macro_rules! forward {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut ryo_language::Dictionary,
+                demand: &ryo_language::Demand,
+                rows: &mut impl ryo_language::RowsServicePort<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::connection::types::Fill {
+                self.ports.fills.$module(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
+impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+{
+    type Instruments = I;
+    type File<'f> = RelationFile<'f> where Self: 'f;
+    type Renderer = ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+
+    fn instruments(&self) -> &I {
+        &self.ports.instruments
+    }
+
+    fn coverage(&self, relation: Relation) -> ryo_language::connection::types::Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    each_reader!(forward);
+    absent_relations!();
+
+    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FileCompleteness {
+        file.completeness()
+    }
+
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FillCompleteness {
+        file.fills_are_complete()
+    }
+
+    fn named<Sink: ryo_language::TableFillServicePort + ?Sized>(&self) -> ryo_language::connection::concepts::fillers::interface::NamedFills<Self, Sink> {
+        ryo_language::connection::concepts::fillers::interface::NamedFills::Unsupported
+    }
+
+    fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+        ryo_language::connection::concepts::fillers::interface::FileNotes::Absent
+    }
+
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        crate::domain::syntax::spells(kind)
+    }
+
+    fn vocabulary(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
+        crate::domain::syntax::vocabulary()
+    }
+}
+
+impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    V: FillsServicePort<I>,
+    I: Instruments,
+    L: LanguageServicePort + Send + Sync + 'static,
+{
+    type UseCase<'a, Tree: TreeRead, C: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, C>;
+    type Scratch = crate::domain::syntax::types::Scratch;
+
+    const KIND_COUNT: Count =
+        count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn capabilities(&self) -> &'static [OptionalCapability] {
+        &[]
+    }
+
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::default()
+    }
+
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        {% if lang == "python" %}&[crate::domain::indent_region::constants::INDENT_REGION]{% elif lang == "rust" %}&[crate::domain::mention::constants::MENTION]{% else %}&[]{% endif %}
+    }
+
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.ports.language.recognizes(path)
+    }
+
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        crate::domain::language::constants::SKIPS
+    }
+
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        crate::domain::language::constants::UNKNOWN_REASONS
+    }
+
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
+    }
+}
+
+/// Walks a file with the provider and the caller's borrowed state.
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
+    /// Language services shared across files.
+    provider: &'a W,
+    /// Destination for the file's syntax tree.
+    tree: &'a mut Tree,
+    /// Reusable per-file working storage.
+    scratch: &'a mut W::Scratch,
+    /// Consumer of the completed tree and its facts.
+    visit: &'a mut V,
+}
+
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
+    From<(
+        &'a W,
+        &'a mut Tree,
+        &'a mut W::Scratch,
+        &'a mut V,
+    )> for WalkUseCaseImpl<'a, Tree, W, V>
+{
+    fn from(
+        (provider, tree, scratch, visit): (
+            &'a W,
+            &'a mut Tree,
+            &'a mut W::Scratch,
+            &'a mut V,
+        ),
+    ) -> Self {
+        Self {
+            provider,
+            tree,
+            scratch,
+            visit,
+        }
+    }
+}
+
+impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
+where
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+    C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
+    I: Instruments,
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let provider = self.provider;
+        let tree = &mut *self.tree;
+        let scratch = &mut *self.scratch;
+        provider.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request),
+        )?;
+        let finished_tree = tree.finished().as_ref();
+        let mut model = RelationFile::from((finished_tree, &request, scratch));
+        self.visit.visit(ParsedFile {
+            tree: finished_tree,
+            request,
+            model: &mut model,
+        });
+        Ok(())
+    }
+}
+{%- else -%}
+//! The `{{ part }}` use case implementing `{{ trait }}`.
+
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::{
+    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
+    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+};
+
+/// `{{ part }}`, implementing `{{ trait }}`.
+pub(super) struct ProjectUseCaseImpl<I, F, C> {
+    /// The measuring kit selected for this provider.
+    instruments: I,
+    /// Classifies paths against the provider's manifests.
+    files: F,
+    /// Supplies the observation receipt for each resolution.
+    context: C,
+}
+
+impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
+    /// Bind the project reader to the caller's choices.
+    pub(super) const fn new(instruments: I, files: F, context: C) -> Self {
+        Self { instruments, files, context }
+    }
+}
+
+impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+where
+    I: ryo_language::Instruments,
+    F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
+    C: ryo_language::author::concepts::project_context::interface::ProjectContextServicePort + Send + Sync,
+{
+    type Derived = ();
+    type PerFile = NoPerFileReader;
+
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Unsupported
+    }
+
+    fn manifests(&self) -> &'static [ManifestName] {
+        crate::domain::language::constants::MANIFESTS
+    }
+
+    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectUseCaseImpl.primary_role)
+            )),
+            || self.files.primary_role_from_manifests(path, self.manifests().iter().copied()),
+        )
+    }
+
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
+
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::author::types::ObservedEntries) -> &'a [ryo_language::author::types::EntryObservation] {
+        self.context.receipt(observed)
+    }
+
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
+        Ok(Resolved {
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
+            refused: Vec::new(),
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            derived: (),
+        })
+    }
+
+    // tastemaker-delete: Verify manifest support in the language reference before replacing NotYetRead.
+    fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
+        ryo_language::absent(AbsenceCause::NotYetRead)
+    }
+
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
+        ryo_language::absent(AbsenceCause::NotYetRead)
+    }
+
+    fn project_namespace_membership<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
+        ryo_language::absent(AbsenceCause::NotYetRead)
+    }
+{% for relation in ["package_dependency", "workspace_member", "source_dependency", "file_package", "analyzed_source"] %}
+    fn {{ relation }}<Worker>(&self) -> Support<ManifestReader<ryo_language::{{ relation | pascal }}, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
+        ryo_language::absent(AbsenceCause::NotYetRead)
+    }
+{% endfor -%}
+}
+{%- endif %}
+{% endif -%}
+'''
+
+[params]
+lang = { type = "identifier", description = "The provider that owns any named file relations." }
+part = { type = "identifier", from = "directory-name", description = "The contract's directory name: the stem of its struct." }
+trait = { type = "string", description = "The path of the engine's trait the contract implements (`ryo_language::walk::concepts::walk_provider::interface::WalkServicePort`)." }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.file = 'use_case.rs'
+given.params = { lang = 'demo', part = 'walk', trait = 'ryo_language::walk::concepts::walk_provider::interface::WalkServicePort' }
+given.files.'use_case.rs' = '''
+//! The `walk` use case implementing `ryo_language::walk::concepts::walk_provider::interface::WalkServicePort`.
+
+use crate::domain::extras::types::Extra;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use super::readers::fills::interface::FillsServicePort;
+use crate::domain::syntax::types::RelationFile;
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::{
+    Count, Expansions, FileRelation, Instruments,
+    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
+    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    count_from_le_bytes,
+};
+use strum::EnumCount as _;
+
+/// The worker-bound implementation of the provider's walk.
+pub(super) struct WalkProviderService<P> {
+    ports: P,
+}
+
+impl<P> WalkProviderService<P> {
+    /// Bind this provider's ports once.
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
+
+/// The ports the walk calls, which the edge injects.
+pub(super) struct WalkPorts<S, I, L, V> {
+    /// The provider's path recognition policy.
+    pub(crate) language: L,
+    /// The parser adapter.
+    pub(crate) syntax: S,
+    /// The measuring kit.
+    pub(crate) instruments: I,
+    /// The provider’s lazy fact reader, bound for the lifetime of the worker.
+    pub(crate) fills: V,
+}
+
+/// Forward supported catalog requests through the typed readers selected for this worker.
+macro_rules! forward {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut ryo_language::Dictionary,
+                demand: &ryo_language::Demand,
+                rows: &mut impl ryo_language::RowsServicePort<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::connection::types::Fill {
+                self.ports.fills.$module(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
+impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+{
+    type Instruments = I;
+    type File<'f> = RelationFile<'f> where Self: 'f;
+    type Renderer = ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+
+    fn instruments(&self) -> &I {
+        &self.ports.instruments
+    }
+
+    fn coverage(&self, relation: Relation) -> ryo_language::connection::types::Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    each_reader!(forward);
+    absent_relations!();
+
+    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FileCompleteness {
+        file.completeness()
+    }
+
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FillCompleteness {
+        file.fills_are_complete()
+    }
+
+    fn named<Sink: ryo_language::TableFillServicePort + ?Sized>(&self) -> ryo_language::connection::concepts::fillers::interface::NamedFills<Self, Sink> {
+        ryo_language::connection::concepts::fillers::interface::NamedFills::Unsupported
+    }
+
+    fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+        ryo_language::connection::concepts::fillers::interface::FileNotes::Absent
+    }
+
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        crate::domain::syntax::spells(kind)
+    }
+
+    fn vocabulary(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
+        crate::domain::syntax::vocabulary()
+    }
+}
+
+impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    V: FillsServicePort<I>,
+    I: Instruments,
+    L: LanguageServicePort + Send + Sync + 'static,
+{
+    type UseCase<'a, Tree: TreeRead, C: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, C>;
+    type Scratch = crate::domain::syntax::types::Scratch;
+
+    const KIND_COUNT: Count =
+        count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn capabilities(&self) -> &'static [OptionalCapability] {
+        &[]
+    }
+
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::default()
+    }
+
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        &[]
+    }
+
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.ports.language.recognizes(path)
+    }
+
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        crate::domain::language::constants::SKIPS
+    }
+
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        crate::domain::language::constants::UNKNOWN_REASONS
+    }
+
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
+    }
+}
+
+/// Walks a file with the provider and the caller's borrowed state.
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
+    /// Language services shared across files.
+    provider: &'a W,
+    /// Destination for the file's syntax tree.
+    tree: &'a mut Tree,
+    /// Reusable per-file working storage.
+    scratch: &'a mut W::Scratch,
+    /// Consumer of the completed tree and its facts.
+    visit: &'a mut V,
+}
+
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
+    From<(
+        &'a W,
+        &'a mut Tree,
+        &'a mut W::Scratch,
+        &'a mut V,
+    )> for WalkUseCaseImpl<'a, Tree, W, V>
+{
+    fn from(
+        (provider, tree, scratch, visit): (
+            &'a W,
+            &'a mut Tree,
+            &'a mut W::Scratch,
+            &'a mut V,
+        ),
+    ) -> Self {
+        Self {
+            provider,
+            tree,
+            scratch,
+            visit,
+        }
+    }
+}
+
+impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
+where
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+    C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
+    I: Instruments,
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let provider = self.provider;
+        let tree = &mut *self.tree;
+        let scratch = &mut *self.scratch;
+        provider.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request),
+        )?;
+        let finished_tree = tree.finished().as_ref();
+        let mut model = RelationFile::from((finished_tree, &request, scratch));
+        self.visit.visit(ParsedFile {
+            tree: finished_tree,
+            request,
+            model: &mut model,
+        });
+        Ok(())
+    }
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A walk file may carry extra helpers and generic port parameters.'
+given.file = 'use_case.rs'
+given.params = { lang = 'python', part = 'walk', trait = 'ryo_language::walk::concepts::walk_provider::interface::WalkServicePort' }
+given.files.'use_case.rs' = '''
+//! The `walk` use case implementing `ryo_language::walk::concepts::walk_provider::interface::WalkServicePort`.
+
+use crate::domain::extras::types::Extra;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use super::readers::fills::interface::FillsServicePort;
+use crate::domain::syntax::types::RelationFile;
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::{
+    Count, Expansions, FileRelation, Instruments,
+    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
+    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    count_from_le_bytes,
+};
+use strum::EnumCount as _;
+
+/// The worker-bound implementation of the provider's walk.
+pub(super) struct WalkProviderService<P> {
+    ports: P,
+}
+
+impl<P> WalkProviderService<P> {
+    /// Bind this provider's ports once.
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
+
+/// The ports the walk calls, which the edge injects.
+pub(super) struct WalkPorts<S, I, L, V> {
+    /// The provider's path recognition policy.
+    pub(crate) language: L,
+    /// The parser adapter.
+    pub(crate) syntax: S,
+    /// The measuring kit.
+    pub(crate) instruments: I,
+    /// The provider’s lazy fact reader, bound for the lifetime of the worker.
+    pub(crate) fills: V,
+}
+
+/// Forward supported catalog requests through the typed readers selected for this worker.
+macro_rules! forward {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut ryo_language::Dictionary,
+                demand: &ryo_language::Demand,
+                rows: &mut impl ryo_language::RowsServicePort<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::connection::types::Fill {
+                self.ports.fills.$module(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
+impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+{
+    type Instruments = I;
+    type File<'f> = RelationFile<'f> where Self: 'f;
+    type Renderer = ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+
+    fn instruments(&self) -> &I {
+        &self.ports.instruments
+    }
+
+    fn coverage(&self, relation: Relation) -> ryo_language::connection::types::Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    each_reader!(forward);
+    absent_relations!();
+
+    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FileCompleteness {
+        file.completeness()
+    }
+
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FillCompleteness {
+        file.fills_are_complete()
+    }
+
+    fn named<Sink: ryo_language::TableFillServicePort + ?Sized>(&self) -> ryo_language::connection::concepts::fillers::interface::NamedFills<Self, Sink> {
+        ryo_language::connection::concepts::fillers::interface::NamedFills::Unsupported
+    }
+
+    fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+        ryo_language::connection::concepts::fillers::interface::FileNotes::Absent
+    }
+
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        crate::domain::syntax::spells(kind)
+    }
+
+    fn vocabulary(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
+        crate::domain::syntax::vocabulary()
+    }
+}
+
+impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    V: FillsServicePort<I>,
+    I: Instruments,
+    L: LanguageServicePort + Send + Sync + 'static,
+{
+    type UseCase<'a, Tree: TreeRead, C: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, C>;
+    type Scratch = crate::domain::syntax::types::Scratch;
+
+    const KIND_COUNT: Count =
+        count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn capabilities(&self) -> &'static [OptionalCapability] {
+        &[]
+    }
+
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::default()
+    }
+
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        &[crate::domain::indent_region::constants::INDENT_REGION]
+    }
+
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.ports.language.recognizes(path)
+    }
+
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        crate::domain::language::constants::SKIPS
+    }
+
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        crate::domain::language::constants::UNKNOWN_REASONS
+    }
+
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Reads
+    }
+}
+
+/// Walks a file with the provider and the caller's borrowed state.
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
+    /// Language services shared across files.
+    provider: &'a W,
+    /// Destination for the file's syntax tree.
+    tree: &'a mut Tree,
+    /// Reusable per-file working storage.
+    scratch: &'a mut W::Scratch,
+    /// Consumer of the completed tree and its facts.
+    visit: &'a mut V,
+}
+
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
+    From<(
+        &'a W,
+        &'a mut Tree,
+        &'a mut W::Scratch,
+        &'a mut V,
+    )> for WalkUseCaseImpl<'a, Tree, W, V>
+{
+    fn from(
+        (provider, tree, scratch, visit): (
+            &'a W,
+            &'a mut Tree,
+            &'a mut W::Scratch,
+            &'a mut V,
+        ),
+    ) -> Self {
+        Self {
+            provider,
+            tree,
+            scratch,
+            visit,
+        }
+    }
+}
+
+impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
+where
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+    C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
+    I: Instruments,
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let provider = self.provider;
+        let tree = &mut *self.tree;
+        let scratch = &mut *self.scratch;
+        provider.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request),
+        )?;
+        let finished_tree = tree.finished().as_ref();
+        let mut model = RelationFile::from((finished_tree, &request, scratch));
+        self.visit.visit(ParsedFile {
+            tree: finished_tree,
+            request,
+            model: &mut model,
+        });
+        Ok(())
+    }
+}
+
+// Additional provider-specific declarations.
+pub(crate) struct PythonNotes(pub(crate) Vec<UnknownName>);
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'use_case.rs'
+given.params = { lang = 'demo', part = 'walk', trait = 'ryo_language::walk::concepts::walk_provider::interface::WalkServicePort' }
+then.findings = [
+  { rule = 'contract#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'wrong-walk-struct'
+scenario = 'The walk implements WalkServicePort for another struct than the language walk.'
+given.file = 'use_case.rs'
+given.params = { lang = 'demo', part = 'walk', trait = 'ryo_language::walk::concepts::walk_provider::interface::WalkServicePort' }
+given.files.'use_case.rs' = '''
+//! The `walk` use case implementing `ryo_language::walk::concepts::walk_provider::interface::WalkServicePort`.
+
+use crate::domain::extras::types::Extra;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use super::readers::fills::interface::FillsServicePort;
+use crate::domain::syntax::types::RelationFile;
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::{
+    Count, Expansions, FileRelation, Instruments,
+    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
+    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    count_from_le_bytes,
+};
+use strum::EnumCount as _;
+
+/// The worker-bound implementation of the provider's walk.
+pub(super) struct WalkProviderService<P> {
+    ports: P,
+}
+
+impl<P> WalkProviderService<P> {
+    /// Bind this provider's ports once.
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
+
+/// The ports the walk calls, which the edge injects.
+pub(super) struct WalkPorts<S, I, L, V> {
+    /// The provider's path recognition policy.
+    pub(crate) language: L,
+    /// The parser adapter.
+    pub(crate) syntax: S,
+    /// The measuring kit.
+    pub(crate) instruments: I,
+    /// The provider’s lazy fact reader, bound for the lifetime of the worker.
+    pub(crate) fills: V,
+}
+
+/// Forward supported catalog requests through the typed readers selected for this worker.
+macro_rules! forward {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut ryo_language::Dictionary,
+                demand: &ryo_language::Demand,
+                rows: &mut impl ryo_language::RowsServicePort<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::connection::types::Fill {
+                self.ports.fills.$module(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
+impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+{
+    type Instruments = I;
+    type File<'f> = RelationFile<'f> where Self: 'f;
+    type Renderer = ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+
+    fn instruments(&self) -> &I {
+        &self.ports.instruments
+    }
+
+    fn coverage(&self, relation: Relation) -> ryo_language::connection::types::Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    each_reader!(forward);
+    absent_relations!();
+
+    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FileCompleteness {
+        file.completeness()
+    }
+
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FillCompleteness {
+        file.fills_are_complete()
+    }
+
+    fn named<Sink: ryo_language::TableFillServicePort + ?Sized>(&self) -> ryo_language::connection::concepts::fillers::interface::NamedFills<Self, Sink> {
+        ryo_language::connection::concepts::fillers::interface::NamedFills::Unsupported
+    }
+
+    fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+        ryo_language::connection::concepts::fillers::interface::FileNotes::Absent
+    }
+
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        crate::domain::syntax::spells(kind)
+    }
+
+    fn vocabulary(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
+        crate::domain::syntax::vocabulary()
+    }
+}
+
+impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    V: FillsServicePort<I>,
+    I: Instruments,
+    L: LanguageServicePort + Send + Sync + 'static,
+{
+    type UseCase<'a, Tree: TreeRead, C: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, C>;
+    type Scratch = crate::domain::syntax::types::Scratch;
+
+    const KIND_COUNT: Count =
+        count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn capabilities(&self) -> &'static [OptionalCapability] {
+        &[]
+    }
+
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::default()
+    }
+
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        &[]
+    }
+
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.ports.language.recognizes(path)
+    }
+
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        crate::domain::language::constants::SKIPS
+    }
+
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        crate::domain::language::constants::UNKNOWN_REASONS
+    }
+
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
+    }
+}
+
+/// Walks a file with the provider and the caller's borrowed state.
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
+    /// Language services shared across files.
+    provider: &'a W,
+    /// Destination for the file's syntax tree.
+    tree: &'a mut Tree,
+    /// Reusable per-file working storage.
+    scratch: &'a mut W::Scratch,
+    /// Consumer of the completed tree and its facts.
+    visit: &'a mut V,
+}
+
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
+    From<(
+        &'a W,
+        &'a mut Tree,
+        &'a mut W::Scratch,
+        &'a mut V,
+    )> for WalkUseCaseImpl<'a, Tree, W, V>
+{
+    fn from(
+        (provider, tree, scratch, visit): (
+            &'a W,
+            &'a mut Tree,
+            &'a mut W::Scratch,
+            &'a mut V,
+        ),
+    ) -> Self {
+        Self {
+            provider,
+            tree,
+            scratch,
+            visit,
+        }
+    }
+}
+
+impl<S, I, L, V, C> WalkUseCase for OtherWalk<'_, '_, WalkProviderService<WalkPorts<S, I, L, V>>, C>
+where
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+    C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
+    I: Instruments,
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let provider = self.provider;
+        let tree = &mut *self.tree;
+        let scratch = &mut *self.scratch;
+        provider.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request),
+        )?;
+        let finished_tree = tree.finished().as_ref();
+        let mut model = RelationFile::from((finished_tree, &request, scratch));
+        self.visit.visit(ParsedFile {
+            tree: finished_tree,
+            request,
+            model: &mut model,
+        });
+        Ok(())
+    }
+}
+'''
+then.findings = [
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+]
+
+[[scenarios]]
+id = 'no-impl'
+scenario = "The contract does not implement the engine's trait."
+given.file = 'use_case.rs'
+given.params = { lang = 'demo', part = 'walk', trait = 'ryo_language::walk::concepts::walk_provider::interface::WalkServicePort' }
+given.files.'use_case.rs' = '''
+/// The worker-bound implementation of the provider's walk.
+pub(super) struct WalkUseCaseImpl<P> {
+    ports: P,
+}
+
+impl<P> WalkUseCaseImpl<P> {
+    /// Bind this provider's ports once.
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
+
+pub(super) struct WalkPorts<S, I, V> {
+    pub(crate) syntax: S,
+    pub(crate) instruments: I,
+    /// The provider’s lazy fact reader, bound for the lifetime of the worker.
+    pub(crate) fills: V,
+}
+
+'''
+then.findings = [
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+  { rule = 'contract#template', path = 'use_case.rs' },
+]
+
+[[scenarios]]
+id = 'example-project'
+scenario = 'The rendered template passes for the project contract.'
+given.file = 'use_case.rs'
+given.params = { lang = 'demo', part = 'project', trait = 'ryo_language::project::concepts::provider::interface::ProviderServicePort' }
+given.files.'use_case.rs' = '''
+//! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
+
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::{
+    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
+    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+};
+
+/// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
+pub(super) struct ProjectUseCaseImpl<I, F, C> {
+    /// The measuring kit selected for this provider.
+    instruments: I,
+    /// Classifies paths against the provider's manifests.
+    files: F,
+    /// Supplies the observation receipt for each resolution.
+    context: C,
+}
+
+impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
+    /// Bind the project reader to the caller's choices.
+    pub(super) const fn new(instruments: I, files: F, context: C) -> Self {
+        Self { instruments, files, context }
+    }
+}
+
+impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+where
+    I: ryo_language::Instruments,
+    F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
+    C: ryo_language::author::concepts::project_context::interface::ProjectContextServicePort + Send + Sync,
+{
+    type Derived = ();
+    type PerFile = NoPerFileReader;
+
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Unsupported
+    }
+
+    fn manifests(&self) -> &'static [ManifestName] {
+        crate::domain::language::constants::MANIFESTS
+    }
+
+    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectUseCaseImpl.primary_role)
+            )),
+            || self.files.primary_role_from_manifests(path, self.manifests().iter().copied()),
+        )
+    }
+
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
+
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::author::types::ObservedEntries) -> &'a [ryo_language::author::types::EntryObservation] {
+        self.context.receipt(observed)
+    }
+
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
+        Ok(Resolved {
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
+            refused: Vec::new(),
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            derived: (),
+        })
+    }
+
+    // The scaffold has no evidence about the language's manifest support.
+    // Replace NotYetRead only after checking the language reference.
+    fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
+        ryo_language::absent(AbsenceCause::NotYetRead)
+    }
+
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
+        ryo_language::absent(AbsenceCause::NotYetRead)
+    }
+
+    fn project_namespace_membership<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
+        ryo_language::absent(AbsenceCause::NotYetRead)
+    }
+
+    fn package_dependency<Worker>(&self) -> Support<ManifestReader<ryo_language::PackageDependency, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
+        ryo_language::absent(AbsenceCause::NotYetRead)
+    }
+
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<ryo_language::WorkspaceMember, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
+        ryo_language::absent(AbsenceCause::NotYetRead)
+    }
+
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<ryo_language::SourceDependency, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
+        ryo_language::absent(AbsenceCause::NotYetRead)
+    }
+
+    fn file_package<Worker>(&self) -> Support<ManifestReader<ryo_language::FilePackage, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
+        ryo_language::absent(AbsenceCause::NotYetRead)
+    }
+
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<ryo_language::AnalyzedSource, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
+        ryo_language::absent(AbsenceCause::NotYetRead)
+    }
+}
+'''
+
+[[scenarios]]
+id = 'example-project-generic'
+scenario = 'A project reader with a generic measuring kit and const fn new passes.'
+given.file = 'use_case.rs'
+given.params = { lang = 'python', part = 'project', trait = 'ryo_language::project::concepts::provider::interface::ProviderServicePort' }
+given.files.'use_case.rs' = '''
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::{
+    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
+    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+};
+
+pub(super) struct ProjectUseCaseImpl<E, F, C> {
+    /// The measuring kit selected for this provider.
+    instruments: E,
+    /// Classifies paths against the provider's manifests.
+    files: F,
+    /// Supplies the observation receipt for each resolution.
+    context: C,
+}
+
+impl<E, F, C> ProjectUseCaseImpl<E, F, C> {
+    /// Bind the project reader to the caller's choices.
+    pub(super) const fn new(instruments: E, files: F, context: C) -> Self {
+        Self { instruments, files, context }
+    }
+}
+
+impl<E, F, C> ProjectUseCase for ProjectUseCaseImpl<E, F, C>
+where
+    E: ryo_language::Instruments,
+    F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
+    C: ryo_language::author::concepts::project_context::interface::ProjectContextServicePort + Send + Sync,
+{
+    type Derived = ();
+    type PerFile = NoPerFileReader;
+
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Unsupported
+    }
+
+    fn manifests(&self) -> &'static [ManifestName] { &[] }
+    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(ProjectUseCaseImpl.primary_role))),
+            || self.files.primary_role_from_manifests(path, self.manifests().iter().copied()),
+        )
+    }
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::author::types::ObservedEntries) -> &'a [ryo_language::author::types::EntryObservation] {
+        self.context.receipt(observed)
+    }
+
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
+        Ok(Resolved {
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
+            refused: Vec::new(),
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            derived: (),
+        })
+    }
+    fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn project_namespace_membership<Worker>(&self) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn package_dependency<Worker>(&self) -> Support<ManifestReader<ryo_language::PackageDependency, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<ryo_language::WorkspaceMember, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<ryo_language::SourceDependency, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn file_package<Worker>(&self) -> Support<ManifestReader<ryo_language::FilePackage, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<ryo_language::AnalyzedSource, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+}
+'''
+
+[[scenarios]]
+id = 'public-struct'
+scenario = 'WalkPorts is public instead of pub(crate).'
+given.file = 'use_case.rs'
+given.params = { lang = 'demo', part = 'walk', trait = 'ryo_language::walk::concepts::walk_provider::interface::WalkServicePort' }
+given.files.'use_case.rs' = '''
+//! The `walk` use case implementing `ryo_language::walk::concepts::walk_provider::interface::WalkServicePort`.
+
+use crate::domain::extras::types::Extra;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use super::readers::fills::interface::FillsServicePort;
+use crate::domain::syntax::types::RelationFile;
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::{
+    Count, Expansions, FileRelation, Instruments,
+    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
+    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    count_from_le_bytes,
+};
+use strum::EnumCount as _;
+
+/// The worker-bound implementation of the provider's walk.
+pub(super) struct WalkProviderService<P> {
+    ports: P,
+}
+
+impl<P> WalkProviderService<P> {
+    /// Bind this provider's ports once.
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
+
+/// The ports the walk calls, which the edge injects.
+pub struct WalkPorts<S, I, L, V> {
+    /// The provider's path recognition policy.
+    pub(crate) language: L,
+    /// The parser adapter.
+    pub(crate) syntax: S,
+    /// The measuring kit.
+    pub(crate) instruments: I,
+    /// The provider’s lazy fact reader, bound for the lifetime of the worker.
+    pub(crate) fills: V,
+}
+
+/// Forward supported catalog requests through the typed readers selected for this worker.
+macro_rules! forward {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut ryo_language::Dictionary,
+                demand: &ryo_language::Demand,
+                rows: &mut impl ryo_language::RowsServicePort<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::connection::types::Fill {
+                self.ports.fills.$module(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
+impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+{
+    type Instruments = I;
+    type File<'f> = RelationFile<'f> where Self: 'f;
+    type Renderer = ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+
+    fn instruments(&self) -> &I {
+        &self.ports.instruments
+    }
+
+    fn coverage(&self, relation: Relation) -> ryo_language::connection::types::Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    each_reader!(forward);
+    absent_relations!();
+
+    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FileCompleteness {
+        file.completeness()
+    }
+
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FillCompleteness {
+        file.fills_are_complete()
+    }
+
+    fn named<Sink: ryo_language::TableFillServicePort + ?Sized>(&self) -> ryo_language::connection::concepts::fillers::interface::NamedFills<Self, Sink> {
+        ryo_language::connection::concepts::fillers::interface::NamedFills::Unsupported
+    }
+
+    fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+        ryo_language::connection::concepts::fillers::interface::FileNotes::Absent
+    }
+
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        crate::domain::syntax::spells(kind)
+    }
+
+    fn vocabulary(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
+        crate::domain::syntax::vocabulary()
+    }
+}
+
+impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    V: FillsServicePort<I>,
+    I: Instruments,
+    L: LanguageServicePort + Send + Sync + 'static,
+{
+    type UseCase<'a, Tree: TreeRead, C: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, C>;
+    type Scratch = crate::domain::syntax::types::Scratch;
+
+    const KIND_COUNT: Count =
+        count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn capabilities(&self) -> &'static [OptionalCapability] {
+        &[]
+    }
+
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::default()
+    }
+
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        &[]
+    }
+
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.ports.language.recognizes(path)
+    }
+
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        crate::domain::language::constants::SKIPS
+    }
+
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        crate::domain::language::constants::UNKNOWN_REASONS
+    }
+
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
+    }
+}
+
+/// Walks a file with the provider and the caller's borrowed state.
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
+    /// Language services shared across files.
+    provider: &'a W,
+    /// Destination for the file's syntax tree.
+    tree: &'a mut Tree,
+    /// Reusable per-file working storage.
+    scratch: &'a mut W::Scratch,
+    /// Consumer of the completed tree and its facts.
+    visit: &'a mut V,
+}
+
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
+    From<(
+        &'a W,
+        &'a mut Tree,
+        &'a mut W::Scratch,
+        &'a mut V,
+    )> for WalkUseCaseImpl<'a, Tree, W, V>
+{
+    fn from(
+        (provider, tree, scratch, visit): (
+            &'a W,
+            &'a mut Tree,
+            &'a mut W::Scratch,
+            &'a mut V,
+        ),
+    ) -> Self {
+        Self {
+            provider,
+            tree,
+            scratch,
+            visit,
+        }
+    }
+}
+
+impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
+where
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+    C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
+    I: Instruments,
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let provider = self.provider;
+        let tree = &mut *self.tree;
+        let scratch = &mut *self.scratch;
+        provider.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request),
+        )?;
+        let finished_tree = tree.finished().as_ref();
+        let mut model = RelationFile::from((finished_tree, &request, scratch));
+        self.visit.visit(ParsedFile {
+            tree: finished_tree,
+            request,
+            model: &mut model,
+        });
+        Ok(())
+    }
+}
+'''
+then.findings = [
+  { rule = 'contract#template', path = 'use_case.rs' },
+]
+
+[[scenarios]]
+id = 'uniform-walk-owner'
+scenario = 'The walk owner and parsed file stay the same for a multiword provider name.'
+given.file = 'use_case.rs'
+given.params = { lang = 'typescript', part = 'walk', trait = 'ryo_language::walk::concepts::walk_provider::interface::WalkServicePort' }
+given.files.'use_case.rs' = '''
+//! The `walk` use case implementing `ryo_language::walk::concepts::walk_provider::interface::WalkServicePort`.
+
+use crate::domain::extras::types::Extra;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use super::readers::fills::interface::FillsServicePort;
+use crate::domain::syntax::types::RelationFile;
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::{
+    Count, Expansions, FileRelation, Instruments,
+    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
+    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    count_from_le_bytes,
+};
+use strum::EnumCount as _;
+
+/// The worker-bound implementation of the provider's walk.
+pub(super) struct WalkProviderService<P> {
+    ports: P,
+}
+
+impl<P> WalkProviderService<P> {
+    /// Bind this provider's ports once.
+    #[must_use = "the worker owns its bound ports"]
+    pub(super) const fn new(ports: P) -> Self {
+        Self { ports }
+    }
+}
+
+/// The ports the walk calls, which the edge injects.
+pub(super) struct WalkPorts<S, I, L, V> {
+    /// The provider's path recognition policy.
+    pub(crate) language: L,
+    /// The parser adapter.
+    pub(crate) syntax: S,
+    /// The measuring kit.
+    pub(crate) instruments: I,
+    /// The provider’s lazy fact reader, bound for the lifetime of the worker.
+    pub(crate) fills: V,
+}
+
+/// Forward supported catalog requests through the typed readers selected for this worker.
+macro_rules! forward {
+    ($( $module:ident: $relation:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut ryo_language::Dictionary,
+                demand: &ryo_language::Demand,
+                rows: &mut impl ryo_language::RowsServicePort<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::connection::types::Fill {
+                self.ports.fills.$module(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
+impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    I: Instruments,
+    S: SyntaxOutboundPort<I> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+{
+    type Instruments = I;
+    type File<'f> = RelationFile<'f> where Self: 'f;
+    type Renderer = ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+
+    fn instruments(&self) -> &I {
+        &self.ports.instruments
+    }
+
+    fn coverage(&self, relation: Relation) -> ryo_language::connection::types::Coverage {
+        self.ports.fills.coverage(relation)
+    }
+
+    each_reader!(forward);
+    absent_relations!();
+
+    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FileCompleteness {
+        file.completeness()
+    }
+
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FillCompleteness {
+        file.fills_are_complete()
+    }
+
+    fn named<Sink: ryo_language::TableFillServicePort + ?Sized>(&self) -> ryo_language::connection::concepts::fillers::interface::NamedFills<Self, Sink> {
+        ryo_language::connection::concepts::fillers::interface::NamedFills::Unsupported
+    }
+
+    fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+        ryo_language::connection::concepts::fillers::interface::FileNotes::Absent
+    }
+
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        crate::domain::syntax::spells(kind)
+    }
+
+    fn vocabulary(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
+        crate::domain::syntax::vocabulary()
+    }
+}
+
+impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
+where
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    V: FillsServicePort<I>,
+    I: Instruments,
+    L: LanguageServicePort + Send + Sync + 'static,
+{
+    type UseCase<'a, Tree: TreeRead, C: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<'a, Tree, Self, C>;
+    type Scratch = crate::domain::syntax::types::Scratch;
+
+    const KIND_COUNT: Count =
+        count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn capabilities(&self) -> &'static [OptionalCapability] {
+        &[]
+    }
+
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::default()
+    }
+
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        &[]
+    }
+
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.ports.language.recognizes(path)
+    }
+
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        crate::domain::language::constants::SKIPS
+    }
+
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        crate::domain::language::constants::UNKNOWN_REASONS
+    }
+
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
+    }
+}
+
+/// Walks a file with the provider and the caller's borrowed state.
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
+    /// Language services shared across files.
+    provider: &'a W,
+    /// Destination for the file's syntax tree.
+    tree: &'a mut Tree,
+    /// Reusable per-file working storage.
+    scratch: &'a mut W::Scratch,
+    /// Consumer of the completed tree and its facts.
+    visit: &'a mut V,
+}
+
+impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
+    From<(
+        &'a W,
+        &'a mut Tree,
+        &'a mut W::Scratch,
+        &'a mut V,
+    )> for WalkUseCaseImpl<'a, Tree, W, V>
+{
+    fn from(
+        (provider, tree, scratch, visit): (
+            &'a W,
+            &'a mut Tree,
+            &'a mut W::Scratch,
+            &'a mut V,
+        ),
+    ) -> Self {
+        Self {
+            provider,
+            tree,
+            scratch,
+            visit,
+        }
+    }
+}
+
+impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
+where
+    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    V: FillsServicePort<I>,
+    C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
+    I: Instruments,
+{
+    fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
+        let provider = self.provider;
+        let tree = &mut *self.tree;
+        let scratch = &mut *self.scratch;
+        provider.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(walk_syntax))),
+            || S::Reader::from((&provider.ports.syntax, &mut *tree, &mut scratch.parser))
+                .read(&request),
+        )?;
+        let finished_tree = tree.finished().as_ref();
+        let mut model = RelationFile::from((finished_tree, &request, scratch));
+        self.visit.visit(ParsedFile {
+            tree: finished_tree,
+            request,
+            model: &mut model,
+        });
+        Ok(())
+    }
+}
+'''
+
+[[scenarios]]
+id = 'missing-per-file'
+scenario = 'A project must declare its per-file support explicitly.'
+given.file = 'use_case.rs'
+given.params = { lang = 'demo', part = 'project', trait = 'ryo_language::project::concepts::provider::interface::ProviderServicePort' }
+given.files.'use_case.rs' = '''
+//! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
+
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::{
+    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
+    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+};
+
+pub(super) struct ProjectUseCaseImpl<I, F, C> {
+    /// The measuring kit selected for this provider.
+    instruments: I,
+    /// Classifies paths against the provider's manifests.
+    files: F,
+    /// Supplies the observation receipt for each resolution.
+    context: C,
+}
+
+impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
+    /// Bind the project reader to the caller's choices.
+    pub(super) const fn new(instruments: I, files: F, context: C) -> Self {
+        Self { instruments, files, context }
+    }
+}
+
+impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+where
+    I: ryo_language::Instruments,
+    F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
+    C: ryo_language::author::concepts::project_context::interface::ProjectContextServicePort + Send + Sync,
+{
+    type Derived = ();
+    type PerFile = NoPerFileReader;
+
+
+    fn manifests(&self) -> &'static [ManifestName] { &[] }
+    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(ProjectUseCaseImpl.primary_role))),
+            || self.files.primary_role_from_manifests(path, self.manifests().iter().copied()),
+        )
+    }
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::author::types::ObservedEntries) -> &'a [ryo_language::author::types::EntryObservation] {
+        self.context.receipt(observed)
+    }
+
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
+        Ok(Resolved {
+            observed_entries: self.receipt(request.observed_entries).to_vec(),
+            refused: Vec::new(),
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            derived: (),
+        })
+    }
+    fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn project_namespace_membership<Worker>(&self) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn package_dependency<Worker>(&self) -> Support<ManifestReader<ryo_language::PackageDependency, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<ryo_language::WorkspaceMember, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<ryo_language::SourceDependency, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn file_package<Worker>(&self) -> Support<ManifestReader<ryo_language::FilePackage, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<ryo_language::AnalyzedSource, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+}
+'''
+then.findings = [{ rule = 'contract#template', path = 'use_case.rs' }]
+
+[[scenarios]]
+id = 'missing-receipt'
+scenario = 'A project must expose its observation receipt even when resolution calls the context directly.'
+given.file = 'use_case.rs'
+given.params = { lang = 'demo', part = 'project', trait = 'ryo_language::project::concepts::provider::interface::ProviderServicePort' }
+given.files.'use_case.rs' = '''
+//! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
+
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::{
+    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
+    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+};
+
+pub(super) struct ProjectUseCaseImpl<I, F, C> {
+    /// The measuring kit selected for this provider.
+    instruments: I,
+    /// Classifies paths against the provider's manifests.
+    files: F,
+    /// Supplies the observation receipt for each resolution.
+    context: C,
+}
+
+impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
+    /// Bind the project reader to the caller's choices.
+    pub(super) const fn new(instruments: I, files: F, context: C) -> Self {
+        Self { instruments, files, context }
+    }
+}
+
+impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+where
+    I: ryo_language::Instruments,
+    F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
+    C: ryo_language::author::concepts::project_context::interface::ProjectContextServicePort + Send + Sync,
+{
+    type Derived = ();
+    type PerFile = NoPerFileReader;
+
+    fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
+        ryo_language::PerFileHandle::Unsupported
+    }
+
+    fn manifests(&self) -> &'static [ManifestName] { &[] }
+    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
+        self.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), stringify!(::), stringify!(ProjectUseCaseImpl.primary_role))),
+            || self.files.primary_role_from_manifests(path, self.manifests().iter().copied()),
+        )
+    }
+    fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
+        Ok(Resolved {
+            observed_entries: self.context.receipt(request.observed_entries).to_vec(),
+            refused: Vec::new(),
+            unlisted: Vec::new(),
+            consulted: Vec::new(),
+            derived: (),
+        })
+    }
+    fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ryo_language::ModuleIdentity, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn project_namespace_membership<Worker>(&self) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn package_dependency<Worker>(&self) -> Support<ManifestReader<ryo_language::PackageDependency, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<ryo_language::WorkspaceMember, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<ryo_language::SourceDependency, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn file_package<Worker>(&self) -> Support<ManifestReader<ryo_language::FilePackage, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<ryo_language::AnalyzedSource, (), Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort { ryo_language::absent(AbsenceCause::NotYetRead) }
+}
+'''
+then.findings = [{ rule = 'contract#template', path = 'use_case.rs' }]
