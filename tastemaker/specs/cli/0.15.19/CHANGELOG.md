@@ -1,6 +1,6 @@
 ## 0.15.19
 
-Generalize `entry-dispatch` so runner structs, helper dispatch methods, and recorder fields are recognized structurally without hardcoding `CliRunner`, `CliRunnerService`, or `kit`.
+Generalize `entry-dispatch` so runner structs, helper dispatch methods, and recorder fields are recognized structurally without hardcoding `CliRunner`, `CliRunnerService`, or `kit`, and enforce a single runner struct implementing both `run` and `run_captured` per `resources/service.rs` (rejecting split runners and competing decoy runners while allowing unrelated helper structs).
 
 ## 0.15.18
 

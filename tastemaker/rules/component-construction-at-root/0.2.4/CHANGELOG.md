@@ -1,6 +1,6 @@
 ## 0.2.4
 
-Detect concrete collaborators structurally via non-standard behavior trait implementations and retained collaborator/stateful fields instead of `param concrete` name lists. Resolve opaque factory trait aliases and catch traitless retained-collaborator structs inside dispatch.
+Detect concrete collaborators structurally via non-standard behavior trait implementations (including locally declared stdlib-named implementors) and traitless structs retaining collaborator, generic/qualified `Fn*` callback, or mutable interior-mutability fields (`Mutex`, `RwLock`, `RefCell`, `UnsafeCell`, `SyncUnsafeCell`, `Condvar`, and `std`/`core` or non-local generic `Cell<T>`, while preserving write-once `OnceLock`/`OnceCell`/`LazyLock`/`LazyCell` and `Atomic*`), replacing `param concrete` name lists. Resolve Cargo `[lib] name` and normal package dependencies for cross-crate checks, scope field-to-collaborator propagation by target prefix and package reachability, authorize inherent-impl-free constructor parameter bundles only directly inside sibling component `factory::new` via `super::<module>::<Type>`, exclude out-of-line `#[cfg(test)] mod` files structurally (preserving competing production module declarations), and resolve opaque factory trait aliases.
 
 ## 0.2.3
 

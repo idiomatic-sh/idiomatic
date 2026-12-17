@@ -1,6 +1,6 @@
 # instruments-composed-at-edge 0.3.2
 
-- Remove dead `ryo_measure::instruments::service::off` factory checks and scenarios; keep `instrumentation::Off`, `idiomatic_instrumentation::Off`, and counters factory composition checks.
+- Remove dead `ryo_measure::instruments::service::off` and `ryo_profile` checks and scenarios; keep `instrumentation::Off`, `idiomatic_instrumentation::Off`, and retarget counters composition checks to `ryo_profiler::profile` (requiring a value/call reference, not just an unused import).
 
 ## 0.3.1
 

@@ -28,7 +28,7 @@ let imported-off-crate = select l."file" as "file" from ref-targets as l join of
 let u1 = union(left=direct-off-unit, right=imported-off-exact);
 let off = union(left=u1, right=imported-off-crate);
 
-let counters = select file from names where glob_any(target, "{factory::on,ryo_profiler::profile}");
+let counters = select file from ref-targets where glob_any(target, "{factory::on,ryo_profiler::profile}");
 let plain-roots = select * from roots where glob_any(file, $plain);
 let meter-roots = select * from roots where glob_any(file, $metered);
 let no-off = antijoin(left=plain-roots, right=off, left-on=["file"], right-on=["file"]);
@@ -131,4 +131,10 @@ given.files."bin/metered.rs" = "fn main() { ryo_profiler::profile(trace); }"
 id = "meter-missing-counters"
 scenario = "meter missing counters."
 given.files."bin/metered.rs" = "fn main() { instrumentation::Off; }"
+then.findings = [{ path = "bin/metered.rs", line = 1 }]
+
+[[scenarios]]
+id = "meter-unused-import-rejected"
+scenario = "An unused ryo_profiler::profile import does not compose counters in a metered root."
+given.files."bin/metered.rs" = "use ryo_profiler::profile; fn main() {}"
 then.findings = [{ path = "bin/metered.rs", line = 1 }]

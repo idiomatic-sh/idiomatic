@@ -20,9 +20,18 @@ let mandatory-tests = antijoin(left=cfg-tests, right=optional-tests, left-on=["i
 let cfg-roots = select id from metas;
 let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
 let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
-let all-sf-raw = select file from "syntax-tree" where text = "" and kind = "source-file";
+let all-sf-nodes = select id, file from "syntax-tree" where text = "" and kind = "source-file";
+let all-sf-raw = select file from all-sf-nodes;
 let all-sf-pkg = replace(from=all-sf-raw, text="file", pattern="(^|/)src/.*$", replacement="", output="dir_pkg");
-let test-mod-decls = select l.id as id, l.file as file, l.name as mod_name from "defines" as l join test-only as r on l.id = r.id where l.kind = "namespace";
+let all-mod-defs = select id, file, name as mod_name from "defines" where kind = "namespace";
+let mod-def-parents = select l.id as id, l.file as file, l.mod_name as mod_name, e.parent as parent from all-mod-defs as l join "syntax-child" as e on l.id = e.child;
+let top-mod-defs = select l.id as id, l.file as file, l.mod_name as mod_name from mod-def-parents as l join all-sf-nodes as p on l.parent = p.id;
+let inline-mod-bodies = select r.parent as id from "syntax-tree" as l join "syntax-child" as r on l.id = r.child where l.text = "" and l.kind = "item-list";
+let out-of-line-mods = antijoin(left=top-mod-defs, right=inline-mod-bodies, left-on=["id"], right-on=["id"]);
+let path-attr-mods = select declaration as id from "decorates" where target = "path";
+let plain-ext-mods = antijoin(left=out-of-line-mods, right=path-attr-mods, left-on=["id"], right-on=["id"]);
+let test-mod-decls = select l.id as id, l.file as file, l.mod_name as mod_name from plain-ext-mods as l join test-only as r on l.id = r.id;
+let prod-mod-decls = antijoin(left=plain-ext-mods, right=test-only, left-on=["id"], right-on=["id"]);
 let test-mod-pkg = replace(from=test-mod-decls, text="file", pattern="(^|/)src/.*$", replacement="", output="dir_pkg");
 let test-mod-stem = replace(from=test-mod-pkg, text="file", pattern="[.]rs$", replacement="", output="stem");
 let test-mod-nonroot = select dir_pkg, stem, mod_name from test-mod-stem where not glob_any(file, "{lib.rs,**/lib.rs,mod.rs,**/mod.rs,main.rs,**/main.rs}");
@@ -33,7 +42,19 @@ let test-mod-root-sub = select l.file as file from all-sf-pkg as l join test-mod
 let test-mod-root-bare = select dir_pkg, mod_name from test-mod-root-dir where pdir = "" and glob_any(file, "{lib.rs,mod.rs,main.rs}");
 let test-mod-root-top = select l.file as file from all-sf-pkg as l join test-mod-root-bare as r on l.dir_pkg = r.dir_pkg where l.file = concat(r.mod_name, ".rs") or l.file = concat(r.mod_name, "/mod.rs");
 let test-mod-a = union(left=test-mod-sub, right=test-mod-root-sub);
-let cfg-test-mod-files = union(left=test-mod-a, right=test-mod-root-top);
+let cfg-test-mod-raw = union(left=test-mod-a, right=test-mod-root-top);
+let prod-mod-pkg = replace(from=prod-mod-decls, text="file", pattern="(^|/)src/.*$", replacement="", output="dir_pkg");
+let prod-mod-stem = replace(from=prod-mod-pkg, text="file", pattern="[.]rs$", replacement="", output="stem");
+let prod-mod-nonroot = select dir_pkg, stem, mod_name from prod-mod-stem where not glob_any(file, "{lib.rs,**/lib.rs,mod.rs,**/mod.rs,main.rs,**/main.rs}");
+let prod-mod-sub = select l.file as file from all-sf-pkg as l join prod-mod-nonroot as r on l.dir_pkg = r.dir_pkg where l.file = concat(r.stem, "/", r.mod_name, ".rs") or l.file = concat(r.stem, "/", r.mod_name, "/mod.rs");
+let prod-mod-root-dir = replace(from=prod-mod-pkg, text="file", pattern="(^|/)[^/]+[.]rs$", replacement="", output="pdir");
+let prod-mod-root-nested = select dir_pkg, pdir, mod_name from prod-mod-root-dir where pdir != "" and glob_any(file, "{**/lib.rs,**/mod.rs,**/main.rs}");
+let prod-mod-root-sub = select l.file as file from all-sf-pkg as l join prod-mod-root-nested as r on l.dir_pkg = r.dir_pkg where l.file = concat(r.pdir, "/", r.mod_name, ".rs") or l.file = concat(r.pdir, "/", r.mod_name, "/mod.rs");
+let prod-mod-root-bare = select dir_pkg, mod_name from prod-mod-root-dir where pdir = "" and glob_any(file, "{lib.rs,mod.rs,main.rs}");
+let prod-mod-root-top = select l.file as file from all-sf-pkg as l join prod-mod-root-bare as r on l.dir_pkg = r.dir_pkg where l.file = concat(r.mod_name, ".rs") or l.file = concat(r.mod_name, "/mod.rs");
+let prod-mod-a = union(left=prod-mod-sub, right=prod-mod-root-sub);
+let prod-mod-files = union(left=prod-mod-a, right=prod-mod-root-top);
+let cfg-test-mod-files = antijoin(left=cfg-test-mod-raw, right=prod-mod-files, left-on=["file"], right-on=["file"]);
 let all-exprs-raw = select id, file from "syntax-tree" where text = "" and glob_any(kind, "{path-expr,record-expr}") and not glob_any(file, "{**/*_test.rs,*_test.rs,**/*_test/**,*_test/**,**/test.rs,test.rs,**/tests.rs,tests.rs,**/tests/**,tests/**,benches/**,**/benches/**,**/fixtures.rs,fixtures.rs,**/fixtures/**,fixtures/**,**/acceptance.rs,acceptance.rs,**/cases.rs,cases.rs}");
 let all-exprs-clean = antijoin(left=all-exprs-raw, right=cfg-test-mod-files, left-on=["file"], right-on=["file"]);
 let all-exprs = select id from all-exprs-clean;
@@ -140,7 +161,9 @@ let names = union(left=uses, right=imported);
 let leaves = replace(from=names, text="target", pattern="^.*::", replacement="", output="leaf");
 let tree-nodes = select id, kind, file from "syntax-tree" where text = "";
 let children-full = select l.parent as parent, l.ordinal as pos, r.kind as kind, r.id as id from "syntax-child" as l join tree-nodes as r on l.child = r.id;
-let all-impls = select id from tree-nodes where kind = "impl" and not glob_any(file, "{**/*_test.rs,*_test.rs,**/*_test/**,*_test/**,**/test.rs,test.rs,**/tests.rs,tests.rs,**/tests/**,tests/**,benches/**,**/benches/**,**/fixtures.rs,fixtures.rs,**/fixtures/**,fixtures/**,**/acceptance.rs,acceptance.rs,**/cases.rs,cases.rs,**/contract.rs,contract.rs}");
+let all-impls-raw = select id, file from tree-nodes where kind = "impl" and not glob_any(file, "{**/*_test.rs,*_test.rs,**/*_test/**,*_test/**,**/test.rs,test.rs,**/tests.rs,tests.rs,**/tests/**,tests/**,benches/**,**/benches/**,**/fixtures.rs,fixtures.rs,**/fixtures/**,fixtures/**,**/acceptance.rs,acceptance.rs,**/cases.rs,cases.rs}");
+let all-impls-clean = antijoin(left=all-impls-raw, right=cfg-test-mod-files, left-on=["file"], right-on=["file"]);
+let all-impls = select id from all-impls-clean;
 let test-impls = axis(from=test-only, relation="syntax-child", direction=descendant, domain=all-impls);
 let live-impls-a = antijoin(left=all-impls, right=test-impls, left-on=["id"], right-on=["related"]);
 let live-impls = antijoin(left=live-impls-a, right=test-only, left-on=["id"], right-on=["id"]);
@@ -206,7 +229,7 @@ let cargo-ws-idents = union(left=cargo-ws-bind-p, right=cargo-ws-lib-idents);
 let all-type-decls-raw = select id, name, file from "defines" where glob_any(kind, "{struct,enum}") and not glob_any(file, "{**/*_test.rs,*_test.rs,**/*_test/**,*_test/**,**/test.rs,test.rs,**/tests.rs,tests.rs,**/tests/**,tests/**,benches/**,**/benches/**,**/fixtures.rs,fixtures.rs,**/fixtures/**,fixtures/**,**/acceptance.rs,acceptance.rs,**/cases.rs,cases.rs}");
 let all-type-decls = antijoin(left=all-type-decls-raw, right=cfg-test-mod-files, left-on=["file"], right-on=["file"]);
 let live-type-decls = antijoin(left=all-type-decls, right=test-only, left-on=["id"], right-on=["id"]);
-let local-type-names = select name from live-type-decls;
+let local-type-pkgs = select l.name as name, r.dir_pkg as dir_pkg from live-type-decls as l join all-dir-pkgs as r on l.file = r.file;
 
 let impl-gpls = select l.id as impl, r.id as gpl from pos-impls as l join children-full as r on l.id = r.parent where r.kind = "generic-param-list";
 let impl-tps = select l.impl as impl, r.id as tp from impl-gpls as l join children-full as r on l.gpl = r.parent where r.kind = "type-param";
@@ -216,7 +239,8 @@ let impl-vars = select l.impl as impl, r.text as leaf from impl-tp-words as l jo
 
 let raw-role-all = select l.impl as impl, l.file as file, l.target as trait_target, l.name as trait, r.name as leaf from hdr-names as l join hdr-owners as r on l.impl = r.impl where l.pos < r.pos and not glob_any(r.target, "{std::*,core::*,alloc::*,::std::*,::core::*,::alloc::*}");
 let raw-role-nonstd = select impl, file, trait_target, trait, leaf from raw-role-all where not glob_any(leaf, "{Arc,Box,Rc,Weak,Option,Result,Vec,VecDeque,LinkedList,HashMap,BTreeMap,HashSet,BTreeSet,BinaryHeap,Mutex,RwLock,Cell,RefCell,UnsafeCell,OnceCell,OnceLock,Pin,Cow,String,str,Path,PathBuf,OsStr,OsString,CStr,CString,Duration,Instant,SystemTime,PhantomData,bool,char,u8,u16,u32,u64,u128,usize,i8,i16,i32,i64,i128,isize,f32,f64}");
-let raw-role-local-stdname = select l.impl as impl, l.file as file, l.trait_target as trait_target, l.trait as trait, l.leaf as leaf from raw-role-all as l join local-type-names as r on l.leaf = r.name;
+let raw-role-all-pkg = select l.impl as impl, l.file as file, l.trait_target as trait_target, l.trait as trait, l.leaf as leaf, r.dir_pkg as dir_pkg from raw-role-all as l join all-dir-pkgs as r on l.file = r.file;
+let raw-role-local-stdname = select l.impl as impl, l.file as file, l.trait_target as trait_target, l.trait as trait, l.leaf as leaf from raw-role-all-pkg as l join local-type-pkgs as r on l.leaf = r.name and l.dir_pkg = r.dir_pkg;
 let raw-role-pairs = union(left=raw-role-nonstd, right=raw-role-local-stdname);
 let bound-role-pairs = antijoin(left=raw-role-pairs, right=impl-vars, left-on=["impl","leaf"], right-on=["impl","leaf"]);
 
@@ -315,8 +339,6 @@ let all-structs = antijoin(left=all-structs-raw, right=cfg-test-mod-files, left-
 let live-structs = antijoin(left=all-structs, right=test-only, left-on=["id"], right-on=["id"]);
 let non-data-structs-a = select id, name, file from live-structs where not glob_any(file, "{**/types.rs,types.rs,**/schema.rs,schema.rs,**/schemas.rs,schemas.rs,**/errors.rs,errors.rs,**/constants.rs,constants.rs}");
 let own-structs = antijoin(left=non-data-structs-a, right=error-derive-ids, left-on=["id"], right-on=["id"]);
-let s-gpls = select l.id as sid, r.id as gpl from own-structs as l join children-full as r on l.id = r.parent where r.kind = "generic-param-list";
-let s-lts = select l.sid as sid from s-gpls as l join children-full as r on l.gpl = r.parent where r.kind = "lifetime-param";
 
 let value-derive-ids = select id from derive-attrs where matches(arguments, "(^|[^A-Za-z0-9_])(Copy|PartialEq|Eq|Hash|PartialOrd|Ord|Serialize|Deserialize)([^A-Za-z0-9_]|\z)");
 let value-mod-decls-a = select l.id as id, l.name as name, l.file as file from live-type-decls as l join value-derive-ids as r on l.id = r.id where glob_any(l.file, "{**/types.rs,types.rs,**/schema.rs,schema.rs,**/schemas.rs,schemas.rs}");
@@ -358,17 +380,28 @@ let f-fn-ptr = select l.sid as sid from nonph-nodes as l join tree-nodes as r on
 let f-dyn-bls = select l.sid as sid, r.id as bl from f-dyn-pts as l join children-full as r on l.obj = r.parent where r.kind = "type-bound-list";
 let f-dyn-tbs = select l.sid as sid, r.id as tb from f-dyn-bls as l join children-full as r on l.bl = r.parent where r.kind = "type-bound";
 let f-dyn-pts2 = select l.sid as sid, r.id as pt from f-dyn-tbs as l join children-full as r on l.tb = r.parent where r.kind = "path-type";
-let f-dyn-nonstd = select l.sid as sid, r.leaf as tr from f-dyn-pts2 as l join ptype-leaf as r on l.pt = r.ptype where not glob_any(r.target, "{std::*,core::*,alloc::*,serde::*,thiserror::*,::std::*,::core::*,::alloc::*,::serde::*,::thiserror::*}") and not glob_any(r.leaf, "{From,FromStr,Serialize,Deserialize,Serializer,Deserializer,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Binary,Octal,LowerHex,UpperHex,Pointer,LowerExp,UpperExp,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Hasher,BuildHasher,AddAssign,SubAssign,MulAssign,DivAssign,RemAssign,BitAndAssign,BitOrAssign,BitXorAssign,ShlAssign,ShrAssign,Neg,Not,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync,Unpin,Sized,Any,ToOwned,ToString,BitAnd,BitOr,BitXor,Not,Neg,Add,Sub,Mul,Div,Rem,Shl,Shr,Future,IntoFuture,Termination,UnwindSafe,RefUnwindSafe,RangeBounds}");
+let f-dyn-nonstd-a = select l.sid as sid, r.leaf as tr from f-dyn-pts2 as l join ptype-leaf as r on l.pt = r.ptype where not glob_any(r.target, "{std::*,core::*,alloc::*,serde::*,thiserror::*,::std::*,::core::*,::alloc::*,::serde::*,::thiserror::*}") and not glob_any(r.leaf, "{From,FromStr,Serialize,Deserialize,Serializer,Deserializer,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Binary,Octal,LowerHex,UpperHex,Pointer,LowerExp,UpperExp,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Hasher,BuildHasher,AddAssign,SubAssign,MulAssign,DivAssign,RemAssign,BitAndAssign,BitOrAssign,BitXorAssign,ShlAssign,ShrAssign,Neg,Not,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync,Unpin,Sized,Any,ToOwned,ToString,BitAnd,BitOr,BitXor,Not,Neg,Add,Sub,Mul,Div,Rem,Shl,Shr,Future,IntoFuture,Termination,UnwindSafe,RefUnwindSafe,RangeBounds}");
+let f-dyn-fn = select l.sid as sid, r.leaf as tr from f-dyn-pts2 as l join ptype-leaf as r on l.pt = r.ptype where glob_any(r.leaf, "{Fn,FnMut,FnOnce,AsyncFn,AsyncFnMut,AsyncFnOnce}");
+let f-dyn-nonstd = union(left=f-dyn-nonstd-a, right=f-dyn-fn);
 let f-dyn-beh = antijoin(left=f-dyn-nonstd, right=marker-only-names, left-on=["tr"], right-on=["trait"]);
 let f-dyn-sids = select sid from f-dyn-beh;
 let f-dyn = union(left=f-dyn-sids, right=f-fn-ptr);
 let f-imut-lock = select l.sid as sid from nonph-nodes as l join ptype-leaf as r on l.node = r.ptype where glob_any(r.leaf, "{Mutex,RwLock,RefCell,UnsafeCell,SyncUnsafeCell,Condvar,Fn,FnMut,FnOnce,AsyncFn,AsyncFnMut,AsyncFnOnce}");
-let local-cell-type = select name from live-type-decls where name = "Cell";
-let f-cell-cand = select l.sid as sid, r.target as target, r.leaf as leaf from nonph-nodes as l join ptype-leaf as r on l.node = r.ptype where r.leaf = "Cell";
+let std-cell-mod-imp = select file, binding from live-imports where matches(target, "^(::)?(std|core)::cell\z");
+let ptype-segs = select l.ptype as ptype, s.id as seg from ptype-paths as l join children-full as s on l.path = s.parent where s.kind = "path-segment";
+let ptype-has-gargs = select l.ptype as ptype from ptype-segs as l join children-full as g on l.seg = g.parent where g.kind = "generic-arg-list";
+let f-cell-cand = select l.sid as sid, r.ptype as ptype, r.target as target, r.leaf as leaf from nonph-nodes as l join ptype-leaf as r on l.node = r.ptype where r.leaf = "Cell";
 let f-cell-std = select sid from f-cell-cand where glob_any(target, "{std::cell::Cell,core::cell::Cell,::std::cell::Cell,::core::cell::Cell}");
-let f-cell-bare-a = antijoin(left=f-cell-cand, right=local-cell-type, left-on=["leaf"], right-on=["name"]);
-let f-cell-bare = select sid from f-cell-bare-a;
-let f-cell = union(left=f-cell-std, right=f-cell-bare);
+let f-cell-qual = select l.sid as sid, l.target as target, r.file as file from f-cell-cand as l join tree-nodes as r on l.ptype = r.id where glob_any(l.target, "*::Cell");
+let f-cell-qhead = replace(from=f-cell-qual, text="target", pattern="::Cell$", replacement="", output="head");
+let f-cell-mod = select l.sid as sid from f-cell-qhead as l join std-cell-mod-imp as r on l.file = r.file and l.head = r.binding;
+let f-cell-gen-cand = select l.sid as sid, l.ptype as ptype, l.target as target from f-cell-cand as l join ptype-has-gargs as r on l.ptype = r.ptype where l.target = "Cell";
+let f-cell-gen-res-raw = select l.sid as sid, l.ptype as ptype, r.definition as def_id from f-cell-gen-cand as l join "resolves" as r on l.ptype = r.occurrence;
+let f-cell-gen-res = select l.sid as sid, l.ptype as ptype from f-cell-gen-res-raw as l join live-type-decls as d on l.def_id = d.id;
+let f-cell-gen-a = antijoin(left=f-cell-gen-cand, right=f-cell-gen-res, left-on=["ptype"], right-on=["ptype"]);
+let f-cell-gen = select sid from f-cell-gen-a;
+let f-cell-a = union(left=f-cell-std, right=f-cell-mod);
+let f-cell = union(left=f-cell-a, right=f-cell-gen);
 let f-imut = union(left=f-imut-lock, right=f-cell);
 
 let st-gpls = select l.id as sid, l.id as scope, r.id as gpl from check-structs as l join children-full as r on l.id = r.parent where r.kind = "generic-param-list";
@@ -391,7 +424,9 @@ let wp-bl = select l.sid as sid, l.pname as pname, r.id as bl from wp-matched as
 let all-bls = union(left=inl-bl, right=wp-bl);
 let tbs = select l.sid as sid, l.pname as pname, r.id as tb from all-bls as l join children-full as r on l.bl = r.parent where r.kind = "type-bound";
 let tb-pts = select l.sid as sid, l.pname as pname, r.id as pt from tbs as l join children-full as r on l.tb = r.parent where r.kind = "path-type";
-let tb-nonstd = select l.sid as sid, l.pname as pname, r.leaf as tr from tb-pts as l join ptype-leaf as r on l.pt = r.ptype where not glob_any(r.target, "{std::*,core::*,alloc::*,serde::*,thiserror::*,::std::*,::core::*,::alloc::*,::serde::*,::thiserror::*}") and not glob_any(r.leaf, "{From,FromStr,Serialize,Deserialize,Serializer,Deserializer,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Binary,Octal,LowerHex,UpperHex,Pointer,LowerExp,UpperExp,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Hasher,BuildHasher,AddAssign,SubAssign,MulAssign,DivAssign,RemAssign,BitAndAssign,BitOrAssign,BitXorAssign,ShlAssign,ShrAssign,Neg,Not,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync,Unpin,Sized,Any,ToOwned,ToString,BitAnd,BitOr,BitXor,Not,Neg,Add,Sub,Mul,Div,Rem,Shl,Shr,Future,IntoFuture,Termination,UnwindSafe,RefUnwindSafe,RangeBounds}");
+let tb-nonstd-a = select l.sid as sid, l.pname as pname, r.leaf as tr from tb-pts as l join ptype-leaf as r on l.pt = r.ptype where not glob_any(r.target, "{std::*,core::*,alloc::*,serde::*,thiserror::*,::std::*,::core::*,::alloc::*,::serde::*,::thiserror::*}") and not glob_any(r.leaf, "{From,FromStr,Serialize,Deserialize,Serializer,Deserializer,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Binary,Octal,LowerHex,UpperHex,Pointer,LowerExp,UpperExp,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Hasher,BuildHasher,AddAssign,SubAssign,MulAssign,DivAssign,RemAssign,BitAndAssign,BitOrAssign,BitXorAssign,ShlAssign,ShrAssign,Neg,Not,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync,Unpin,Sized,Any,ToOwned,ToString,BitAnd,BitOr,BitXor,Not,Neg,Add,Sub,Mul,Div,Rem,Shl,Shr,Future,IntoFuture,Termination,UnwindSafe,RefUnwindSafe,RangeBounds}");
+let tb-fn-bounds = select l.sid as sid, l.pname as pname, r.leaf as tr from tb-pts as l join ptype-leaf as r on l.pt = r.ptype where glob_any(r.leaf, "{Fn,FnMut,FnOnce,AsyncFn,AsyncFnMut,AsyncFnOnce}");
+let tb-nonstd = union(left=tb-nonstd-a, right=tb-fn-bounds);
 let tb-nonmarker = antijoin(left=tb-nonstd, right=marker-only-names, left-on=["tr"], right-on=["trait"]);
 let f-bare-tp = select l.sid as sid, r.target as pname from nonph-nodes as l join ptype-raw as r on l.node = r.ptype where not glob_any(r.target, "*::*");
 let f-gen = select l.sid as sid from tb-nonmarker as l join f-bare-tp as r on l.sid = r.sid and l.pname = r.pname;
@@ -411,12 +446,24 @@ let nonval-role-res = select l.impl as impl, l.leaf as leaf, r.decl_pkg as pkg f
 let nonval-role-unres-a = antijoin(left=nonval-role-pairs, right=role-owner-decl, left-on=["impl"], right-on=["impl"]);
 let nonval-role-unres = select l.impl as impl, l.leaf as leaf, r.dir_pkg as pkg from nonval-role-unres-a as l join all-dir-pkgs as r on l.file = r.file;
 let nonval-role-pkgs = union(left=nonval-role-res, right=nonval-role-unres);
-let f-type-leaves-raw = select l.sid as sid, r.leaf as leaf, r.target as target from nonph-nodes as l join ptype-leaf as r on l.node = r.ptype;
+let f-type-leaves-raw = select l.sid as sid, r.leaf as leaf, r.target as target from nonph-nodes as l join ptype-leaf as r on l.node = r.ptype where not glob_any(r.target, "{std::*,core::*,alloc::*,::std::*,::core::*,::alloc::*}");
 let f-type-leaves = select l.sid as sid, l.leaf as leaf, l.target as target, r.pkg as src_pkg from f-type-leaves-raw as l join check-structs-pkg as r on l.sid = r.id;
-let f-type-reach = select l.sid as sid, l.leaf as leaf, r.dst as dst_pkg from f-type-leaves as l join dir-can-reach as r on l.src_pkg = r.src;
+let f-type-local = select sid, leaf, src_pkg as dst_pkg from f-type-leaves where glob_any(target, "{crate,self,super}::*");
 let f-type-pref = capture(from=f-type-leaves, path="target", pattern="{prefix}::{*rest}", captures=["prefix","rest"]);
-let f-type-nc = select l.sid as sid, l.leaf as leaf, r.dir_pkg as dst_pkg from f-type-pref as l join pkg-crate-names as r on l.prefix = r.crate_name;
-let f-type-scoped = union(left=f-type-reach, right=f-type-nc);
+let f-type-ext-pref = select sid, leaf, src_pkg, prefix from f-type-pref where not glob_any(prefix, "{crate,self,super,std,core,alloc}");
+let f-type-cargo-src = select l.sid as sid, l.leaf as leaf, l.prefix as prefix, r.cpkg as src_cpkg from f-type-ext-pref as l join cargo-dir-map as r on l.src_pkg = r.dir_pkg;
+let f-type-cargo-dep = select l.sid as sid, l.leaf as leaf, r.dep_cpkg as dep_cpkg from f-type-cargo-src as l join cargo-ws-idents as r on l.src_cpkg = r.cpkg and l.prefix = r.crate_ident;
+let f-type-cargo-dst = select l.sid as sid, l.leaf as leaf, r.dir_pkg as dst_pkg from f-type-cargo-dep as l join cargo-dir-map as r on l.dep_cpkg = r.cpkg;
+let f-type-nc = select l.sid as sid, l.leaf as leaf, r.dir_pkg as dst_pkg from f-type-ext-pref as l join pkg-crate-names as r on l.prefix = r.crate_name;
+let f-type-bare = select sid, leaf, src_pkg from f-type-leaves where not glob_any(target, "*::*");
+let f-type-bare-same = select sid, leaf, src_pkg as dst_pkg from f-type-bare;
+let f-type-bare-other-a = select l.sid as sid, l.leaf as leaf, l.src_pkg as src_pkg, r.dst as dst_pkg from f-type-bare as l join dir-can-reach as r on l.src_pkg = r.src where l.src_pkg != r.dst;
+let f-type-bare-other-b = antijoin(left=f-type-bare-other-a, right=local-type-pkgs, left-on=["leaf","src_pkg"], right-on=["name","dir_pkg"]);
+let f-type-bare-other = select sid, leaf, dst_pkg from f-type-bare-other-b;
+let f-type-s1 = union(left=f-type-local, right=f-type-cargo-dst);
+let f-type-s2 = union(left=f-type-s1, right=f-type-nc);
+let f-type-s3 = union(left=f-type-s2, right=f-type-bare-same);
+let f-type-scoped = union(left=f-type-s3, right=f-type-bare-other);
 let f-role-direct = select l.sid as sid, r.leaf as rleaf from f-type-scoped as l join nonval-role-pkgs as r on l.leaf = r.leaf and l.dst_pkg = r.pkg;
 let f-role-self = select l.sid as sid from f-role-direct as l join check-structs as r on l.sid = r.id where r.name != l.rleaf;
 let f-seed-a = union(left=f-dyn, right=f-imut);
@@ -438,17 +485,20 @@ let vm-pub-or-ext = antijoin(left=vm-role-traits, right=nonpub-ws-traits, left-o
 let pure-data-view-decls = antijoin(left=clean-value-decls, right=vm-pub-or-ext, left-on=["id"], right-on=["decl_id"]);
 let pure-data-impls = select l.impl as impl from role-owner-decl as l join pure-data-view-decls as r on l.decl_id = r.id;
 let active-role-pairs = antijoin(left=active-role-pairs-raw, right=pure-data-impls, left-on=["impl"], right-on=["impl"]);
-let trait-collab-leaves = select leaf from active-role-pairs;
+let trait-collab-res = select l.leaf as leaf, r.decl_pkg as dir_pkg from active-role-pairs as l join role-owner-decl as r on l.impl = r.impl;
+let trait-collab-unres-a = antijoin(left=active-role-pairs, right=role-owner-decl, left-on=["impl"], right-on=["impl"]);
+let trait-collab-unres = select l.leaf as leaf, r.dir_pkg as dir_pkg from trait-collab-unres-a as l join all-dir-pkgs as r on l.file = r.file;
+let trait-collab-pkg = union(left=trait-collab-res, right=trait-collab-unres);
 
 let drop-impls = select impl from bound-role-pairs where trait = "Drop";
 let drop-decl-ids = select r.decl_id as id from drop-impls as l join role-owner-decl as r on l.impl = r.impl;
-let traitless-collab-structs = select l.id as sid, l.name as leaf, l.file as decl_file from enc-structs as l join field-collab-sids as r on l.id = r.sid;
-let traitless-no-trait = antijoin(left=traitless-collab-structs, right=trait-collab-leaves, left-on=["leaf"], right-on=["leaf"]);
+let traitless-collab-structs-a = select l.id as sid, l.name as leaf, l.file as decl_file from enc-structs as l join field-collab-sids as r on l.id = r.sid;
+let traitless-collab-structs = select l.sid as sid, l.leaf as leaf, l.decl_file as decl_file, r.dir_pkg as dir_pkg from traitless-collab-structs-a as l join all-dir-pkgs as r on l.decl_file = r.file;
+let traitless-no-trait = antijoin(left=traitless-collab-structs, right=trait-collab-pkg, left-on=["leaf","dir_pkg"], right-on=["leaf","dir_pkg"]);
 let pb-cand-a = antijoin(left=traitless-no-trait, right=has-inh, left-on=["sid"], right-on=["id"]);
 let pb-cand-b = antijoin(left=pb-cand-a, right=drop-decl-ids, left-on=["sid"], right-on=["id"]);
 let pb-bundle-structs = antijoin(left=pb-cand-b, right=f-imut, left-on=["sid"], right-on=["sid"]);
 let traitless-with-inh = select sid, leaf, decl_file from traitless-no-trait;
-let traitless-without-inh = select sid, leaf, decl_file from pb-bundle-structs where leaf = "";
 
 let role-resolved-entries-a = select l.leaf as leaf, r.decl_id as decl_id, r.decl_pkg as collab_pkg, r.decl_file as decl_file from active-role-pairs as l join role-owner-decl as r on l.impl = r.impl;
 let role-resolved-pub = select l.leaf as leaf, l.decl_id as decl_id, l.collab_pkg as collab_pkg, l.decl_file as decl_file from role-resolved-entries-a as l join pub-vis as r on l.decl_id = r.id;
@@ -464,9 +514,6 @@ let collab-priv-decls = union(left=role-resolved-priv-s, right=inh-collab-priv);
 let strict-collab-pub-a = select leaf, collab_pkg, decl_file from collab-pub-decls;
 let strict-collab-pub = union(left=strict-collab-pub-a, right=role-unres-entries);
 let strict-collab-priv = select leaf, collab_pkg, decl_file from collab-priv-decls;
-let xfile-entries = select l.leaf as leaf, l.sid as decl_id, l.decl_file as decl_file, r.dir_pkg as collab_pkg from traitless-without-inh as l join all-dir-pkgs as r on l.decl_file = r.file;
-let xfile-pub = select l.leaf as leaf, l.decl_id as decl_id, l.decl_file as decl_file, l.collab_pkg as collab_pkg from xfile-entries as l join pub-vis as r on l.decl_id = r.id;
-let xfile-priv = antijoin(left=xfile-entries, right=pub-vis, left-on=["decl_id"], right-on=["id"]);
 
 let role-collab-ids = select decl_id as id from role-resolved-entries-a;
 let traitless-collab-ids = select sid as id from traitless-collab-structs;
@@ -483,9 +530,7 @@ let pt-resolves = select l.id as id, r.definition as decl_id from pt-parents as 
 let noncollab-uses-pt = select l.id as id from pt-resolves as l join noncollab-mod-type-decls as r on l.decl_id = r.id;
 
 let all-collab-a = union(left=strict-collab-pub, right=strict-collab-priv);
-let all-collab-b = select leaf, collab_pkg as dir_pkg from all-collab-a;
-let all-collab-x = select leaf, collab_pkg as dir_pkg from xfile-entries;
-let dir-collab-leaves = union(left=all-collab-b, right=all-collab-x);
+let dir-collab-leaves = select leaf, collab_pkg as dir_pkg from all-collab-a;
 let local-only-nondata = antijoin(left=noncollab-top-structs, right=dir-collab-leaves, left-on=["name","pkg"], right-on=["leaf","dir_pkg"]);
 let xpkg-local-a = select l.id as id, l.leaf as leaf, l.target as target, l.file as use_file, r.dir_pkg as dir_pkg from leaves as l join all-dir-pkgs as r on l.file = r.file;
 let xpkg-local-b = select l.id as id, l.leaf as leaf, l.target as target, l.use_file as use_file, r.file as decl_file from xpkg-local-a as l join local-only-nondata as r on l.leaf = r.name and l.dir_pkg = r.pkg;
@@ -525,25 +570,7 @@ let strict-diff-nc = select l.id as id, l.file as file, l.span as span, l.leaf a
 let cand-strict-a = union(left=strict-same-priv, right=strict-same-pub);
 let cand-strict-b = union(left=cand-strict-a, right=strict-cargo-bare-p);
 let cand-strict-c = union(left=cand-strict-b, right=strict-cargo-ws);
-let cand-strict = union(left=cand-strict-c, right=strict-diff-nc);
-
-let xfile-same-priv = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from leaves-dir as l join xfile-priv as r on l.leaf = r.leaf and l.use_dir = r.collab_pkg where l.file != r.decl_file;
-let xfile-same-pub = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from leaves-dir as l join xfile-pub as r on l.leaf = r.leaf and l.use_dir = r.collab_pkg where l.file != r.decl_file;
-let xfile-pub-cargo = select l.leaf as leaf, l.collab_pkg as collab_dir, r.cpkg as collab_cpkg from xfile-pub as l join cargo-pkgs as r on l.decl_file = r.file;
-let xfile-cargo-pair = select l.id as id, l.file as file, l.span as span, l.target as target, l.leaf as leaf, l.use_dir as use_dir, l.use_cpkg as use_cpkg, r.collab_cpkg as collab_cpkg from leaves-cargo as l join xfile-pub-cargo as r on l.leaf = r.leaf where l.use_dir != r.collab_dir;
-let xfile-cargo-reach = select l.id as id, l.file as file, l.span as span, l.target as target, l.leaf as leaf, l.use_dir as use_dir, l.collab_cpkg as collab_cpkg from xfile-cargo-pair as l join pkg-can-reach as r on l.use_cpkg = r.src and l.collab_cpkg = r.dst;
-let xfile-cargo-bare-a = select id, file, span, leaf, use_dir from xfile-cargo-reach where not glob_any(target, "*::*");
-let xfile-cargo-bare = antijoin(left=xfile-cargo-bare-a, right=local-only-nondata, left-on=["leaf","use_dir"], right-on=["name","pkg"]);
-let xfile-cargo-bare-p = select id, file, span, leaf from xfile-cargo-bare;
-let xfile-cargo-dep = select l.id as id, l.file as file, l.span as span, l.leaf as leaf, l.collab_cpkg as collab_cpkg, r.dep_cpkg as dep_cpkg from xfile-cargo-reach as l join leaves-cargo-dep as r on l.id = r.id;
-let xfile-cargo-ws = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from xfile-cargo-dep as l join pkg-can-reach as r on l.dep_cpkg = r.src and l.collab_cpkg = r.dst;
-let xfile-pub-crates = select l.leaf as leaf, l.collab_pkg as collab_dir, r.crate_name as crate_name from xfile-pub as l join pkg-crate-names as r on l.collab_pkg = r.dir_pkg;
-let xfile-diff-nc = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from strict-diff-pref as l join xfile-pub-crates as r on l.leaf = r.leaf and l.prefix = r.crate_name where l.use_dir != r.collab_dir;
-let cand-xfile-a = union(left=xfile-same-priv, right=xfile-same-pub);
-let cand-xfile-b = union(left=cand-xfile-a, right=xfile-cargo-bare-p);
-let cand-xfile-c = union(left=cand-xfile-b, right=xfile-cargo-ws);
-let cand-xfile = union(left=cand-xfile-c, right=xfile-diff-nc);
-let candidates = union(left=cand-strict, right=cand-xfile);
+let candidates = union(left=cand-strict-c, right=strict-diff-nc);
 
 let nodes = select id, kind from "syntax-tree" where text = "";
 let children = select l.parent as parent, l.ordinal as pos, r.kind as kind, r.id as id from "syntax-child" as l join nodes as r on l.child = r.id;
@@ -620,9 +647,12 @@ let param-bundles = select l.decl_file as file, l.leaf as leaf from pb-bundle-st
 let param-bundle-src = capture(from=param-bundles, path="file", pattern="{*scope}/{module}.rs", captures=["scope","module"]);
 let param-bundle-facs = select l.id as id, r.module as module, r.leaf as leaf from factories as l join param-bundle-src as r on l.scope = r.scope where r.module != "factory";
 let inside-pbf = axis(from=param-bundle-facs, relation="syntax-child", direction=descendant, domain=candidates);
-let pbf-sites-raw = select l.related as id, r.leaf as leaf, r.module as module from inside-pbf as l join param-bundle-facs as r on l.id = r.id;
-let pbf-sites = select l.id as id, l.leaf as leaf from pbf-sites-raw as l join leaves as r on l.id = r.id and l.leaf = r.leaf where r.target = concat("super::", l.module, "::", l.leaf);
-let pbf-direct = antijoin(left=pbf-sites, right=helper-uses, left-on=["id"], right-on=["related"]);
+let pbf-inner-fns = axis(from=param-bundle-facs, relation="syntax-child", direction=descendant, domain=factory-functions);
+let pbf-nested = select related as id from pbf-inner-fns;
+let pbf-helper-uses = axis(from=pbf-nested, relation="syntax-child", direction=descendant, domain=candidates);
+let pbf-direct-raw = antijoin(left=inside-pbf, right=pbf-helper-uses, left-on=["related"], right-on=["related"]);
+let pbf-sites-raw = select l.related as id, r.leaf as leaf, r.module as module from pbf-direct-raw as l join param-bundle-facs as r on l.id = r.id;
+let pbf-direct = select l.id as id, l.leaf as leaf from pbf-sites-raw as l join leaves as r on l.id = r.id and l.leaf = r.leaf where r.target = concat("super::", l.module, "::", l.leaf);
 let authorized-a = union(left=built, right=bound-macros);
 let authorized = union(left=authorized-a, right=pbf-direct);
 let local-bindings = union(left=local, right=authorized);
@@ -1620,6 +1650,114 @@ use super::interface::WalkPort;
 use super::use_case::{WalkPorts, WalkService};
 pub(crate) fn new<P: WalkPort>(port: P) -> impl WalkPort {
     WalkService::new(WalkPorts { port })
+}
+fn helper<P: WalkPort>(port: P) -> WalkPorts<P> {
+    WalkPorts { port }
+}
+"""
+given.files.'src/other.rs' = """
+use crate::walk::interface::WalkPort;
+use crate::walk::use_case::WalkPorts;
+pub fn bypass<P: WalkPort>(port: P) -> WalkPorts<P> {
+    WalkPorts { port }
+}
+"""
+then.findings = [
+  { path = "src/other.rs", line = 4 },
+  { path = "src/walk/factory.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "imported-std-fnmut-and-cell-module-and-competing-cfg-mod"
+scenario = "Imported std::ops::FnMut, std::cell module alias cell::Cell<u64> (even alongside an unrelated domain Cell enum), SyncUnsafeCell, Condvar, and production modules with a competing inline #[cfg(test)] mod are all caught; OnceCell/LazyLock/LazyCell and external bare Cell pass."
+given.include = ["crates/**/src/**/*.rs", "crates/**/Cargo.toml"]
+given.files.'crates/domain/Cargo.toml' = '''
+[package]
+name = "domain"
+version = "0.1.0"
+'''
+given.files.'crates/domain/src/lib.rs' = """
+pub enum Cell { Alpha, Beta }
+"""
+given.files.'crates/app/Cargo.toml' = '''
+[package]
+name = "app"
+version = "0.1.0"
+'''
+given.files.'crates/app/src/lib.rs' = """
+#[cfg(test)]
+mod backend {}
+#[cfg(not(test))]
+mod backend;
+"""
+given.files.'crates/app/src/backend.rs' = """
+use std::cell::{self, LazyCell, OnceCell, SyncUnsafeCell};
+use std::ops::FnMut;
+use std::sync::{Condvar, LazyLock};
+pub struct Task<F: FnMut()> { callback: F }
+impl<F: FnMut()> Task<F> { pub fn new(callback: F) -> Self { Self { callback } } }
+pub struct Counter { value: cell::Cell<u64> }
+impl Counter { pub fn new() -> Self { Self { value: cell::Cell::new(0) } } }
+pub struct SyncBox { value: SyncUnsafeCell<u64> }
+impl SyncBox { pub fn new() -> Self { Self { value: SyncUnsafeCell::new(0) } } }
+pub struct Gate { cv: Condvar }
+impl Gate { pub fn new() -> Self { Self { cv: Condvar::new() } } }
+pub struct Memo { a: OnceCell<u64>, b: LazyLock<u64>, c: LazyCell<u64> }
+impl Memo { pub fn new() -> Self { todo!() } }
+pub fn wire() {
+    let _t = Task::new(|| {});
+    let _c = Counter::new();
+    let _s = SyncBox::new();
+    let _g = Gate::new();
+    let _m = Memo::new();
+}
+"""
+then.findings = [
+  { path = "crates/app/src/backend.rs", line = 15 },
+  { path = "crates/app/src/backend.rs", line = 16 },
+  { path = "crates/app/src/backend.rs", line = 17 },
+  { path = "crates/app/src/backend.rs", line = 18 },
+]
+
+[[scenarios]]
+id = "dependent-crate-same-named-type-does-not-contaminate"
+scenario = "When crate app depends on pkg-a (data Token) and pkg-b (collaborator Token), Packet holding pkg_a::Token or local crate::Token is not contaminated by pkg_b::Token."
+given.include = ["crates/**/src/**/*.rs", "crates/**/Cargo.toml"]
+given.files.'crates/a/Cargo.toml' = '''
+[package]
+name = "pkg-a"
+version = "0.1.0"
+'''
+given.files.'crates/b/Cargo.toml' = '''
+[package]
+name = "pkg-b"
+version = "0.1.0"
+'''
+given.files.'crates/app/Cargo.toml' = '''
+[package]
+name = "app"
+version = "0.1.0"
+[dependencies]
+pkg-a = { path = "../a" }
+pkg-b = { path = "../b" }
+'''
+given.files.'crates/a/src/lib.rs' = """
+pub struct Token(pub u32);
+"""
+given.files.'crates/b/src/lib.rs' = """
+pub trait Execute { fn run(&self); }
+pub struct Token;
+impl Execute for Token { fn run(&self) {} }
+"""
+given.files.'crates/app/src/lib.rs' = """
+pub struct Token(pub u32);
+pub struct LocalPacket { token: crate::Token }
+impl LocalPacket { pub fn new(token: crate::Token) -> Self { Self { token } } }
+pub struct DepPacket { token: pkg_a::Token }
+impl DepPacket { pub fn new(token: pkg_a::Token) -> Self { Self { token } } }
+pub fn make() {
+    let _a = LocalPacket::new(Token(1));
+    let _b = DepPacket::new(pkg_a::Token(2));
 }
 """
 then.findings = []

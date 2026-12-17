@@ -385,7 +385,13 @@ let fake-map = select fake as file, fake as home from proven-pairs;
 let builder-map = select builder as file, fake as home from proven-pairs;
 let pair-file-homes = union(left=fake-map, right=builder-map);
 let home-impls = select l.id as id, r.home as home, l.spelling as spelling from impl-file-selfs as l join pair-file-homes as r on l.file=r.file;
-let seeded-impls = select l.id as id, l.home as file from home-impls as l join seed-core as r on l.home=r.file and l.spelling=r.name;
+let fake-fills = select * from bound-ports where glob_any(port, $fill-ports);
+let port-impl-a = union(left=fake-writers, right=fake-readers);
+let port-impl-b = union(left=fake-factories, right=fake-stores);
+let port-impl-c = union(left=port-impl-a, right=port-impl-b);
+let configured-port-impls = union(left=port-impl-c, right=fake-fills);
+let seeded-impls-all = select l.id as id, l.home as file from home-impls as l join seed-core as r on l.home=r.file and l.spelling=r.name;
+let seeded-impls = select l.id as id, l.file as file from seeded-impls-all as l join configured-port-impls as r on l.id=r.id;
 let seeded-impl-aliases = axis(from=seeded-impls, relation="syntax-child", direction=descendant, domain=impl-aliases);
 let assoc-alias-homed = select l.related as id, r.file as file from seeded-impl-aliases as l join seeded-impls as r on l.id=r.id;
 let assoc-pts = axis(from=assoc-alias-homed, relation="syntax-child", direction=descendant, domain=path-types);
@@ -1430,6 +1436,25 @@ struct MemoryWriter;
 struct MemoryReader;
 struct MemoryPool;
 struct Rogue { words: Vec<CellWord> }
+impl table_api::ColumnsPort for MemoryReader { fn column(&self) {} }
+impl table_api::WritePort for MemoryWriter { type Table = MemoryTable; fn finish(self) -> Self::Table { todo!() } }
+impl table_api::TablesPort for MemoryPool { type Store = Self; }
+'''
+given.files.'packages/accepted/tests/support/tables/builder.rs' = 'impl table_api::WorkerTablesPort for MemoryPool { type Reader = MemoryReader; type Writer = MemoryWriter; }'
+then.findings = [{ path = "packages/accepted/tests/support/tables/fake.rs", line = 6 }]
+
+[[scenarios]]
+id = 'unrelated-trait-assoc-cannot-exempt-rogue-struct'
+scenario = 'An associated type on an unrelated trait implementation for a proven writer cannot exempt a rogue cell buffer struct.'
+given.files.'packages/accepted/tests/support/tables/fake.rs' = '''
+struct CellBuffer { words: Vec<CellWord> }
+struct MemoryTable(CellBuffer);
+struct MemoryWriter;
+struct MemoryReader;
+struct MemoryPool;
+struct Rogue { words: Vec<CellWord> }
+trait DebugOutput { type Output; }
+impl DebugOutput for MemoryWriter { type Output = Rogue; }
 impl table_api::ColumnsPort for MemoryReader { fn column(&self) {} }
 impl table_api::WritePort for MemoryWriter { type Table = MemoryTable; fn finish(self) -> Self::Table { todo!() } }
 impl table_api::TablesPort for MemoryPool { type Store = Self; }

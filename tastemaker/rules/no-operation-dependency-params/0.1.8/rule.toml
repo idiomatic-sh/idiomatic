@@ -25,9 +25,18 @@ let mandatory-tests = antijoin(left=cfg-tests, right=optional-tests, left-on=["i
 let cfg-roots = select id from metas;
 let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
 let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
-let all-sf-raw = select file from all-source-nodes where kind = "source-file";
+let all-sf-nodes = select id, file from all-source-nodes where kind = "source-file";
+let all-sf-raw = select file from all-sf-nodes;
 let all-sf-pkg = replace(from=all-sf-raw, text="file", pattern="(^|/)src/.*$", replacement="", output="dir_pkg");
-let test-mod-decls = select l.id as id, l.file as file, l.name as mod_name from "defines" as l join test-only as r on l.id = r.id where l.kind = "namespace";
+let all-mod-defs = select id, file, name as mod_name from "defines" where kind = "namespace";
+let mod-def-parents = select l.id as id, l.file as file, l.mod_name as mod_name, e.parent as parent from all-mod-defs as l join "syntax-child" as e on l.id = e.child;
+let top-mod-defs = select l.id as id, l.file as file, l.mod_name as mod_name from mod-def-parents as l join all-sf-nodes as p on l.parent = p.id;
+let inline-mod-bodies = select r.parent as id from all-source-nodes as l join "syntax-child" as r on l.id = r.child where l.kind = "item-list";
+let out-of-line-mods = antijoin(left=top-mod-defs, right=inline-mod-bodies, left-on=["id"], right-on=["id"]);
+let path-attr-mods = select declaration as id from "decorates" where target = "path";
+let plain-ext-mods = antijoin(left=out-of-line-mods, right=path-attr-mods, left-on=["id"], right-on=["id"]);
+let test-mod-decls = select l.id as id, l.file as file, l.mod_name as mod_name from plain-ext-mods as l join test-only as r on l.id = r.id;
+let prod-mod-decls = antijoin(left=plain-ext-mods, right=test-only, left-on=["id"], right-on=["id"]);
 let test-mod-pkg = replace(from=test-mod-decls, text="file", pattern="(^|/)src/.*$", replacement="", output="dir_pkg");
 let test-mod-stem = replace(from=test-mod-pkg, text="file", pattern="[.]rs$", replacement="", output="stem");
 let test-mod-nonroot = select dir_pkg, stem, mod_name from test-mod-stem where not glob_any(file, "{lib.rs,**/lib.rs,mod.rs,**/mod.rs,main.rs,**/main.rs}");
@@ -38,7 +47,19 @@ let test-mod-root-sub = select l.file as file from all-sf-pkg as l join test-mod
 let test-mod-root-bare = select dir_pkg, mod_name from test-mod-root-dir where pdir = "" and glob_any(file, "{lib.rs,mod.rs,main.rs}");
 let test-mod-root-top = select l.file as file from all-sf-pkg as l join test-mod-root-bare as r on l.dir_pkg = r.dir_pkg where l.file = concat(r.mod_name, ".rs") or l.file = concat(r.mod_name, "/mod.rs");
 let test-mod-a = union(left=test-mod-sub, right=test-mod-root-sub);
-let cfg-test-mod-files = union(left=test-mod-a, right=test-mod-root-top);
+let cfg-test-mod-raw = union(left=test-mod-a, right=test-mod-root-top);
+let prod-mod-pkg = replace(from=prod-mod-decls, text="file", pattern="(^|/)src/.*$", replacement="", output="dir_pkg");
+let prod-mod-stem = replace(from=prod-mod-pkg, text="file", pattern="[.]rs$", replacement="", output="stem");
+let prod-mod-nonroot = select dir_pkg, stem, mod_name from prod-mod-stem where not glob_any(file, "{lib.rs,**/lib.rs,mod.rs,**/mod.rs,main.rs,**/main.rs}");
+let prod-mod-sub = select l.file as file from all-sf-pkg as l join prod-mod-nonroot as r on l.dir_pkg = r.dir_pkg where l.file = concat(r.stem, "/", r.mod_name, ".rs") or l.file = concat(r.stem, "/", r.mod_name, "/mod.rs");
+let prod-mod-root-dir = replace(from=prod-mod-pkg, text="file", pattern="(^|/)[^/]+[.]rs$", replacement="", output="pdir");
+let prod-mod-root-nested = select dir_pkg, pdir, mod_name from prod-mod-root-dir where pdir != "" and glob_any(file, "{**/lib.rs,**/mod.rs,**/main.rs}");
+let prod-mod-root-sub = select l.file as file from all-sf-pkg as l join prod-mod-root-nested as r on l.dir_pkg = r.dir_pkg where l.file = concat(r.pdir, "/", r.mod_name, ".rs") or l.file = concat(r.pdir, "/", r.mod_name, "/mod.rs");
+let prod-mod-root-bare = select dir_pkg, mod_name from prod-mod-root-dir where pdir = "" and glob_any(file, "{lib.rs,mod.rs,main.rs}");
+let prod-mod-root-top = select l.file as file from all-sf-pkg as l join prod-mod-root-bare as r on l.dir_pkg = r.dir_pkg where l.file = concat(r.mod_name, ".rs") or l.file = concat(r.mod_name, "/mod.rs");
+let prod-mod-a = union(left=prod-mod-sub, right=prod-mod-root-sub);
+let prod-mod-files = union(left=prod-mod-a, right=prod-mod-root-top);
+let cfg-test-mod-files = antijoin(left=cfg-test-mod-raw, right=prod-mod-files, left-on=["file"], right-on=["file"]);
 let excluded-files = select id from all-source-nodes where glob_any(file, "{**/*_test.rs,*_test.rs,**/test.rs,test.rs,**/*_test/**,*_test/**,**/tests/**,tests/**,**/benches/**,benches/**,**/benchmarks/provider/**,**/fixtures/**,fixtures/**,**/fixtures.rs,fixtures.rs,**/acceptance.rs,acceptance.rs,**/cases.rs,cases.rs}");
 let source-nodes-a = antijoin(left=all-source-nodes, right=excluded-files, left-on=["id"], right-on=["id"]);
 let source-nodes = antijoin(left=source-nodes-a, right=cfg-test-mod-files, left-on=["file"], right-on=["file"]);
@@ -466,14 +487,30 @@ let impl-alias-records = select r.owner as owner from impl-alias-dst as l join r
 let behavior-records = union(left=direct-behavior-records, right=impl-alias-records);
 let behavior-record-uses = select l.ty as ty from record-uses as l join behavior-records as r on l.owner = r.owner;
 
+let value-trait-leaves = select ty from non-local-non-shadowed where glob_any(name, "{Copy,PartialEq,Eq,Hash,Ord,PartialOrd,Serialize,Deserialize,DeserializeOwned}");
+let value-trait-direct = select l.ty as ty from value-trait-leaves as l join non-local-non-shadowed as r on l.ty = r.ty where r.target = r.name;
+let value-trait-origin = select l.ty as ty from value-trait-leaves as l join std-origin-refs as r on l.ty = r.ty;
+let value-trait-paths = union(left=value-trait-direct, right=value-trait-origin);
+let value-impls = select l.impl as impl from active-trait-impls as l join value-trait-paths as r on l.ty = r.ty;
+let value-impl-targets = select l.impl as impl, l.ty as ty from right-sides as l join value-impls as r on l.impl = r.impl;
+let value-target-paths = select l.impl as impl, l.ty as ty, r.target as target from value-impl-targets as l join paths as r on l.ty = r.ty;
+let value-blankets = select l.ty as ty from value-target-paths as l join generics as r on l.impl = r.owner and l.target = r.name;
+let value-concrete-targets = antijoin(left=value-impl-targets, right=value-blankets, left-on=["ty"], right-on=["ty"]);
+let value-impl-owners = select l.ty as ty, r.owner as owner from value-concrete-targets as l join selected as r on l.ty = r.ty;
+let direct-impl-value-records = select l.owner as owner from value-impl-owners as l join records as r on l.owner = r.id;
+let value-alias-targets = select l.ty as ty from value-impl-owners as l join expandable as r on l.owner = r.owner;
+let value-alias-dst = select r.dst as ty from value-alias-targets as l join strict-reach-2 as r on l.ty = r.src;
+let value-alias-records = select r.owner as owner from value-alias-dst as l join record-uses as r on l.ty = r.ty;
+let impl-value-records = union(left=direct-impl-value-records, right=value-alias-records);
 let derive-attrs = select declaration as id, arguments as args from "decorates" where target = "derive" or matches(target, "::derive\z");
 let derive-value-ids = select id as owner from derive-attrs where matches(args, "(^|[^A-Za-z0-9_])(Copy|PartialEq|Eq|Hash|Ord|PartialOrd|Serialize|Deserialize)([^A-Za-z0-9_]|\z)");
 let derived-value-records = select l.owner as owner from local-records as l join derive-value-ids as r on l.owner = r.owner;
 let local-enums = select l.id as owner from local-items as l join nodes as r on l.id = r.id where r.kind = "enum";
 let fieldless-enum-records = antijoin(left=local-enums, right=record-fields, left-on=["owner"], right-on=["owner"]);
+let known-value-a = union(left=derived-value-records, right=impl-value-records);
+let known-value-records = union(left=known-value-a, right=fieldless-enum-records);
 let role-files-records-raw = select l.id as owner, l.file as file from local-items as l join records as r on l.id = r.id where glob_any(l.file, "{service.rs,adapter.rs,use_case.rs,item.rs,**/service.rs,**/adapter.rs,**/use_case.rs,**/item.rs}");
-let role-files-nonval-a = antijoin(left=role-files-records-raw, right=derived-value-records, left-on=["owner"], right-on=["owner"]);
-let role-files-records = antijoin(left=role-files-nonval-a, right=fieldless-enum-records, left-on=["owner"], right-on=["owner"]);
+let role-files-records = antijoin(left=role-files-records-raw, right=known-value-records, left-on=["owner"], right-on=["owner"]);
 let role-record-refs = select l.ty as ty, l.owner as owner, r.file as decl_file from selected as l join role-files-records as r on l.owner = r.owner;
 let role-ref-sites = select l.ty as ty, l.owner as owner, l.decl_file as decl_file, r.file as site from role-record-refs as l join nodes as r on l.ty = r.id;
 let cross-file-role-uses = select ty from role-ref-sites where site != decl_file;
@@ -589,24 +626,6 @@ let ro-worker-clone = select l.worker as worker, l.owner as owner from ro-worker
 let mut-or-nonclone-state = antijoin(left=non-exported-state-pairs, right=ro-worker-clone, left-on=["worker","owner"], right-on=["worker","owner"]);
 let raw-retained-state = select owner from mut-or-nonclone-state;
 let unpassed-retained-state = antijoin(left=raw-retained-state, right=passthrough-wrappers, left-on=["owner"], right-on=["owner"]);
-
-let value-trait-leaves = select ty from non-local-non-shadowed where glob_any(name, "{Copy,PartialEq,Eq,Hash,Ord,PartialOrd,Serialize,Deserialize,DeserializeOwned}");
-let value-trait-direct = select l.ty as ty from value-trait-leaves as l join non-local-non-shadowed as r on l.ty = r.ty where r.target = r.name;
-let value-trait-origin = select l.ty as ty from value-trait-leaves as l join std-origin-refs as r on l.ty = r.ty;
-let value-trait-paths = union(left=value-trait-direct, right=value-trait-origin);
-let value-impls = select l.impl as impl from active-trait-impls as l join value-trait-paths as r on l.ty = r.ty;
-let value-impl-targets = select l.impl as impl, l.ty as ty from right-sides as l join value-impls as r on l.impl = r.impl;
-let value-target-paths = select l.impl as impl, l.ty as ty, r.target as target from value-impl-targets as l join paths as r on l.ty = r.ty;
-let value-blankets = select l.ty as ty from value-target-paths as l join generics as r on l.impl = r.owner and l.target = r.name;
-let value-concrete-targets = antijoin(left=value-impl-targets, right=value-blankets, left-on=["ty"], right-on=["ty"]);
-let value-impl-owners = select l.ty as ty, r.owner as owner from value-concrete-targets as l join selected as r on l.ty = r.ty;
-let direct-impl-value-records = select l.owner as owner from value-impl-owners as l join records as r on l.owner = r.id;
-let value-alias-targets = select l.ty as ty from value-impl-owners as l join expandable as r on l.owner = r.owner;
-let value-alias-dst = select r.dst as ty from value-alias-targets as l join strict-reach-2 as r on l.ty = r.src;
-let value-alias-records = select r.owner as owner from value-alias-dst as l join record-uses as r on l.ty = r.ty;
-let impl-value-records = union(left=direct-impl-value-records, right=value-alias-records);
-let known-value-a = union(left=derived-value-records, right=impl-value-records);
-let known-value-records = union(left=known-value-a, right=fieldless-enum-records);
 
 let lifetime-params = select l.owner as owner from generic-lists as l join children as r on l.list = r.parent where r.kind = "lifetime-param";
 let lifetime-local-records = select l.owner as owner from local-records as l join lifetime-params as r on l.owner = r.owner;
@@ -2576,7 +2595,9 @@ impl Holder {
     fn a_cell(&self, z: Cell<u64>) {}
     fn a_unsafe(&self, w: &UnsafeCell<u64>) {}
     fn a_rwlock(&self, x: Arc<RwLock<State>>) {}
-    fn b_lazy(&self, y: &OnceCell<State>, z: &OnceLock<State>, l: &LazyLock<State>) {}
+    fn a_sync_unsafe(&self, x: &std::cell::SyncUnsafeCell<u64>) {}
+    fn a_condvar(&self, x: &std::sync::Condvar) {}
+    fn b_lazy(&self, y: &OnceCell<State>, z: &OnceLock<State>, l: &LazyLock<State>, lc: &std::cell::LazyCell<State>) {}
     fn c(&self, x: &AtomicU64, y: AtomicBool) {}
     fn d(&self, x: &NodeState, y: &Outer, s: &LazyShape) {}
 }
@@ -2587,6 +2608,8 @@ then.findings = [
   { path = "src/cache.rs", line = 14 },
   { path = "src/cache.rs", line = 15 },
   { path = "src/cache.rs", line = 16 },
+  { path = "src/cache.rs", line = 17 },
+  { path = "src/cache.rs", line = 18 },
 ]
 
 [[scenarios]]

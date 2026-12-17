@@ -1,6 +1,6 @@
 ## 0.2.4
 
-Remove hardcoded Ryo seam exemptions so every `dyn` domain trait is rejected unless explicitly suppressed at the boundary.
+Remove hardcoded Ryo seam exemptions so every `dyn` domain trait is rejected; genuine heterogeneous crossings belong at edge or adapter composition boundaries outside domain crates rather than behind suppressions.
 
 ## 0.2.3
 

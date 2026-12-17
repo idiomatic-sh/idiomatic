@@ -161,8 +161,17 @@ let observed = select b.call as call from bodies as b join inside as i on b.id=i
 let measured = select m.file as file, m.struct_name as struct_name from measuring as m join observed as o on m.call=o.call;
 let paired-structs = project(from=paired, columns=["file", "struct_name"]);
 let connected-structs = select p.file as file, p.struct_name as struct_name from paired-structs as p join measured as m on p.file=m.file and p.struct_name=m.struct_name;
+let runner-method-structs = select file, struct_name from service-fn-structs where glob_any(name, "{run,run_captured}");
+let runner-services = select l.id as id, l.file as file, l.span as span, l.name as name from services as l join runner-method-structs as r on l.file=r.file and l.name=r.struct_name;
+let bad-runner-services = antijoin(left=runner-services, right=connected-structs, left-on=["file", "name"], right-on=["file", "struct_name"]);
+let dup-runner-files = select l.file as file from runner-services as l join runner-services as r on l.file=r.file where l.name != r.name;
+let dup-runners = select l.id as id, l.file as file, l.span as span, l.name as name from runner-services as l join dup-runner-files as r on l.file=r.file;
 let connected = project(from=connected-structs, columns=["file"]);
-let bypass-raw = antijoin(left=services, right=connected, left-on=["file"], right-on=["file"]);
+let files-with-runners = project(from=runner-services, columns=["file"]);
+let services-no-runners = antijoin(left=services, right=files-with-runners, left-on=["file"], right-on=["file"]);
+let unconnected-no-runners = antijoin(left=services-no-runners, right=connected, left-on=["file"], right-on=["file"]);
+let bypass-a = union(left=bad-runner-services, right=dup-runners);
+let bypass-raw = union(left=bypass-a, right=unconnected-no-runners);
 let bypass = project(from=bypass-raw, columns=["id", "file", "span"]);
 let handlers = select f.file as file from functions as f join complete as c on f.id = c.id where f.kind = "method";
 let entrypoints = select file from functions where kind = "method" and name = "run";
@@ -566,7 +575,7 @@ impl<R> AppShellService<R> {
     }
 }
 '''
-then.findings = [{ path = "src/resources/service.rs", line = 1 }, { path = "src/resources/service.rs", line = 2 }]
+then.findings = [{ path = "src/resources/service.rs", line = 2 }]
 
 [[scenarios]]
 id = "renamed-resources-runner"
@@ -617,3 +626,28 @@ impl<R> CaptureRunner<R> {
 }
 '''
 then.findings = [{ path = "src/resources/service.rs", line = 1 }, { path = "src/resources/service.rs", line = 2 }]
+
+[[scenarios]]
+id = "compliant-decoy-cannot-hide-broken-runner"
+scenario = "A second broken runner struct in resources/service.rs is rejected even alongside a compliant runner."
+given.files.'src/resources/service.rs' = '''
+pub(super) struct AppShellService<R> { recorder: R, start: Start }
+impl<R> AppShellPort for AppShellService<R> {
+    fn run(&self) { self.execute(console) }
+    fn run_captured(&self) { self.execute(captured) }
+}
+impl<R> AppShellService<R> {
+    fn execute(&self, destination: Destination) {
+        self.recorder.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+pub(super) struct ActualRunner;
+impl ActualRunner {
+    fn run(&self) {}
+    fn run_captured(&self) {}
+}
+'''
+then.findings = [{ path = "src/resources/service.rs", line = 1 }, { path = "src/resources/service.rs", line = 14 }]
