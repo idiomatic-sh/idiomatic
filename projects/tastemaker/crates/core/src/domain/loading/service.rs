@@ -7,7 +7,7 @@ use tastemaker_values::domain::definitions::types::{
 };
 use tastemaker_values::domain::entries::service::{adopt, releases};
 use tastemaker_values::domain::packages::service::release_file;
-use tastemaker_values::domain::packages::types::{PackageRoot, Release};
+use tastemaker_values::domain::packages::types::{PackageName, PackageRoot, Release};
 use tastemaker_values::domain::variables::service::{apply, resolve};
 use tastemaker_values::domain::variables::types::VariableProblem;
 
@@ -74,8 +74,14 @@ pub fn wanted(loading: &mut Loading) -> Vec<Wanted> {
 }
 
 /// Records a file read, one the check's answer rests on.
-pub fn note(loading: &mut Loading, directory: &PackageRoot, file: &DefinitionFile) {
+pub fn note(
+    loading: &mut Loading,
+    package: &PackageName,
+    directory: &PackageRoot,
+    file: &DefinitionFile,
+) {
     loading.read.push(ReadFile {
+        package: package.clone(),
         directory: directory.clone(),
         file: file.clone(),
     });
@@ -83,7 +89,12 @@ pub fn note(loading: &mut Loading, directory: &PackageRoot, file: &DefinitionFil
 
 /// A rule read.
 pub fn rule_read(loading: &mut Loading, wanted: &Wanted, rule: RuleFile) {
-    note(loading, &wanted.directory, &wanted.file);
+    note(
+        loading,
+        &wanted.release.package,
+        &wanted.directory,
+        &wanted.file,
+    );
     drop(loading.workspace.rules.insert(wanted.release.clone(), rule));
 }
 
@@ -118,7 +129,12 @@ pub fn definition_loaded(loading: &mut Loading, wanted: &Wanted, definition: Def
 
 /// A spec read, as `spec_read` does, for a caller that answers nothing about its variables.
 fn spec_loaded(loading: &mut Loading, wanted: &Wanted, mut spec: SpecFile) {
-    note(loading, &wanted.directory, &wanted.file);
+    note(
+        loading,
+        &wanted.release.package,
+        &wanted.directory,
+        &wanted.file,
+    );
     adopt(&mut spec.composition, &wanted.release);
     apply(&mut spec.composition, &mut [&mut spec.rules_exclude]);
     ask(loading, releases(&spec.composition));
@@ -131,7 +147,12 @@ pub fn spec_read(
     wanted: &Wanted,
     mut spec: SpecFile,
 ) -> Vec<VariableProblem> {
-    note(loading, &wanted.directory, &wanted.file);
+    note(
+        loading,
+        &wanted.release.package,
+        &wanted.directory,
+        &wanted.file,
+    );
     adopt(&mut spec.composition, &wanted.release);
     let problems = resolve(&mut spec.composition, &mut [&mut spec.rules_exclude]);
     ask(loading, releases(&spec.composition));
@@ -141,7 +162,12 @@ pub fn spec_read(
 
 /// A template read.
 pub fn template_read(loading: &mut Loading, wanted: &Wanted, template: TemplateFile) {
-    note(loading, &wanted.directory, &wanted.file);
+    note(
+        loading,
+        &wanted.release.package,
+        &wanted.directory,
+        &wanted.file,
+    );
     drop(
         loading
             .workspace

@@ -95,6 +95,10 @@ enum Scenario {
     TwoVersionsApart,
     /// A part applies the marker rule at two versions, both over one file.
     TwoVersionsTogether,
+    /// A store copied to a worktree with fresh mtimes and a relocated package directory hits cache.
+    PortableCache,
+    /// Modifying a package file in a relocated worktree invalidates the copied cache.
+    RelocatedPackageEdit,
 }
 
 /// What a row changes about the fixture.
@@ -287,6 +291,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Scenario::TwoVersionsApart,
         expect: Expect::Value(String::new()),
     },
+    Case {
+        name: CaseName(
+            "a_store_copied_across_worktrees_with_new_stamps_and_relocated_packages_hits_cache",
+        ),
+        word: Word::Succeeds,
+        input: || Scenario::PortableCache,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName(
+            "editing_a_package_file_in_a_relocated_worktree_invalidates_the_copied_cache",
+        ),
+        word: Word::Succeeds,
+        input: || Scenario::RelocatedPackageEdit,
+        expect: Expect::Value(String::new()),
+    },
 ];
 
 /// The lifecycle rows: what a row answers, or nothing for a row of the others.
@@ -294,6 +314,8 @@ fn lifecycle(scenario: Scenario) -> Option<Result<Value, Failure>> {
     use crate::outbound::check_store::interface::CheckStorePort as _;
     match scenario {
         Scenario::EditedDuringLint => return Some(edited_during_lint()),
+        Scenario::PortableCache => return Some(portable_cache()),
+        Scenario::RelocatedPackageEdit => return Some(relocated_package_edit()),
         Scenario::ReadsNothing | Scenario::OneEdit | Scenario::FailedKeeps => {}
         Scenario::Placed
         | Scenario::Twice
@@ -364,7 +386,14 @@ fn lifecycle(scenario: Scenario) -> Option<Result<Value, Failure>> {
             .files
             .iter()
             .filter(|file| !kept.files.contains(file))
-            .map(|file| file.path.0.to_string())
+            .map(|file| match &file.location {
+                crate::outbound::check_store::types::CheckedLocation::Repository(path) => {
+                    path.0.to_string()
+                }
+                crate::outbound::check_store::types::CheckedLocation::Package { package, path } => {
+                    format!("{}/{}", package.0, path.0)
+                }
+            })
             .collect::<Vec<_>>();
         let only_tomls = read
             .iter()
@@ -619,7 +648,7 @@ fn many(
     let named = kept
         .files
         .iter()
-        .map(|file| &file.path)
+        .map(|file| &file.location)
         .collect::<std::collections::BTreeSet<_>>()
         .len();
     Ok(
@@ -775,7 +804,9 @@ fn edited_workspace(scenario: Scenario, files: &RepositoryFake) -> Option<String
         | Scenario::FailedKeeps
         | Scenario::EditedDuringLint
         | Scenario::TwoVersionsApart
-        | Scenario::TwoVersionsTogether => None,
+        | Scenario::TwoVersionsTogether
+        | Scenario::PortableCache
+        | Scenario::RelocatedPackageEdit => None,
     }
 }
 
@@ -826,7 +857,9 @@ fn expected_rules(scenario: Scenario) -> String {
         | Scenario::FailedKeeps
         | Scenario::EditedDuringLint
         | Scenario::TwoVersionsApart
-        | Scenario::TwoVersionsTogether => FOUND.to_owned(),
+        | Scenario::TwoVersionsTogether
+        | Scenario::PortableCache
+        | Scenario::RelocatedPackageEdit => FOUND.to_owned(),
     }
 }
 
@@ -924,4 +957,196 @@ fn edited_during_lint() -> Result<Value, Failure> {
     let third = use_case(files, failing, &store)?.check(request(Fixing::Report))?;
     assert_eq!(third.report, second.report);
     Ok(String::new())
+}
+
+/// Directory under `/fake` where `PackagesFake::locate` resolves relative `path = "p"`,
+/// distinct from `/p` where `super::fixtures::package()` lives.
+fn relocated_package_root() -> Box<str> {
+    format!("{}/p", std::path::Path::new("/fake").join("").display()).into()
+}
+
+/// Package `p` placed at a relocated directory relative to the `/p` where the cache was built.
+fn relocated_package() -> PackagesFake {
+    let root = relocated_package_root();
+    let mut moved = super::fixtures::package();
+    moved.files = moved
+        .files
+        .into_iter()
+        .map(|((_, path), text)| ((root.clone(), path), text))
+        .collect();
+    moved
+}
+
+/// Relocated package `p` with a modified `package.toml`.
+fn edited_relocated_package() -> PackagesFake {
+    let root = relocated_package_root();
+    let mut moved = relocated_package();
+    drop(moved.files.insert(
+        (root, "package.toml".into()),
+        format!("{}# edited\n", super::fixtures::PACKAGE).into(),
+    ));
+    moved
+}
+
+/// Builds a `CheckUseCaseImpl` reusing an existing `StoreFake` (both `check.store` and
+/// `validate.store`) without re-running validation, simulating a copied `.tastemaker_cache`.
+fn check_with_copied_store(
+    repository: RepositoryFake,
+    packages: PackagesFake,
+    analysis: impl AnalysisPort + 'static,
+    store: &StoreFake,
+) -> CheckUseCaseImpl {
+    use super::use_case::CheckPorts;
+    use crate::outbound::check_store::fixtures::fake::CheckStoreFake;
+    use crate::outbound::digest::fixtures::fake::DigestFake;
+    use crate::outbound::validate_store::fixtures::fake::ValidateStoreFake;
+
+    let scheduler: Arc<dyn crate::outbound::scheduler::interface::SchedulerPort> =
+        Arc::new(crate::outbound::scheduler::fixtures::fake::SchedulerFake);
+    let matching: Arc<dyn crate::outbound::matching::interface::MatchingPort> =
+        Arc::new(crate::outbound::matching::factory::globset());
+    let digest: Arc<dyn crate::outbound::digest::interface::DigestPort> = Arc::new(DigestFake);
+    let reporting = Arc::new(
+        crate::application::reporting::service::ReportingService::new(
+            scheduler,
+            Arc::clone(&matching),
+            Arc::clone(&digest),
+        ),
+    );
+    let analysis: Arc<dyn AnalysisPort> = Arc::new(analysis);
+    CheckUseCaseImpl::new(CheckPorts {
+        reporting,
+        repository: Arc::new(repository),
+        manifest: Arc::new(crate::outbound::manifest::factory::toml()),
+        packages: Arc::new(packages),
+        counting: Arc::clone(&analysis),
+        analysis,
+        store: Arc::<CheckStoreFake>::clone(&store.answers),
+        proofs: Arc::<ValidateStoreFake>::clone(&store.proofs),
+        digest,
+        matching,
+        templates: Arc::new(crate::outbound::templates::factory::minijinja()),
+    })
+}
+
+/// Copying `check.store` to a worktree with fresh mtimes and relocated package directories hits cache
+/// without running analysis, and refreshes the kept stamps so later runs read no governed files.
+fn portable_cache() -> Result<Value, Failure> {
+    use crate::outbound::check_store::interface::CheckStorePort as _;
+    use crate::outbound::check_store::types::CheckedLocation;
+    use tastemaker_values::domain::files::types::ModifiedTime;
+
+    let store = StoreFake::default();
+    let files = repository();
+    let first = use_case(files.clone(), analysis(), &store)?.check(request(Fixing::Fix))?;
+
+    // Mutate every kept file stamp to simulate fresh checkout mtimes in a second worktree.
+    let mut copied = store.answers.checked();
+    assert!(
+        copied
+            .files
+            .iter()
+            .any(|file| matches!(file.location, CheckedLocation::Package { .. })),
+        "the store must record package definition files"
+    );
+    for file in &mut copied.files {
+        file.stamp.modified = ModifiedTime(999_999_999);
+    }
+    store
+        .answers
+        .keep_checked(&copied)
+        .map_err(|error| CheckError::Resolution {
+            message: error.to_string(),
+        })?;
+
+    // Check against the relocated package with a failing analysis port: must hit cache without re-validating.
+    let failing = AnalysisFake {
+        fails: true,
+        ..AnalysisFake::default()
+    };
+    let relocated = check_with_copied_store(files.clone(), relocated_package(), failing, &store);
+    let second = relocated.check(request(Fixing::Report))?;
+    assert_eq!(second.report, first.report);
+
+    // Stamps were refreshed on the hit, so the next check reads only workspace metadata.
+    assert!(
+        store
+            .answers
+            .checked()
+            .files
+            .iter()
+            .all(|file| file.stamp.modified != ModifiedTime(999_999_999)),
+        "the hit must refresh moved stamps in the store"
+    );
+    files
+        .reads
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+    let third = relocated.check(request(Fixing::Report))?;
+    assert_eq!(third.report, first.report);
+    let read = files
+        .reads
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert!(
+        read.iter()
+            .all(|path| path.0.ends_with("tastemaker.toml") || path.0.ends_with("tastemaker.lock")),
+        "refreshed stamps must skip reading governed files: {read:?}"
+    );
+    Ok(String::new())
+}
+
+/// Modifying a package file in a relocated worktree invalidates the copied `check.store`.
+fn relocated_package_edit() -> Result<Value, Failure> {
+    let store = StoreFake::default();
+    let files = repository();
+    let _first = use_case(files.clone(), analysis(), &store)?.check(request(Fixing::Fix))?;
+
+    let failing = AnalysisFake {
+        fails: true,
+        ..AnalysisFake::default()
+    };
+    let relocated = check_with_copied_store(files, edited_relocated_package(), failing, &store);
+    let outcome = relocated.check(request(Fixing::Report));
+    assert!(
+        matches!(outcome, Err(CheckError::Analysis(_))),
+        "editing a package file must miss check.store and invoke analysis, got {outcome:?}"
+    );
+    Ok(String::new())
+}
+
+#[test]
+fn same_digests_rejects_empty_digest_with_moved_stamp() {
+    use crate::outbound::check_store::types::{CheckedFile, CheckedLocation, CheckedPath};
+    use tastemaker_values::domain::digests::types::Digest;
+    use tastemaker_values::domain::files::types::{ModifiedTime, Stamp};
+
+    let entry = |digest: &str, modified: u64| CheckedFile {
+        location: CheckedLocation::Repository(CheckedPath("src/bin.dat".into())),
+        digest: Digest(digest.into()),
+        stamp: Stamp {
+            modified: ModifiedTime(modified),
+            ..Stamp::default()
+        },
+    };
+    let symlink = CheckedFile {
+        location: CheckedLocation::Repository(CheckedPath("src/link".into())),
+        digest: Digest::default(),
+        stamp: Stamp::default(),
+    };
+
+    assert!(super::service::same_digests(
+        &[entry("abc123", 10)],
+        &[entry("abc123", 20)],
+    ));
+    assert!(super::service::same_digests(
+        std::slice::from_ref(&symlink),
+        std::slice::from_ref(&symlink),
+    ));
+    assert!(!super::service::same_digests(
+        &[entry("", 10)],
+        &[entry("", 20)],
+    ));
 }

@@ -11,7 +11,7 @@ use rayon::prelude::*;
 use super::errors::CheckError;
 use super::interface::CheckUseCase;
 use super::service::{
-    checked_of, lint_answers, listing, manifest_error, package_of, reusable, scoped,
+    checked_of, lint_answers, listing, manifest_error, package_of, reusable, same_digests, scoped,
 };
 use super::types::{CheckReport, CheckRequest, Fixing, LintInputs, LockOutcome, PreparedPlan};
 use crate::domain::contract_rendering::service::{rendered, requests};
@@ -26,7 +26,9 @@ use crate::outbound::analysis::interface::AnalysisPort;
 use crate::outbound::analysis::types::{
     AnalysisReport, AnalysisRequest, Corpus, GivenFile, Hosted,
 };
-use crate::outbound::check_store::types::{Checked, CheckedFile, CheckedPath};
+use crate::outbound::check_store::types::{
+    Checked, CheckedFile, CheckedLocation, CheckedPackage, CheckedPath,
+};
 use crate::outbound::digest::interface::DigestPort;
 use crate::outbound::digest::types::DigestParts;
 use tastemaker_values::domain::applications::types::Plan;
@@ -750,8 +752,9 @@ impl CheckUseCaseImpl {
         crate::domain::built_ins::service::compared(&mut plan, contracts);
         drop(planning);
         // Dependency manifests choose the versions and package roots used by the plan.
-        read.extend(workspace.packages.values().map(|package| {
+        read.extend(workspace.packages.iter().map(|(name, package)| {
             crate::domain::loading::types::ReadFile {
+                package: name.clone(),
                 directory: package.directory.clone(),
                 file: crate::domain::loading::types::DefinitionFile(PACKAGE_FILE.into()),
             }
@@ -987,14 +990,14 @@ impl CheckUseCaseImpl {
     }
 
     /// Every file the answer rests on, with the digest of its text now: the files the workspace governs, its root file
-    /// and its lock, by their paths in the repository, and the definition files of its packages `read` names, by their
-    /// paths on the machine. A file whose stamp is as `kept` holds it keeps its digest unread; a symbolic link is never
-    /// read; a file that does not read as text has an empty digest.
+    /// and its lock, by their repository-relative paths, and the definition files of its packages `read` names, by
+    /// resolved package name and package-relative path. A file whose stamp is as `kept` holds it keeps its digest
+    /// unread; a symbolic link is never read; a file that does not read as text has an empty digest.
     fn files(
         &self,
         repository: &dyn Repository,
         inputs: &Inputs,
-        read: &[PackagedFile],
+        read: &[crate::domain::loading::types::ReadFile],
         kept: &[CheckedFile],
     ) -> Result<Vec<CheckedFile>, CheckError> {
         use tastemaker_values::domain::files::types::Stamp;
@@ -1009,68 +1012,78 @@ impl CheckUseCaseImpl {
         paths.dedup();
         let known = kept
             .iter()
-            .map(|file| (&*file.path.0, file))
+            .map(|file| (&file.location, file))
             .collect::<BTreeMap<_, _>>();
         // A file whose stamp did not move keeps its digest; any other is read and digested again.
-        let digested = |path: CheckedPath, stamp: Stamp, text: &dyn Fn() -> Option<FileText>| {
-            let digest = match known.get(&*path.0) {
-                Some(file) if file.stamp == stamp && stamp != Stamp::default() => {
-                    file.digest.clone()
+        let digested =
+            |location: CheckedLocation, stamp: Stamp, text: &dyn Fn() -> Option<FileText>| {
+                let digest = match known.get(&location) {
+                    Some(file) if file.stamp == stamp && stamp != Stamp::default() => {
+                        file.digest.clone()
+                    }
+                    _ => text().map_or_else(
+                        tastemaker_values::domain::digests::types::Digest::default,
+                        |text| self.digest.digest(DigestParts(&[text.0.as_bytes()])),
+                    ),
+                };
+                CheckedFile {
+                    location,
+                    digest,
+                    stamp,
                 }
-                _ => text().map_or_else(
-                    tastemaker_values::domain::digests::types::Digest::default,
-                    |text| self.digest.digest(DigestParts(&[text.0.as_bytes()])),
-                ),
             };
-            CheckedFile {
-                path,
-                digest,
-                stamp,
-            }
-        };
         let stamps = repository.stamps(&paths)?;
         let mut files = paths
             .par_iter()
             .zip(stamps.0.par_iter())
             .map(|(path, stamp)| {
+                let location = CheckedLocation::Repository(CheckedPath(path.0.clone()));
                 if inputs.links.contains(path) {
                     CheckedFile {
-                        path: CheckedPath(path.0.clone()),
+                        location,
                         digest: tastemaker_values::domain::digests::types::Digest::default(),
                         stamp: Stamp::default(),
                     }
                 } else {
-                    digested(CheckedPath(path.0.clone()), *stamp, &|| {
+                    digested(location, *stamp, &|| {
                         repository.read(path).ok() // ignore: idiomatic.arch/no-ok-on-result - a file that does not read digests as no file, so the kept answer is not reused and the check reads it again
                     })
                 }
             })
             .collect::<Vec<_>>();
-        let package_stamps = self.packages.stamps(read);
-        files.par_extend(read.par_iter().zip(package_stamps.0.par_iter()).map(
-            |(packaged, stamp)| {
-                digested(
-                    // Joined by `/` on every platform, as `answered` takes the package's directory off it again.
-                    CheckedPath(
-                        [
-                            &*packaged.directory.0,
-                            tastemaker_values::domain::applications::constants::PATH_SEPARATOR,
-                            &*packaged.file.0,
-                        ]
-                        .concat()
-                        .into(),
-                    ),
-                    *stamp,
-                    &|| self.packages.read(&packaged.directory, &packaged.file).ok(), // ignore: idiomatic.arch/no-ok-on-result - a package file that does not read digests as no file, so the kept answer is not reused and the check reads it again
-                )
-            },
-        ));
+        let mut unique_read = read.to_vec();
+        unique_read.sort();
+        unique_read.dedup();
+        let packaged = unique_read
+            .iter()
+            .map(|file| PackagedFile {
+                directory: file.directory.clone(),
+                file: PackageFile(file.file.0.clone()),
+            })
+            .collect::<Vec<_>>();
+        let package_stamps = self.packages.stamps(&packaged);
+        files.par_extend(
+            unique_read
+                .par_iter()
+                .zip(packaged.par_iter())
+                .zip(package_stamps.0.par_iter())
+                .map(|((read_file, packaged), stamp)| {
+                    digested(
+                        CheckedLocation::Package {
+                            package: CheckedPackage(read_file.package.0.clone()),
+                            path: CheckedPath(read_file.file.0.clone()),
+                        },
+                        *stamp,
+                        &|| self.packages.read(&packaged.directory, &packaged.file).ok(), // ignore: idiomatic.arch/no-ok-on-result - a package file that does not read digests as no file, so the kept answer is not reused and the check reads it again
+                    )
+                }),
+        );
         files.sort();
         files.dedup();
         Ok(files)
     }
 
-    /// The answer the last check kept, when every file it rests on is as it was and the
+    /// The answer the last check kept, when every file it rests on has the same digest as it did and the
     /// versions the lock pins are proven; none when it must check again.
     fn answered(
         &self,
@@ -1078,44 +1091,49 @@ impl CheckUseCaseImpl {
         inputs: &Inputs,
         kept: &mut Checked,
     ) -> Result<Option<Report>, CheckError> {
-        // A package's file is kept by its path on the machine: the package it is in is the one whose directory is
-        // the longest that holds it.
-        let packages = if kept.files.is_empty() {
-            None
-        } else {
-            self.packages(inputs).ok() // ignore: idiomatic.arch/no-ok-on-result - packages that do not resolve leave no kept answer to reuse: the check runs, and resolving them there reports why
+        if kept.files.is_empty() {
+            return Ok(None);
+        }
+        let Some(packages) = self.packages(inputs).ok() else {
+            // ignore: idiomatic.arch/no-ok-on-result - packages that do not resolve leave no kept answer to reuse: the check runs, and resolving them there reports why
+            return Ok(None);
         };
-        let read = packages.as_ref().map(|packages| {
-            kept.files
-                .iter()
-                .filter_map(|file| {
+        let Some(read) = kept
+            .files
+            .iter()
+            .filter_map(|file| match &file.location {
+                CheckedLocation::Repository(_) => None,
+                CheckedLocation::Package { package, path } => Some(
                     packages
-                        .values()
-                        .filter_map(|package| {
-                            let rest = file
-                                .path
-                                .0
-                                .strip_prefix(&*package.directory.0)?
-                                .strip_prefix('/')?;
-                            Some(PackagedFile {
-                                directory: package.directory.clone(),
-                                file: PackageFile(rest.into()),
-                            })
-                        })
-                        .max_by_key(|packaged| packaged.directory.0.len())
-                })
-                .collect::<Vec<_>>()
-        });
-        if let (Some(packages), Some(read)) = (&packages, &read)
-            && self.files(repository, inputs, read, &kept.files)? == kept.files
-        {
+                        .get(&PackageName(package.0.clone()))
+                        .map(|resolved| crate::domain::loading::types::ReadFile {
+                            package: PackageName(package.0.clone()),
+                            directory: resolved.directory.clone(),
+                            file: crate::domain::loading::types::DefinitionFile(path.0.clone()),
+                        }),
+                ),
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Ok(None);
+        };
+        let current = self.files(repository, inputs, &read, &kept.files)?;
+        if same_digests(&current, &kept.files) {
             let lock = self
                 .parsed_lock(&inputs.lock_text)?
                 .map(|read_lock| read_lock.packages)
                 .unwrap_or_default();
-            self.consulted(packages, &lock)?;
-            // A cache hit consumes this invocation's snapshot. The store retains the full answer.
-            let answer = std::mem::take(kept);
+            self.consulted(&packages, &lock)?;
+            // A cache hit consumes this invocation's snapshot. When stamps moved (for instance in a
+            // fresh worktree seeded with a copied cache) while every content digest matched, persist
+            // the refreshed stamps so subsequent runs take the stamp fast-path without re-hashing.
+            let mut answer = std::mem::take(kept);
+            if current != answer.files {
+                answer.files = current;
+                if let Err(error) = self.store.keep_checked(&answer) {
+                    tracing::warn!(message = %error);
+                }
+            }
             return Ok(Some(Report {
                 workspace: inputs.section.name.clone(),
                 findings: answer.findings,
@@ -1218,15 +1236,7 @@ impl CheckUseCase for CheckUseCaseImpl {
             .collect::<Vec<_>>();
         // Fingerprint the files before lint reads them. An edit during analysis must never
         // associate the earlier findings with the edited file's digest and stamp.
-        let read = prepared
-            .read
-            .iter()
-            .map(|file| PackagedFile {
-                directory: file.directory.clone(),
-                file: PackageFile(file.file.0.clone()),
-            })
-            .collect::<Vec<_>>();
-        let current = self.files(repository, &inputs, &read, &kept.files)?;
+        let current = self.files(repository, &inputs, &prepared.read, &kept.files)?;
         let linting = tracing::info_span!("lint").entered();
         let report = self.lint(
             plan,
@@ -1248,7 +1258,7 @@ impl CheckUseCase for CheckUseCaseImpl {
         // Judging also reads sources. Publish only if the inputs stayed stable through both
         // stages, retaining the pre-lint fingerprints even if an edit races the store write.
         if self
-            .files(repository, &inputs, &read, &current)
+            .files(repository, &inputs, &prepared.read, &current)
             .inspect_err(|error| tracing::warn!(message = %error))
             .is_ok_and(|after| after == current)
         {

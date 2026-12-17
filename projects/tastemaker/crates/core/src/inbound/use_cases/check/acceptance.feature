@@ -10,6 +10,14 @@ Feature: check
       And the real consumer checks through a reopened and edited store
       Then check answers "persistent lifecycle holds"
 
+    @succeeds
+    Scenario: copied store hits cache in a relocated worktree with fresh timestamps and invalidates on edits
+      Given a real consumer whose referenced rule has an incorrect case
+      When the referenced rule case is corrected
+      And the real consumer validates
+      And the real consumer copies its cache to a relocated worktree with fresh timestamps
+      Then check answers "portable cache lifecycle holds"
+
   Rule: real package proofs hold the consumer check
 
     @refuses

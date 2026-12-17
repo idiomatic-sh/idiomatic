@@ -6,7 +6,9 @@ use super::errors::CheckError;
 use super::types::Listing;
 use crate::domain::reporting::types::Reuse;
 use crate::outbound::analysis::types::AnalysisReport;
-use crate::outbound::check_store::types::{Checked, CheckedFile, CheckedPath, SourcedFile};
+use crate::outbound::check_store::types::{
+    Checked, CheckedFile, CheckedLocation, CheckedPath, SourcedFile,
+};
 use crate::outbound::repository::interface::Repository;
 use tastemaker_values::domain::applications::types::{
     AnswerCell, CellValue, LintAnswer, LintUnknown, Plan,
@@ -148,6 +150,19 @@ pub(super) fn checked_of(
     }
 }
 
+/// Whether two sorted file inventories hold the same locations and content digests.
+/// File stamps (size and modification time) are ignored when a content digest was computed,
+/// because stamps are only a fast-path to avoid re-reading; for unreadable files whose digest
+/// is empty, matching stamps are still required so edits cannot produce a stale cache hit.
+pub(super) fn same_digests(left: &[CheckedFile], right: &[CheckedFile]) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right).all(|(left_file, right_file)| {
+            left_file.location == right_file.location
+                && left_file.digest == right_file.digest
+                && (!left_file.digest.0.is_empty() || left_file.stamp == right_file.stamp)
+        })
+}
+
 /// What the last check settled, for the files that are as they were: the same digest, settled against the same rules.
 pub(super) fn reusable(
     kept: &Checked,
@@ -161,11 +176,14 @@ pub(super) fn reusable(
         .sourced
         .iter()
         .filter(|was| {
-            // Both inventories are stored in path order. Looking up each target by a
-            // linear scan makes reuse quadratic once every template has a fingerprint.
+            // Both inventories are stored in location order (`Repository` before `Package`, then path).
+            // Looking up each target by a linear scan makes reuse quadratic once every template has a fingerprint.
             let digested = |files: &[CheckedFile]| {
                 files
-                    .binary_search_by(|file| file.path.cmp(&was.path))
+                    .binary_search_by(|file| match &file.location {
+                        CheckedLocation::Repository(path) => path.cmp(&was.path),
+                        CheckedLocation::Package { .. } => std::cmp::Ordering::Greater,
+                    })
                     .map_or(None, |index| {
                         files.get(index).map(|file| file.digest.clone())
                     })

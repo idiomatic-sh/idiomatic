@@ -32,7 +32,9 @@ pub const CASES: &[Case<Input, Value, Failure>] = &[
 ///
 /// When the implementation breaks the contract.
 pub fn check(adapter: &impl CheckStorePort) {
-    use crate::outbound::check_store::types::{Checked, CheckedFile, CheckedPath, SourcedFile};
+    use crate::outbound::check_store::types::{
+        Checked, CheckedFile, CheckedLocation, CheckedPackage, CheckedPath, SourcedFile,
+    };
     use tastemaker_values::domain::digests::types::Digest;
     use tastemaker_values::domain::files::types::Stamp;
     use tastemaker_values::domain::findings::types::{Column, Finding, Fingerprint, Help, Line};
@@ -47,17 +49,37 @@ pub fn check(adapter: &impl CheckStorePort) {
         help,
         fingerprint: Fingerprint(7),
     };
-    let file = |path: &str, size: u64| CheckedFile {
-        path: CheckedPath(path.into()),
+    let file = |location: CheckedLocation, size: u64| CheckedFile {
+        location,
         digest: Digest(format!("d{size}").into()),
         stamp: Stamp {
             size: tastemaker_values::domain::files::types::FileSize(size),
             modified: tastemaker_values::domain::files::types::ModifiedTime(4),
         },
     };
-    // A file and a package's file; a finding at a region, one at a line, one about a whole file and one accepted.
+    // A repository file and a package file (including one whose relative path matches a repo path);
+    // a finding at a region, one at a line, one about a whole file and one accepted.
     let whole = Checked {
-        files: vec![file("src/a.rs", 3), file("/p/rules/a/0.1.0/rule.toml", 5)],
+        files: vec![
+            file(
+                CheckedLocation::Repository(CheckedPath("src/a.rs".into())),
+                3,
+            ),
+            file(
+                CheckedLocation::Package {
+                    package: CheckedPackage("p".into()),
+                    path: CheckedPath("rules/a/0.1.0/rule.toml".into()),
+                },
+                5,
+            ),
+            file(
+                CheckedLocation::Package {
+                    package: CheckedPackage("p".into()),
+                    path: CheckedPath("src/a.rs".into()),
+                },
+                6,
+            ),
+        ],
         findings: vec![
             finding(
                 Place::At(Region {

@@ -14,3 +14,12 @@ When a pattern drifts or has to be checked by hand, automate the class of check 
 - **Tastemaker (`idiomatic.arch`):** Enforce structural/AST/layout invariants across all products via shared specs — derive roles structurally (no hardcoded names or allowlist params), reject silent error swallowing (`no-ok-on-result`, `no-unwrap-or-default`), flag half-migrated `_`-ignored port parameters, test rules adversarially with `tm validate`, bump versions cleanly, and separate hard invariants from soft guidelines.
 - **Asymptote & CI:** Catch repo-wide drift, unparsed-artifact checks, and ratchet findings/perf floors monotonically.
 - **Close gaps proactively:** After every PR, check for workarounds, tool friction, or policy duplicated across adapters, and pull it up into the abstraction + automated tooling.
+
+## Tastemaker cache across worktrees
+
+`.tastemaker_cache/` holds `check.store`, `validate.store`, and `ryo/lint.store`. Cold scans over large workspaces (such as `projects/ryo`) are expensive, so treat cache warmth deliberately:
+
+- **Reuse a warm worktree:** Prefer checking inside an existing warm worktree over spinning up cold scans in fresh checkouts.
+- **Avoid concurrent cold scans across fresh worktrees:** Multiple cold `tm check` processes in separate fresh worktrees multiply CPU and wall time with zero shared work.
+- **Serialize parallel incremental checks in a shared warm worktree:** When running parallel disjoint-crate incremental `tm check` invocations against one warm worktree, wrap them with `flock` (e.g. `flock /tmp/tm-check.lock tm check ...`) so concurrent atomic store writes do not overwrite each other (last writer wins).
+- **Seed fresh worktrees via reflink copy:** With portable `check.store` (package files keyed by resolved `(package, relative_path)` and cache validity checked by content digest rather than mtime) and the **same `tm` binary** (stores are keyed by the executable hash; `validate.store` remains per-worktree for anonymous scenario packages), seed a new worktree in milliseconds with `rm -rf <new-worktree>/.tastemaker_cache && cp --reflink=auto -a <warm-worktree>/.tastemaker_cache <new-worktree>/` — the first `tm check` verifies content digests, hits `check.store` without re-linting, and refreshes file stamps for subsequent instant runs.
