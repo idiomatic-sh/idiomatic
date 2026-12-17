@@ -46,7 +46,9 @@ let fixed = antijoin(left=inputs, right=mutable, left-on=["pat"], right-on=["pat
 let selected = select i.owner as owner, n.name as name from fixed as i join reserved as n on i.pat = n.pat where glob_any(n.name, "{dependencies,dictionaries,cells,catalog,description,registrar}");
 let input-counts = group-count(from=selected, keys=["owner"], count="total", distinct="name");
 let fixed-inputs = select u.owner as owner from unshadowed as u join input-counts as c on u.owner = c.owner where c.total = 6;
-let sdk-extractions = select occurrence as call, owner from sites where target = "ryo_language::project::interface::ProjectServicePort::into_worker";
+let qualified-extraction = select occurrence as call, owner from sites where target = "ryo_language::project::interface::ProjectServicePort::into_worker";
+let imported-extraction = select s.occurrence as call,s.owner as owner from "static-call" as s join "static-import" as i on s.file=i.file where i.target="ryo_language::project::interface::ProjectServicePort" and i.binding="ProjectServicePort" and s.target="ProjectServicePort::into_worker";
+let sdk-extractions = union(left=qualified-extraction, right=imported-extraction);
 let selected-calls = select l.stmt as stmt,r.owner as owner,r.call as call from callees as l join sdk-extractions as r on l.node=r.call;
 let chosen-calls = select s.owner as owner,s.call as call from selected-calls as s join names as n on s.stmt=n.stmt where n.name="selection";
 let selectors = select c.owner as owner,a.expression as id from chosen-calls as c join "call-argument" as a on c.call=a.call where a.position=0;

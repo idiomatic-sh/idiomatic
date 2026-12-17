@@ -1,5 +1,5 @@
 description = "Every provider fill requires its own captured replay, including a second operation for a specialized keyed entry point."
-why = "KeyedFillItem extends FillItem. Both dispatch paths need distinct production replays, whether a macro or a direct implementation provides them. References and standard boxes retain the reader’s point name. In a macro invocation, the last identifier before the first generic argument list, comma, semicolon, relation arrow, closure or token group names the item. Without such a delimiter keep the first identifier. Rust checks which macro forms compile."
+why = "KeyedFillItemServicePort extends FillItemServicePort. Both dispatch paths need distinct production replays, whether a macro or a direct implementation provides them. References and standard boxes retain the reader’s point name. In a macro invocation, the last identifier before the first generic argument list, comma, semicolon, relation arrow, closure or token group names the item. Without such a delimiter keep the first identifier. Rust checks which macro forms compile."
 
 query = '''
 let tree = project(from="syntax-tree", columns=["id","file","kind","text"]);
@@ -76,8 +76,8 @@ let roots = select ty as id from concrete;
 let arguments = axis(from=roots, relation="syntax-child", direction=descendant, domain=roots);
 let subjects = antijoin(left=concrete, right=arguments, left-on=["ty"], right-on=["related"]);
 let self-types = replace(from=subjects, text="target", pattern="^.*::", replacement="", output="item");
-let ordinary-impls = select s.file as file, s.item as item from self-types as s join trait-names as t on s.id = t.id where glob_any(t.trait, "{FillItem,*::FillItem}");
-let keyed-impls = select s.file as file, s.item as item from self-types as s join trait-names as t on s.id = t.id where glob_any(t.trait, "{KeyedFillItem,*::KeyedFillItem}");
+let ordinary-impls = select s.file as file, s.item as item from self-types as s join trait-names as t on s.id = t.id where glob_any(t.trait, "{FillItemServicePort,*::FillItemServicePort,FillBindingServicePort,*::FillBindingServicePort}");
+let keyed-impls = select s.file as file, s.item as item from self-types as s join trait-names as t on s.id = t.id where glob_any(t.trait, "{KeyedFillItemServicePort,*::KeyedFillItemServicePort}");
 let direct-items = union(left=ordinary-impls, right=keyed-impls);
 let specialized = union(left=macro-keyed, right=keyed-impls);
 let required = union(left=macro-items, right=direct-items);
@@ -357,8 +357,8 @@ given.files.'demo/src/thing/item.rs' = 'fills! { method Thing; fn fill(file: Fil
 id = "direct-generic"
 scenario = "A constructor-bound reader needs an ordinary selector even without the macro."
 given.files.'demo/src/thing/item.rs' = '''
-use ryo_language::{FillItem, Instruments};
-impl<I: Instruments, D> FillItem for Thing<I, D> { fn fill(&mut self) {} }
+use ryo_language::{connection::concepts::fill_item::interface::FillItemServicePort, Instruments};
+impl<I: Instruments, D> FillItemServicePort for Thing<I, D> { fn fill(&mut self) {} }
 '''
 then.findings = [{ path = "demo/src/thing/item.rs" }]
 
@@ -366,7 +366,7 @@ then.findings = [{ path = "demo/src/thing/item.rs" }]
 id = "direct-alias"
 scenario = "Renaming the imported trait cannot remove the replay obligation."
 given.files.'demo/src/thing/item.rs' = '''
-use ryo_language::FillItem as Reader;
+use ryo_language::connection::concepts::fill_item::interface::FillItemServicePort as Reader;
 impl Reader for self::Thing { fn fill(&mut self) {} }
 '''
 then.findings = [{ path = "demo/src/thing/item.rs" }]
@@ -377,17 +377,17 @@ scenario = "Test fixtures and unrelated traits with a fill method create no sele
 given.files.'demo/src/thing/item.rs' = '''
 impl OtherTrait for Thing { fn fill(&self) {} }
 #[cfg(test)]
-impl ryo_language::FillItem for Fake { fn fill(&mut self) {} }
+impl ryo_language::connection::concepts::fill_item::interface::FillItemServicePort for Fake { fn fill(&mut self) {} }
 #[cfg(test)]
-mod examples { impl KeyedFillItem for Other { fn fill_key(&mut self) {} } }
+mod examples { impl KeyedFillItemServicePort for Other { fn fill_key(&mut self) {} } }
 '''
 
 [[scenarios]]
 id = "direct-ordinary-only"
 scenario = "A direct ordinary implementation accepts a single matching selector."
 given.files.'demo/src/thing/item.rs' = '''
-use ryo_language::{FillItem, Instruments};
-impl<I: Instruments, D> FillItem for Thing<I, D> { fn fill(&mut self) {} }
+use ryo_language::{connection::concepts::fill_item::interface::FillItemServicePort, Instruments};
+impl<I: Instruments, D> FillItemServicePort for Thing<I, D> { fn fill(&mut self) {} }
 '''
 given.files.'demo/tests/fixtures/thing/case.toml' = """
 [components]
@@ -404,8 +404,8 @@ calls = 1
 id = "direct-keyed-missing"
 scenario = "An ordinary selector cannot stand in for the specialized direct implementation."
 given.files.'demo/src/thing/item.rs' = '''
-impl<I> ryo_language::FillItem for Thing<I> { fn fill(&mut self) {} }
-impl<I> ryo_language::KeyedFillItem for Thing<I> { fn fill_key(&mut self) {} }
+impl<I> ryo_language::connection::concepts::fill_item::interface::FillItemServicePort for Thing<I> { fn fill(&mut self) {} }
+impl<I> ryo_language::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort for Thing<I> { fn fill_key(&mut self) {} }
 '''
 given.files.'demo/tests/fixtures/thing/case.toml' = """
 [components]
@@ -423,8 +423,8 @@ then.findings = [{ path = "demo/src/thing/item.rs" }]
 id = "direct-wrong-selector"
 scenario = "A keyed point recorded under an undeclared selector cannot discharge the keyed obligation."
 given.files.'demo/src/thing/item.rs' = '''
-use ryo_language::{FillItem, KeyedFillItem as Indexed};
-impl<I> FillItem for Thing<I> { fn fill(&mut self) {} }
+use ryo_language::connection::concepts::{fill_item::interface::FillItemServicePort, keyed_fill_item::interface::KeyedFillItemServicePort as Indexed};
+impl<I> FillItemServicePort for Thing<I> { fn fill(&mut self) {} }
 impl<I> Indexed for Thing<I> { fn fill_key(&mut self) {} }
 '''
 given.files.'demo/tests/fixtures/thing/case.toml' = """
@@ -449,8 +449,8 @@ then.findings = [{ path = "demo/src/thing/item.rs" }]
 id = "direct-distinct-selectors"
 scenario = "Both direct implementations have independent, correctly attributed captures."
 given.files.'demo/src/thing/item.rs' = '''
-use ryo_language::{FillItem, KeyedFillItem as Indexed};
-impl<I> FillItem for self::Thing<I> { fn fill(&mut self) {} }
+use ryo_language::connection::concepts::{fill_item::interface::FillItemServicePort, keyed_fill_item::interface::KeyedFillItemServicePort as Indexed};
+impl<I> FillItemServicePort for self::Thing<I> { fn fill(&mut self) {} }
 impl<I> Indexed for self::Thing<I> { fn fill_key(&mut self) {} }
 '''
 given.files.'demo/tests/fixtures/thing/case.toml' = """
@@ -474,7 +474,7 @@ calls = 1
 id = "keyed-inherits-ordinary"
 scenario = "A keyed implementation inherits the ordinary fill contract even if only its keyed point was captured."
 given.files.'demo/src/thing/item.rs' = '''
-impl KeyedFillItem for Thing { fn fill_key(&mut self) {} }
+impl KeyedFillItemServicePort for Thing { fn fill_key(&mut self) {} }
 '''
 given.files.'demo/tests/fixtures/thing/case.toml' = """
 [components]
@@ -493,11 +493,11 @@ id = "mandatory-test-guards"
 scenario = "A test prerequisite can gate either the implementation or its enclosing module."
 given.files.'demo/src/thing/item.rs' = '''
 #[cfg(all(test, unix))]
-impl FillItem for Fixture {}
+impl FillItemServicePort for Fixture {}
 #[cfg(all(not(any(windows, unix)), test))]
-mod helpers { impl KeyedFillItem for Mock {} }
+mod helpers { impl KeyedFillItemServicePort for Mock {} }
 #[cfg(any(test))]
-impl FillItem for Unit {}
+impl FillItemServicePort for Unit {}
 '''
 
 [[scenarios]]
@@ -505,7 +505,7 @@ id = "production-choice"
 scenario = "An alternative to test leaves a production implementation reachable."
 given.files.'demo/src/thing/item.rs' = '''
 #[cfg(any(test, feature = "live"))]
-impl FillItem for Thing {}
+impl FillItemServicePort for Thing {}
 '''
 then.findings = [{ path = "demo/src/thing/item.rs" }]
 
@@ -514,7 +514,7 @@ id = "negated-test"
 scenario = "An implementation disabled in unit tests still needs a production recording."
 given.files.'demo/src/thing/item.rs' = '''
 #[cfg(not(test))]
-impl FillItem for Thing {}
+impl FillItemServicePort for Thing {}
 '''
 then.findings = [{ path = "demo/src/thing/item.rs" }]
 
@@ -522,7 +522,7 @@ then.findings = [{ path = "demo/src/thing/item.rs" }]
 id = "borrowed-missing"
 scenario = "A receiver borrowed through a mutable reference still needs a replay."
 given.files.'demo/src/thing/item.rs' = '''
-impl FillItem for &mut Thing {}
+impl FillItemServicePort for &mut Thing {}
 '''
 then.findings = [{ path = "demo/src/thing/item.rs" }]
 
@@ -530,7 +530,7 @@ then.findings = [{ path = "demo/src/thing/item.rs" }]
 id = "borrowed-identity"
 scenario = "A borrowed reader keeps the point name of the reader itself."
 given.files.'demo/src/thing/item.rs' = '''
-impl<'a, I> FillItem for &'a mut self::Thing<I> {}
+impl<'a, I> FillItemServicePort for &'a mut self::Thing<I> {}
 '''
 given.files.'demo/tests/fixtures/thing/case.toml' = """
 [components]
@@ -547,7 +547,7 @@ calls = 1
 id = "boxed-missing"
 scenario = "A boxed reader still needs a replay."
 given.files.'demo/src/thing/item.rs' = '''
-impl FillItem for Box<Thing> {}
+impl FillItemServicePort for Box<Thing> {}
 '''
 then.findings = [{ path = "demo/src/thing/item.rs" }]
 
@@ -555,7 +555,7 @@ then.findings = [{ path = "demo/src/thing/item.rs" }]
 id = "boxed-identity"
 scenario = "A boxed reader records the concrete reader name."
 given.files.'demo/src/thing/item.rs' = '''
-impl<I> FillItem for std::boxed::Box<Thing<I>> {}
+impl<I> FillItemServicePort for std::boxed::Box<Thing<I>> {}
 '''
 given.files.'demo/tests/fixtures/thing/case.toml' = """
 [components]
@@ -572,7 +572,7 @@ calls = 1
 id = "wrong-wrapper"
 scenario = "Different boxed readers cannot share a point named for the pointer."
 given.files.'demo/src/thing/item.rs' = '''
-impl FillItem for Box<Thing> {}
+impl FillItemServicePort for Box<Thing> {}
 '''
 given.files.'demo/tests/fixtures/thing/case.toml' = """
 [components]
@@ -601,7 +601,7 @@ id = "boxed-alias"
 scenario = "An imported box and a borrow preserve the name of a generic reader."
 given.files.'demo/src/thing/item.rs' = '''
 use std::boxed::Box as Owned;
-impl<I> FillItem for &mut Owned<self::Thing<I>> {}
+impl<I> FillItemServicePort for &mut Owned<self::Thing<I>> {}
 '''
 given.files.'demo/tests/fixtures/thing/case.toml' = """
 [components]
@@ -618,7 +618,7 @@ calls = 1
 id = "owned-wrapper"
 scenario = "A provider's own generic wrapper is the implementing type."
 given.files.'demo/src/thing/item.rs' = '''
-impl FillItem for Reader<Thing> {}
+impl FillItemServicePort for Reader<Thing> {}
 '''
 given.files.'demo/tests/fixtures/thing/case.toml' = """
 [components]

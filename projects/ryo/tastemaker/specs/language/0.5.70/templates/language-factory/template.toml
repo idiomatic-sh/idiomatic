@@ -108,7 +108,7 @@ where
     R: RegistrarServicePort,
 {
     let project_inputs = dependencies.project();
-    let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies);
+    let selection = ProjectServicePort::into_worker(dependencies);
     let instruments = selection.instruments;
     let walk = build_walk(instruments.clone(), selection.worker);
     let project = build_project(instruments.clone(), project_inputs);
@@ -225,7 +225,7 @@ where
     R: RegistrarServicePort,
 {
     let project_inputs = dependencies.project();
-    let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies);
+    let selection = ProjectServicePort::into_worker(dependencies);
     let instruments = selection.instruments;
     let walk = build_walk(instruments.clone(), selection.worker);
     let project = build_project(instruments.clone(), project_inputs);
@@ -335,7 +335,7 @@ where
     R: RegistrarServicePort,
 {
     let project_inputs = dependencies.project();
-    let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies);
+    let selection = ProjectServicePort::into_worker(dependencies);
     let instruments = selection.instruments;
     let walk = build_walk(instruments.clone(), selection.worker);
     let project = build_project(instruments.clone(), project_inputs);
