@@ -1,74 +1,369 @@
 //! Measured parser column operations.
 use super::interface::NumberingServicePort;
-use super::types::StagedToken;
+use super::types::{
+    ActiveNode, ChildPlace, OpenNode, PendingToken, Segment, StagedToken, Staging, Structure,
+};
 use crate::tree_read::constants::{
     SOFT_CAP_DECODED, SOFT_CAP_ELEMENTS, SOFT_CAP_FIELD_BUCKET, SOFT_CAP_SETS, SOFT_CAP_SPARSE,
     SOFT_CAP_TEXT_BYTES,
 };
 use crate::tree_read::schema::{ImpliedPositions, KindPostings, PostingState, SegmentRange};
 use crate::tree_read::types::{
-    ChildOrdinal, ChildPlace, Completion, Element, ElementSets, EmbeddedMapping, FieldCode,
-    FileColumns, FileTreePoint, Implied, KindBits, KindsPresent, MaskWord, OpenNode, PendingToken,
-    Presence, Rootedness, Segment, Staging, Structure, SyntaxAcceptance,
+    ChildOrdinal, Element, ElementSets, EmbeddedMapping, FieldCode, FileColumns, FileTreePoint,
+    Implied, KindBits, KindsPresent, MaskWord, Presence, Rootedness, SyntaxAcceptance,
 };
 use instrumentation::Instruments;
 use ryo_table::table::types::{ByteSpan, Count, Offset, Position};
+impl Default for Staging {
+    fn default() -> Self {
+        Self {
+            open: Vec::new(),
+            written: Vec::new(),
+            pending: Vec::new(),
+            segment: Segment::File,
+            segment_start: Position::from(0),
+            cursor: Offset::default(),
+            mode: Structure::Plain,
+        }
+    }
+}
 /// A worker-local measured column operation.
-#[derive(Clone)]
 pub(super) struct NumberingService<I> {
     /// Selected measurement kit.
     instruments: I,
+    /// Reusable parser staging state owned by this worker.
+    staging: Staging,
+}
+impl<I: Clone> Clone for NumberingService<I> {
+    fn clone(&self) -> Self {
+        Self {
+            instruments: self.instruments.clone(),
+            staging: Staging::default(),
+        }
+    }
 }
 impl<I: Instruments> NumberingService<I> {
     /// Retain the caller's worker measurements.
     pub(super) fn new(instruments: I) -> Self {
-        Self { instruments }
+        Self {
+            instruments,
+            staging: Staging::default(),
+        }
+    }
+    /// Map embedded coordinates into the outer file.
+    fn map_span(&self, columns: &FileColumns, start: Offset, end: Offset) -> ByteSpan {
+        match self.staging.segment {
+            Segment::File => ByteSpan { start, end },
+            Segment::Embedded(_, EmbeddedMapping::Exact(base)) => {
+                let translate =
+                    |offset| Offset::from(u32::from(base).saturating_add(u32::from(offset)));
+                ByteSpan {
+                    start: translate(start),
+                    end: translate(end),
+                }
+            }
+            Segment::Embedded(host, EmbeddedMapping::WholeHost) => {
+                Element::from((columns, host)).span
+            }
+        }
+    }
+    /// Record preorder and structural summaries.
+    fn record_element(
+        &self,
+        columns: &mut FileColumns,
+        id: Position,
+        parent: Position,
+        kind: KindBits,
+        field: FieldCode,
+    ) {
+        list(
+            &mut columns.topology.by_field,
+            usize::from(u16::from(field)),
+            id,
+        );
+        if self.staging.mode == Structure::Plain {
+            return;
+        }
+        let root = if id == parent {
+            Rootedness::Root
+        } else {
+            Rootedness::Child
+        };
+        let parent_kind = columns.kind.get(slot(parent)).copied().unwrap_or_default();
+        columns.sets.push(ElementSets {
+            parent_kind,
+            root,
+            ..Default::default()
+        });
+        if id != parent
+            && let Some(summary) = columns.sets.get_mut(slot(parent))
+        {
+            mark(&mut summary.child_kinds.0, u16::from(kind));
+            mark(&mut summary.child_fields.0, u16::from(field));
+        }
+        for (set, ancestors) in columns
+            .enclosing_sets
+            .iter()
+            .zip(&mut columns.topology.enclosing)
+        {
+            let code = u16::from(parent_kind);
+            let parent_matches = set
+                .0
+                .get(usize::from(code / 64))
+                .is_some_and(|word| u64::from(*word) & (1 << (code % 64)) != 0);
+            let absent = Position::from(u32::MAX);
+            let ancestor = if root == Rootedness::Root {
+                absent
+            } else if parent_matches {
+                parent
+            } else {
+                ancestors.get(slot(parent)).copied().unwrap_or(absent)
+            };
+            ancestors.push(ancestor);
+        }
     }
 }
 impl<I: Instruments> NumberingServicePort for NumberingService<I> {
     fn attach(
-        &self,
-        stage: &mut Staging,
+        &mut self,
         columns: &mut FileColumns,
         kind: KindBits,
         field: FieldCode,
         start: Offset,
     ) {
-        attach_node(stage, columns, kind, field, start);
+        let id = position(columns.kind.len());
+        if !self.staging.open.is_empty() {
+            self.staging.written.push(id);
+        }
+        let ChildPlace { parent, ordinal } = if let Some(node) = self.staging.open.last_mut() {
+            let ordinal = node.next;
+            node.next = ChildOrdinal::from(u32::from(ordinal).saturating_add(1));
+            ChildPlace {
+                parent: node.position,
+                ordinal,
+            }
+        } else {
+            match self.staging.segment {
+                Segment::File => ChildPlace {
+                    parent: id,
+                    ordinal: ChildOrdinal::from(0),
+                },
+                Segment::Embedded(host, _) => {
+                    let previous = columns
+                        .segments
+                        .iter()
+                        .filter(|segment| segment.host == host)
+                        .count();
+                    ChildPlace {
+                        parent: host,
+                        ordinal: ChildOrdinal::from(
+                            u32::try_from(
+                                Element::from((&*columns, host)).children.len() + previous,
+                            )
+                            .unwrap_or(u32::MAX),
+                        ),
+                    }
+                }
+            }
+        };
+        let span = self.map_span(columns, start, start);
+        if columns.topology.by_kind.state == PostingState::Ready {
+            invalidate_kind_postings(&mut columns.topology.by_kind);
+        }
+        columns.kind.push(kind);
+        columns.field.push(field);
+        columns.topology.parent.push(parent);
+        columns.topology.span.push(span);
+        columns.ordinal.push(ordinal);
+        columns
+            .topology
+            .child_range
+            .push(Position::from(0)..Position::from(0));
+        columns
+            .topology
+            .subtree_end
+            .push(position(columns.kind.len()));
+        self.record_element(columns, id, parent, kind, field);
+        self.staging.open.push(OpenNode {
+            position: id,
+            next: ChildOrdinal::from(0),
+            written: self.staging.written.len(),
+        });
+        self.staging.cursor = self.staging.cursor.max(start);
     }
-    fn close(&self, stage: &mut Staging, columns: &mut FileColumns, end: Offset) {
-        close_node(stage, columns, end);
+    fn close(&mut self, columns: &mut FileColumns, end: Offset) {
+        let Some(node) = self.staging.open.pop() else {
+            return;
+        };
+        let byte_end = self.map_span(columns, end, end).end;
+
+        let from = columns.topology.children.len();
+        let count = slot(Position::from(u32::from(node.next)));
+        assert!(
+            count <= slot(Position::from(u32::MAX)).saturating_sub(from),
+            "child column exceeds the tree position range"
+        );
+        columns
+            .topology
+            .children
+            .resize(from + count, Position::from(0));
+        // Node IDs are known now. Tokens fill their original ordinals once their
+        // segment's node prefix is complete, without a second list of token IDs.
+        for child in self.staging.written.drain(node.written..) {
+            if let Some(ordinal) = columns.ordinal.get(slot(child))
+                && let Some(place) = columns
+                    .topology
+                    .children
+                    .get_mut(from.saturating_add(slot(Position::from(u32::from(*ordinal)))))
+            {
+                *place = child;
+            }
+        }
+        let at = slot(node.position);
+        if let Some(range) = columns.topology.child_range.get_mut(at) {
+            *range = position(from)..position(columns.topology.children.len());
+        }
+        if let Some(stop) = columns.topology.subtree_end.get_mut(at) {
+            *stop = position(columns.kind.len());
+        }
+        if implied(&columns.topology.implied, node.position) == Implied::No
+            && let Some(span) = columns.topology.span.get_mut(at)
+        {
+            span.end = byte_end.max(span.start);
+        }
+        self.staging.cursor = self.staging.cursor.max(end);
+        if !self.staging.open.is_empty() {
+            return;
+        }
+        let first = columns.kind.len();
+        if self.staging.segment == Segment::File {
+            columns.topology.nodes = Count::from(first);
+        }
+        let mut pending = std::mem::take(&mut self.staging.pending);
+
+        if !pending.is_empty() && columns.topology.by_kind.state == PostingState::Ready {
+            invalidate_kind_postings(&mut columns.topology.by_kind);
+        }
+        let after = first.saturating_add(pending.len());
+        columns.kind.extend(pending.iter().map(|token| token.kind));
+        columns
+            .field
+            .extend(pending.iter().map(|token| token.field));
+        columns
+            .topology
+            .parent
+            .extend(pending.iter().map(|token| token.parent));
+        columns
+            .ordinal
+            .extend(pending.iter().map(|token| token.ordinal));
+        columns
+            .topology
+            .span
+            .extend(pending.iter().map(|token| token.span));
+        columns
+            .topology
+            .child_range
+            .resize(after, Position::from(0)..Position::from(0));
+        columns
+            .topology
+            .subtree_end
+            .extend((first..after).map(|index| position(index + 1)));
+        for (index, token) in pending.drain(..).enumerate() {
+            let id = position(first + index);
+            let topology = &mut columns.topology;
+            if let Some(range) = topology.child_range.get(slot(token.parent))
+                && let Some(place) = topology.children.get_mut(
+                    slot(range.start)
+                        .saturating_add(slot(Position::from(u32::from(token.ordinal)))),
+                )
+            {
+                *place = id;
+            }
+            self.record_element(columns, id, token.parent, token.kind, token.field);
+        }
+        self.staging.pending = pending;
+        flush_decoded_tokens(columns, first);
+        let segment_end = position(columns.kind.len());
+        if let Segment::Embedded(host, _) = self.staging.segment {
+            columns.segments.push(SegmentRange {
+                host,
+                root: self.staging.segment_start,
+                end: segment_end,
+                tokens: position(first),
+            });
+        }
+        self.staging.segment = Segment::File;
+        self.staging.segment_start = segment_end;
     }
     fn stage(
-        &self,
-        stage: &mut Staging,
+        &mut self,
         columns: &mut FileColumns,
         kind: KindBits,
         field: FieldCode,
         start: Offset,
         end: Offset,
     ) -> StagedToken {
-        pend(stage, columns, kind, field, start, end)
-            .map_or(StagedToken::Outside, StagedToken::Pending)
+        let Some(node) = self.staging.open.last_mut() else {
+            return StagedToken::Outside;
+        };
+        let ordinal = node.next;
+        node.next = u32::from(ordinal).saturating_add(1).into();
+        let parent = node.position;
+        let key = position(self.staging.pending.len());
+        let span = self.map_span(columns, start, end);
+        self.staging.pending.push(PendingToken {
+            kind,
+            field,
+            parent,
+            ordinal,
+            span,
+        });
+        self.staging.cursor = self.staging.cursor.max(end);
+        StagedToken::Pending(key)
     }
-    fn reset(&self, columns: &mut FileColumns) {
+    fn reset(&mut self, columns: &mut FileColumns) {
         reset_columns(columns);
+        self.staging.open.clear();
+        self.staging.pending.clear();
+        self.staging.written.clear();
+        self.staging.segment = Segment::File;
+        self.staging.cursor = Offset::default();
+        self.staging.segment_start = Position::from(0);
+        self.staging.mode = Structure::Plain;
     }
-    fn trim(&self, stage: &mut Staging, columns: &mut FileColumns) {
-        stage.open.clear();
-        stage.pending.clear();
-        stage.written.clear();
-        stage.logical.clear();
-        stage.state = Completion::Open;
-        stage.segment = Segment::File;
-        stage.cursor = Offset::default();
-        stage.segment_start = Position::from(0);
-        stage.mode = Structure::Plain;
-        stage.kinds = Count::default();
-        stage.open.shrink_to(SOFT_CAP_ELEMENTS);
-        stage.pending.shrink_to(SOFT_CAP_ELEMENTS);
-        stage.written.shrink_to(SOFT_CAP_ELEMENTS);
-        stage.logical.shrink_to(SOFT_CAP_TEXT_BYTES);
+    fn enable_structure(&mut self) {
+        self.staging.mode = Structure::Structured;
+    }
+    fn begin_embedded(&mut self, host: Position, mapping: EmbeddedMapping, root: Position) {
+        self.staging.segment = Segment::Embedded(host, mapping);
+        self.staging.segment_start = root;
+    }
+    fn open_node(&self) -> ActiveNode {
+        self.staging
+            .open
+            .last()
+            .map_or(ActiveNode::Closed, |node| ActiveNode::Open(node.position))
+    }
+    fn cursor(&self) -> Offset {
+        self.staging.cursor
+    }
+    fn embedded(&self) -> Presence {
+        match self.staging.segment {
+            Segment::File => Presence::Absent,
+            Segment::Embedded(..) => Presence::Present,
+        }
+    }
+    fn trim(&mut self, columns: &mut FileColumns) {
+        self.staging.open.clear();
+        self.staging.pending.clear();
+        self.staging.written.clear();
+        self.staging.segment = Segment::File;
+        self.staging.cursor = Offset::default();
+        self.staging.segment_start = Position::from(0);
+        self.staging.mode = Structure::Plain;
+        self.staging.open.shrink_to(SOFT_CAP_ELEMENTS);
+        self.staging.pending.shrink_to(SOFT_CAP_ELEMENTS);
+        self.staging.written.shrink_to(SOFT_CAP_ELEMENTS);
         let elem_cap = Count::from(SOFT_CAP_ELEMENTS);
         let field_cap = Count::from(SOFT_CAP_FIELD_BUCKET);
         let decoded_cap = Count::from(SOFT_CAP_DECODED);
@@ -148,14 +443,15 @@ impl<I: Instruments> NumberingServicePort for NumberingService<I> {
         }
     }
 
-    fn publish(&self, stage: &mut Staging, columns: &mut FileColumns) -> Count {
-        while !stage.open.is_empty() {
-            let cursor = stage.cursor;
-            close_node(stage, columns, cursor);
+    fn publish(&mut self, columns: &mut FileColumns) -> Count {
+        while !self.staging.open.is_empty() {
+            let cursor = self.staging.cursor;
+            self.close(columns, cursor);
         }
-        if !stage.pending.is_empty() {
-            close_segment(stage, columns);
-        }
+        debug_assert!(
+            self.staging.pending.is_empty(),
+            "closing every open node flushes all pending tokens"
+        );
 
         if columns.topology.by_kind.state != PostingState::Ready {
             self.instruments
@@ -164,6 +460,18 @@ impl<I: Instruments> NumberingServicePort for NumberingService<I> {
                 });
         }
         columns.topology.by_kind.positions.len().into()
+    }
+}
+/// Shift pending decoded token keys past the segment's node prefix and merge them into ready records.
+fn flush_decoded_tokens(columns: &mut FileColumns, first: StorageIndex) {
+    let decoded = &mut columns.decoded;
+    for record in &mut decoded.pending {
+        record.key = position(first.saturating_add(slot(record.key)));
+    }
+    if decoded.ready.is_empty() {
+        std::mem::swap(&mut decoded.ready, &mut decoded.pending);
+    } else {
+        decoded.ready.append(&mut decoded.pending);
     }
 }
 /// Build the flat per-kind CSR posting lists in two linear passes over `columns.kind`.
@@ -281,107 +589,6 @@ fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
     }
 }
 
-/// Assign the next ordinal of this parent.
-fn assign_child(stage: &mut Staging, columns: &mut FileColumns, id: Position) -> ChildPlace {
-    if let Some(node) = stage.open.last_mut() {
-        let ordinal = node.next;
-        node.next = ChildOrdinal::from(u32::from(ordinal).saturating_add(1));
-        return ChildPlace {
-            parent: node.position,
-            ordinal,
-        };
-    }
-    match stage.segment {
-        Segment::File => ChildPlace {
-            parent: id,
-            ordinal: ChildOrdinal::from(0),
-        },
-        Segment::Embedded(host, _) => {
-            let previous = columns
-                .segments
-                .iter()
-                .filter(|segment| segment.host == host)
-                .count();
-            ChildPlace {
-                parent: host,
-                ordinal: ChildOrdinal::from(
-                    u32::try_from(Element::from((&*columns, host)).children.len() + previous)
-                        .unwrap_or(u32::MAX),
-                ),
-            }
-        }
-    }
-}
-/// Map embedded coordinates into the outer file.
-fn map_span(stage: &Staging, columns: &FileColumns, start: Offset, end: Offset) -> ByteSpan {
-    match stage.segment {
-        Segment::File => ByteSpan { start, end },
-        Segment::Embedded(_, EmbeddedMapping::Exact(base)) => {
-            let translate =
-                |offset| Offset::from(u32::from(base).saturating_add(u32::from(offset)));
-            ByteSpan {
-                start: translate(start),
-                end: translate(end),
-            }
-        }
-        Segment::Embedded(host, EmbeddedMapping::WholeHost) => Element::from((columns, host)).span,
-    }
-}
-/// Record preorder and structural summaries.
-fn record_element(
-    stage: &mut Staging,
-    columns: &mut FileColumns,
-    id: Position,
-    parent: Position,
-    kind: KindBits,
-    field: FieldCode,
-) {
-    list(
-        &mut columns.topology.by_field,
-        usize::from(u16::from(field)),
-        id,
-    );
-    if stage.mode == Structure::Plain {
-        return;
-    }
-    let root = if id == parent {
-        Rootedness::Root
-    } else {
-        Rootedness::Child
-    };
-    let parent_kind = columns.kind.get(slot(parent)).copied().unwrap_or_default();
-    columns.sets.push(ElementSets {
-        parent_kind,
-        root,
-        ..Default::default()
-    });
-    if id != parent
-        && let Some(summary) = columns.sets.get_mut(slot(parent))
-    {
-        mark(&mut summary.child_kinds.0, u16::from(kind));
-        mark(&mut summary.child_fields.0, u16::from(field));
-    }
-    for (set, ancestors) in columns
-        .enclosing_sets
-        .iter()
-        .zip(&mut columns.topology.enclosing)
-    {
-        let code = u16::from(parent_kind);
-        let parent_matches = set
-            .0
-            .get(usize::from(code / 64))
-            .is_some_and(|word| u64::from(*word) & (1 << (code % 64)) != 0);
-        let absent = Position::from(u32::MAX);
-        let ancestor = if root == Rootedness::Root {
-            absent
-        } else if parent_matches {
-            parent
-        } else {
-            ancestors.get(slot(parent)).copied().unwrap_or(absent)
-        };
-        ancestors.push(ancestor);
-    }
-}
 /// Clear all per-file columns and lazy indexes while preserving existing buffer capacities.
 fn reset_columns(columns: &mut FileColumns) {
     columns.kind.clear();
@@ -413,191 +620,6 @@ fn reset_columns(columns: &mut FileColumns) {
     for bucket in &mut columns.topology.enclosing {
         bucket.clear();
     }
-}
-
-/// Append the segment's column blocks, repair its child links and publish decoded text.
-fn close_segment(stage: &mut Staging, columns: &mut FileColumns) {
-    let first = columns.kind.len();
-    if stage.segment == Segment::File {
-        columns.topology.nodes = Count::from(first);
-    }
-    let mut pending = std::mem::take(&mut stage.pending);
-
-    if !pending.is_empty() && columns.topology.by_kind.state == PostingState::Ready {
-        invalidate_kind_postings(&mut columns.topology.by_kind);
-    }
-    let after = first.saturating_add(pending.len());
-    columns.kind.extend(pending.iter().map(|token| token.kind));
-    columns
-        .field
-        .extend(pending.iter().map(|token| token.field));
-    columns
-        .topology
-        .parent
-        .extend(pending.iter().map(|token| token.parent));
-    columns
-        .ordinal
-        .extend(pending.iter().map(|token| token.ordinal));
-    columns
-        .topology
-        .span
-        .extend(pending.iter().map(|token| token.span));
-    columns
-        .topology
-        .child_range
-        .resize(after, Position::from(0)..Position::from(0));
-    columns
-        .topology
-        .subtree_end
-        .extend((first..after).map(|index| position(index + 1)));
-    for (index, token) in pending.drain(..).enumerate() {
-        let id = position(first + index);
-        let topology = &mut columns.topology;
-        if let Some(range) = topology.child_range.get(slot(token.parent))
-            && let Some(place) = topology.children.get_mut(
-                slot(range.start).saturating_add(slot(Position::from(u32::from(token.ordinal)))),
-            )
-        {
-            *place = id;
-        }
-        record_element(stage, columns, id, token.parent, token.kind, token.field);
-    }
-    stage.pending = pending;
-    let decoded = &mut columns.decoded;
-    for record in &mut decoded.pending {
-        record.key = position(first.saturating_add(slot(record.key)));
-    }
-    if decoded.ready.is_empty() {
-        std::mem::swap(&mut decoded.ready, &mut decoded.pending);
-    } else {
-        decoded.ready.append(&mut decoded.pending);
-    }
-    let segment_end = position(columns.kind.len());
-    if let Segment::Embedded(host, _) = stage.segment {
-        columns.segments.push(SegmentRange {
-            host,
-            root: stage.segment_start,
-            end: segment_end,
-            tokens: position(first),
-        });
-    }
-    stage.segment = Segment::File;
-    stage.segment_start = segment_end;
-}
-
-/// Finish the current node’s ordered children and source byte extent.
-fn close_node(stage: &mut Staging, columns: &mut FileColumns, end: Offset) {
-    let Some(node) = stage.open.pop() else {
-        return;
-    };
-    let byte_end = map_span(stage, columns, end, end).end;
-
-    let from = columns.topology.children.len();
-    let count = slot(Position::from(u32::from(node.next)));
-    assert!(
-        count <= slot(Position::from(u32::MAX)).saturating_sub(from),
-        "child column exceeds the tree position range"
-    );
-    columns
-        .topology
-        .children
-        .resize(from + count, Position::from(0));
-    // Node IDs are known now. Tokens fill their original ordinals once their
-    // segment's node prefix is complete, without a second list of token IDs.
-    for child in stage.written.drain(node.written..) {
-        if let Some(ordinal) = columns.ordinal.get(slot(child))
-            && let Some(place) = columns
-                .topology
-                .children
-                .get_mut(from.saturating_add(slot(Position::from(u32::from(*ordinal)))))
-        {
-            *place = child;
-        }
-    }
-    let at = slot(node.position);
-    if let Some(range) = columns.topology.child_range.get_mut(at) {
-        *range = position(from)..position(columns.topology.children.len());
-    }
-    if let Some(stop) = columns.topology.subtree_end.get_mut(at) {
-        *stop = position(columns.kind.len());
-    }
-    if implied(&columns.topology.implied, node.position) == Implied::No
-        && let Some(span) = columns.topology.span.get_mut(at)
-    {
-        span.end = byte_end.max(span.start);
-    }
-    stage.cursor = stage.cursor.max(end);
-    if stage.open.is_empty() {
-        close_segment(stage, columns);
-    }
-}
-
-/// Open a node in preorder and record its parent-relative ordinal.
-fn attach_node(
-    stage: &mut Staging,
-    columns: &mut FileColumns,
-    kind: KindBits,
-    field: FieldCode,
-    start: Offset,
-) {
-    let id = position(columns.kind.len());
-    if !stage.open.is_empty() {
-        stage.written.push(id);
-    }
-    let ChildPlace { parent, ordinal } = assign_child(stage, columns, id);
-    let span = map_span(stage, columns, start, start);
-    {
-        if columns.topology.by_kind.state == PostingState::Ready {
-            invalidate_kind_postings(&mut columns.topology.by_kind);
-        }
-        columns.kind.push(kind);
-        columns.field.push(field);
-        columns.topology.parent.push(parent);
-        columns.topology.span.push(span);
-        columns.ordinal.push(ordinal);
-        columns
-            .topology
-            .child_range
-            .push(Position::from(0)..Position::from(0));
-        columns
-            .topology
-            .subtree_end
-            .push(position(columns.kind.len()));
-    }
-    record_element(stage, columns, id, parent, kind, field);
-    stage.open.push(OpenNode {
-        position: id,
-        next: ChildOrdinal::from(0),
-        written: stage.written.len(),
-    });
-    stage.cursor = stage.cursor.max(start);
-}
-
-/// Stage a token until the node prefix of the current segment is complete.
-fn pend(
-    stage: &mut Staging,
-    columns: &mut FileColumns,
-    kind: KindBits,
-    field: FieldCode,
-    start: Offset,
-    end: Offset,
-) -> Option<Position> {
-    let (parent, ordinal, key) = {
-        let node = stage.open.last_mut()?;
-        let ordinal = node.next;
-        node.next = u32::from(ordinal).saturating_add(1).into();
-        (node.position, ordinal, position(stage.pending.len()))
-    };
-    let span = map_span(stage, columns, start, end);
-    stage.pending.push(PendingToken {
-        kind,
-        field,
-        parent,
-        ordinal,
-        span,
-    });
-    stage.cursor = stage.cursor.max(end);
-    Some(key)
 }
 
 impl FromIterator<KindBits> for KindsPresent {

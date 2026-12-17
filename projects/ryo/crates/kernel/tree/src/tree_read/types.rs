@@ -1,10 +1,9 @@
 //! Data carried by the file tree and its readers.
 
 use super::schema::{DecodedTokens, DiagnosticCodeStorage, SegmentRange, TextRecord, Topology};
-use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset, Position};
 use std::slice::Iter;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 mod conversions;
 
 /// Native representation of ordinals, including the full four-byte range.
@@ -315,8 +314,6 @@ pub enum NodeColumn {
 #[repr(C)]
 #[derive(Default)]
 pub struct FileColumns {
-    /// File-local posting buffers shared by the two lazy offset columns.
-    pub(crate) postings: Mutex<IndexSpare>,
     /// Grammar kind by element position.
     pub(crate) kind: Vec<KindBits>,
     /// Grammar field by element.
@@ -433,48 +430,6 @@ pub(crate) enum FileTreePoint {
     Property,
 }
 
-/// Native offset into pending parser storage.
-type StagingOffset = usize;
-/// An open node and the beginning of its children in the staging buffer.
-pub(crate) struct OpenNode {
-    /// Preorder position of the open node.
-    pub position: Position,
-    /// Ordinal to assign its next child.
-    pub next: ChildOrdinal,
-    /// Beginning of this node’s pending children.
-    pub written: StagingOffset,
-}
-
-/// A token waits until all nodes of its segment have been numbered.
-pub(crate) struct PendingToken {
-    /// Grammar kind.
-    pub kind: KindBits,
-    /// Field in the parent.
-    pub field: FieldCode,
-    /// Position of the parent.
-    pub parent: Position,
-    /// Order among its siblings.
-    pub ordinal: ChildOrdinal,
-    /// Mapped source byte range.
-    pub span: ByteSpan,
-}
-
-/// Coordinates are either file-relative or mapped into an embedded host.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Segment {
-    /// Use original file coordinates.
-    File,
-    /// Translate logical positions using the host and mapping.
-    Embedded(Position, EmbeddedMapping),
-}
-/// Whether structure-summary columns have been requested.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Structure {
-    /// Store ordinary element columns.
-    Plain,
-    /// Also populate enclosing and presence summaries.
-    Structured,
-}
 /// Indicates whether a writer still has a pass to finalize.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Completion {
@@ -484,39 +439,4 @@ pub(crate) enum Completion {
     Classifying,
     /// Columns were finalized for public reads.
     Finished,
-}
-
-/// Owned logical spelling of an embedded parse segment.
-type LogicalSource = String;
-
-/// Numbering of a child under its parent.
-pub(crate) struct ChildPlace {
-    /// Position of the parent or of the root itself.
-    pub parent: Position,
-    /// Ordinal among that parent's children.
-    pub ordinal: ChildOrdinal,
-}
-
-/// Reusable parser state for one file.
-pub struct Staging {
-    /// Size of the grammar vocabulary.
-    pub(crate) kinds: Count,
-    /// Currently open nodes in parser nesting order.
-    pub(crate) open: Vec<OpenNode>,
-    /// Child nodes whose parent has not yet reserved its child range.
-    pub(crate) written: Vec<Position>,
-    /// Tokens waiting for final segment positions.
-    pub(crate) pending: Vec<PendingToken>,
-    /// Current file or embedded coordinate mapping.
-    pub(crate) segment: Segment,
-    /// Initial position of the current segment.
-    pub(crate) segment_start: Position,
-    /// Largest logical offset visited in this segment.
-    pub(crate) cursor: Offset,
-    /// Whether the columns have been lent to a reader.
-    pub(crate) state: Completion,
-    /// Logical text of the current embedded source.
-    pub(crate) logical: LogicalSource,
-    /// Structural summaries requested for this walk.
-    pub(crate) mode: Structure,
 }

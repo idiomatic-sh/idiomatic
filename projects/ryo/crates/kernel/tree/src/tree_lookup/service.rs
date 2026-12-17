@@ -1,6 +1,7 @@
 //! Indexed and textual access to a published syntax file.
 use super::interface::TreeLookupServicePort;
 use crate::numbering::interface::NumberingServicePort;
+use crate::tree_read::constants::POSTING_POOL_LIMIT;
 use crate::tree_read::schema::AttachedChild;
 use crate::tree_read::types::{
     Element, ElementForm, FileColumns, FileTreePoint, KindBits, KindsPresent, Presence, PropertyId,
@@ -9,9 +10,9 @@ use crate::tree_read::types::{
 use crate::tree_text::interface::TreeTextServicePort;
 use instrumentation::Instruments;
 use ryo_table::row_lookup::interface::{FilePostingsServicePort as _, RowLookupServicePort};
-use ryo_table::row_lookup::types::{ColumnIndex, IndexKey};
+use ryo_table::row_lookup::types::{ColumnIndex, IndexKey, IndexSpare};
 use ryo_table::table::types::{NameText, Offset, Position};
-use std::sync::PoisonError;
+use std::sync::{Arc, Mutex, PoisonError};
 /// Measurement and query dependencies selected for a worker.
 #[derive(Clone)]
 pub(super) struct TreeLookupService<I, L, N, T> {
@@ -23,6 +24,8 @@ pub(super) struct TreeLookupService<I, L, N, T> {
     numbering: N,
     /// Property text reader.
     text: T,
+    /// Shared pool of reusable posting buffers across lookup clones.
+    postings: Arc<Mutex<Vec<IndexSpare>>>,
 }
 /// One lazy lookup boundary.
 #[derive(Clone, Copy)]
@@ -44,25 +47,35 @@ where
             indexes,
             numbering,
             text,
+            postings: Arc::new(Mutex::new(Vec::new())),
         }
     }
-    /// Build a previously unrequested offset index, reusing this tree's spare capacity.
+    /// Build a previously unrequested offset index, reusing spare capacity from the shared pool.
     fn offset_index(&self, columns: &FileColumns, side: Boundary) -> ColumnIndex
     where
         L: RowLookupServicePort,
     {
         let build = || {
             let topology = &columns.topology;
-            let mut buffers = columns
+            let mut spare = self
                 .postings
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            L::File::from((&self.indexes, &mut *buffers)).build(topology.span.iter().map(|span| {
-                IndexKey::from(u64::from(u32::from(match side {
-                    Boundary::Start => span.start,
-                    Boundary::End => span.end,
-                })))
-            }))
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop()
+                .unwrap_or_default();
+            let index = L::File::from((&self.indexes, &mut spare)).build(topology.span.iter().map(
+                |span| {
+                    IndexKey::from(u64::from(u32::from(match side {
+                        Boundary::Start => span.start,
+                        Boundary::End => span.end,
+                    })))
+                },
+            ));
+            let mut pool = self.postings.lock().unwrap_or_else(PoisonError::into_inner);
+            if pool.len() < POSTING_POOL_LIMIT {
+                pool.push(spare);
+            }
+            index
         };
         self.instruments
             .measure(FileTreePoint::OffsetIndex.into(), build)
@@ -91,13 +104,24 @@ where
     N: NumberingServicePort,
     T: TreeTextServicePort,
 {
-    fn recycle(&self, columns: &mut FileColumns, index: ColumnIndex) {
-        let buffers = columns
+    fn recycle(&mut self, index: ColumnIndex) {
+        let mut spare = self
             .postings
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner);
-        let mut file = L::File::from((&self.indexes, buffers));
-        let _retained = file.give_back(index);
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop()
+            .unwrap_or_default();
+        let _retained = L::File::from((&self.indexes, &mut spare)).give_back(index);
+        let mut pool = self.postings.lock().unwrap_or_else(PoisonError::into_inner);
+        if pool.len() < POSTING_POOL_LIMIT {
+            pool.push(spare);
+        }
+    }
+    fn release_postings(&mut self) {
+        self.postings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
     fn kinds<'a>(&self, columns: &'a FileColumns) -> impl Iterator<Item = KindBits> + 'a {
         self.numbering.kinds(&columns.present)

@@ -5,8 +5,9 @@ use crate::tree_read::interface::TreeReadServicePort as _;
 use crate::tree_read::types::{ElementForm, KindBits, Presence, PropertyText, TokenText};
 use crate::trees::interface::TreesServicePort as _;
 use instrumentation::Off;
-use ryo_table::row_lookup::types::IndexSpare;
-fn check(service: &impl TreeLookupServicePort) {
+use ryo_table::row_lookup::interface::RowLookupServicePort as _;
+use ryo_table::row_lookup::types::{IndexKey, IndexSpare};
+fn check(service: &mut impl TreeLookupServicePort) {
     let mut file = crate::tree_write::service_test::trees(Off).empty();
     let writer = file.writer(4.into());
     writer.enter_node(1.into(), 0.into(), 0.into());
@@ -45,6 +46,10 @@ fn check(service: &impl TreeLookupServicePort) {
         service.property_of(columns, 0.into(), 7.into()),
         PropertyText::Recorded("root".into())
     );
+    let mut builder = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
+    let detached = builder.build([IndexKey::from(1), IndexKey::from(2)].into_iter());
+    service.recycle(detached);
+    service.release_postings();
     file.clear();
     assert!(
         service
@@ -55,7 +60,7 @@ fn check(service: &impl TreeLookupServicePort) {
 }
 #[test]
 fn another_worker_reads_and_releases_the_published_file() {
-    check(&super::factory::new(
+    check(&mut super::factory::new(
         Off,
         ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
         crate::numbering::factory::new(Off),

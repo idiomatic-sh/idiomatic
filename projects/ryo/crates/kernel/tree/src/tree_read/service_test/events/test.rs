@@ -1,7 +1,7 @@
 //! Unlocated and implied nodes retain distinct spans.
 use super::super::super::interface::TreeReadServicePort;
 use crate::numbering::interface::NumberingServicePort;
-use crate::numbering::types::StagedToken;
+use crate::numbering::types::{ActiveNode, StagedToken};
 use crate::tree_events::interface::TreeEventsServicePort as _;
 use crate::tree_read::types::*;
 use crate::trees::interface::TreesServicePort as _;
@@ -66,7 +66,7 @@ fn check(service: &mut impl TreeReadServicePort, staged: &TokenLog) {
     assert_eq!(service.span_of(unlocated), absent);
     service.leave_node(0.into());
     verify_count(service, 3.into());
-    let decoded = [expected_token(4.into(), 0.into(), 2.into())];
+    let decoded = [expected_token(4.into(), 0.into(), 0.into())];
     assert_ne!(staged.tokens(), decoded);
     service.decoded_token(4.into(), 0.into(), 0.into(), 1.into(), "a".into());
     assert_eq!(staged.tokens(), decoded);
@@ -93,7 +93,7 @@ fn check(service: &mut impl TreeReadServicePort, staged: &TokenLog) {
     service.leave_node(1.into());
     assert_eq!(service.span_of(embedded_child), span);
     verify_count(service, 6.into());
-    let pending = [decoded[0], expected_token(2.into(), 4.into(), 1.into())];
+    let pending = [decoded[0], expected_token(2.into(), 4.into(), 0.into())];
     assert_ne!(staged.tokens(), pending);
     service.token(2.into(), 0.into(), 0.into(), 1.into());
     assert_eq!(staged.tokens(), pending);
@@ -101,8 +101,18 @@ fn check(service: &mut impl TreeReadServicePort, staged: &TokenLog) {
     verify_count(service, 7.into());
     let _read = service.finished();
     assert_eq!(
-        (service.form_of(6.into()), service.decoded_of(3.into())),
-        (ElementForm::Token, TokenText::Decoded("a".into()))
+        (
+            service.form_of(6.into()),
+            service.decoded_of(3.into()),
+            service.ordinal_of(3.into()),
+            service.ordinal_of(6.into()),
+        ),
+        (
+            ElementForm::Token,
+            TokenText::Decoded("a".into()),
+            2.into(),
+            1.into(),
+        )
     );
 }
 #[test]
@@ -140,7 +150,7 @@ struct TokenObservation {
     kind: KindBits,
     field: FieldCode,
     parent: Position,
-    ordinal: ChildOrdinal,
+    slot: Position,
     span: ByteSpan,
 }
 
@@ -170,52 +180,62 @@ impl<N> RecordingNumbering<N> {
 
 impl<N: NumberingServicePort> NumberingServicePort for RecordingNumbering<N> {
     fn stage(
-        &self,
-        stage: &mut Staging,
+        &mut self,
         columns: &mut FileColumns,
         kind: KindBits,
         field: FieldCode,
         start: Offset,
         end: Offset,
     ) -> StagedToken {
-        let outcome = self
-            .numbering
-            .stage(stage, columns, kind, field, start, end);
-        if let StagedToken::Pending(slot) = outcome {
-            let entry =
-                &stage.pending[usize::try_from(u32::from(slot)).expect("pending token index")];
+        let parent = self.numbering.open_node();
+        let outcome = self.numbering.stage(columns, kind, field, start, end);
+        if let (ActiveNode::Open(parent), StagedToken::Pending(slot)) = (parent, outcome) {
             self.log
                 .0
                 .lock()
                 .expect("record staged token")
                 .push(TokenObservation {
-                    kind: entry.kind,
-                    field: entry.field,
-                    parent: entry.parent,
-                    ordinal: entry.ordinal,
-                    span: entry.span,
+                    kind,
+                    field,
+                    parent,
+                    slot,
+                    span: ByteSpan { start, end },
                 });
         }
         outcome
     }
     fn attach(
-        &self,
-        stage: &mut Staging,
+        &mut self,
         columns: &mut FileColumns,
         kind: KindBits,
         field: FieldCode,
         start: Offset,
     ) {
-        self.numbering.attach(stage, columns, kind, field, start);
+        self.numbering.attach(columns, kind, field, start);
     }
-    fn close(&self, stage: &mut Staging, columns: &mut FileColumns, end: Offset) {
-        self.numbering.close(stage, columns, end);
+    fn close(&mut self, columns: &mut FileColumns, end: Offset) {
+        self.numbering.close(columns, end);
     }
-    fn reset(&self, columns: &mut FileColumns) {
+    fn reset(&mut self, columns: &mut FileColumns) {
         self.numbering.reset(columns);
     }
-    fn trim(&self, stage: &mut Staging, columns: &mut FileColumns) {
-        self.numbering.trim(stage, columns);
+    fn enable_structure(&mut self) {
+        self.numbering.enable_structure();
+    }
+    fn begin_embedded(&mut self, host: Position, mapping: EmbeddedMapping, root: Position) {
+        self.numbering.begin_embedded(host, mapping, root);
+    }
+    fn open_node(&self) -> ActiveNode {
+        self.numbering.open_node()
+    }
+    fn cursor(&self) -> Offset {
+        self.numbering.cursor()
+    }
+    fn embedded(&self) -> Presence {
+        self.numbering.embedded()
+    }
+    fn trim(&mut self, columns: &mut FileColumns) {
+        self.numbering.trim(columns);
     }
     fn kinds<'a>(&self, set: &'a KindsPresent) -> impl Iterator<Item = KindBits> + 'a {
         self.numbering.kinds(set)
@@ -226,8 +246,8 @@ impl<N: NumberingServicePort> NumberingServicePort for RecordingNumbering<N> {
     fn intersects(&self, set: &KindsPresent, clause: &KindsPresent) -> Presence {
         self.numbering.intersects(set, clause)
     }
-    fn publish(&self, stage: &mut Staging, columns: &mut FileColumns) -> Count {
-        self.numbering.publish(stage, columns)
+    fn publish(&mut self, columns: &mut FileColumns) -> Count {
+        self.numbering.publish(columns)
     }
 }
 
@@ -235,12 +255,12 @@ fn verify_count(service: &impl TreeReadServicePort, count: Count) {
     assert_eq!(service.element_count(), count);
 }
 
-fn expected_token(kind: KindBits, parent: Position, ordinal: ChildOrdinal) -> TokenObservation {
+fn expected_token(kind: KindBits, parent: Position, slot: Position) -> TokenObservation {
     TokenObservation {
         kind,
         field: FieldCode::NO_FIELD,
         parent,
-        ordinal,
+        slot,
         span: ByteSpan {
             start: 0.into(),
             end: 1.into(),

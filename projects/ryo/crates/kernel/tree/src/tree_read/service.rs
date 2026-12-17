@@ -1,28 +1,27 @@
 //! Traverse finished columns and lazily build offset indexes.
 
-use super::constants::{SOFT_CAP_ELEMENTS, UNSPECIFIED};
+use super::constants::{SOFT_CAP_ELEMENTS, SOFT_CAP_TEXT_BYTES, UNSPECIFIED};
 use super::interface::TreeReadServicePort;
 use super::schema::{ImpliedPositions, Spelling, TextRecord};
 use super::types::{
     AttachedRoot, ChildOrdinal, Completion, Diagnostic, DiagnosticMetadata, DiagnosticPhase,
     DiagnosticRows, Element, ElementForm, EmbeddedRoot, EmbeddedSpan, EmbeddedSpans, EmbeddedText,
     FieldCode, FileColumns, FileSummary, FileTreePoint, Flags, Implied, KindBits, KindSet,
-    KindsPresent, Presence, PropertyId, PropertyKey, PropertyText, ReportRecord, Segment, Staging,
-    Structure, SyntaxAcceptance, TokenText, TreeImpact,
+    KindsPresent, Presence, PropertyId, PropertyKey, PropertyText, ReportRecord, SyntaxAcceptance,
+    TokenText, TreeImpact,
 };
 use crate::numbering::interface::NumberingServicePort;
-use crate::numbering::types::StagedToken;
+use crate::numbering::types::{ActiveNode, StagedToken};
 use crate::tree_events::interface::TreeEventsServicePort;
 use crate::tree_lookup::interface::TreeLookupServicePort;
 use crate::tree_reports::interface::TreeReportsServicePort;
 use crate::tree_write::interface::TreeWriteServicePort;
 use fmt::{Arguments, Debug, Formatter, Result as FmtResult};
 use instrumentation::{Instruments, PointName};
-use ryo_table::row_lookup::types::{ColumnIndex, IndexSpare};
+use ryo_table::row_lookup::types::ColumnIndex;
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset, Position};
 use std::fmt::{self, Write as _};
 use std::ops::{Index, Range};
-use std::sync::PoisonError;
 /// Native address of an item within a contiguous storage column.
 type StorageIndex = usize;
 
@@ -77,18 +76,9 @@ impl<I, N, T, P> TreeReadService<I, N, T, P> {
             publication,
             numbering,
             lookup,
-            staging: Staging {
-                kinds: Count::default(),
-                open: Vec::new(),
-                written: Vec::new(),
-                pending: Vec::new(),
-                segment: Segment::File,
-                segment_start: Position::from(0),
-                cursor: Offset::from(0),
-                state: Completion::Open,
-                logical: String::new(),
-                mode: Structure::Plain,
-            },
+            kinds: Count::default(),
+            state: Completion::Open,
+            logical: String::new(),
         }
     }
 }
@@ -125,21 +115,25 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
     fn clear(&mut self) {
         let oversized_tree = self.columns.kind.capacity() > SOFT_CAP_ELEMENTS;
         for index in retire(&mut self.columns) {
-            self.lookup.recycle(&mut self.columns, index);
+            if !oversized_tree {
+                self.lookup.recycle(index);
+            }
+        }
+        if oversized_tree {
+            self.lookup.release_postings();
         }
         self.numbering.reset(&mut self.columns);
-        let columns = &mut self.columns;
-        if oversized_tree {
-            *columns
-                .postings
-                .get_mut()
-                .unwrap_or_else(PoisonError::into_inner) = IndexSpare::default();
+        self.kinds = Count::default();
+        self.state = Completion::Open;
+        self.logical.clear();
+        if self.logical.capacity() > SOFT_CAP_TEXT_BYTES {
+            self.logical.shrink_to(SOFT_CAP_TEXT_BYTES);
         }
-        self.numbering.trim(&mut self.staging, columns);
+        self.numbering.trim(&mut self.columns);
     }
     fn writer(&mut self, kinds: Count) -> &mut Self {
         for index in retire(&mut self.columns) {
-            self.lookup.recycle(&mut self.columns, index);
+            self.lookup.recycle(index);
         }
         self.numbering.reset(&mut self.columns);
         let decoded = &mut self.columns.decoded;
@@ -147,21 +141,14 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         if decoded.ready.capacity() > decoded.pending.capacity() {
             std::mem::swap(&mut decoded.ready, &mut decoded.pending);
         }
-        self.staging.kinds = kinds;
-        self.staging.open.clear();
-        self.staging.written.clear();
-        self.staging.pending.clear();
-        self.staging.segment = Segment::File;
-        self.staging.segment_start = Position::from(0);
-        self.staging.cursor = Offset::from(0);
-        self.staging.state = Completion::Open;
-        self.staging.logical.clear();
-        self.staging.mode = Structure::Plain;
+        self.kinds = kinds;
+        self.state = Completion::Open;
+        self.logical.clear();
         self
     }
     fn structured_writer(&mut self, kinds: Count, sets: &[KindSet]) -> &mut Self {
         let writer_state = self.writer(kinds);
-        writer_state.staging.mode = Structure::Structured;
+        writer_state.numbering.enable_structure();
         let columns = &mut writer_state.columns;
         columns.enclosing_sets.extend_from_slice(sets);
         if columns.topology.enclosing.len() < sets.len() {
@@ -172,27 +159,26 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
 
     fn finished(&mut self) -> &Self {
         assert!(
-            self.staging.state != Completion::Classifying,
+            self.state != Completion::Classifying,
             "return classified fields before finishing"
         );
-        if self.staging.state == Completion::Open {
-            let _published = self.numbering.publish(&mut self.staging, &mut self.columns);
-            self.publication
-                .present(&mut self.columns, self.staging.kinds);
-            self.staging.state = Completion::Finished;
+        if self.state == Completion::Open {
+            let _published = self.numbering.publish(&mut self.columns);
+            self.publication.present(&mut self.columns, self.kinds);
+            self.state = Completion::Finished;
         }
         self
     }
     fn take_fields(&mut self) -> Vec<FieldCode> {
         assert!(
-            self.staging.state != Completion::Classifying,
+            self.state != Completion::Classifying,
             "field column already taken"
         );
-        if self.staging.state == Completion::Finished {
+        if self.state == Completion::Finished {
             return Vec::new();
         }
-        let _published = self.numbering.publish(&mut self.staging, &mut self.columns);
-        self.staging.state = Completion::Classifying;
+        let _published = self.numbering.publish(&mut self.columns);
+        self.state = Completion::Classifying;
         let fields = std::mem::take(&mut self.columns.field);
         self.columns
             .topology
@@ -202,11 +188,11 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         fields
     }
     fn publish_fields(&mut self, fields: Vec<FieldCode>) {
-        if self.staging.state == Completion::Finished {
+        if self.state == Completion::Finished {
             return;
         }
         assert!(
-            self.staging.state == Completion::Classifying,
+            self.state == Completion::Classifying,
             "take fields before publishing"
         );
         assert_eq!(
@@ -215,7 +201,7 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             "one field per element"
         );
         for index in retire(&mut self.columns) {
-            self.lookup.recycle(&mut self.columns, index);
+            self.lookup.recycle(index);
         }
         for (index, field) in fields.iter().copied().enumerate() {
             list(
@@ -225,7 +211,7 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
             );
         }
         self.columns.field = fields;
-        self.staging.state = Completion::Open;
+        self.state = Completion::Open;
     }
     fn kinds(&self) -> impl Iterator<Item = KindBits> + '_ {
         self.lookup.kinds(&self.columns)
@@ -359,6 +345,9 @@ impl From<FileTreePoint> for PointName {
     }
 }
 
+/// Owned logical spelling of an embedded parse segment.
+type LogicalSource = String;
+
 /// A reusable, measured tree shared by its read and write projections.
 pub(super) struct TreeReadService<I, N, T, P> {
     /// Recorder for the lazy root index.
@@ -373,8 +362,12 @@ pub(super) struct TreeReadService<I, N, T, P> {
     /// Borrowed column queries bound when the worker is created.
     lookup: T,
 
-    /// Parser state retained while lending the tree to a writer.
-    staging: Staging,
+    /// Size of the grammar vocabulary for the active pass.
+    kinds: Count,
+    /// Whether the columns have been lent to a reader or classifier.
+    state: Completion,
+    /// Logical text of the current embedded source.
+    logical: LogicalSource,
 }
 
 impl<I, N, T: TreeLookupServicePort, P: TreeWriteServicePort> TreeReportsServicePort
@@ -428,26 +421,25 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
     TreeEventsServicePort for TreeReadService<I, N, T, P>
 {
     fn enter_node(&mut self, kind: KindBits, field: FieldCode, start: Offset) {
-        if self.staging.state == Completion::Finished {
+        if self.state == Completion::Finished {
             for index in retire(&mut self.columns) {
-                self.lookup.recycle(&mut self.columns, index);
+                self.lookup.recycle(index);
             }
-            self.staging.state = Completion::Open;
+            self.state = Completion::Open;
         }
-        self.numbering
-            .attach(&mut self.staging, &mut self.columns, kind, field, start);
+        self.numbering.attach(&mut self.columns, kind, field, start);
     }
     fn enter_implied_node(&mut self, kind: KindBits, field: FieldCode) {
         let id = position(self.columns.kind.len());
-        let cursor = self.staging.cursor;
-        if self.staging.state == Completion::Finished {
+        let cursor = self.numbering.cursor();
+        if self.state == Completion::Finished {
             for index in retire(&mut self.columns) {
-                self.lookup.recycle(&mut self.columns, index);
+                self.lookup.recycle(index);
             }
-            self.staging.state = Completion::Open;
+            self.state = Completion::Open;
         }
         self.numbering
-            .attach(&mut self.staging, &mut self.columns, kind, field, cursor);
+            .attach(&mut self.columns, kind, field, cursor);
         let implied = &mut self.columns.topology.implied;
         if let Some(previous) = implied.latest.replace(id) {
             implied.previous.push(previous);
@@ -460,33 +452,27 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         }
     }
     fn leave_node(&mut self, end: Offset) {
-        if self.staging.state == Completion::Finished {
+        if self.state == Completion::Finished {
             for index in retire(&mut self.columns) {
-                self.lookup.recycle(&mut self.columns, index);
+                self.lookup.recycle(index);
             }
-            self.staging.state = Completion::Open;
+            self.state = Completion::Open;
         }
-        self.numbering
-            .close(&mut self.staging, &mut self.columns, end);
+        self.numbering.close(&mut self.columns, end);
     }
     fn token(&mut self, kind: KindBits, field: FieldCode, start: Offset, end: Offset) {
-        let pending = self.numbering.stage(
-            &mut self.staging,
-            &mut self.columns,
-            kind,
-            field,
-            start,
-            end,
-        );
-        if let Segment::Embedded(..) = self.staging.segment
+        let pending = self
+            .numbering
+            .stage(&mut self.columns, kind, field, start, end);
+        if self.numbering.embedded() == Presence::Present
             && let StagedToken::Pending(key) = pending
         {
             let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
             let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-            if from <= to && to <= self.staging.logical.len() {
+            if from <= to && to <= self.logical.len() {
                 // The historical byte reader records an empty spelling for an
                 // existing range that splits a character. An absent range has no record.
-                let text = self.staging.logical.get(from..to).unwrap_or_default();
+                let text = self.logical.get(from..to).unwrap_or_default();
                 let columns = &mut self.columns;
                 let text = append_text(&mut columns.texts, text);
                 columns.decoded.pending.push(TextRecord { key, text });
@@ -501,14 +487,10 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         end: Offset,
         text: NameText<'_>,
     ) {
-        if let StagedToken::Pending(key) = self.numbering.stage(
-            &mut self.staging,
-            &mut self.columns,
-            kind,
-            field,
-            start,
-            end,
-        ) {
+        if let StagedToken::Pending(key) =
+            self.numbering
+                .stage(&mut self.columns, kind, field, start, end)
+        {
             let columns = &mut self.columns;
             let text = append_text(&mut columns.texts, <&str>::from(text));
             columns.decoded.pending.push(TextRecord { key, text });
@@ -519,10 +501,9 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
         debug_assert!(wrote.is_ok(), "appending literal parser text cannot fail");
     }
     fn node_property_fmt(&mut self, property: PropertyId, text: Arguments<'_>) -> FmtResult {
-        let Some(node) = self.staging.open.last() else {
+        let ActiveNode::Open(element) = self.numbering.open_node() else {
             return Ok(());
         };
-        let element = node.position;
         let columns = &mut self.columns;
         let checkpoint = columns.texts.len();
         if let Err(error) = columns.texts.write_fmt(text) {
@@ -581,14 +562,13 @@ impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeW
     }
     fn embed(&mut self, host: Position, text: EmbeddedText<'_>) -> EmbeddedRoot {
         debug_assert!(
-            self.staging.open.is_empty(),
+            self.numbering.open_node() == ActiveNode::Closed,
             "an embedded segment starts after its host closes"
         );
         let root = position(self.columns.kind.len());
-        self.staging.segment = Segment::Embedded(host, text.mapping);
-        self.staging.segment_start = root;
-        self.staging.logical.clear();
-        self.staging.logical.push_str(<&str>::from(text.text));
+        self.numbering.begin_embedded(host, text.mapping, root);
+        self.logical.clear();
+        self.logical.push_str(<&str>::from(text.text));
         EmbeddedRoot(root)
     }
 }
@@ -611,15 +591,6 @@ impl Debug for FileColumns {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_tuple(std::any::type_name::<Self>())
             .field(&self.kind.len())
-            .finish()
-    }
-}
-
-impl Debug for Staging {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_tuple(std::any::type_name::<Self>())
-            .field(&self.open.len())
-            .field(&self.pending.len())
             .finish()
     }
 }
