@@ -32,6 +32,7 @@ fn live_bytes() -> usize {
 fn main() -> IoResult<()> {
     ryo_replay::run_allocations(&[
         suites::author::allocations::ALLOCATION_CASES,
+        suites::connection::ALLOCATION_CASES,
         suites::fill::allocations::ALLOCATION_CASES,
         suites::language::allocations::ALLOCATION_CASES,
     ])
