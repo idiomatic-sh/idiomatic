@@ -67,9 +67,9 @@ templates = [
   { alias = "support-points", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/points.rs", params = { purpose = "Check instrumentation counts and balanced measuring points." }, description = "Check instrumentation counts and balanced measuring points." },
   { alias = "support-relations", template = "relation-registry", file = "tests/support/relations.rs", description = "Register each concrete relation with independently authored expected rows." },
   { alias = "support-routes", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/routes.rs", params = { purpose = "Check frozen digests for each provider route." }, description = "Check frozen digests for each provider route." },
-  { alias = "support-wiring", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/provider/builder.rs", params = { purpose = "Select the policies shared by the provider's tests and benchmarks." }, description = "Providers sharing test setup across multiple targets construct those collaborators here." },
+  { alias = "support-wiring", template = "provider-builder", file = "tests/support/provider/builder.rs", description = "Bind the provider-specific source and symbol policies." },
   { alias = "support-observation", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/provider/fixtures.rs", count = { min = 0 }, params = { purpose = "Observe numbered provider files through the selected test readers." }, description = "Provider tests may share numbered file observations." },
-  { alias = "support-tables-fake", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/tables_fake.rs", params = { purpose = "Capture the table writes made during integration tests." }, description = "Capture the table writes made during integration tests." },
+  { alias = "support-tables-fake", template = "provider-collector", file = "tests/support/tables_fake.rs", description = "Capture rows with an explicitly supplied cell encoder." },
   { alias = "support-growth", template = "idiomatic.ryo/provider-test-role@0.1.0", file = "tests/support/growth.rs", count = { when = { condition = "growth-proof" }, then = 1, else = 0 }, params = { purpose = "Compare generated workloads at the two declared input sizes." }, description = "Compare generated workloads at the two declared input sizes." },
   { template = "language-tastemaker", file = "tastemaker.toml", params = { lang = { param = "lang" } }, description = "The language's own placement: the parser and tool crates it reads with, declared once." },
   { template = "language-source-allowances", file = "src/tastemaker.toml", description = "The source scope's import allowance: the library of each syntax adapter, and with them exactly the crates the language's own placement declares (`source-import-allowlist`). Placed here, so a scaffold writes it with the rest of the language." },
@@ -358,111 +358,26 @@ divan = "=0.1.21"
 unsafe_code = "forbid"
 '''
 files.'demo/tests/support/provider/builder.rs' = '''
-//! Select concrete worker policies only at the test or benchmark edge.
+//! Bind language-specific source and symbol policies at the provider test edge.
 
-use ryo_language::CatalogServicePort;
 use ryo_language::Instruments;
-use ryo_language::InternServicePort as Dictionaries;
-use ryo_language::TermsServicePort;
-use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::concepts::{builders, element_reads, source_trees, symbol_table};
-use ryo_relations::terms::collections::vocabularies;
-use ryo_table::row_lookup::types::IndexSpare;
-/// Bind dictionary operations to the recorder chosen by the fixture.
-pub(crate) fn dictionaries<I>(instruments: I) -> impl Dictionaries<Instruments = I>
-where
-    I: Instruments,
-{
-    let history = ryo_symbols::history::factory::new(instruments.clone());
-    let lookup = ryo_symbols::lookup::factory::new(instruments.clone(), history);
-    ryo_symbols::factory::new(instruments, lookup)
+use source_trees::interface::SourceTreesServicePort;
+use symbol_table::interface::SymbolTableServicePort;
+
+/// Share the selected kit between interning and spelling.
+pub(crate) fn table(kit: impl Instruments) -> impl SymbolTableServicePort + Clone + Send + Sync {
+    symbol_table::factory::new(ryo_replay::provider::terms(kit.clone()), kit)
 }
 
-/// Select the same grammar, text and posting services for every replay in this suite.
-pub(crate) fn trees<I>(kit: I) -> impl FileTrees
-where
-    I: Instruments,
-{
-    let indexes = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default());
-    let lookup = ryo_tree::tree_lookup::factory::new(
-        kit.clone(),
-        indexes,
-        ryo_tree::numbering::factory::new(kit.clone()),
-        ryo_tree::tree_text::factory::new(kit.clone()),
-    );
-    let cursor = kit.clone();
-    ryo_tree::factory::new(
-        kit.clone(),
-        lookup.clone(),
-        move || {
-            ryo_tree::tree_read::factory::new(
-                kit.clone(),
-                ryo_tree::numbering::factory::new(kit.clone()),
-                lookup.clone(),
-                ryo_tree::tree_write::factory::new(kit.clone()),
-            )
-        },
-        move || ryo_tree::locate::factory::new(cursor.clone()),
-    )
-}
-/// Bind the test recorder to each vocabulary.
-pub(crate) fn terms(instruments: impl Instruments) -> impl TermsServicePort + Clone + Send + Sync {
-    ryo_relations::terms::factory::new(
-        instruments.clone(),
-        vocabularies::declaration_kind::factory::new(instruments.clone()),
-        vocabularies::parameter_kind::factory::new(instruments.clone()),
-        vocabularies::value_kind::factory::new(instruments.clone()),
-        vocabularies::mapping_kind::factory::new(instruments.clone()),
-        vocabularies::dependency_kind::factory::new(instruments.clone()),
-        vocabularies::dependency_origin::factory::new(instruments),
-    )
-}
-
-/// Select the catalog and all row encoders on the same fixture recorder.
-pub(crate) fn catalog(kit: impl Instruments) -> impl CatalogServicePort + Send + Sync {
-    let cells = cells(kit.clone());
-    let writer = ryo_relations::row_writer::factory::new(kit.clone());
-    let form = ryo_relations::form::factory::new(cells.clone(), writer.clone(), kit.clone());
-    ryo_relations::factory::new(
-        description(kit.clone()),
-        terms(kit.clone()),
-        cells,
-        writer,
-        form,
-        kit,
-    )
-}
-
-/// Share the supplied kit between interning and spelling.
-pub(crate) fn table(
-    kit: impl Instruments,
-) -> impl symbol_table::interface::SymbolTableServicePort + Clone + Send + Sync {
-    symbol_table::factory::new(terms(kit.clone()), kit)
-}
-
-/// Bind source decoding and tree builders at the test edge.
-pub(crate) fn source(
-    kit: impl Instruments,
-) -> impl source_trees::interface::SourceTreesServicePort + Send + Sync {
+/// Use the provider's own token stream when reading source text.
+pub(crate) fn source(kit: impl Instruments) -> impl SourceTreesServicePort + Send + Sync {
     let builders = builders::factory::new(
         kit.clone(),
         element_reads::factory::new(kit.clone()),
         table(kit.clone()),
     );
     source_trees::factory::new(kit, builders, |_, _, _| {})
-}
-
-/// Bind word encoders at the fixture edge.
-pub(crate) fn cells(
-    kit: impl Instruments,
-) -> impl ryo_language::CellsServicePort + Clone + Send + Sync {
-    ryo_relations::cells::factory::new(kit)
-}
-/// Select catalog descriptions on the same recorder.
-pub(crate) fn description(
-    kit: impl Instruments,
-) -> impl ryo_language::DescriptionServicePort + Clone + Send + Sync {
-    ryo_relations::description::factory::new(kit)
 }
 '''
 files.'demo/Cargo.toml' = '''
@@ -485,7 +400,7 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface"
 
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay", features = ["provider-fixtures"] }
 dhat.workspace = true
 divan.workspace = true
 
@@ -1001,8 +916,8 @@ fn succeeds() {
     let item = super::factory::new(point.worker());
     let reader = BoundReader::new(
         item,
-        crate::lib_test::wiring::trees(point.storage()),
-        crate::lib_test::wiring::dictionaries(point.storage()),
+        ryo_replay::provider::trees(point.storage()),
+        ryo_replay::provider::dictionaries(point.storage()),
     );
     check(&reader);
     run(CASES, Word::Succeeds, |source| {
@@ -1094,8 +1009,8 @@ fn succeeds() {
     );
     let reader = BoundReader::new(
         item,
-        crate::lib_test::wiring::trees(point.storage()),
-        crate::lib_test::wiring::dictionaries(point.storage()),
+        ryo_replay::provider::trees(point.storage()),
+        ryo_replay::provider::dictionaries(point.storage()),
     );
     check(&reader);
     run(CASES, Word::Succeeds, |source| {
@@ -1498,13 +1413,13 @@ pub(crate) fn linked() -> Result<
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = wiring::dictionaries(kit);
-    let trees = wiring::trees(QuietKit);
+    let dictionaries = ryo_replay::provider::dictionaries(kit);
+    let trees = ryo_replay::provider::trees(QuietKit);
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
-    let cells = wiring::cells(kit);
+    let cells = ryo_replay::provider::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = wiring::cells(observer);
+        let worker_cells = ryo_replay::provider::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
@@ -1515,15 +1430,15 @@ pub(crate) fn linked() -> Result<
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: wiring::terms(observer),
+            relations: ryo_replay::provider::terms(observer),
         }
     });
     crate::factory::new(
         selected,
         dictionaries,
         cells,
-        wiring::catalog(kit),
-        wiring::description(kit),
+        ryo_replay::provider::catalog(kit),
+        ryo_replay::provider::description(kit),
         ryo_language::walk::concepts::registrar::factory::new(
             ryo_language::author::concepts::token_words::factory::new(
                 wiring::table(kit),
@@ -2823,7 +2738,7 @@ where
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -2837,7 +2752,7 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
     parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
@@ -3038,7 +2953,15 @@ files.'demo/tests/support/routes.rs' = '''
 //! Check frozen digests for each provider route.
 '''
 files.'demo/tests/support/tables_fake.rs' = '''
-//! Capture the table writes made during integration tests.
+//! Capture table writes using the fixture's selected row encoder.
+
+use ryo_language::CellsServicePort;
+use ryo_replay::provider::Collect;
+
+/// Keep captured rows and the encoder on the same fixture.
+pub(crate) fn collect<C: CellsServicePort>(cells: C) -> Collect<C> {
+    Collect::new(cells)
+}
 '''
 files.'demo/tests/support.rs' = '''
 mod allocation;
@@ -3384,37 +3307,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = wiring::dictionaries(kit);
+    let dictionaries = ryo_replay::provider::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(wiring::table(kit), kit),
-        wiring::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
+        ryo_replay::provider::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = wiring::cells(kit);
+    let cells = ryo_replay::provider::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = wiring::cells(observer);
+        let worker_cells = ryo_replay::provider::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: wiring::source(observer),
+            source: crate::wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: wiring::terms(observer),
+            relations: ryo_replay::provider::terms(observer),
         }
     });
-    let catalog = wiring::catalog(kit);
+    let catalog = ryo_replay::provider::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        wiring::description(kit),
+        ryo_replay::provider::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -5765,37 +5688,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = wiring::dictionaries(kit);
+    let dictionaries = ryo_replay::provider::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(wiring::table(kit), kit),
-        wiring::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
+        ryo_replay::provider::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = wiring::cells(kit);
+    let cells = ryo_replay::provider::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = wiring::cells(observer);
+        let worker_cells = ryo_replay::provider::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: wiring::source(observer),
+            source: crate::wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: wiring::terms(observer),
+            relations: ryo_replay::provider::terms(observer),
         }
     });
-    let catalog = wiring::catalog(kit);
+    let catalog = ryo_replay::provider::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        wiring::description(kit),
+        ryo_replay::provider::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -6518,37 +6441,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = wiring::dictionaries(kit);
+    let dictionaries = ryo_replay::provider::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(wiring::table(kit), kit),
-        wiring::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
+        ryo_replay::provider::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = wiring::cells(kit);
+    let cells = ryo_replay::provider::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = wiring::cells(observer);
+        let worker_cells = ryo_replay::provider::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: wiring::source(observer),
+            source: crate::wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: wiring::terms(observer),
+            relations: ryo_replay::provider::terms(observer),
         }
     });
-    let catalog = wiring::catalog(kit);
+    let catalog = ryo_replay::provider::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        wiring::description(kit),
+        ryo_replay::provider::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -7112,37 +7035,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = wiring::dictionaries(kit);
+    let dictionaries = ryo_replay::provider::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(wiring::table(kit), kit),
-        wiring::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
+        ryo_replay::provider::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = wiring::cells(kit);
+    let cells = ryo_replay::provider::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = wiring::cells(observer);
+        let worker_cells = ryo_replay::provider::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: wiring::source(observer),
+            source: crate::wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: wiring::terms(observer),
+            relations: ryo_replay::provider::terms(observer),
         }
     });
-    let catalog = wiring::catalog(kit);
+    let catalog = ryo_replay::provider::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        wiring::description(kit),
+        ryo_replay::provider::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -7808,37 +7731,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = wiring::dictionaries(kit);
+    let dictionaries = ryo_replay::provider::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(wiring::table(kit), kit),
-        wiring::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
+        ryo_replay::provider::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = wiring::cells(kit);
+    let cells = ryo_replay::provider::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = wiring::cells(observer);
+        let worker_cells = ryo_replay::provider::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: wiring::source(observer),
+            source: crate::wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: wiring::terms(observer),
+            relations: ryo_replay::provider::terms(observer),
         }
     });
-    let catalog = wiring::catalog(kit);
+    let catalog = ryo_replay::provider::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        wiring::description(kit),
+        ryo_replay::provider::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -10322,7 +10245,7 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface"
 
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay", features = ["provider-fixtures"] }
 dhat.workspace = true
 divan.workspace = true
 
@@ -11109,7 +11032,7 @@ name = "ryo_demo"
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../outbound/idiomatic-sh-ryo-language" }
 
 [dev-dependencies]
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay", features = ["provider-fixtures"] }
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../outbound/idiomatic-sh-ryo-language", features = ["testing"] }
 dhat.workspace = true
 divan.workspace = true
@@ -11816,37 +11739,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = wiring::dictionaries(kit);
+    let dictionaries = ryo_replay::provider::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(wiring::table(kit), kit),
-        wiring::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
+        ryo_replay::provider::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = wiring::cells(kit);
+    let cells = ryo_replay::provider::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = wiring::cells(observer);
+        let worker_cells = ryo_replay::provider::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: wiring::source(observer),
+            source: crate::wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: wiring::terms(observer),
+            relations: ryo_replay::provider::terms(observer),
         }
     });
-    let catalog = wiring::catalog(kit);
+    let catalog = ryo_replay::provider::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        wiring::description(kit),
+        ryo_replay::provider::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -12571,37 +12494,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = wiring::dictionaries(kit);
+    let dictionaries = ryo_replay::provider::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(wiring::table(kit), kit),
-        wiring::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
+        ryo_replay::provider::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = wiring::cells(kit);
+    let cells = ryo_replay::provider::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = wiring::cells(observer);
+        let worker_cells = ryo_replay::provider::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: wiring::source(observer),
+            source: crate::wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: wiring::terms(observer),
+            relations: ryo_replay::provider::terms(observer),
         }
     });
-    let catalog = wiring::catalog(kit);
+    let catalog = ryo_replay::provider::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        wiring::description(kit),
+        ryo_replay::provider::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -13334,37 +13257,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = wiring::dictionaries(kit);
+    let dictionaries = ryo_replay::provider::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(wiring::table(kit), kit),
-        wiring::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
+        ryo_replay::provider::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = wiring::cells(kit);
+    let cells = ryo_replay::provider::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = wiring::cells(observer);
+        let worker_cells = ryo_replay::provider::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: wiring::source(observer),
+            source: crate::wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: wiring::terms(observer),
+            relations: ryo_replay::provider::terms(observer),
         }
     });
-    let catalog = wiring::catalog(kit);
+    let catalog = ryo_replay::provider::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        wiring::description(kit),
+        ryo_replay::provider::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -14091,37 +14014,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = wiring::dictionaries(kit);
+    let dictionaries = ryo_replay::provider::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(wiring::table(kit), kit),
-        wiring::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
+        ryo_replay::provider::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = wiring::cells(kit);
+    let cells = ryo_replay::provider::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
-        let worker_cells = wiring::cells(observer);
+        let worker_cells = ryo_replay::provider::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: wiring::source(observer),
+            source: crate::wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: wiring::terms(observer),
+            relations: ryo_replay::provider::terms(observer),
         }
     });
-    let catalog = wiring::catalog(kit);
+    let catalog = ryo_replay::provider::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        wiring::description(kit),
+        ryo_replay::provider::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -19024,7 +18947,7 @@ where
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -19038,7 +18961,7 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
     parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
@@ -20000,7 +19923,7 @@ where
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -20014,7 +19937,7 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
     parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
@@ -20731,7 +20654,7 @@ where
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -20745,7 +20668,7 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
     parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
@@ -21706,7 +21629,7 @@ where
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -21720,7 +21643,7 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
     parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
@@ -22681,7 +22604,7 @@ where
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -22695,7 +22618,7 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
     parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
@@ -24102,7 +24025,7 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface"
 
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay", features = ["provider-fixtures"] }
 dhat.workspace = true
 divan.workspace = true
 

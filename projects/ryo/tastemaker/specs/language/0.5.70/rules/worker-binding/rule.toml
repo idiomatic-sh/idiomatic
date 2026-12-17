@@ -1325,3 +1325,49 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
 fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "scratch-1"
+scenario = "A single typed buffer constructor supplies worker-owned scratch."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = ryo_language::walk::concepts::bound_walk::factory::new(
+        instruments.clone(),
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            crate::domain::buffers::factory::new,
+            build_readers,
+        ),
+    );
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+
+[[scenarios]]
+id = "scratch-2"
+scenario = "Two selections for the same scratch role make worker construction ambiguous."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = ryo_language::walk::concepts::bound_walk::factory::new(
+        instruments.clone(),
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            crate::domain::buffers::factory::new,
+            crate::domain::buffers::factory::new,
+            build_readers,
+        ),
+    );
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]

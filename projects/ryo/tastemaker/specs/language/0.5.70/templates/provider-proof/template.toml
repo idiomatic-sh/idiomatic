@@ -25,8 +25,8 @@ fn subject(request: Input) -> Result<Value, Failure> {
     let kit = compile_error!("TM: create a recording kit with shared observations");
     let dependencies = compile_error!("TM: configure worker dependencies for the recording kit");
     let registrar = compile_error!("TM: supply the test registrar");
-    let dictionaries = crate::lib_test::wiring::dictionaries(kit.clone());
-    let linked = crate::factory::new(dependencies, dictionaries, wiring::cells(kit.clone()), wiring::catalog(kit.clone()), wiring::description(kit.clone()), registrar)?;
+    let dictionaries = ryo_replay::provider::dictionaries(kit.clone());
+    let linked = crate::factory::new(dependencies, dictionaries, ryo_replay::provider::cells(kit.clone()), ryo_replay::provider::catalog(kit.clone()), ryo_replay::provider::description(kit.clone()), registrar)?;
     compile_error!("TM: exercise linked with request and return its result and the kit's observations")
 }
 

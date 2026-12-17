@@ -41,8 +41,8 @@ fn succeeds() {
     );
     let reader = BoundReader::new(
         item,
-        crate::lib_test::wiring::trees(point.storage()),
-        crate::lib_test::wiring::dictionaries(point.storage()),
+        ryo_replay::provider::trees(point.storage()),
+        ryo_replay::provider::dictionaries(point.storage()),
     );
     check(&reader);
     run(CASES, Word::Succeeds, |source| {
@@ -98,8 +98,8 @@ fn succeeds() {
     );
     let reader = BoundReader::new(
         item,
-        crate::lib_test::wiring::trees(point.storage()),
-        crate::lib_test::wiring::dictionaries(point.storage()),
+        ryo_replay::provider::trees(point.storage()),
+        ryo_replay::provider::dictionaries(point.storage()),
     );
     check(&reader);
     run(CASES, Word::Succeeds, |source| {
@@ -152,8 +152,8 @@ fn succeeds() {
     );
     let reader = BoundReader::new(
         item,
-        crate::lib_test::wiring::trees(point.storage()),
-        crate::lib_test::wiring::dictionaries(point.storage()),
+        ryo_replay::provider::trees(point.storage()),
+        ryo_replay::provider::dictionaries(point.storage()),
     );
     check(&reader);
     run(CASES, Word::Succeeds, |source| {
