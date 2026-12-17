@@ -1,15 +1,29 @@
 //! Spelling-coverage and embedded-segment canonicalization contract tests (`tests.tsv:79-82`).
 use crate::author_fixture;
 use crate::recorder::PointLog;
-use crate::subject::{
-    ByteSlice, Catalog as _, CatalogService, CellKind, FactSource, FieldRequest, FileId,
-    Fillers as _, KindBits, LanguageNaming, NameText, NoteRequest, NumberedConsumer, NumberedFile,
-    NumberedWalk, Position, Relation, SourcePath, Symbol, Symbols, TextCarriage, TypedReader as _,
-    VisitRequest, WalkRequest, WordRequest,
+use crate::subject::CatalogService;
+use crate::subject::author::concepts::symbol_table::types::Symbols;
+use crate::subject::author::types::{ByteSlice, SourcePath};
+use crate::subject::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use crate::subject::connection::concepts::fillers::interface::FillersServicePort as _;
+use crate::subject::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as _,
 };
+use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
+use crate::subject::connection::types::{
+    FieldRequest, LanguageNaming, NoteRequest, VisitRequest, WalkRequest, WordRequest,
+};
+use crate::subject::walk::concepts::numbered::schema::NumberedWalk;
 use crate::walk_fixture::FixtureWalk;
 use instrumentation::Off;
-use ryo_language::{Element, FileSummary};
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::terms::types::Symbol;
+use ryo_table::table::types::{CellKind, NameText, Position};
+use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::tree_read::types::{Element, FileSummary};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeSet, HashMap};
 

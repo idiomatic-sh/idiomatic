@@ -3,7 +3,7 @@ use super::interface::SymbolTableServicePort as _;
 use super::service;
 use super::types::{NoteWord, PlaceLookup, SymbolText, Symbols};
 use crate::author::concepts::names::interface::NamesServicePort as _;
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 use instrumentation::Off;
 
 use crate::author::types::{ByteSlice, Bytes};
@@ -17,7 +17,7 @@ fn interleaved_source_and_derived_names_keep_text_and_retention() {
     let mut symbols = Symbols::default();
     let derived =
         author_fixture::table().intern_derived(&mut symbols, source, NameText::from("x.A"));
-    let original = super::factory::new(crate::fixture_terms::new(Off), Off)
+    let original = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
             source,
@@ -100,7 +100,7 @@ fn a_source_alias_does_not_reclassify_existing_derived_storage() {
         author_fixture::table().intern_derived(&mut symbols, source, NameText::from("prefix"));
     let derived =
         author_fixture::table().intern_derived(&mut symbols, source, NameText::from("x.A"));
-    let alias = super::factory::new(crate::fixture_terms::new(Off), Off)
+    let alias = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
             source,
@@ -134,7 +134,7 @@ fn interleaved_names_compose_and_clear_without_changing_storage() {
     let mut symbols = Symbols::default();
     let derived =
         author_fixture::table().intern_derived(&mut symbols, source, NameText::from("x.A"));
-    let original = super::factory::new(crate::fixture_terms::new(Off), Off)
+    let original = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
             source,
@@ -161,7 +161,7 @@ fn interleaved_names_compose_and_clear_without_changing_storage() {
         Count::from(0_usize),
         "clearing empties symbols"
     );
-    let fresh = super::factory::new(crate::fixture_terms::new(Off), Off)
+    let fresh = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
             source,
@@ -183,7 +183,7 @@ fn interleaved_names_compose_and_clear_without_changing_storage() {
 fn cross_file_names_require_derived_storage_and_report_missing_places() {
     let source = ByteSlice::from(b"x.A x.Z".as_slice());
     let mut symbols = Symbols::default();
-    let from_source = super::factory::new(crate::fixture_terms::new(Off), Off)
+    let from_source = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
             source,
@@ -218,7 +218,7 @@ fn cross_file_names_require_derived_storage_and_report_missing_places() {
     let Some(retained) = service::name_made_across(&symbols, from_derived) else {
         panic!("derived name exports across files");
     };
-    let alias = super::factory::new(crate::fixture_terms::new(Off), Off)
+    let alias = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
             source,
@@ -241,7 +241,7 @@ fn cross_file_names_require_derived_storage_and_report_missing_places() {
         "cross-file origin"
     );
     let non_utf8 = ByteSlice::from(&[0xff_u8][..]);
-    let bad = super::factory::new(crate::fixture_terms::new(Off), Off).intern_source(
+    let bad = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off).intern_source(
         &mut symbols,
         non_utf8,
         Offset::from(0_u32),

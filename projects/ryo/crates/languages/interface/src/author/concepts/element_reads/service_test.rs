@@ -1,6 +1,6 @@
 //! Unit tests for `ElementReadsService`, foreign-position safety, and embedded bisection.
 use super::interface::ElementReadsServicePort;
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 
 use super::types::SourceOrder;
 use super::types::{Elements, FirstToken};

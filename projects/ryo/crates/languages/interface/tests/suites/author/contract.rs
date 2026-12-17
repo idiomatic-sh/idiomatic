@@ -1,12 +1,17 @@
 //! External author-library contract tests (`tests.tsv:106`).
 use crate::recorder::PointLog;
-use crate::subject::{
-    Bytes, DependencyFingerprint, FieldCode, Instruments as _, KeyWordPush, Keys as _, KindBits,
-    Offset, ParseConfigurationIdentity, PointName, Position, RetainedKeyIndex, ShapeWord, Symbol,
-    TreeRead as _, TreeWrite as _,
-};
+use crate::subject::author::concepts::keys::interface::KeysServicePort as _;
+use crate::subject::author::concepts::keys::types::{KeyWordPush, RetainedKeyIndex, ShapeWord};
+use crate::subject::author::types::{Bytes, DependencyFingerprint};
+use crate::subject::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
 use instrumentation::Off;
-use ryo_language::FileTrees as _;
+use instrumentation::{Instruments as _, PointName};
+use ryo_relations::terms::types::Symbol;
+use ryo_table::table::types::{Offset, Position};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::{FieldCode, KindBits};
+use ryo_tree::trees::interface::TreesServicePort as _;
 
 /// Static configuration identity constructed via `ParseConfigurationIdentity::literal`.
 const STATIC_CONFIG: ParseConfigurationIdentity<'static> =
@@ -70,7 +75,9 @@ fn verify_retained_keys() {
 
     assert_eq!(
         first_class,
-        ryo_language::InternedKey::Representative(Position::from(10_u32))
+        ryo_language::author::concepts::keys::types::InternedKey::Representative(Position::from(
+            10_u32
+        ))
     );
     assert_eq!(
         first_class, first_repeat,
@@ -90,7 +97,9 @@ fn verify_retained_keys() {
         .intern_key(&mut first_index, Position::from(30_u32));
     assert_eq!(
         distinct_first,
-        ryo_language::InternedKey::Representative(Position::from(30_u32))
+        ryo_language::author::concepts::keys::types::InternedKey::Representative(Position::from(
+            30_u32
+        ))
     );
     assert_ne!(
         distinct_first, first_class,

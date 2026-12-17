@@ -2,20 +2,39 @@
 use crate::author_fixture;
 use crate::recorder::PointLog;
 use crate::recording_table::RecordingTable;
-use crate::subject::{
-    ByteSlice, ByteSpan, CellWord, Cells as _, CellsService, ColumnNumber, ColumnRead as _, Demand,
-    FactAnswer, FactSource, FieldRequest, FileId, FileRows, FillCompleteness, FillExtent,
-    LanguageNaming, Missing, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile,
-    NumberedWalk, Offset, Position, Relation, RowNumber, SourcePath, Symbol, SymbolTable, Symbols,
-    TextId, ToolMessage, TypedReader, Value, VisitRequest, WalkError, WalkRequest, WordRequest,
+use crate::subject::CellsService;
+use crate::subject::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
+use crate::subject::author::concepts::symbol_table::types::Symbols;
+use crate::subject::author::types::{ByteSlice, SourcePath, ToolMessage};
+use crate::subject::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use crate::subject::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as TypedReader,
 };
+use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
+use crate::subject::connection::errors::WalkError;
+use crate::subject::connection::types::{
+    FactAnswer, FieldRequest, FileRows, FillCompleteness, FillExtent, LanguageNaming, NamedRequest,
+    NoteRequest, VisitRequest, WalkRequest, WordRequest,
+};
+use crate::subject::walk::concepts::numbered::schema::NumberedWalk;
 use crate::walk_fixture::FixtureWalk;
 use crate::{store_table, walk_fixture};
 use instrumentation::{Off, outcome_literal};
-use ryo_language::{LanguageRegistration, OrdinaryRegistration};
+use ryo_language::walk::concepts::numbered::interface::LanguageRegistration;
+use ryo_language::walk::concepts::numbered::types::OrdinaryRegistration;
+use ryo_operators::prepare::types::Demand;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::interface::CellsServicePort as _;
+use ryo_relations::cells::types::{FileId, Value};
+use ryo_relations::row_writer::types::Missing;
+use ryo_relations::terms::types::Symbol;
+use ryo_symbols::lookup::types::TextId;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::RowCount;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset, Position, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::sync::Arc;

@@ -3,15 +3,27 @@ use crate::author_fixture;
 use crate::project_fixture::{FixtureProject, ProjectMode, ProjectRowSink};
 use crate::recorder::PointLog;
 use crate::second_fixture::SecondWalk;
-use crate::subject::{
-    Bytes, FileId, FileNote, FilePath, GivenProjectInventory, LanguageError, LanguageName,
-    LanguageNumber, LanguagePort as _, LanguagePortService, Languages, ManifestFile, ManifestText,
-    Missing, ObservedEntries, ProjectAnswer, ProjectSearchScope, ProjectToRead, RefusedManifest,
-    Relation, Repository, RootPath, Symbols, ToolMessage, WorkspaceMemberRow,
+use crate::subject::LanguagePortService;
+use crate::subject::author::concepts::symbol_table::types::Symbols;
+use crate::subject::author::types::{
+    Bytes, FilePath, GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository,
+    RootPath, ToolMessage,
 };
+use crate::subject::connection::concepts::language_port::errors::LanguageError;
+use crate::subject::connection::concepts::language_port::interface::LanguagePortServicePort as _;
+use crate::subject::connection::concepts::language_port::types::{
+    FileNote, LanguageNumber, ProjectAnswer, ProjectToRead, RefusedManifest,
+};
+use crate::subject::connection::concepts::languages::types::Languages;
+use crate::subject::connection::concepts::manifest::types::{ManifestFile, ManifestText};
 use crate::walk_fixture::FixtureWalk;
 use instrumentation::Off;
-use ryo_language::ProjectFileRows;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_relations::catalog::schema::WorkspaceMemberRow;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::row_writer::types::Missing;
 use std::sync::{Arc, Mutex};
 
 /// Fixture manifest list mixing one refused manifest and two readable manifests across languages.
@@ -117,7 +129,7 @@ fn project_refused_and_readable_manifests_across_languages() {
         project: proj_one,
         dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off)),
+        register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off)),
     )
     .expect("primary links");
     let second = ryo_language::link!(
@@ -126,7 +138,7 @@ fn project_refused_and_readable_manifests_across_languages() {
         project: proj_two,
         dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off)),
+        register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off)),
     )
     .expect("secondary links");
 
@@ -204,7 +216,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         project: FixtureProject::primary(ProjectMode::Unlisted(FilePath::from("a.toml".to_owned()))),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off)),
+        register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off)),
     )
     .expect("a links");
     let lang_b = ryo_language::link!(
@@ -213,7 +225,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         project: FixtureProject::secondary(ProjectMode::Unlisted(FilePath::from("b.toml".to_owned()))),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off)),
+        register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off)),
     )
     .expect("b links");
     let conflict_port = LanguagePortService::new(Languages(vec![lang_a, lang_b]), kit.clone());
@@ -234,7 +246,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         project: FixtureProject::primary(ProjectMode::MutateReceipt),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off)),
+        register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off)),
     )
     .expect("tamper links");
     let receipt_port = LanguagePortService::new(Languages(vec![receipt_lang]), kit.clone());
@@ -255,7 +267,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         project: FixtureProject::primary(ProjectMode::FailManifest),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off)),
+        register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(instrumentation::Off)),
     )
     .expect("failing links");
     let err_port = LanguagePortService::new(Languages(vec![err_lang]), kit);

@@ -2,7 +2,7 @@
 use super::interface::DecodedServicePort;
 use super::types::{DecodedText, FloatBits, FloatBuffer};
 use crate::author::concepts::builders::interface::BuildersServicePort as _;
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::symbol_table::types::Symbols;

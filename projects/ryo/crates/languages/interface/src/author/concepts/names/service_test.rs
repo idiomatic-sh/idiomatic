@@ -1,6 +1,6 @@
 //! Unit tests for `NamesService`, exported places, and local spelling collision detection.
 use super::interface::NamesServicePort;
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 use instrumentation::Off;
 
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;

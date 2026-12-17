@@ -1,24 +1,42 @@
 //! crate_private_file_model: the compiler accepts this.
 
 mod private_language {
-    use ryo_language::{
-        EntryObservation, FileColumns, FileNotes, NamedFills, NoPerFileProject, NoSyntaxRenderer,
-        ObservedEntries, PerFileHandle, ProjectEntrySource, TableFill, TreeRead,
+    use instrumentation::Off;
+    use ryo_language::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
+    use ryo_language::author::types::{EntryObservation, ObservedEntries};
+    use ryo_language::author::types::{
+        ManifestName, PrimaryFileRole, SourcePath, SyntaxCompleteness,
     };
+    use ryo_language::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+    use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+    use ryo_language::connection::concepts::fillers::interface::{FileNotes, NamedFills};
+    use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+    use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
+    use ryo_language::connection::concepts::manifest::types::{
+        ManifestReader, ProjectRequest, Resolved, Support,
+    };
+    use ryo_language::connection::concepts::source_words::types::SourceWords;
+    use ryo_language::connection::concepts::vocabulary::types::{
+        ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    };
+    use ryo_language::connection::errors::{ProjectError, WalkError};
+    use ryo_language::connection::types::{
+        Coverage, FileCompleteness, FileRelation, FillCompleteness, ProjectUse, Recognition,
+        WalkRequest,
+    };
+    use ryo_language::project::interface::ProjectUseCase;
+    use ryo_language::project::interface::{NoPerFileProject, PerFileHandle, ProjectEntrySource};
+    use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
+    use ryo_operators::run::types::TextCarriage;
+    use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+    use ryo_relations::terms::types::{AbsenceCause, UnknownName};
     use ryo_table::row_lookup::types::IndexSpare;
     use ryo_table::table::interface::TableServicePort as _;
-    use instrumentation::Off;
-    use ryo_language::project::interface::ProjectUseCase;
-    use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
-    use ryo_language::{
-        AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FileCompleteness,
-        FileRelation,   FillCompleteness, Fillers, KindBits,
-        LanguageConnection, ManifestName, ManifestReader, OptionalCapability,
-        ParseConfigurationIdentity, ParsedVisitServicePort, PrimaryFileRole, ProjectError,
-        ProjectRequest, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath,
-        SourceWords, Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError,
-        WalkRequest, WalkVocabulary,
-    };
+    use ryo_table::table::types::Count;
+    use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+    use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+    use ryo_tree::tree_read::types::FileColumns;
+    use ryo_tree::tree_read::types::KindBits;
 
     macro_rules! no_manifests {
         (
@@ -27,8 +45,8 @@ mod private_language {
             engine { $( $engine:tt )* }
         ) => {
             $(
-                fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
-                    ryo_language::absent(AbsenceCause::NoManifests)
+                fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
+                    ryo_language::project::service::absent(AbsenceCause::NoManifests)
                 }
             )*
         };
@@ -42,11 +60,13 @@ mod private_language {
 
     impl Fillers for HiddenWalk {
         type Instruments = Off;
-        fn instruments(&self) -> &Self::Instruments { &Off }
+        fn instruments(&self) -> &Self::Instruments {
+            &Off
+        }
         type File<'f> = HiddenFileModel<'f>;
         type Renderer = NoSyntaxRenderer;
 
-        ryo_language::each_relation!(ryo_language::no_fillers);
+        ryo_relations::each_relation!(ryo_language::no_fillers);
 
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness {
@@ -96,12 +116,8 @@ mod private_language {
     }
 
     impl WalkProviderServicePort for HiddenWalk {
-        type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
-            &'a Self,
-            &'a mut Tree,
-            &'a mut Self::Scratch,
-            &'a mut V,
-        )>;
+        type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+            WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
         type Scratch = ();
 
@@ -144,13 +160,8 @@ mod private_language {
         }
     }
 
-    impl<Tree: TreeRead,V: ParsedVisitServicePort<HiddenWalk>> WalkUseCase
-        for WalkUseCaseImpl<(
-            &HiddenWalk,
-            &mut Tree,
-            &mut (),
-            &mut V,
-        )>
+    impl<Tree: TreeRead, V: ParsedVisitServicePort<HiddenWalk>> WalkUseCase
+        for WalkUseCaseImpl<(&HiddenWalk, &mut Tree, &mut (), &mut V)>
     {
         fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
             Err(WalkError::Unsupported)
@@ -164,7 +175,9 @@ mod private_language {
 
         type PerFile = NoPerFileProject;
 
-        fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] { observed.as_slice() }
+        fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
+            observed.as_slice()
+        }
 
         fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
             PerFileHandle::Unsupported
@@ -186,7 +199,7 @@ mod private_language {
             Ok(Resolved::default())
         }
 
-        ryo_language::each_relation!(no_manifests);
+        ryo_relations::each_relation!(no_manifests);
     }
 
     pub fn connection() -> LanguageConnection {
@@ -198,7 +211,7 @@ mod private_language {
             project: HiddenProject,
             dictionaries: ryo_symbols::factory::new(Off),
             instruments: Off,
-            register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService,trees),
+            register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::SymbolTableService,trees),
         )
         .expect("private model links")
     }

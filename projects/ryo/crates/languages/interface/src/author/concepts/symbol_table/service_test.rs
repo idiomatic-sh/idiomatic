@@ -1,7 +1,7 @@
 //! Unit tests for `SymbolTableService` interning, hashing, and closed-term lookups.
 use super::interface::SymbolTableServicePort;
 use super::service;
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 
 use super::types::{PlaceLookup, SymbolStorage, SymbolText, Symbols, SymbolsEngine};
 use crate::author::concepts::names::interface::NamesServicePort as _;
@@ -81,14 +81,14 @@ fn a_name_made_after_the_files_were_read_keeps_its_text_where_it_was_made() {
 fn the_same_text_twice_is_one_symbol_and_nothing_is_copied() {
     let source = ByteSlice::from(SOURCE_BYTES);
     let mut symbols = Symbols::default();
-    let first = super::factory::new(crate::fixture_terms::new(Off), Off)
+    let first = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
             source,
             Offset::from(0_u32),
             Offset::from(4_u32),
         );
-    let again = super::factory::new(crate::fixture_terms::new(Off), Off)
+    let again = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
             source,
@@ -116,7 +116,7 @@ fn the_same_text_twice_is_one_symbol_and_nothing_is_copied() {
 fn a_derived_name_is_kept_beside_the_names_of_the_file() {
     let source = ByteSlice::from(SOURCE_BYTES);
     let mut symbols = Symbols::default();
-    let read = super::factory::new(crate::fixture_terms::new(Off), Off)
+    let read = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
             source,
@@ -142,7 +142,7 @@ fn a_derived_name_is_kept_beside_the_names_of_the_file() {
 fn a_name_leaves_its_file_as_a_place_and_a_made_name_as_a_copy() {
     let source = ByteSlice::from(SOURCE_BYTES);
     let mut symbols = Symbols::default();
-    let read = super::factory::new(crate::fixture_terms::new(Off), Off)
+    let read = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
             source,
@@ -291,7 +291,7 @@ fn two_texts_of_one_hash_in_one_file_are_two_symbols() {
 fn lookup_of_source_and_derived_names_does_not_add_a_name() {
     let source = ByteSlice::from(SOURCE_BYTES);
     let mut symbols = Symbols::default();
-    let source_name = super::factory::new(crate::fixture_terms::new(Off), Off)
+    let source_name = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
             source,
@@ -350,7 +350,7 @@ fn lookup_of_term_text_returns_only_the_file_symbol() {
     let mut symbols = Symbols::default();
     let dynamic =
         author_fixture::table().intern_derived(&mut symbols, empty, NameText::from("class"));
-    let closed = crate::fixture_terms::new(Off).term_symbol(DeclarationKind::Class);
+    let closed = crate::author::types_test::fixture_terms::new(Off).term_symbol(DeclarationKind::Class);
     let before_names = author_fixture::names().name_count(&symbols);
     let found = service::lookup_with_hash(
         symbols.as_ref(),
@@ -379,14 +379,14 @@ fn lookup_of_term_text_returns_only_the_file_symbol() {
 fn intern_returns_no_symbol_for_invalid_or_out_of_bounds_ranges() {
     let source = ByteSlice::from(SOURCE_BYTES);
     let mut symbols = Symbols::default();
-    let inverted = super::factory::new(crate::fixture_terms::new(Off), Off)
+    let inverted = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
             source,
             Offset::from(6_u32),
             Offset::from(2_u32),
         );
-    let past_end = super::factory::new(crate::fixture_terms::new(Off), Off)
+    let past_end = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
         .intern_source(
             &mut symbols,
             source,

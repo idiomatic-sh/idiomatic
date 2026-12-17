@@ -1,29 +1,57 @@
 //! DHAT heap allocation suite proving pooled column reuse across whole, keyed, and repeated-partial fills (`tests.tsv:51`).
 use crate::author_fixture;
 use crate::store_table;
-use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
-use crate::subject::{
-    AbsenceCause, ByteSlice, CellWord, Cells as _, CellsService, Column, ColumnNumber,
-    ColumnRead as _, Count, Coverage, Demand, Dictionary, Expansions, FactAnswer, FactSource,
-    FieldNames, FieldRequest, FileCompleteness, FileId, FileRelation, Fill, FillCompleteness,
-    FillExtent, Fillers, FixedNames, Function, FunctionRow, KindBits, LanguageNaming, Missing,
-    NameText, NodeId, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, Offset,
-    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, Position,
-    ProjectUse, Recognition, Relation, ReportText, RowNumber, Rows, SkippedDirectory, SourcePath,
-    SourceWords, Symbol, Symbols, SyntaxCompleteness, TextCarriage, TokenLink, TokenLinkColumn,
-    TokenLinkRow, TypedReader as _, UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary, WordRequest,
+use crate::subject::CellsService;
+use crate::subject::author::concepts::symbol_table::types::Symbols;
+use crate::subject::author::types::{ByteSlice, FixedNames, SourcePath, SyntaxCompleteness};
+use crate::subject::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use crate::subject::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+use crate::subject::connection::concepts::file_visit::types::ParsedFile;
+use crate::subject::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use crate::subject::connection::concepts::source_words::types::SourceWords;
+use crate::subject::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as _,
 };
+use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
+use crate::subject::connection::concepts::vocabulary::types::{
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
+};
+use crate::subject::connection::errors::WalkError;
+use crate::subject::connection::types::{
+    Coverage, FactAnswer, FieldRequest, FileCompleteness, FileRelation, Fill, FillCompleteness,
+    FillExtent, LanguageNaming, NoteRequest, ProjectUse, Recognition, VisitRequest, WalkRequest,
+    WordRequest,
+};
+use crate::subject::walk::concepts::numbered::schema::NumberedWalk;
+use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use dhat::Profiler;
 use instrumentation::Off;
-use ryo_language::{
-    Element, FieldCode, FileColumns, NamedFills, NoSyntaxRenderer, TableFill, TreeRead,
+use ryo_language::connection::concepts::fillers::interface::NamedFills;
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::schema::{
+    Function, FunctionRow, TokenLink, TokenLinkColumn, TokenLinkRow,
 };
+use ryo_relations::catalog::types::{Column, Expansions, OptionalCapability, Relation};
+use ryo_relations::cells::interface::CellsServicePort as _;
+use ryo_relations::cells::types::{FileId, NodeId};
+use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
+use ryo_relations::terms::types::{AbsenceCause, Symbol, UnknownName};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::RowCount;
+use ryo_table::table::types::{CellWord, Count, NameText, Offset, Position, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::tree_read::types::{Element, FieldCode, FileColumns};
 use std::ops::RangeInclusive;
 
 /// Base file count `N` compared against `4N` files.
@@ -57,7 +85,7 @@ struct PooledFunctionItem<I> {
 
 ryo_language::fills! {
     PooledFunctionItem<I> => Function, file<'f>(<PooledFillWalk as Fillers>::File<'f>) |file, _words, rows| {
-        for index in 0..usize::from(ryo_language::FileSummary::from(file.tree).elements) {
+        for index in 0..usize::from(ryo_tree::tree_read::types::FileSummary::from(file.tree).elements) {
             let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
             if Element::from((file.tree,at)).kind == KindBits::from(KIND_FUNC)
             {
@@ -149,7 +177,7 @@ impl Fillers for PooledFillWalk {
     }
     type File<'f> = PooledFillState<'f>;
     type Renderer = NoSyntaxRenderer;
-    ryo_language::each_relation!(all_but_pooled);
+    ryo_relations::each_relation!(all_but_pooled);
 
     fn named<Sink>() -> NamedFills<Self, Sink>
     where
@@ -160,10 +188,10 @@ impl Fillers for PooledFillWalk {
 
     compact_methods! {
         fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ryo_language::FillDispatch::filled(&PooledFunctionItem { instruments: Off }, file, words, demand, rows)
+            ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::filled(&PooledFunctionItem { instruments: Off }, file, words, demand, rows)
         }
         fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ryo_language::KeyedFillDispatch::filled_keyed(&PooledTokenLinkItem { instruments: Off }, file, words, demand, rows)
+            ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::filled_keyed(&PooledTokenLinkItem { instruments: Off }, file, words, demand, rows)
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
@@ -174,8 +202,8 @@ impl Fillers for PooledFillWalk {
         fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
             if file.extra_partials.is_some() { FillCompleteness::Incomplete } else { FillCompleteness::Complete }
         }
-        fn notes() -> ryo_language::FileNotes<Self> {
-            ryo_language::FileNotes::Absent
+        fn notes() -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+            ryo_language::connection::concepts::fillers::interface::FileNotes::Absent
         }
         fn spells(&self, kind: KindBits) -> TextCarriage {
             if kind == KindBits::from(KIND_FUNC) { TextCarriage::Carries } else { TextCarriage::Omitted }

@@ -1,25 +1,50 @@
 //! Primary local walk language double and `FileProject` double for `ryo_language` contract suites.
 use crate::recorder::PointLog;
+use crate::subject::CellsService;
+use crate::subject::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
+use crate::subject::author::types::{
+    ByteSlice, Bytes, FilePath, FixedNames, FixedWord, ObservedEntries, ObservedEntryState,
+    ProjectSearchScope, SourcePath, SyntaxCompleteness, ToolMessage,
+};
+use crate::subject::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use crate::subject::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+use crate::subject::connection::concepts::file_visit::types::ParsedFile;
+use crate::subject::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use crate::subject::connection::concepts::fixed::interface::FixedServicePort as _;
+use crate::subject::connection::concepts::source_words::types::SourceWords;
+use crate::subject::connection::concepts::vocabulary::types::{
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
+};
+use crate::subject::connection::errors::WalkError;
+use crate::subject::connection::types::{
+    Coverage, FileColumn, FileCompleteness, FileRelation, FileRows, Fill, FillCompleteness,
+    FillExtent, ProjectUse, Recognition, WalkRequest,
+};
 use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
-use crate::subject::{
-    AbsenceCause, ByteSlice, Bytes, CellKind, CellWord, Cells as _, CellsService, Column,
-    Connection as _,  Count, Coverage, Demand, Dictionaries, Dictionary,
-    Expansions, FLOAT_TEXT_BYTES, FieldNames, FileColumn, FileCompleteness, FileId, FilePath,
-    FileProject, FileRelation, FileRows, Fill, FillCompleteness, FillExtent, Fillers, FixedNames,
-    FixedWord, Function, FunctionRow, KindBits, Missing, NameRef, NameText, NodeId,
-    ObservedEntries, ObservedEntryState, Offset, OptionalCapability, ParseConfigurationIdentity,
-    ParsedFile, ParsedVisitServicePort, Position, ProjectSearchScope, ProjectUse, ReasonName,
-    Recognition, Relation, ReportText, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
-    SyntaxCompleteness, SyntaxErrorRow, TextBytes, TextCarriage, TokenLink, TokenLinkColumn,
-    TokenLinkRow, ToolMessage, UnknownName, UnknownReason, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary,
-};
 use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
-use ryo_language::{
-    Element, FieldCode, FileColumns, FileSummary, NamedFills, NoSyntaxRenderer, TableFill, TreeRead,
+use ryo_language::connection::concepts::fillers::interface::NamedFills;
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::schema::{
+    Function, FunctionRow, SyntaxErrorRow, TokenLink, TokenLinkColumn, TokenLinkRow,
 };
+use ryo_relations::catalog::types::{Column, Expansions, NameRef, OptionalCapability, Relation};
+use ryo_relations::cells::interface::CellsServicePort as _;
+use ryo_relations::cells::types::{FileId, NodeId};
+use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
+use ryo_relations::terms::types::{AbsenceCause, ReasonName, Symbol, UnknownName, UnknownReason};
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ShapeColumn;
+use ryo_table::table::types::{CellKind, CellWord, Count, NameText, Offset, Position};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::tree_read::types::{Element, FieldCode, FileColumns, FileSummary};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -177,7 +202,8 @@ fn emit_token_links(
     keep: impl Fn(Position, Position) -> bool,
 ) {
     let link_kind = Symbol::from(u32::from(
-        ryo_language::connection::concepts::fixed::factory::new(instrumentation::Off).fixed(&fixture_fixed_names(), FixedWord::from(0_u32)),
+        ryo_language::connection::concepts::fixed::factory::new(instrumentation::Off)
+            .fixed(&fixture_fixed_names(), FixedWord::from(0_u32)),
     ));
     for pair in token_positions(file.tree).windows(2_usize) {
         if let &[source_pos, target_pos] = pair
@@ -263,17 +289,17 @@ impl<D: Dictionaries, Q: DiagnosticsServicePort + Clone + Send + Sync + 'static>
     }
     type File<'f> = FixtureFile<'f>;
     type Renderer = NoSyntaxRenderer;
-    ryo_language::each_relation!(fixture_default_fillers);
+    ryo_relations::each_relation!(fixture_default_fillers);
 
     compact_methods! {
         fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ryo_language::FillDispatch::filled(&self.functions, file, words, demand, rows)
+            ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::filled(&self.functions, file, words, demand, rows)
         }
         fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ryo_language::KeyedFillDispatch::filled_keyed(&FixtureTokenLink { instruments: &self.kit }, file, words, demand, rows)
+            ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::filled_keyed(&FixtureTokenLink { instruments: &self.kit }, file, words, demand, rows)
         }
         fn syntax_error(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
-            for row in self.diagnostics.syntax_error_rows(ryo_language::FileDiagnostics::from(file.tree), file.file, words){rows.write(row);}
+            for row in self.diagnostics.syntax_error_rows(ryo_tree::tree_read::types::DiagnosticRows::from(file.tree), file.file, words){rows.write(row);}
             Fill::Written(match demand { Demand::Columns(_) | Demand::Exists => FillExtent::Asked, Demand::Key { .. } => FillExtent::Whole })
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
@@ -287,8 +313,8 @@ impl<D: Dictionaries, Q: DiagnosticsServicePort + Clone + Send + Sync + 'static>
         fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
             if file.mark_partial { FillCompleteness::Incomplete } else { FillCompleteness::Complete }
         }
-        fn notes() -> ryo_language::FileNotes<Self> {
-            ryo_language::FileNotes::FromFile(|file, out| {
+        fn notes() -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+            ryo_language::connection::concepts::fillers::interface::FileNotes::FromFile(|file, out| {
             let mut buf = Vec::from(core::mem::take(out));
             buf.extend_from_slice(b"fixture:");
             buf.extend_from_slice(file.path.as_ref().as_bytes());

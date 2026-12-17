@@ -1,13 +1,33 @@
 //! fills_by_key: the compiler accepts this.
+use instrumentation::Instruments;
 use instrumentation::Off;
-use ryo_language::{
-    AbsenceCause, ByteSpan, CellWord, Cells as _, CellsService, Column, ColumnNumber, Coverage,
-    Demand, Dictionaries as _, FileCompleteness, FileId, FileNotes, Fill, FillCompleteness,
-    FillExtent, Fillers, FrozenDictionary, Instruments, KeyedFillDispatch, KeyedFillItem, KindBits,
-    Missing, NamedFills, NoSyntaxRenderer, NodeId, Offset, Position, Relation, ReportText, Rows,
-    Symbol, SyntaxCompleteness, TableFill, TextCarriage, TokenLink, TokenLinkColumn, TokenLinkRow,
-    WalkVocabulary,
+use ryo_language::CellsService;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort as Fillers, NamedFills,
 };
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort as KeyedFillDispatch;
+use ryo_language::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort as KeyedFillItem;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::types::{
+    Coverage, FileCompleteness, Fill, FillCompleteness, FillExtent,
+};
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::schema::{TokenLink, TokenLinkColumn, TokenLinkRow};
+use ryo_relations::catalog::types::{Column, Relation};
+use ryo_relations::cells::interface::CellsServicePort as _;
+use ryo_relations::cells::types::{FileId, NodeId};
+use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
+use ryo_relations::terms::types::{AbsenceCause, Symbol};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{ByteSpan, CellWord, Offset, Position};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::types::KindBits;
 
 struct KeyedWalk;
 
@@ -29,10 +49,12 @@ fn link(file: &KeyedFile, source: u32) -> TokenLinkRow {
     }
 }
 
-struct Links<I> { instruments: I }
+struct Links<I> {
+    instruments: I,
+}
 
 ryo_language::fills! {
-    Links<I> => TokenLink, file<'f>(<KeyedWalk as ryo_language::Fillers>::File<'f>) |file, _words, rows| {
+    Links<I> => TokenLink, file<'f>(<KeyedWalk as ryo_language::connection::concepts::fillers::interface::FillersServicePort>::File<'f>) |file, _words, rows| {
         for source in 0_u32..file.count {
             rows.write(link(file, source));
         }
@@ -53,11 +75,13 @@ ryo_language::fills! {
 
 impl Fillers for KeyedWalk {
     type Instruments = Off;
-    fn instruments(&self) -> &Self::Instruments { &Off }
+    fn instruments(&self) -> &Self::Instruments {
+        &Off
+    }
     type File<'f> = KeyedFile;
     type Renderer = NoSyntaxRenderer;
 
-    ryo_language::each_relation!(ryo_language::no_fillers);
+    ryo_relations::each_relation!(ryo_language::no_fillers);
 
     fn completeness(_: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
@@ -107,9 +131,9 @@ impl Rows<TokenLinkRow> for Kept {
     fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {}
 }
 
-fn new<I: Instruments>(instruments: I)
-    -> impl for<'f> KeyedFillItem<Instruments=I, Relation=TokenLink, File<'f>=KeyedFile>
-{
+fn new<I: Instruments>(
+    instruments: I,
+) -> impl for<'f> KeyedFillItem<Instruments = I, Relation = TokenLink, File<'f> = KeyedFile> {
     Links { instruments }
 }
 

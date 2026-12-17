@@ -1,7 +1,7 @@
 //! Unit tests for `flow_table` recording, numbering, and per-file clearing.
 use super::fixtures;
 use crate::author::concepts::builders::interface::BuildersServicePort as _;
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 use instrumentation::Off;
 
 use crate::author::concepts::element_reads::types::{Elements, TableBuilder};

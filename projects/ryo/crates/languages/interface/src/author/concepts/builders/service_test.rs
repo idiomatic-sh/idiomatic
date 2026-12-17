@@ -2,7 +2,7 @@
 use super::interface::BuildersServicePort;
 use super::service;
 use crate::author::concepts::diagnostics::types::Diagnostics;
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 
 use crate::author::concepts::decoded;
 use crate::author::concepts::decoded::interface::DecodedServicePort as _;

@@ -1,19 +1,28 @@
 //! missing_named: the compiler rejects this.
 use instrumentation::Off;
-use ryo_language::{
-    AbsenceCause, Coverage, FileCompleteness, FileNotes, FillCompleteness, Fillers, KindBits,
-    NoSyntaxRenderer, Relation, SyntaxCompleteness, TextCarriage, WalkVocabulary,
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort as Fillers,
 };
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::types::{Coverage, FileCompleteness, FillCompleteness};
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::terms::types::AbsenceCause;
+use ryo_tree::tree_read::types::KindBits;
 
 struct MissingNamed;
 
 impl Fillers for MissingNamed {
     type Instruments = Off;
-    fn instruments(&self) -> &Self::Instruments { &Off }
+    fn instruments(&self) -> &Self::Instruments {
+        &Off
+    }
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
 
-    ryo_language::each_relation!(ryo_language::no_fillers);
+    ryo_relations::each_relation!(ryo_language::no_fillers);
 
     fn completeness(_: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {

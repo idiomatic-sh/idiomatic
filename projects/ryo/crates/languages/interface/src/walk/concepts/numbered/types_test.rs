@@ -1,27 +1,30 @@
 //! Unit tests for `NumberedWalk` storage accessors and `Debug`.
 use super::schema::NumberedWalk;
-use crate::author::types::SyntaxCompleteness;
-use crate::author_fixture;
 use crate::author::types::SourcePath;
+use crate::author::types::SyntaxCompleteness;
+use crate::author::types_test::author_fixture;
 use crate::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use crate::connection::concepts::fillers::interface::{FileNotes, NamedFills};
+use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::errors::WalkError;
-use crate::connection::interface::{Fillers, NoSyntaxRenderer};
 use crate::connection::types::{
     Coverage, FileCompleteness, FileRelation, FillCompleteness, ProjectUse, Recognition,
     WalkRequest,
 };
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkProviderServicePort, WalkUseCase};
-use crate::{FileNotes, NamedFills, TableFill, TreeRead};
 use instrumentation::Off;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_table::table::types::Count;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
 use ryo_tree::tree_read::types::KindBits;
 
 struct StubWalk;
@@ -125,7 +128,7 @@ fn numbered_walk_accessors_and_debug() {
         ryo_symbols::factory::new(Off),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
-        crate::testing::trees::factory::new(Off),
+        crate::author::types_test::fixture_trees::new(Off),
     ))
     .expect("the empty vocabulary is valid");
     assert_eq!(

@@ -1,19 +1,26 @@
 //! Behavioral checks for independently constructed inputs.
 use super::interface::ProjectInputsServicePort;
+use crate::author::concepts::builders::interface::BuildersServicePort as _;
+use crate::author::concepts::decoded::interface::DecodedServicePort as _;
+use crate::author::concepts::decoded::types::{FloatBits, FloatBuffer};
+use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::files::interface::FilesServicePort as _;
 use crate::author::concepts::project_context::interface::ProjectContextServicePort as _;
+use crate::author::concepts::shape_classes::interface::ShapeClassesServicePort as _;
+use crate::author::concepts::shapes::interface::ShapesServicePort as _;
+use crate::author::concepts::shapes::types::{
+    PreparedShapes, ShapeClass, ShapeExtent, ShapeIndex, ShapeStep,
+};
+use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::concepts::{decoded, files, keys, project_context, shape_classes, shapes};
-use crate::author_fixture;
+use crate::author::types::ByteSlice;
 use crate::author::types::{
     EntryObservation, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
     SourcePath,
 };
-use crate::{
-    Builders as _, ByteSlice, Decoded as _, Elements, FloatBits, FloatBuffer, Position,
-    PreparedShapes, ShapeClass, ShapeClassesServicePort as _, ShapeExtent, ShapeIndex, ShapeStep,
-    ShapesServicePort as _, Symbols,
-};
+use crate::author::types_test::author_fixture;
 use instrumentation::Off;
+use ryo_table::table::types::Position;
 use std::cell::Cell;
 
 #[test]
@@ -120,7 +127,7 @@ fn check(
     let bits = FloatBits::from((-0.0_f64).to_bits());
     assert_eq!(
         decoder.decoded().binary64_text(bits, &mut buffer),
-        crate::NameText::from("-0.0")
+        ryo_table::table::types::NameText::from("-0.0")
     );
     assert_eq!(registration.registration(), "registered");
     let elements = root_elements();

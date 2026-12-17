@@ -1,17 +1,43 @@
 //! every_filled_relation_answered: the compiler accepts this.
 use instrumentation::Off;
-use ryo_language::{
-    AbsenceCause, Count, Coverage, Demand, Dictionary, EntryObservation, Expansions,
-    FLOAT_TEXT_BYTES, FileCompleteness, FileNotes, FileRelation, Fill, FillCompleteness,
-    FillDispatch, Fillers, Function, FunctionRow, KindBits, ManifestName, ManifestReader,
-    NamedFills, NoPerFileProject, NoSyntaxRenderer, ObservedEntries, OptionalCapability,
-    ParseConfigurationIdentity, ParsedVisitServicePort, PerFileHandle, PrimaryFileRole,
-    ProjectEntrySource, ProjectError, ProjectRequest, ProjectUse, Recognition, Relation, Resolved,
-    Rows, SkippedDirectory, SourcePath, SourceWords, Support, SyntaxCompleteness, TableFill,
-    TextCarriage, TreeRead, UnknownName, WalkError, WalkRequest, WalkVocabulary, absent,
+use ryo_language::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
+use ryo_language::author::types::{
+    EntryObservation, ManifestName, ObservedEntries, PrimaryFileRole, SourcePath,
+    SyntaxCompleteness,
+};
+use ryo_language::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+use ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort as Fillers, NamedFills,
+};
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::manifest::types::{
+    ManifestReader, ProjectRequest, Resolved, Support,
+};
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+};
+use ryo_language::connection::errors::{ProjectError, WalkError};
+use ryo_language::connection::types::{
+    Coverage, FileCompleteness, FileRelation, Fill, FillCompleteness, ProjectUse, Recognition,
+    WalkRequest,
 };
 use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::project::interface::{NoPerFileProject, PerFileHandle, ProjectEntrySource};
+use ryo_language::project::service::absent;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::schema::{Function, FunctionRow};
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
+use ryo_relations::terms::types::{AbsenceCause, UnknownName};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::types::Count;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_tree::tree_read::types::KindBits;
 
 macro_rules! all_but_function_entry {
     (function $row:ident) => {};
@@ -33,7 +59,7 @@ macro_rules! no_manifests {
         engine { $( $engine:tt )* }
     ) => {
         $(
-            fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
+            fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
                 absent(AbsenceCause::NoManifests)
             }
         )*
@@ -42,19 +68,23 @@ macro_rules! no_manifests {
 
 struct CompleteLanguage;
 
-struct FunctionItem<I> { instruments: I }
+struct FunctionItem<I> {
+    instruments: I,
+}
 
 ryo_language::fills! {
-    FunctionItem<I> => Function, file<'f>(<CompleteLanguage as ryo_language::Fillers>::File<'f>) |_file, _words, _rows| {}
+    FunctionItem<I> => Function, file<'f>(<CompleteLanguage as ryo_language::connection::concepts::fillers::interface::FillersServicePort>::File<'f>) |_file, _words, _rows| {}
 }
 
 impl Fillers for CompleteLanguage {
     type Instruments = Off;
-    fn instruments(&self) -> &Self::Instruments { &Off }
+    fn instruments(&self) -> &Self::Instruments {
+        &Off
+    }
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
 
-    ryo_language::each_relation!(all_but_function);
+    ryo_relations::each_relation!(all_but_function);
 
     fn function(
         &self,
@@ -63,7 +93,15 @@ impl Fillers for CompleteLanguage {
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        FillDispatch::filled(&FunctionItem { instruments: self.instruments().clone() }, file, words, demand, rows)
+        FillDispatch::filled(
+            &FunctionItem {
+                instruments: self.instruments().clone(),
+            },
+            file,
+            words,
+            demand,
+            rows,
+        )
     }
 
     fn completeness(_: &Self::File<'_>) -> FileCompleteness {
@@ -118,12 +156,8 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for CompleteLanguage {
-    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
-        &'a Self,
-        &'a mut Tree,
-        &'a mut Self::Scratch,
-        &'a mut V,
-    )>;
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = ();
 
@@ -166,13 +200,8 @@ impl WalkProviderServicePort for CompleteLanguage {
     }
 }
 
-impl<Tree: TreeRead,V: ParsedVisitServicePort<CompleteLanguage>> WalkUseCase
-    for WalkUseCaseImpl<(
-        &CompleteLanguage,
-        &mut Tree,
-        &mut (),
-        &mut V,
-    )>
+impl<Tree: TreeRead, V: ParsedVisitServicePort<CompleteLanguage>> WalkUseCase
+    for WalkUseCaseImpl<(&CompleteLanguage, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
@@ -184,7 +213,9 @@ impl ProjectUseCase for CompleteLanguage {
 
     type PerFile = NoPerFileProject;
 
-    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] { observed.as_slice() }
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
+        observed.as_slice()
+    }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
         PerFileHandle::Unsupported
@@ -206,7 +237,7 @@ impl ProjectUseCase for CompleteLanguage {
         Ok(Resolved::default())
     }
 
-    ryo_language::each_relation!(no_manifests);
+    ryo_relations::each_relation!(no_manifests);
 }
 
 fn main() {}

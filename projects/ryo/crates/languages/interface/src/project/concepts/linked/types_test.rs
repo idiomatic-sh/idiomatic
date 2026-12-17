@@ -1,15 +1,19 @@
 //! Unit tests for `LinkedProject` storage helpers and `Debug`.
 use super::types::LinkedProject;
+use crate::author::types::{EntryObservation, ObservedEntries};
 use crate::author::types::{ManifestName, PrimaryFileRole, SourcePath};
 use crate::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
 use crate::connection::errors::ProjectError;
 use crate::project::interface::{NoPerFileProject, ProjectUseCase};
+use crate::project::interface::{PerFileHandle, ProjectEntrySource};
 use crate::project::service as project;
-use crate::{EntryObservation, ObservedEntries, PerFileHandle, ProjectEntrySource};
 use instrumentation::{Instruments, Off};
-use ryo_relations::catalog::schema::{AnalyzedSource, FilePackage, ManifestDiagnostic, ModuleIdentity, PackageDependency, ProjectNamespaceMembership, SourceDependency, WorkspaceMember};
+use ryo_relations::catalog::schema::{
+    AnalyzedSource, FilePackage, ManifestDiagnostic, ModuleIdentity, PackageDependency,
+    ProjectNamespaceMembership, SourceDependency, WorkspaceMember,
+};
 use ryo_relations::terms::types::AbsenceCause;
 
 struct EmptyProjectUseCase;

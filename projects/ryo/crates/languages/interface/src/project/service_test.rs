@@ -3,15 +3,17 @@ use super::interface::ProjectEntryServicePort;
 use super::service;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author_fixture;
 use crate::author::types::{
     ByteSlice, GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
 };
+use crate::author::types::{FilePath, ProjectEntries};
+use crate::author::types_test::author_fixture;
 use crate::connection::concepts::manifest::types::{ManifestInput, ProjectRequest, SupportAnswer};
-use crate::{
-    FilePath, ManifestDispatcher, ManifestItem as _, ManifestRoute, ManifestSink, ProjectEntries,
-    ProjectEntrySource, ProjectFileRows,
-};
+use crate::connection::concepts::manifest::types::{ManifestItem as _, ManifestSink};
+use crate::connection::concepts::project_rows::types::ProjectFileRows;
+use crate::project::concepts::linked::interface::ManifestRoute;
+use crate::project::concepts::linked::types::ManifestDispatcher;
+use crate::project::interface::ProjectEntrySource;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::catalog::schema::{WorkspaceMember, WorkspaceMemberRow};

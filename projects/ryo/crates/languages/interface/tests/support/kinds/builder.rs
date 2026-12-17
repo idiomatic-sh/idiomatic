@@ -1,11 +1,12 @@
 //! Requests for the shared language author operations.
 use crate::language_capture;
 use ryo_language::author::concepts::kind_index::interface::KindIndexServicePort as _;
-use ryo_language::{NameText, WalkKinds};
+use ryo_language::connection::concepts::vocabulary::types::WalkKinds;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
+use ryo_table::table::types::NameText;
 
 /// A grammar can assign several codes the same spelling.
 pub(crate) struct KindReplay;

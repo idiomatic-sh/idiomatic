@@ -6,19 +6,22 @@ use super::types::Diagnostics;
 use crate::author::concepts::builders::service_test as builders;
 use crate::author::concepts::element_reads::service_test as reads;
 use crate::author::types::SyntaxCompleteness;
-use crate::{Dictionaries as _, FileDiagnostics, FileTrees as _, TreeRead as _};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_relations::catalog::schema::SyntaxErrorRow;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::Symbol;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::table::types::{Count, Offset};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::DiagnosticRows as FileDiagnostics;
 use ryo_tree::tree_read::types::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
 use ryo_tree::tree_reports::interface::TreeReportsServicePort as TreeText;
+use ryo_tree::trees::interface::TreesServicePort as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -133,7 +136,7 @@ fn completeness_follows_the_impact_of_the_reports() {
         "incomplete impact makes lexical stream incomplete"
     );
 
-    let mut tree = crate::testing::trees::factory::new(Off).empty();
+    let mut tree = crate::author::types_test::fixture_trees::new(Off).empty();
     let sink = tree.writer(Count::from(4_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0_u32));
     sink.diagnose_with_metadata(
@@ -250,7 +253,7 @@ fn check(service: &impl DiagnosticsServicePort, probe: BatchProbe) {
     let file = FileId::from(7);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
     let mut rows = Kept::default();
-    let mut tree = crate::testing::trees::factory::new(Off).empty();
+    let mut tree = crate::author::types_test::fixture_trees::new(Off).empty();
     rows.0.extend(service.write_diagnostics(
         FileDiagnostics::from(tree.as_ref()),
         file,

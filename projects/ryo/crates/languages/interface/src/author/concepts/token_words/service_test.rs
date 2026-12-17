@@ -3,7 +3,7 @@ use super::interface::TokenWordsServicePort;
 use super::types::TokenSpelling;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use crate::author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 use crate::author::types::ByteSlice;
 use instrumentation::Off;
 use ryo_relations::cells::types::{Name, NamePlace};

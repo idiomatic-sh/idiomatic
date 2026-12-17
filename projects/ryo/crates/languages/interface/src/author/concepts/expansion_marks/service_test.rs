@@ -1,6 +1,6 @@
 //! Restored unit tests for `ExpansionMarksService` and embedded source traversal.
 use super::interface::ExpansionMarksServicePort;
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 
 use crate::author::concepts::builders::interface::BuildersServicePort as _;
 use crate::author::concepts::builders::service_test as builders;

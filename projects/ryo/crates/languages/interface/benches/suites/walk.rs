@@ -7,22 +7,44 @@ use crate::walk_requests::{ParseMemoryReplay, ScratchReplay};
 use crate::{language_capture, numbered_fake, store_table};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_language::{
-    ByteSlice, ByteSpan, ColumnNumber, ColumnSet, Demand, Dictionaries, Element, FactAnswer,
-    FactSource, FieldRequest, FileCompleteness, FileId, FileSummary, FileTrees, HeapBytes,
-    LanguageNaming, LanguageRegistration, NoteRequest, NumberedConsumer, NumberedFile,
-    NumberedWalk, ParseMemory as _, ParseMemorySample, ParseMemoryService, Position, Relation,
-    ScratchShrinkSample, SourcePath, Symbol, SymbolTable as _, SymbolText, Symbols,
-    SyntaxCompleteness, TypedReader as _, VisitRequest, WalkEngine as _, WalkError, WalkRequest,
-    WalkScratch as _, WordRequest,
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::{SymbolText, Symbols};
+use ryo_language::author::types::{ByteSlice, SourcePath, SyntaxCompleteness};
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use ryo_language::connection::concepts::language_connection::interface::WalkEngineServicePort as _;
+use ryo_language::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as _,
 };
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::{
+    FactAnswer, FieldRequest, FileCompleteness, LanguageNaming, NoteRequest, VisitRequest,
+    WalkRequest, WordRequest,
+};
+use ryo_language::walk::concepts::numbered::interface::LanguageRegistration;
+use ryo_language::walk::concepts::numbered::schema::NumberedWalk;
+use ryo_language::walk::concepts::parse_memory::interface::ParseMemory as _;
+use ryo_language::walk::concepts::parse_memory::service::ParseMemoryService;
+use ryo_language::walk::concepts::parse_memory::types::{
+    HeapBytes, ParseMemorySample, ScratchShrinkSample,
+};
+use ryo_language::walk::interface::WalkScratch as _;
+use ryo_operators::prepare::types::{ColumnSet, Demand};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::terms::types::Symbol;
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
     ReplayCase, ReplayError,
 };
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{ByteSpan, Position};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_tree::tree_read::types::{Element, FileSummary};
+use ryo_tree::trees::interface::TreesServicePort as FileTrees;
 use std::collections::HashMap;
 use std::hint;
 
@@ -401,8 +423,7 @@ impl NumberedConsumer for NumberedObservation {
                 }),
         );
         self.words.extend_from_slice(file.words);
-        self.notes
-            .extend_from_slice(file.notes.as_ref());
+        self.notes.extend_from_slice(file.notes.as_ref());
         self.visits.push(file.completeness);
     }
 }

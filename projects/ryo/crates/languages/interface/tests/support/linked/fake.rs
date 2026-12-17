@@ -1,18 +1,33 @@
 //! Captured linked adapter for language interface replays.
 use crate::author_fixture;
 use crate::language_capture::FixtureManifest;
+use instrumentation::Instruments;
 use instrumentation::Off;
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::{
-    AbsenceCause, AnalyzedSource, AnalyzedSourceRow, ByteSlice, Bytes, DependencyKind,
-    DependencyOrigin, EntryObservation, FileId, FilePackage, FilePath, Flag, Instruments,
-    ManifestDiagnostic, ManifestName, ManifestReader, Missing, ModuleIdentity, NameText,
-    ObservedEntries, Optionality, PackageDependency, PackageDependencyRow, PerFileHandle,
-    PerFileProject, PerFileSupport, PrimaryFileRole, ProjectEntries, ProjectEntrySource,
-    ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused, Relation, ReportText,
-    Resolved, RowWriter, Rows, SourceDependency, SourcePath, Support, Symbol, SymbolTable as _,
-    Symbols, ToolMessage, WorkspaceMember, WorkspaceMemberRow,
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::{
+    ByteSlice, Bytes, EntryObservation, FilePath, ManifestName, ObservedEntries, PrimaryFileRole,
+    ProjectEntries, SourcePath, ToolMessage,
 };
+use ryo_language::connection::concepts::manifest::types::{
+    ManifestReader, PerFileSupport, ProjectRequest, Refused, Resolved, Support,
+};
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::project::interface::{PerFileHandle, PerFileProject, ProjectEntrySource};
+use ryo_relations::catalog::schema::{
+    AnalyzedSource, AnalyzedSourceRow, FilePackage, ManifestDiagnostic, ModuleIdentity,
+    PackageDependency, PackageDependencyRow, ProjectNamespaceMembership, SourceDependency,
+    WorkspaceMember, WorkspaceMemberRow,
+};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::{FileId, Flag};
+use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::rows::interface::{RowWriter, RowsServicePort as Rows};
+use ryo_relations::terms::types::{
+    AbsenceCause, DependencyKind, DependencyOrigin, Optionality, Symbol,
+};
+use ryo_table::table::types::NameText;
 
 /// Manifest basenames recognized across the four corpora.
 pub(crate) static MANIFEST_NAMES: &[ManifestName] = &[
@@ -230,7 +245,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<PackageDepsReader, _>()
+        ryo_language::project::service::reads_manifests::<PackageDepsReader, _>()
     }
 
     fn workspace_member<Worker>(
@@ -239,7 +254,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<WorkspaceMembersReader, _>()
+        ryo_language::project::service::reads_manifests::<WorkspaceMembersReader, _>()
     }
 
     fn source_dependency<Worker>(
@@ -248,7 +263,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: Instruments,
     {
-        ryo_language::absent(AbsenceCause::NoManifests)
+        ryo_language::project::service::absent(AbsenceCause::NoManifests)
     }
 
     fn analyzed_source<Worker>(
@@ -257,14 +272,14 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: Instruments,
     {
-        ryo_language::absent(AbsenceCause::NoManifests)
+        ryo_language::project::service::absent(AbsenceCause::NoManifests)
     }
 
     fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Self::Derived, Worker>>
     where
         Worker: Instruments,
     {
-        ryo_language::absent(AbsenceCause::NoManifests)
+        ryo_language::project::service::absent(AbsenceCause::NoManifests)
     }
 
     fn module_identity<Worker>(
@@ -273,7 +288,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: Instruments,
     {
-        ryo_language::absent(AbsenceCause::NoManifests)
+        ryo_language::project::service::absent(AbsenceCause::NoManifests)
     }
 
     fn project_namespace_membership<Worker>(
@@ -282,7 +297,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: Instruments,
     {
-        ryo_language::absent(AbsenceCause::NoManifests)
+        ryo_language::project::service::absent(AbsenceCause::NoManifests)
     }
 
     fn manifest_diagnostic<Worker>(
@@ -291,7 +306,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: Instruments,
     {
-        ryo_language::absent(AbsenceCause::NoManifests)
+        ryo_language::project::service::absent(AbsenceCause::NoManifests)
     }
 }
 

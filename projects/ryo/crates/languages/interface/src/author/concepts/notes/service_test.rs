@@ -3,7 +3,7 @@ use super::interface::NotesServicePort;
 use super::types::Noted;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 use crate::author::types::NameNote;
 use instrumentation::Off;
 use ryo_relations::terms::types::Symbol;

@@ -1,11 +1,13 @@
 //! Record spelling policy calls made by a typed reader.
 use crate::author_fixture;
-use crate::subject::{
-    ByteSlice, Count, KindBits, NameText, Offset, PlaceLookup, Symbol, SymbolTable, SymbolText,
-    Symbols,
-};
+use crate::subject::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
+use crate::subject::author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
+use crate::subject::author::types::ByteSlice;
 use instrumentation::Off;
 use ryo_relations::cells::types::{Name, NamePlace};
+use ryo_relations::terms::types::Symbol;
+use ryo_table::table::types::{Count, NameText, Offset};
+use ryo_tree::tree_read::types::KindBits;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},

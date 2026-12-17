@@ -1,16 +1,26 @@
 //! Local `ProjectUseCase` doubles and `RowWriter` sink for `ryo_language` contract suites.
 use crate::subject;
+use crate::subject::author::concepts::symbol_table::types::Symbols;
+use crate::subject::author::types::{
+    Bytes, DependencyFingerprint, EntryObservation, FilePath, ManifestName, ObservedEntries,
+    ObservedEntryState, PrimaryFileRole, ProjectDependency, ProjectDependencyState, ProjectEntries,
+    SourcePath, ToolMessage,
+};
+use crate::subject::connection::concepts::manifest::types::{
+    ManifestReader, ProjectRequest, Refused, Resolved, Support,
+};
+use crate::subject::connection::errors::ProjectError;
 use crate::subject::project::interface::ProjectUseCase;
-use crate::subject::{
-    AbsenceCause, Bytes, DependencyFingerprint, EntryObservation, FileId, FilePath, ManifestName,
-    ManifestReader, Missing, ObservedEntries, ObservedEntryState, PrimaryFileRole,
-    ProjectDependency, ProjectDependencyState, ProjectEntries, ProjectError, ProjectRequest,
-    Refused, ReportText, Resolved, RowWriter, Rows, SourcePath, Support, Symbols, ToolMessage,
-    WorkspaceMember, WorkspaceMemberRow, absent,
-};
-use ryo_language::{
-    Instruments, PerFileHandle, PerFileProject, PerFileSupport, ProjectEntrySource, Relation,
-};
+use crate::subject::project::service::absent;
+use instrumentation::Instruments;
+use ryo_language::connection::concepts::manifest::types::PerFileSupport;
+use ryo_language::project::interface::{PerFileHandle, PerFileProject, ProjectEntrySource};
+use ryo_relations::catalog::schema::{WorkspaceMember, WorkspaceMemberRow};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::rows::interface::{RowWriter, RowsServicePort as Rows};
+use ryo_relations::terms::types::AbsenceCause;
 use std::sync::{Arc, Mutex};
 
 /// Manifest basename recognized by `FixtureProject`.
@@ -66,7 +76,7 @@ macro_rules! project_skip_workspace_member {
     };
     (@one workspace_member WorkspaceMember) => {};
     (@one $module:ident $variant:ident) => {
-        fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
+        fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
             absent(AbsenceCause::NoManifests)
         }
     };
@@ -294,10 +304,10 @@ impl ProjectUseCase for FixtureProject {
     where
         Worker: Instruments,
     {
-        subject::reads_manifests::<FixtureMembers, _>()
+        subject::project::service::reads_manifests::<FixtureMembers, _>()
     }
 
-    ryo_language::each_relation!(project_skip_workspace_member);
+    ryo_relations::each_relation!(project_skip_workspace_member);
 }
 
 /// Concrete `RowWriter` sink collecting `WorkspaceMemberRow` rows and partial reports.
@@ -355,4 +365,4 @@ macro_rules! sink_impls {
     };
 }
 
-ryo_language::each_relation!(sink_impls);
+ryo_relations::each_relation!(sink_impls);

@@ -26,17 +26,17 @@ use super::types::{
     ByteSlice, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
     SourcePath,
 };
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 
-use crate::FrozenDictionary;
+use crate::author::concepts::shape_classes::interface::ShapeClassesServicePort as _;
+use crate::author::concepts::shapes::interface::ShapesServicePort as _;
+use crate::project::concepts::inputs::interface::ProjectInputsServicePort as _;
 use crate::walk::interface::AuthorServicePort;
-use crate::{
-    Dictionaries as _, ProjectInputsServicePort as _, ShapeClassesServicePort as _,
-    ShapesServicePort as _,
-};
 use instrumentation::Off;
 use ryo_relations::terms::types::Symbol;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::table::types::{CellWord, NameText, Offset, Position};
 use ryo_tree::tree_read::types::KindBits;
@@ -205,7 +205,7 @@ mod words;
 #[cfg(feature = "testing")]
 #[test]
 fn provider_dictionary_fixture_keeps_file_writes_out_of_the_shared_vocabulary() {
-    let dictionaries = crate::testing::dictionaries::factory::new(Off);
+    let dictionaries = ryo_symbols::factory::new(Off);
     let frozen = FrozenDictionary::default();
     let mut file = dictionaries.layer(&frozen);
     let local = TextBytes::from(b"file-local".as_slice());

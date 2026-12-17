@@ -1,21 +1,34 @@
 //! Frozen-sample, digest-diff, named-corpus, and relation-folder contract tests (`tests.tsv:76-78, 102-103`).
 use crate::author_fixture;
 use crate::recorder::PointLog;
-use crate::subject::walk::interface::WalkProviderServicePort;
-use crate::subject::{
-    ByteSlice, Catalog as _, CatalogService, ColumnNumber, ColumnRead as _, FactSource,
-    FieldRequest, FileId, FileRows, LanguageNaming, NamedRequest, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, Position, RowNumber, SourcePath, Symbols, TextId, TypedReader as _,
-    VisitRequest, WalkRequest, WordRequest,
+use crate::subject::CatalogService;
+use crate::subject::author::concepts::symbol_table::types::Symbols;
+use crate::subject::author::types::{ByteSlice, SourcePath};
+use crate::subject::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use crate::subject::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as _,
 };
+use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
+use crate::subject::connection::types::{
+    FieldRequest, FileRows, LanguageNaming, NamedRequest, NoteRequest, VisitRequest, WalkRequest,
+    WordRequest,
+};
+use crate::subject::walk::concepts::numbered::schema::NumberedWalk;
+use crate::subject::walk::interface::WalkProviderServicePort;
 use crate::walk_fixture::FixtureWalk;
 use crate::{store_table, walk_fixture};
 use instrumentation::Off;
-use ryo_language::Element;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::cells::types::FileId;
+use ryo_symbols::lookup::types::TextId;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{Position, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::types::Element;
 use sha2::{Digest as _, Sha256};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

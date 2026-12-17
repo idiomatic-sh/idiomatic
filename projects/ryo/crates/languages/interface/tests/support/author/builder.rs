@@ -2,19 +2,32 @@
 use crate::author_fixture;
 use crate::language_capture;
 use instrumentation::Off;
-use ryo_language::Decoded;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 
-use ryo_language::{
-    Builders as _, ByteSlice, ElementReads as _, Elements, ExpansionMarks as _, FirstToken,
-    FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowStepKind, KindBits, NameNote, NameStart,
-    NameText, Names as _, Noted, Notes as _, Offset, Position, ReportText, ResolvedTarget,
-    SourcePath, Symbol, SymbolTable as _, SymbolText, Symbols, TableBuilder, Targets as _,
-    WrittenTarget,
-};
+use ryo_language::author::concepts::builders::interface::BuildersServicePort as _;
+use ryo_language::author::concepts::decoded::types::{FloatBits, FloatBuffer};
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
+use ryo_language::author::concepts::element_reads::types::{Elements, FirstToken, TableBuilder};
+use ryo_language::author::concepts::expansion_marks::interface::ExpansionMarksServicePort as _;
+use ryo_language::author::concepts::flow::interface::FlowServicePort as _;
+use ryo_language::author::concepts::flow::types::{FlowEdgeKind, FlowStepKind};
+use ryo_language::author::concepts::names::interface::NamesServicePort as _;
+use ryo_language::author::concepts::names::types::NameStart;
+use ryo_language::author::concepts::notes::interface::NotesServicePort as _;
+use ryo_language::author::concepts::notes::types::Noted;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::{SymbolText, Symbols};
+use ryo_language::author::concepts::targets::interface::TargetsServicePort as _;
+use ryo_language::author::concepts::targets::types::{ResolvedTarget, WrittenTarget};
+use ryo_language::author::types::{ByteSlice, NameNote, SourcePath};
+use ryo_relations::row_writer::types::ReportText;
+use ryo_relations::terms::types::Symbol;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
+use ryo_table::table::types::{NameText, Offset, Position};
+use ryo_tree::tree_read::types::KindBits;
 
 /// Resolve a written link against the source path, retaining query and fragment exactly.
 pub(crate) struct TargetReplay;

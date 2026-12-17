@@ -1,25 +1,52 @@
 //! Captured numbered adapter for language interface replays.
 use crate::language_capture::{FixtureEvent, FixtureFile};
 use instrumentation::Instruments;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::{Bytes, FixedNames, SourcePath, SyntaxCompleteness};
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use ryo_language::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+use ryo_language::connection::concepts::file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
+use ryo_language::connection::concepts::fill_item::interface::FillItemServicePort as FillItem;
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort as Fillers, NamedFills,
+};
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
 use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds,
 };
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
-use ryo_language::{
-    AbsenceCause, ByteSpan, Bytes, Catalog as _, CatalogService, Cells as _, CellsService,
-    Coverage, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, Dictionaries,
-    Expansions, FactSource, FieldCode, FileCompleteness, FileId, FileNotes, FileRelation, Fill,
-    FillCompleteness, FillDispatch, FillItem, Fillers, FixedNames, KindBits, NameText, NamedFills,
-    NoSyntaxRenderer, NumberedConsumer, NumberedFile, Offset, OptionalCapability, ParsedFile,
-    ParsedVisitServicePort, Position, ProjectUse, Recognition, Relation, Rows, SourcePath,
-    SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill, TextCarriage, TokenLink,
-    TokenLinkRow, TreeImpact, TreeRead, UnknownName, WalkError, WalkFactoryServicePort,
-    WalkRequest, WalkScratch, WalkVocabulary,
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::{
+    Coverage, FileCompleteness, FileRelation, Fill, FillCompleteness, ProjectUse, Recognition,
+    WalkRequest,
 };
+use ryo_language::walk::interface::{WalkFactoryServicePort, WalkScratch};
+use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
+use ryo_language::{CatalogService, CellsService};
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::schema::{TokenLink, TokenLinkRow};
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::cells::interface::CellsServicePort as _;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
+use ryo_relations::terms::types::{AbsenceCause, Symbol, UnknownName};
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{ByteSpan, NameText, Offset, Position};
 use ryo_table::table::types::{Count, ShapeColumn};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_tree::tree_read::types::{
+    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FieldCode, KindBits, TreeImpact,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 

@@ -1,36 +1,46 @@
 //! Unit tests for `NumberedWalk` validation and walk error mapping.
 use super::schema::NumberedWalk;
-use crate::author::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author_fixture;
+use crate::author::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, FixedNames, FixedWord, SourcePath};
+use crate::author::types_test::author_fixture;
 use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
 use crate::connection::concepts::file_visit::types::ParsedFile;
+use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
+use crate::connection::concepts::fixed::interface::FixedServicePort as _;
 use crate::connection::concepts::language_connection::interface::WalkEngine as _;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
 };
 use crate::connection::errors::WalkError;
-use crate::connection::interface::{Connection as _, Fillers, NoSyntaxRenderer};
 
+use crate::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use crate::connection::concepts::fillers::interface::{FileNotes, NamedFills};
+use crate::connection::concepts::language_connection::interface::NumberedReaderServicePort as NumberedReader;
+use crate::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as TypedReader,
+};
+use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::types::{
     Coverage, FieldRequest, FileCompleteness, FileRelation, FillCompleteness, LanguageNaming,
     NoteRequest, ProjectUse, Recognition, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
-use crate::{
-    Dictionaries as _, FactSource, FieldCode, FileNotes, NamedFills, NumberedConsumer,
-    NumberedFile, NumberedReader, TableFill, TextBytes, TreeRead, TypedReader,
-};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{Count, NameText, Offset};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_tree::tree_read::types::FieldCode;
 use ryo_tree::tree_read::types::KindBits;
 use std::path::Path;
 use std::sync::Arc;
@@ -70,14 +80,14 @@ macro_rules! stub_walk {
             fn fills_are_complete(_: &()) -> FillCompleteness {
                 FillCompleteness::Complete
             }
-            fn named<Sink>() -> crate::NamedFills<Self, Sink>
+            fn named<Sink>() -> crate::connection::concepts::fillers::interface::NamedFills<Self, Sink>
             where
-                Sink: crate::TableFill + ?Sized,
+                Sink: ryo_table::table_fill::interface::TableFillServicePort + ?Sized,
             {
-                crate::NamedFills::Unsupported
+                crate::connection::concepts::fillers::interface::NamedFills::Unsupported
             }
-            fn notes() -> crate::FileNotes<Self> {
-                crate::FileNotes::Absent
+            fn notes() -> crate::connection::concepts::fillers::interface::FileNotes<Self> {
+                crate::connection::concepts::fillers::interface::FileNotes::Absent
             }
             fn spells(&self, kind: KindBits) -> TextCarriage {
                 if u16::from(kind) == 2_u16 {
@@ -100,7 +110,7 @@ macro_rules! stub_walk {
         }
 
         impl WalkProviderServicePort for $name {
-            type UseCase<'a, Tree: crate::TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+            type UseCase<'a, Tree: ryo_tree::tree_read::interface::TreeReadServicePort, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
                 &'a Self,
                 &'a mut Tree,
                 &'a mut Self::Scratch,
@@ -109,7 +119,7 @@ macro_rules! stub_walk {
 
             type Scratch = ();
             const KIND_COUNT: Count =
-                crate::Count(4_usize);
+                ryo_table::table::types::Count(4_usize);
             fn capabilities(&self) -> &'static [OptionalCapability] {
                 &[]
             }
@@ -139,7 +149,7 @@ macro_rules! stub_walk {
             }
         }
 
-        impl<Tree: crate::TreeRead,V: ParsedVisitServicePort<$name>> WalkUseCase
+        impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort,V: ParsedVisitServicePort<$name>> WalkUseCase
             for WalkUseCaseImpl<(&$name, &mut Tree, &mut (), &mut V)>
         {
             fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -173,7 +183,7 @@ fn a_parser_failure_propagates_library_error_through_numbered_walk() {
         ryo_symbols::factory::new(Off),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
-        crate::testing::trees::factory::new(Off),
+        crate::author::types_test::fixture_trees::new(Off),
     ))
     .expect("valid vocabulary constructs NumberedWalk");
     let mut reader = walk.open();
@@ -213,7 +223,7 @@ fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
         ryo_symbols::factory::new(Off),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
-        crate::testing::trees::factory::new(Off),
+        crate::author::types_test::fixture_trees::new(Off),
     ))
     .expect("valid vocabulary constructs NumberedWalk");
     let mut reader = walk.open();
@@ -468,7 +478,7 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
         ryo_symbols::factory::new(kit.clone()),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
-        crate::testing::trees::factory::new(kit.clone()),
+        crate::author::types_test::fixture_trees::new(kit.clone()),
     ))
     .expect("register");
     let mut reader = walk.open_typed();
@@ -538,7 +548,7 @@ fn each_open_owns_one_worker_and_reuses_it_across_files() {
         ryo_symbols::factory::new(kit.clone()),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
-        crate::testing::trees::factory::new(kit.clone()),
+        crate::author::types_test::fixture_trees::new(kit.clone()),
     ))
     .expect("register");
     assert_eq!(created.load(Ordering::SeqCst), 1, "one metadata instance");
@@ -605,7 +615,7 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
             ryo_symbols::factory::new(kit.clone()),
             || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
             kit.clone(),
-            crate::testing::trees::factory::new(kit.clone()),
+            crate::author::types_test::fixture_trees::new(kit.clone()),
         ))
         .expect("initial metadata valid");
         assert!(matches!(walk.try_worker(), Err(WalkError::WorkerMismatch)));
@@ -633,7 +643,7 @@ fn explicit_vocabulary_reads_still_execute_the_registered_provider() {
         ryo_symbols::factory::new(kit.clone()),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
-        crate::testing::trees::factory::new(kit.clone()),
+        crate::author::types_test::fixture_trees::new(kit.clone()),
     ))
     .expect("register");
     let _reader = walk.open_typed();
@@ -654,7 +664,7 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
             ryo_symbols::factory::new(kit.clone()),
             || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
             kit.clone(),
-            crate::testing::trees::factory::new(kit.clone()),
+            crate::author::types_test::fixture_trees::new(kit.clone()),
         ))
         .expect("construct walk")
     };
@@ -692,14 +702,15 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
                 visited = true;
                 assert_eq!(file.words.len(), 1);
                 assert_eq!(
-                    file.words.first() != Some(&crate::Symbol::NO_SYMBOL),
+                    file.words.first() != Some(&ryo_relations::terms::types::Symbol::NO_SYMBOL),
                     carries
                 );
                 let fixed =
                     dictionaries.intern(file.fact_words, TextBytes::from(expected.as_slice()));
                 assert_eq!(
                     fixed,
-                    crate::connection::concepts::fixed::factory::new(instrumentation::Off).fixed(&walk.vocabulary().fixed, FixedWord::from(0_u32))
+                    crate::connection::concepts::fixed::factory::new(instrumentation::Off)
+                        .fixed(&walk.vocabulary().fixed, FixedWord::from(0_u32))
                 );
             })
             .expect("visit configured walk");
@@ -724,7 +735,7 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
         ryo_symbols::factory::new(kit.clone()),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
-        crate::testing::trees::factory::new(kit.clone()),
+        crate::author::types_test::fixture_trees::new(kit.clone()),
     ))
     .expect("construct walk");
     let mut reader = walk.open();

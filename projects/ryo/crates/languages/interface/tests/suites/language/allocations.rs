@@ -1,29 +1,57 @@
 //! DHAT allocation comparison proving `NumberedWalk` reading allocates no more blocks than its parser library (`tests.tsv:50`).
 use crate::author_fixture;
 use crate::store_table;
-use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
-use crate::subject::{
-    AbsenceCause, ByteSlice, Cells as _, CellsService, ColumnNumber, ColumnRead as _, Count,
-    Coverage, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, Dictionary,
-    EmbeddedMapping, EmbeddedText, Expansions, FactAnswer, FactSource, FieldNames, FieldRequest,
-    FileCompleteness, FileId, FileRelation, Fill, FillCompleteness, FillExtent, Fillers,
-    FixedNames, Function, FunctionRow, KindBits, LanguageNaming, NameText, NoteRequest,
-    NumberedConsumer, NumberedFile, NumberedWalk, Offset, OptionalCapability,
-    ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, Position, ProjectUse,
-    Recognition, Relation, RowNumber, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
-    Symbols, SyntaxAcceptance, SyntaxCompleteness, TextCarriage, TreeImpact, TypedReader as _,
-    UnknownName, VisitRequest, WalkError, WalkKinds, WalkRequest, WalkVocabulary, WordRequest,
+use crate::subject::CellsService;
+use crate::subject::author::concepts::symbol_table::types::Symbols;
+use crate::subject::author::types::{ByteSlice, FixedNames, SourcePath, SyntaxCompleteness};
+use crate::subject::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use crate::subject::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+use crate::subject::connection::concepts::file_visit::types::ParsedFile;
+use crate::subject::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use crate::subject::connection::concepts::source_words::types::SourceWords;
+use crate::subject::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as _,
 };
+use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
+use crate::subject::connection::concepts::vocabulary::types::{
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
+};
+use crate::subject::connection::errors::WalkError;
+use crate::subject::connection::types::{
+    Coverage, FactAnswer, FieldRequest, FileCompleteness, FileRelation, Fill, FillCompleteness,
+    FillExtent, LanguageNaming, NoteRequest, ProjectUse, Recognition, VisitRequest, WalkRequest,
+    WordRequest,
+};
+use crate::subject::walk::concepts::numbered::schema::NumberedWalk;
+use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use dhat::Profiler;
 use instrumentation::Off;
-use ryo_language::{
-    FieldCode, FileColumns, FileSummary, FileTrees as _, NamedFills, NoSyntaxRenderer, TableFill,
-    TreeRead,
-};
+use ryo_language::connection::concepts::fillers::interface::NamedFills;
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::schema::{Function, FunctionRow};
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::cells::interface::CellsServicePort as _;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
+use ryo_relations::terms::types::{AbsenceCause, Symbol, UnknownName};
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{Count, NameText, Offset, Position, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_tree::tree_read::types::{
+    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, EmbeddedMapping, EmbeddedText, KindBits,
+    SyntaxAcceptance, TreeImpact,
+};
+use ryo_tree::tree_read::types::{FieldCode, FileColumns, FileSummary};
+use ryo_tree::trees::interface::TreesServicePort as _;
 
 /// Number of paired warm-up iterations before measuring.
 const WARMUPS: usize = 3;
@@ -68,12 +96,12 @@ ryo_language::fills! {
         for index in 0..usize::from(FileSummary::from(file.tree).elements) {
             if file.greedy { drop(std::hint::black_box(Box::new(0_u8))); }
             let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-            if ryo_language::Element::from((file.tree,at)).kind == KindBits::from(KIND_TOKEN) {
+            if ryo_tree::tree_read::types::Element::from((file.tree,at)).kind == KindBits::from(KIND_TOKEN) {
                 rows.write(FunctionRow {
                     id: CellsService.node_id(file.file, at),
                     name: Symbol::from(1_u32),
                     file: file.file,
-                    span: ryo_language::Element::from((file.tree,at)).span,
+                    span: ryo_tree::tree_read::types::Element::from((file.tree,at)).span,
                 });
             }
         }
@@ -107,7 +135,7 @@ impl Fillers for AllocatingLanguage {
     }
     type File<'f> = AllocatingFile<'f>;
     type Renderer = NoSyntaxRenderer;
-    ryo_language::each_relation!(all_but_function);
+    ryo_relations::each_relation!(all_but_function);
 
     fn named<Sink>() -> NamedFills<Self, Sink>
     where
@@ -118,7 +146,7 @@ impl Fillers for AllocatingLanguage {
 
     compact_methods! {
         fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ryo_language::FillDispatch::filled(&FunctionFiller { instruments: Off }, file, words, demand, rows)
+            ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::filled(&FunctionFiller { instruments: Off }, file, words, demand, rows)
         }
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
@@ -127,8 +155,8 @@ impl Fillers for AllocatingLanguage {
             if relation == Relation::Function { Coverage::Answers } else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
         fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
-        fn notes() -> ryo_language::FileNotes<Self> {
-            ryo_language::FileNotes::Absent
+        fn notes() -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+            ryo_language::connection::concepts::fillers::interface::FileNotes::Absent
         }
         fn spells(&self, kind: KindBits) -> TextCarriage {
             if kind == KindBits::from(KIND_TOKEN) { TextCarriage::Carries } else { TextCarriage::Omitted }

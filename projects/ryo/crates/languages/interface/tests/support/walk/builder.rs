@@ -5,15 +5,19 @@ use crate::language_capture;
 use crate::language_capture::{FixtureEvent, FixtureFile};
 use crate::numbered_fake::BatchWalkFactory;
 use instrumentation::Off;
-use ryo_language::walk::service::FillKeyService;
-use ryo_language::{
-    Column, Count, HeapBytes, LanguageConnection, ParseMemoryError, ParseMemoryMultiplier,
-    ParseMemoryReport, ScratchShrinkError, ScratchShrinkReport, TokenLinkColumn,
+use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
+use ryo_language::walk::concepts::parse_memory::errors::{ParseMemoryError, ScratchShrinkError};
+use ryo_language::walk::concepts::parse_memory::types::{
+    HeapBytes, ParseMemoryMultiplier, ParseMemoryReport, ScratchShrinkReport,
 };
+use ryo_language::walk::service::FillKeyService;
+use ryo_relations::catalog::schema::TokenLinkColumn;
+use ryo_relations::catalog::types::Column;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
+use ryo_table::table::types::Count;
 use std::collections::HashMap;
 
 /// Select one typed arm in the supplied declaration order without invoking a provider.
@@ -191,7 +195,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
             project: ConnProject,
             dictionaries: ryo_symbols::factory::new(kit.clone()),
             instruments: kit.clone(),
-            register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
+            register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;
         let expected = std::str::from_utf8(capture.file("report.txt.capture")?)
@@ -287,7 +291,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
             project: ConnProject,
             dictionaries: ryo_symbols::factory::new(kit.clone()),
             instruments: kit.clone(),
-            register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
+            register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;
         let expected = std::str::from_utf8(capture.file("report.txt.capture")?)

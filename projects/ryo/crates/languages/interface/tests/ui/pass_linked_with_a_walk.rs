@@ -1,18 +1,40 @@
 //! linked_with_a_walk: the compiler accepts this.
 use instrumentation::Off;
-use ryo_language::{
-    AbsenceCause, Count, Coverage, EntryObservation, Expansions, FLOAT_TEXT_BYTES,
-    FileCompleteness, FileNotes, FileRelation, FillCompleteness, Fillers, KindBits, ManifestName,
-    ManifestReader, NamedFills, NoPerFileProject, NoSyntaxRenderer, ObservedEntries,
-    OptionalCapability, ParseConfigurationIdentity, ParsedVisitServicePort, PerFileHandle,
-    PrimaryFileRole, ProjectEntrySource, ProjectError, ProjectRequest, ProjectUse, Recognition,
-    Relation, Resolved, SkippedDirectory, SourcePath, SourceWords, Support, SyntaxCompleteness,
-    TableFill, TextCarriage, TreeRead, UnknownName, WalkError, WalkRequest, WalkVocabulary, absent,
+use ryo_language::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
+use ryo_language::author::types::{
+    EntryObservation, ManifestName, ObservedEntries, PrimaryFileRole, SourcePath,
+    SyntaxCompleteness,
+};
+use ryo_language::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort as Fillers, NamedFills,
+};
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::manifest::types::{
+    ManifestReader, ProjectRequest, Resolved, Support,
+};
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+};
+use ryo_language::connection::errors::{ProjectError, WalkError};
+use ryo_language::connection::types::{
+    Coverage, FileCompleteness, FileRelation, FillCompleteness, ProjectUse, Recognition,
+    WalkRequest,
 };
 use ryo_language::project::interface::ProjectUseCase;
+use ryo_language::project::interface::{NoPerFileProject, PerFileHandle, ProjectEntrySource};
+use ryo_language::project::service::absent;
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::table::interface::TableServicePort as _;
+use ryo_table::table::types::Count;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_tree::tree_read::types::KindBits;
 
 macro_rules! no_manifests {
     (
@@ -21,7 +43,7 @@ macro_rules! no_manifests {
         engine { $( $engine:tt )* }
     ) => {
         $(
-            fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
+            fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
                 absent(AbsenceCause::NoManifests)
             }
         )*
@@ -32,11 +54,13 @@ struct WordsWalk;
 
 impl Fillers for WordsWalk {
     type Instruments = Off;
-    fn instruments(&self) -> &Self::Instruments { &Off }
+    fn instruments(&self) -> &Self::Instruments {
+        &Off
+    }
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
 
-    ryo_language::each_relation!(ryo_language::no_fillers);
+    ryo_relations::each_relation!(ryo_language::no_fillers);
 
     fn completeness(_: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
@@ -86,12 +110,8 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for WordsWalk {
-    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
-        &'a Self,
-        &'a mut Tree,
-        &'a mut Self::Scratch,
-        &'a mut V,
-    )>;
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = ();
 
@@ -134,7 +154,7 @@ impl WalkProviderServicePort for WordsWalk {
     }
 }
 
-impl<Tree: TreeRead,V: ParsedVisitServicePort<WordsWalk>> WalkUseCase
+impl<Tree: TreeRead, V: ParsedVisitServicePort<WordsWalk>> WalkUseCase
     for WalkUseCaseImpl<(&WordsWalk, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -149,7 +169,9 @@ impl ProjectUseCase for WordsProject {
 
     type PerFile = NoPerFileProject;
 
-    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] { observed.as_slice() }
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
+        observed.as_slice()
+    }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
         PerFileHandle::Unsupported
@@ -171,11 +193,10 @@ impl ProjectUseCase for WordsProject {
         Ok(Resolved::default())
     }
 
-    ryo_language::each_relation!(no_manifests);
+    ryo_relations::each_relation!(no_manifests);
 }
 
 fn main() {
-
     let tables = ryo_table::factory::new(Off, IndexSpare::default());
     let trees = ryo_tree::factory::new(Off, tables.row_lookup());
     let linked = ryo_language::link!(
@@ -184,7 +205,7 @@ fn main() {
         project: WordsProject,
         dictionaries: ryo_symbols::factory::new(Off),
         instruments: Off,
-        register: &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService,trees),
+        register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::SymbolTableService,trees),
     )
     .expect("words links");
     assert_eq!(linked.name().as_ref(), "words");

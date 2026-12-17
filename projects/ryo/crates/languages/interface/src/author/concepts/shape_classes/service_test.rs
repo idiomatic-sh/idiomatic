@@ -2,7 +2,7 @@
 use super::interface::ShapeClassesServicePort;
 use crate::author::concepts::shapes::interface::ShapesServicePort as _;
 use crate::author::concepts::{keys, shapes};
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 
 use crate::author::concepts::builders::interface::BuildersServicePort as _;
 

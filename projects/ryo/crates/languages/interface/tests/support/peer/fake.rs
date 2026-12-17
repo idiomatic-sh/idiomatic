@@ -1,16 +1,31 @@
 //! Second local language double with distinct vocabulary and shared skip directory.
 use crate::recorder::PointLog;
-use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
-use crate::subject::{
-    AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FieldNames, FileCompleteness,
-    FileRelation, FillCompleteness, Fillers, FixedNames, KindBits, NameText, Offset,
-    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, ProjectUse,
-    ReasonName, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
-    SyntaxCompleteness, TextCarriage, UnknownName, UnknownReason, WalkError, WalkKinds,
-    WalkRequest, WalkVocabulary,
+use crate::subject::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
+use crate::subject::author::types::{FixedNames, SourcePath, SyntaxCompleteness};
+use crate::subject::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+use crate::subject::connection::concepts::file_visit::types::ParsedFile;
+use crate::subject::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use crate::subject::connection::concepts::source_words::types::SourceWords;
+use crate::subject::connection::concepts::vocabulary::types::{
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
 };
+use crate::subject::connection::errors::WalkError;
+use crate::subject::connection::types::{
+    Coverage, FileCompleteness, FileRelation, FillCompleteness, ProjectUse, Recognition,
+    WalkRequest,
+};
+use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::walk_fixture::{SECOND_SKIP, SHARED_SKIP};
-use ryo_language::{FieldCode, FileNotes, NamedFills, NoSyntaxRenderer, TableFill, TreeRead};
+use ryo_language::connection::concepts::fillers::interface::{FileNotes, NamedFills};
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::terms::types::{AbsenceCause, ReasonName, UnknownName, UnknownReason};
+use ryo_table::table::types::{Count, NameText, Offset};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_tree::tree_read::types::FieldCode;
+use ryo_tree::tree_read::types::KindBits;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -49,7 +64,7 @@ impl Fillers for SecondWalk {
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
 
-    ryo_language::each_relation!(ryo_language::no_fillers);
+    ryo_relations::each_relation!(ryo_language::no_fillers);
 
     fn completeness(&(): &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {

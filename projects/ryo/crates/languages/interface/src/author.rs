@@ -4,7 +4,7 @@ pub mod concepts;
 pub mod errors;
 #[cfg(test)]
 mod errors_test;
-pub(crate) mod factory;
+pub mod factory;
 pub mod schema;
 #[cfg(test)]
 mod schema_test;
@@ -13,4 +13,4 @@ mod service;
 pub(crate) mod service_test;
 pub mod types;
 #[cfg(test)]
-mod types_test;
+pub(crate) mod types_test;

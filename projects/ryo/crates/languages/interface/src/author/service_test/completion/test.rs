@@ -1,7 +1,7 @@
 //! Restored unit tests for table completion (`name_kind`, `name_field`, `write_fields`, `write_notes`).
 use super::fixtures;
 use crate::author::concepts::builders::interface::BuildersServicePort as _;
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 
 use crate::author::concepts::element_reads::interface::ElementReadsServicePort as _;
 use crate::author::concepts::element_reads::service_test as element_reads;

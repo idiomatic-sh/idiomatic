@@ -1,10 +1,9 @@
 //! Unit tests for `ProjectContextService` sorted lookup, duplicates, and missing states.
 use super::interface::ProjectContextServicePort;
+use crate::author::concepts::files::interface::FilesServicePort as _;
 use crate::author::types::{EntryObservation, FilePath, ObservedEntries, ObservedEntryState};
-use crate::{
-    FilesServicePort as _, PrimaryFileRole, ProjectDependencies, ProjectInputsServicePort as _,
-    SourcePath,
-};
+use crate::author::types::{PrimaryFileRole, ProjectDependencies, SourcePath};
+use crate::project::concepts::inputs::interface::ProjectInputsServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 
@@ -90,10 +89,7 @@ fn both_project_inputs_use_the_recorder_selected_at_registration() {
             .primary_role_from_manifests(SourcePath::from("a"), std::iter::empty()),
         PrimaryFileRole::Source,
     );
-    assert!(std::ptr::eq(
-        inputs.context.receipt(&batch),
-        batch.as_ref()
-    ));
+    assert!(std::ptr::eq(inputs.context.receipt(&batch), batch.as_ref()));
     assert_eq!(
         inputs
             .context

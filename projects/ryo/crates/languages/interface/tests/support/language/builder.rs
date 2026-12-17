@@ -1,12 +1,19 @@
 //! Decoder for captured language requests and their independent count receipts.
 use crate::author_fixture;
 use instrumentation::Off;
-use ryo_language::{
-    ElementReads as _, Elements, FieldCode, KeyStep, KeyWordPush, Keys, Position, PreparedShapes,
-    ProjectInputsServicePort as _, RetainedKeyIndex, ShapeClass, ShapeIndex, ShapeWord,
-    ShapesServicePort as _, StructuralKeySlot, Symbols,
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
+use ryo_language::author::concepts::element_reads::types::Elements;
+use ryo_language::author::concepts::keys::interface::KeysServicePort as Keys;
+use ryo_language::author::concepts::keys::types::{
+    KeyStep, KeyWordPush, RetainedKeyIndex, ShapeWord, StructuralKeySlot,
 };
+use ryo_language::author::concepts::shapes::interface::ShapesServicePort as _;
+use ryo_language::author::concepts::shapes::types::{PreparedShapes, ShapeClass, ShapeIndex};
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::project::concepts::inputs::interface::ProjectInputsServicePort as _;
 use ryo_replay::{Capture, OperationId, ReplayError};
+use ryo_table::table::types::Position;
+use ryo_tree::tree_read::types::FieldCode;
 use ryo_tree::tree_read::types::Flags;
 use std::array::TryFromSliceError;
 

@@ -12,10 +12,14 @@ use super::types::{
     BrokenManifestProbe, HeapBytes, ParseMemoryMultiplier, ParseMemorySample, ScratchShrinkSample,
 };
 use crate::author::types::SyntaxCompleteness;
-use crate::author_fixture;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
+use crate::author::types::{EntryObservation, ObservedEntries};
+use crate::author::types_test::author_fixture;
 use crate::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
 use crate::connection::concepts::file_visit::types::ParsedFile;
+use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use crate::connection::concepts::fillers::interface::{FileNotes, NamedFills};
+use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
@@ -25,26 +29,25 @@ use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
 };
 use crate::connection::errors::{ProjectError, WalkError};
-use crate::connection::interface::{Fillers, NoSyntaxRenderer};
 use crate::connection::types::{
     Coverage, FileCompleteness, FileRelation, FillCompleteness, ProjectUse, Recognition,
     RenderSupport, WalkRequest,
 };
+use crate::project::interface::ProjectEntrySource;
 use crate::project::interface::{NoPerFileProject, PerFileHandle, ProjectUseCase};
 use crate::project::service::absent;
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::walk::service_test::WalkLeafLog;
-use crate::{
-    EntryObservation, FieldCode, FileNotes, NamedFills, ObservedEntries, ProjectEntrySource,
-    TableFill, TreeRead,
-};
 use instrumentation::{Instruments, Off, PointName};
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_table::table::types::{Count, NameText, Offset};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_tree::tree_read::types::FieldCode;
 use ryo_tree::tree_read::types::KindBits;
 use std::path::Path;
 
@@ -291,7 +294,7 @@ where
         project: NoProject,
         dictionaries: ryo_symbols::factory::new(instruments.clone()),
         instruments: instruments.clone(),
-        register: &mut crate::OrdinaryRegistration(crate::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::testing::trees::factory::new(instruments.clone())),
+        register: &mut crate::walk::concepts::numbered::types::OrdinaryRegistration(crate::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::author::types_test::fixture_trees::new(instruments.clone())),
     )
     .expect("fake walk must link cleanly")
 }

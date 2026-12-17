@@ -2,7 +2,7 @@
 use super::interface::KindIndexServicePort;
 use super::service;
 use crate::author::concepts::builders::interface::BuildersServicePort as _;
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 use ryo_table::table::types::NameText;
 
 use crate::author::concepts::element_reads::types::Elements;

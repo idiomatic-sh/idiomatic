@@ -2,12 +2,12 @@
 use crate::author::schema::CheckedNames;
 use crate::author::types::{ByteSlice, SourcePath};
 use crate::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::errors::WalkError;
-use crate::connection::interface::Fillers;
 use crate::connection::types::{FileRelation, ProjectUse, Recognition, WalkRequest};
 use instrumentation::Instruments;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
@@ -143,7 +143,7 @@ pub trait WalkUseCase {
 }
 
 /// Freeze the validated fixed spellings once for every reader of this registration.
-pub(crate) trait AuthorServicePort {
+pub trait AuthorServicePort {
     /// Reserve slot zero for empty text, then assign the names in declaration order.
     fn freeze(&self, names: CheckedNames<'_>) -> FrozenDictionary;
 }

@@ -6,14 +6,30 @@ use crate::project_requests::OwnedRequest;
 use crate::{language_capture, project_requests};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::{
-    AbsenceCause, Bytes, Coverage, EntryObservation, FileId, FileNote, FilePath, LanguageError,
-    LanguagePort as _, LanguagePortService, Languages, LinkedProject, ManifestDispatcher,
-    ManifestInput, ManifestItem as _, ManifestRoute, ManifestSink, ObservedEntries,
-    ObservedEntryState, ProjectAnswer, ProjectEngine as _, ProjectEntries, ProjectError,
-    ProjectFileRows, Relation, Resolved, Rows as _, Symbols, WorkspaceMemberRow,
+use ryo_language::LanguagePortService;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::{
+    Bytes, EntryObservation, FilePath, ObservedEntries, ObservedEntryState, ProjectEntries,
 };
+use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as _;
+use ryo_language::connection::concepts::language_port::types::{FileNote, ProjectAnswer};
+use ryo_language::connection::concepts::languages::types::Languages;
+use ryo_language::connection::concepts::manifest::types::{
+    ManifestInput, ManifestItem as _, ManifestSink, Resolved,
+};
+use ryo_language::connection::concepts::project_engine::interface::ProjectEngineServicePort as _;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::project::concepts::linked::interface::ManifestRoute;
+use ryo_language::project::concepts::linked::types::{LinkedProject, ManifestDispatcher};
+use ryo_language::project::interface::ProjectUseCase as _;
+use ryo_relations::catalog::schema::WorkspaceMemberRow;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::rows::interface::RowsServicePort as _;
+use ryo_relations::terms::types::AbsenceCause;
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
     ReplayCase, ReplayError,
@@ -159,7 +175,7 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
         let mut file_sink = ProjectRowCounter::default();
         assert_eq!(
             state.engine.per_file_support(),
-            ryo_language::PerFileSupport::Supported,
+            ryo_language::connection::concepts::manifest::types::PerFileSupport::Supported,
             "bench project engine declares per-file support"
         );
         assert_eq!(
@@ -524,7 +540,7 @@ impl EntryInput {
             project:BenchProject{manifests:fixture.manifests},
             dictionaries: dictionaries.clone(),
             instruments:kit.clone(),
-            register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
+            register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let port = LanguagePortService::new(Languages(vec![connection]), kit);
@@ -576,7 +592,7 @@ impl ReplayCase<RecordingKit> for DeliveryReplay {
             project:crate::connection_fake::ConnProject,
             dictionaries: dictionaries.clone(),
             instruments:kit.clone(),
-            register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
+            register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let port = LanguagePortService::new(Languages(vec![connection]), kit);

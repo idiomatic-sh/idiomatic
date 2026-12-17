@@ -1,12 +1,18 @@
 //! Owned project inputs and their borrowed engine and port request views.
 use crate::language_capture;
 use crate::language_capture::FixtureManifest;
-use ryo_language::{
-    EntryObservation, FileNote, FilePath, GivenProjectInventory, ManifestFile, ManifestText,
-    ObservedEntries, ObservedEntryState, ProjectContextServicePort as _,
-    ProjectInputsServicePort as _, ProjectRequest, ProjectSearchScope, ProjectToRead, Relation,
-    Repository, RootPath, factory,
+use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort as _;
+use ryo_language::author::types::{
+    EntryObservation, FilePath, GivenProjectInventory, ObservedEntries, ObservedEntryState,
+    ProjectSearchScope, Repository, RootPath,
 };
+use ryo_language::connection::concepts::language_port::types::{FileNote, ProjectToRead};
+use ryo_language::connection::concepts::manifest::types::{
+    ManifestFile, ManifestText, ProjectRequest,
+};
+use ryo_language::factory;
+use ryo_language::project::concepts::inputs::interface::ProjectInputsServicePort as _;
+use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,

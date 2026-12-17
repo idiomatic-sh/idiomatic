@@ -2,13 +2,18 @@
 
 use super::service::RegistrationService;
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
+use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
+use crate::connection::concepts::vocabulary::types::LanguageBuild;
+use crate::walk::concepts::numbered::interface::{LanguageRegistration, RegistrationServicePort};
+use crate::walk::concepts::numbered::schema::NumberedWalk;
+use crate::walk::concepts::numbered::types::OrdinaryRegistration;
+use crate::walk::interface::WalkFactoryServicePort;
 use crate::walk::interface::WalkProviderServicePort;
-use crate::{
-    Dictionaries, Instruments, LanguageBuild, LanguageConnection, LanguageName,
-    LanguageRegistration, NumberedWalk, OrdinaryRegistration, ProjectEngine,
-    RegistrationServicePort, WalkFactoryServicePort,
-};
+use instrumentation::Instruments;
 use ryo_relations::cells::interface::CellsServicePort;
+use ryo_relations::description::types::LanguageName;
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_tree::trees::interface::TreesServicePort;
 
 /// Bind the checked engines. The ordinary registrar needs its concrete pending type for From.

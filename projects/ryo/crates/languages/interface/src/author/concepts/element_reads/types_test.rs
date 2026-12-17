@@ -1,7 +1,7 @@
 //! Unit tests for the `Children` direct-child iterator.
 
 use super::interface::ElementReadsServicePort as _;
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 use instrumentation::Off;
 
 use super::types::{ChildCursorState, Children, DecodedRetention, Elements};

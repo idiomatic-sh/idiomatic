@@ -1,23 +1,40 @@
 //! walk_missing_capabilities: the compiler rejects this.
 use instrumentation::Off;
-use ryo_language::{
-    AbsenceCause, Count, Coverage, Expansions, FileCompleteness, FileNotes, FileRelation,
-    FillCompleteness, Fillers, KindBits, NamedFills, NoSyntaxRenderer, ParseConfigurationIdentity,
-    ParsedVisitServicePort, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath,
-    SourceWords, SyntaxCompleteness, TableFill, TextCarriage, TreeRead, UnknownName, WalkError,
-    WalkRequest, WalkVocabulary,
+use ryo_language::author::types::{SourcePath, SyntaxCompleteness};
+use ryo_language::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort as Fillers, NamedFills,
+};
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+};
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::{
+    Coverage, FileCompleteness, FileRelation, FillCompleteness, ProjectUse, Recognition,
+    WalkRequest,
 };
 use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::types::{Expansions, Relation};
+use ryo_relations::terms::types::{AbsenceCause, UnknownName};
+use ryo_table::table::types::Count;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_tree::tree_read::types::KindBits;
 
 struct MissingCapabilities;
 
 impl Fillers for MissingCapabilities {
     type Instruments = Off;
-    fn instruments(&self) -> &Self::Instruments { &Off }
+    fn instruments(&self) -> &Self::Instruments {
+        &Off
+    }
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
 
-    ryo_language::each_relation!(ryo_language::no_fillers);
+    ryo_relations::each_relation!(ryo_language::no_fillers);
 
     fn completeness(_: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
@@ -67,16 +84,12 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
 }
 
 impl WalkProviderServicePort for MissingCapabilities {
-    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
-        &'a Self,
-        &'a mut Tree,
-        &'a mut Self::Scratch,
-        &'a mut V,
-    )>;
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = ();
 
-    const KIND_COUNT: Count = ryo_language::FLOAT_TEXT_BYTES;
+    const KIND_COUNT: Count = ryo_language::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
         ParseConfigurationIdentity::literal(b"")
@@ -111,13 +124,8 @@ impl WalkProviderServicePort for MissingCapabilities {
     }
 }
 
-impl<Tree: TreeRead,V: ParsedVisitServicePort<MissingCapabilities>> WalkUseCase
-    for WalkUseCaseImpl<(
-        &MissingCapabilities,
-        &mut Tree,
-        &mut (),
-        &mut V,
-    )>
+impl<Tree: TreeRead, V: ParsedVisitServicePort<MissingCapabilities>> WalkUseCase
+    for WalkUseCaseImpl<(&MissingCapabilities, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)

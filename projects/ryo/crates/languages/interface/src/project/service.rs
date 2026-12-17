@@ -11,8 +11,8 @@ use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::catalog::types::{CatalogMembership, Relation};
+use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::rows::interface::{RowWriter, RowsServicePort as Rows};
 use ryo_relations::terms::types::AbsenceCause;
@@ -120,18 +120,18 @@ macro_rules! reads {
         model $model:ident : $model_type:ty = ($source:expr)
         { $($body:tt)* }
     ) => {
-        impl $crate::declared::Manifest for $item {
+        impl $crate::connection::concepts::declared::types::Manifest for $item {
             type Relation = $relation;
             type Derived = $derived;
         }
 
-        impl<Worker, Out> $crate::ManifestItem<Worker, Out> for $item
+        impl<Worker, Out> $crate::connection::concepts::manifest::types::ManifestItem<Worker, Out> for $item
         where
-            Worker: $crate::Instruments,
-            Out: $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
+            Worker: ::instrumentation::Instruments,
+            Out: ::ryo_relations::rows::interface::RowsServicePort<<$relation as ::ryo_relations::cells::interface::RelationsItem>::Row>,
         {
-            const READER: $crate::ManifestReader<$relation, $derived, Worker, Out> =
-                $crate::ManifestReader {
+            const READER: $crate::connection::concepts::manifest::types::ManifestReader<$relation, $derived, Worker, Out> =
+                $crate::connection::concepts::manifest::types::ManifestReader {
                     read: |$worker, $input, $symbols, mut out| {
                         if let ::core::option::Option::Some(model) = $source {
                             let $model: &$model_type = &model;
@@ -146,20 +146,20 @@ macro_rules! reads {
                 };
         }
 
-        impl<Kit: $crate::Instruments> $crate::ManifestRoute<$item, $relation, $derived, Kit>
-            for $crate::ManifestDispatcher<Kit>
+        impl<Kit: ::instrumentation::Instruments> $crate::project::concepts::linked::interface::ManifestRoute<$item, $relation, $derived, Kit>
+            for $crate::project::concepts::linked::types::ManifestDispatcher<Kit>
         {
             #[inline]
             fn emit<Out, Emit>(
                 &self,
-                _registered: &$crate::ManifestReader<$relation, $derived, Kit, Out>,
+                _registered: &$crate::connection::concepts::manifest::types::ManifestReader<$relation, $derived, Kit, Out>,
                 emit: Emit,
-            ) where Out: $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
-                Emit: FnOnce(&$crate::ManifestReader<$relation, $derived, Kit, Out>),
+            ) where Out: ::ryo_relations::rows::interface::RowsServicePort<<$relation as ::ryo_relations::cells::interface::RelationsItem>::Row>,
+                Emit: FnOnce(&$crate::connection::concepts::manifest::types::ManifestReader<$relation, $derived, Kit, Out>),
             {
-                self.measure($crate::PointName::from(concat!(
+                self.measure(::instrumentation::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($item.read)
-                )), || emit(&<$item as $crate::ManifestItem<Kit, Out>>::READER));
+                )), || emit(&<$item as $crate::connection::concepts::manifest::types::ManifestItem<Kit, Out>>::READER));
             }
         }
     };
@@ -186,7 +186,7 @@ macro_rules! __reads_statements {
         $($rest:tt)*
     ) => {
         {
-            type Row = <$relation as $crate::RelationsItem>::Row;
+            type Row = <$relation as ::ryo_relations::cells::interface::RelationsItem>::Row;
             $out.extend([$crate::connection::concepts::manifest::types::ManifestEmission::<$relation>::Write(Row {
                 $( $column: $crate::__reads_value!($tree $form $( ( $($argument)* ) )?), )+
             })]);
@@ -199,7 +199,7 @@ macro_rules! __reads_statements {
         $($rest:tt)*
     ) => {
         $out.extend([$crate::connection::concepts::manifest::types::ManifestEmission::<$relation>::Partial(
-            $crate::ReportText::from(::core::convert::AsRef::<str>::as_ref(&$cause)),
+            ::ryo_relations::row_writer::types::ReportText::from(::core::convert::AsRef::<str>::as_ref(&$cause)),
             $missing,
         )]);
         $crate::__reads_statements!([$tree $symbols $out $relation] $($rest)*);
@@ -211,7 +211,7 @@ macro_rules! __reads_statements {
     ) => {
         $out.extend([$crate::connection::concepts::manifest::types::ManifestEmission::<$relation>::PartialAt(
             $file,
-            $crate::ReportText::from(::core::convert::AsRef::<str>::as_ref(&$cause)),
+            ::ryo_relations::row_writer::types::ReportText::from(::core::convert::AsRef::<str>::as_ref(&$cause)),
             $missing,
         )]);
         $crate::__reads_statements!([$tree $symbols $out $relation] $($rest)*);
@@ -234,7 +234,7 @@ macro_rules! __reads_statements {
         $($rest:tt)*
     ) => {
         for ($ordinal, $item) in ::core::iter::IntoIterator::into_iter($list).enumerate() {
-            let $ordinal = $crate::ChildOrdinal::from(
+            let $ordinal = ::ryo_tree::tree_read::types::ChildOrdinal::from(
                 ::core::convert::TryFrom::try_from($ordinal).unwrap_or(u32::MAX),
             );
             let mut step = || -> ::core::option::Option<()> {
@@ -266,23 +266,23 @@ macro_rules! __reads_statements {
 #[macro_export]
 macro_rules! __reads_value {
     ($tree:ident node($at:expr)) => {
-        $crate::Cells::node_id(&$crate::CellsService, $tree.file, $at)
+        ::ryo_relations::cells::interface::CellsServicePort::node_id(&$crate::CellsService, $tree.file, $at)
     };
     ($tree:ident file) => {
         $tree.file
     };
     ($tree:ident span($at:expr)) => {
-        $crate::ByteSpan {
-            start: $crate::ElementReads::start_at(
+        ::ryo_table::table::types::ByteSpan {
+            start: $crate::author::concepts::element_reads::interface::ElementReadsServicePort::start_at(
                 &$crate::ElementReadsService,
                 $tree.elements,
                 $at,
             ),
-            end: $crate::ElementReads::end_at(&$crate::ElementReadsService, $tree.elements, $at),
+            end: $crate::author::concepts::element_reads::interface::ElementReadsServicePort::end_at(&$crate::ElementReadsService, $tree.elements, $at),
         }
     };
     ($tree:ident text($at:expr)) => {
-        $crate::ElementReads::text_at(&$crate::ElementReadsService, $tree.elements, $at)
+        $crate::author::concepts::element_reads::interface::ElementReadsServicePort::text_at(&$crate::ElementReadsService, $tree.elements, $at)
     };
     ($tree:ident value($value:expr)) => {
         $value

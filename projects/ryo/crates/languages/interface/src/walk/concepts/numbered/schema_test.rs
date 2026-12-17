@@ -1,11 +1,11 @@
 //! Registration rejects invalid names before selecting the symbol table.
 use super::schema::NumberedWalk;
 use super::service_test::{DuplicateFixedWalk, EmptyFixedWalk, SpelledWalk};
-use crate::Dictionaries as _;
 use crate::author::errors::FixedNamesError;
-use crate::author_fixture;
 use crate::author::types::FixedWord;
+use crate::author::types_test::author_fixture;
 use instrumentation::Off;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use std::sync::Arc;
@@ -24,7 +24,7 @@ fn construction_keeps_the_worker_that_supplied_the_vocabulary() {
         ryo_symbols::factory::new(Off),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
-        crate::testing::trees::factory::new(Off),
+        crate::author::types_test::fixture_trees::new(Off),
     ))
     .expect("unique vocabulary");
     assert_eq!(calls.load(Ordering::Relaxed), 1);
@@ -54,7 +54,7 @@ fn a_language_whose_fixed_names_repeat_is_refused_at_link() {
             SymbolTableService
         },
         Off,
-        crate::testing::trees::factory::new(Off),
+        crate::author::types_test::fixture_trees::new(Off),
     ));
     assert!(!selected, "invalid grammar must not select a table");
     assert_eq!(
@@ -74,7 +74,7 @@ fn a_vocabulary_that_states_a_fixed_name_twice_is_refused_naming_it() {
         ryo_symbols::factory::new(Off),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
-        crate::testing::trees::factory::new(Off),
+        crate::author::types_test::fixture_trees::new(Off),
     ));
     assert_eq!(
         result.err().map(|error| error.to_string()),
@@ -94,7 +94,7 @@ fn an_empty_fixed_name_is_refused_at_link() {
             SymbolTableService
         },
         Off,
-        crate::testing::trees::factory::new(Off),
+        crate::author::types_test::fixture_trees::new(Off),
     ));
     assert!(!selected, "invalid grammar must not select a table");
     assert_eq!(

@@ -1,6 +1,6 @@
 //! Local `Instruments` recorder (`PointLog`) tracking enters, leaves, and outcomes.
 
-use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName};
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use std::sync::{Arc, Mutex};
 
 /// One recorded point's enter and leave counts.

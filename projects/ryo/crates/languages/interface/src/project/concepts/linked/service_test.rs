@@ -1,6 +1,7 @@
 //! Unit tests for `LinkedProject` and `ProjectEngine`.
 use super::types::LinkedProject;
 use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::types::EntryObservation;
 use crate::author::types::{
     Bytes, FilePath, GivenProjectInventory, ManifestName, ObservedEntries, PrimaryFileRole,
     ProjectEntries, ProjectSearchScope, Repository, RootPath, SourcePath, ToolMessage,
@@ -12,13 +13,11 @@ use crate::connection::concepts::project_engine::interface::ProjectEngineService
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
+use crate::project::concepts::linked::types::{ManifestPlan, RegisteredManifest};
+use crate::project::interface::{NoPerFileProject, PerFileHandle, ProjectEntrySource};
 use crate::project::interface::{PerFileProject, ProjectUseCase};
 use crate::project::service as project;
 use crate::project::service::absent;
-use crate::{
-    EntryObservation, ManifestPlan, NoPerFileProject, PerFileHandle, ProjectEntrySource,
-    RegisteredManifest,
-};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_relations::catalog::schema::{WorkspaceMember, WorkspaceMemberRow};
@@ -661,7 +660,7 @@ fn static_manifest_plan_adds_no_storage_to_the_project_or_reader() {
         size_of::<LinkedProject<MockProjectUseCase, MemberProbe>>(),
     );
     assert_eq!(
-        size_of::<crate::ManifestDispatcher<MemberProbe>>(),
+        size_of::<crate::project::concepts::linked::types::ManifestDispatcher<MemberProbe>>(),
         size_of::<MemberProbe>()
     );
     assert_eq!(

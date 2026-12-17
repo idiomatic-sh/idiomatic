@@ -1,7 +1,7 @@
 //! Private helpers finishing an element table: interning decoded node values and naming kinds/fields.
 use crate::author::concepts::element_reads::interface::ElementReadsServicePort as _;
 use crate::author::concepts::element_reads::service_test as element_reads;
-use crate::author_fixture;
+use crate::author::types_test::author_fixture;
 
 use crate::author::concepts::element_reads::types::{
     CompletionEngine, ElementCompletion, Elements, KindSum,

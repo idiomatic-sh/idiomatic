@@ -1,13 +1,18 @@
 //! Verify that typed text policies keep each caller-selected capability.
 use super::types::{BaseRoles, ExpansionRoles, FlowRoles, TargetRoles, TextRoles, WalkSelection};
 use crate::author::concepts::diagnostics::interface::DiagnosticsServicePort;
-use crate::author_fixture;
-use crate::{
-    ByteSlice, CellsService, NameText, Names as _, ProjectInputsServicePort as _, SourcePath,
-    Targets as _, Terms, TermsService, Trees as _, WrittenTarget,
-};
+use crate::author::concepts::names::interface::NamesServicePort as _;
+use crate::author::concepts::targets::interface::TargetsServicePort as _;
+use crate::author::concepts::targets::types::WrittenTarget;
+use crate::author::concepts::trees::interface::TreesServicePort as _;
+use crate::author::types::{ByteSlice, SourcePath};
+use crate::author::types_test::author_fixture;
+use crate::project::concepts::inputs::interface::ProjectInputsServicePort as _;
+use crate::{CellsService, TermsService};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_relations::terms::interface::TermsServicePort as Terms;
+use ryo_table::table::types::NameText;
 
 #[test]
 fn standalone_input_preserves_its_recorder() {
@@ -19,8 +24,8 @@ fn standalone_input_preserves_its_recorder() {
         worker: (),
     } = selected;
     let inputs = TextRoles {
-        dictionaries: crate::testing::dictionaries::factory::new(instruments.clone()),
-        lookup: crate::testing::trees::factory::new(instruments.clone()),
+        dictionaries: ryo_symbols::factory::new(instruments.clone()),
+        lookup: crate::author::types_test::fixture_trees::new(instruments.clone()),
         cells: CellsService,
         source: crate::author::concepts::trees::factory::new(
             instruments.clone(),
@@ -29,7 +34,7 @@ fn standalone_input_preserves_its_recorder() {
         ),
         diagnostics: crate::author::concepts::diagnostics::factory::new(
             instruments.clone(),
-            crate::testing::dictionaries::factory::new(instruments),
+            ryo_symbols::factory::new(instruments),
             ryo_relations::cells::factory::new(instrumentation::Off),
         ),
         relations: TargetRoles {
@@ -105,7 +110,9 @@ fn expansion_names_start_with_an_empty_symbol_table() {
         index: crate::factory::new(Off).shapes(),
     };
     assert_eq!(
-        roles.names.name_count(&crate::Symbols::default()),
-        crate::Count::from(0_usize)
+        roles
+            .names
+            .name_count(&crate::author::concepts::symbol_table::types::Symbols::default()),
+        ryo_table::table::types::Count::from(0_usize)
     );
 }

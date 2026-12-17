@@ -1,14 +1,15 @@
 //! Bind the shared language inputs to the recorder selected by the caller.
 use crate::author::concepts::{decoded, files, project_context, shapes};
+use crate::author::schema::CheckedNames;
+use crate::project::concepts::inputs::interface::ProjectInputsServicePort;
+use crate::project::concepts::linked::types::LinkedProject;
 use crate::project::interface::{ProjectEntryServicePort, ProjectUseCase};
 use crate::walk::concepts::numbered::schema::FixedVocabulary;
+use crate::walk::concepts::walk_dependencies::interface::WalkDependenciesServicePort;
+use crate::walk::concepts::walk_dependencies::types::WalkSelection;
 use crate::walk::interface::AuthorServicePort as _;
-use crate::author::schema::CheckedNames;
-use crate::Dictionaries;
-use crate::{
-    Instruments, LinkedProject, ProjectInputsServicePort, WalkDependenciesServicePort,
-    WalkSelection,
-};
+use instrumentation::Instruments;
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 
 /// Select one production input for a project or syntax worker.
 pub fn new<I, P, W>(
