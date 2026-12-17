@@ -1,35 +1,57 @@
 //! Whole catalog relation filling (`fill_catalog_relation`), `FileFactCache` / `WordSlice`
-//! operations, and `ScreenFile`, `PlanInputs`, and `Resources` implementations over
-//! `FileInputs` and `FileResources`.
+//! operations, and `ScreenFileServicePort`, `PlanInputs`, and `Resources` implementations over
+//! `FileInputsReader` and `FileResourcesReader`.
+use super::constants::UNAVAILABLE_CAPABILITY;
 use super::types::{
-    CatalogFillRequest, FileFactCache, FileInputs, FileResources, FillTiming, LazyFillState,
-    RelationCoverage, RelationSlot, RunWordsView, WordSlice,
+    CatalogFillRequest, FileFactCache, FileInputsReader, FileResourcesReader, FillTiming,
+    LazyFillState, RelationCoverage, RelationSlot, RunWordsView, WordSlice,
 };
 use crate::scan::concepts::demand::service as demand;
-use crate::scan::concepts::fact_access::interface::FactAccess;
-use crate::scan::concepts::fact_access::types::StepRenderer;
+use crate::scan::concepts::fact_access::types::StepReader;
 use crate::scan::concepts::file_relations::service::RelationWords;
 use crate::scan::concepts::file_relations::types::{CatalogFillMeta, FillWordState};
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::constants::EMPTY_BYTES;
 use crate::scan::errors::{FileRefusal, PartialCause};
 use crate::scan::types::{FileLanguage, ScanPoint};
-use crate::screen::interface::ScreenFile;
+use crate::screen::interface::ScreenFileServicePort;
 use crate::screen::types::{
-    Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, RowsKnown, ScreenWord,
-    WordMatch, WordScan,
+    Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, RowsKnown, ScreenText,
+    ScreenWord,
 };
 use instrumentation::Instruments;
-use ryo_language::{ByteSlice, FactAnswer, FillExtent, SourcePath, UNAVAILABLE_CAPABILITY};
-use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{
-    BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords, FileBuffers, FillMessage,
-    FrontierPlace, HeldRows, HostedNumber, InputNumber, NativeExtent, OpenFileBytes, OperatorFault,
-    PlanInputs, RelationInput, Resources, RunPhase, TextCarriage,
-};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::facts::interface::CatalogFillServicePort as _;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FillExtent;
+use ryo_operators::file_resources::types::CapturePath;
+use ryo_operators::prepare::types::BoundObservationPlace;
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::relation_fill::interface::RelationFillServicePort;
+use ryo_operators::run::types::FactRows;
+use ryo_operators::run::types::TraversalFieldWords as FieldWords;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
+use ryo_programs::bind::types::BoundInputView;
+use std::cell::Ref;
+
+use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
+use ryo_operators::file_resources::types::OpenFileBytes;
+use ryo_operators::operator_catalog::errors::FillMessage;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::plan_inputs::interface::PlanInputsServicePort as PlanInputs;
+use ryo_operators::prepare::types::FrontierPlace;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::run::types::HeldRows;
+use ryo_operators::run::types::NativeExtent;
+use ryo_operators::run::types::RunPhase;
+use ryo_operators::run::types::TextCarriage;
+use ryo_operators::steps::types::RelationInput;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_plan::partition::types::{CrossingBound, RuleCut};
-use ryo_programs::InputSource;
+use ryo_programs::bind::types::InputSource;
 use ryo_relations::catalog::types::{
     Expansions, FactForm, NodeExtent, Relation, RowScope, TreeReading,
 };
@@ -68,7 +90,7 @@ impl WordSlice {
 
     /// Borrows the underlying slice of vocabulary words.
     #[inline]
-    #[must_use = "Pass the vocabulary word slice to Bind, PlanInputs, or ScreenFile."]
+    #[must_use = "Pass the vocabulary word slice to Bind, PlanInputs, or ScreenFileServicePort."]
     pub(crate) fn as_slice(&self) -> &[CellWord] {
         self.0.as_ref()
     }
@@ -146,7 +168,7 @@ impl<S: Tables> FileFactCache<S> {
             relation,
             PartialRead::catalog(
                 relation,
-                PartialCause::from(<&str>::from(UNAVAILABLE_CAPABILITY).to_owned()),
+                PartialCause::from(UNAVAILABLE_CAPABILITY.to_owned()),
                 Missing::Any,
             ),
         );
@@ -172,10 +194,10 @@ impl<S: Tables> FileFactCache<S> {
     }
 
     /// Releases every cached table handle back to `buffers` at file end.
-    pub(crate) fn release_all(&mut self, buffers: &mut FileBuffers<S>) {
+    pub(crate) fn release_all(&mut self, buffers: &mut impl WorkerWriteServicePort<Store = S>) {
         for cell in &mut self.slots {
             if let Some(RelationSlot::Table(table) | RelationSlot::Absent(table)) = cell.take() {
-                buffers.writes().release(table);
+                buffers.release(table);
             }
         }
         self.partial_relations.borrow_mut().clear();
@@ -187,16 +209,13 @@ impl<S: Tables> FileFactCache<S> {
 
 /// Stores an empty `RelationSlot::Absent` table for `prepared` inside `slot_cell`.
 fn store_absent_slot<S>(
-    buffers: &mut FileBuffers<S>,
+    buffers: &mut impl WorkerWriteServicePort<Store = S>,
     prepared: &S::Prepared,
     slot_cell: &OnceCell<RelationSlot<S::Table>>,
 ) where
     S: Tables,
 {
-    let empty = buffers
-        .writes()
-        .write(prepared, RowCount::from(0_usize))
-        .finish();
+    let empty = buffers.write(prepared, RowCount::from(0_usize)).finish();
     let _set = slot_cell.set(RelationSlot::Absent(empty));
 }
 
@@ -221,7 +240,8 @@ impl<
     D: InternServicePort<Instruments = I>,
     Tab: TableServicePort,
     Lookup: TreeLookupServicePort,
-> ScreenFile for FileInputs<'_, '_, S, F, CatalogWords<D, Tab, Lookup>>
+    W: WorkerWriteServicePort<Store = S>,
+> ScreenFileServicePort for FileInputsReader<'_, '_, S, F, CatalogWords<D, Tab, Lookup>, W>
 {
     type Reader<'a>
         = S::Reader<'a>
@@ -304,7 +324,7 @@ impl<
             };
             let _res = self.catalog_words.fill_catalog_relation::<S, F>(
                 &req,
-                &mut buffers_cell.borrow_mut(),
+                &mut *buffers_cell.borrow_mut(),
                 &mut words_cell.borrow_mut(),
             );
         }
@@ -319,47 +339,41 @@ impl<
         }
     }
 
-    fn any_word(
+    fn word_column(
         &self,
         relation: Relation,
         column: ColumnNumber,
-        mut test: impl FnMut(ScreenWord<'_>) -> WordMatch,
-    ) -> WordScan {
+    ) -> Facts<impl Iterator<Item = ScreenWord<'_>>> {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         if self.catalog.kinds(relation).get(col_idx) != Some(&CellKind::Symbol) {
-            return WordScan::Unknown;
+            return Facts::Unknown;
         }
         let reader = match self.complete_slot(relation).and_then(OnceCell::get) {
-            Some(RelationSlot::Table(table)) => self.reader_store.read(table),
-            Some(RelationSlot::Absent(_)) => return WordScan::NoneMatched,
-            Some(RelationSlot::Refused(_)) | None => return WordScan::Unknown,
+            Some(RelationSlot::Table(table)) => Some(self.reader_store.read(table)),
+            Some(RelationSlot::Absent(_)) => None,
+            Some(RelationSlot::Refused(_)) | None => return Facts::Unknown,
         };
-        let (cursor, rows) = (reader.column(column), usize::from(reader.rows()));
-        let mut hit = |cell: CellWord| {
-            u32::try_from(u64::from(cell))
-                .is_ok_and(|id| test(ScreenWord::Known(TextId::from(id))) == WordMatch::Matches)
-        };
-        let found = match cursor.direct_slice() {
-            DirectSlice::Contiguous(slice) => slice.iter().take(rows).any(|&cell| hit(cell)),
-            DirectSlice::Translated => (0_usize..rows)
-                .any(|idx| hit(cursor.at(RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX))))),
-        };
-        if found {
-            WordScan::Matched
-        } else {
-            WordScan::NoneMatched
-        }
+        Facts::Rows(reader.into_iter().flat_map(move |rows| {
+            (0_usize..usize::from(rows.rows())).filter_map(move |idx| {
+                let cursor = rows.column(column);
+                let cell = match cursor.direct_slice() {
+                    DirectSlice::Contiguous(slice) => *slice.get(idx)?,
+                    DirectSlice::Translated => cursor.at(RowNumber::from(u32::try_from(idx).ok()?)),
+                };
+                u32::try_from(u64::from(cell))
+                    .ok()
+                    .map(|id| ScreenWord::Known(TextId::from(id)))
+            })
+        }))
     }
 
-    fn test_text(
-        &self,
-        word: TextId,
-        test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch,
-    ) -> WordMatch {
+    fn word_text(&self, word: TextId) -> ScreenText<'_> {
         match &self.run_words_view {
-            RunWordsView::Borrowed(dict) => test(TextBytes::from(&dict[word])),
-            RunWordsView::Frozen(dict) => test(TextBytes::from(&dict[word])),
-            RunWordsView::Lazy(cell) => test(TextBytes::from(&cell.borrow()[word])),
+            RunWordsView::Borrowed(dict) => ScreenText::Direct(&dict[word]),
+            RunWordsView::Frozen(dict) => ScreenText::Direct(&dict[word]),
+            RunWordsView::Lazy(cell) => {
+                ScreenText::Lent(Ref::map(cell.borrow(), |dict| &dict[word]))
+            }
         }
     }
 
@@ -390,7 +404,8 @@ impl<
     }
 
     fn projection_domain(&self, binding: BindingNumber, place: FrontierPlace) -> DomainDemand {
-        if let RuleCut::Split(cut) = ryo_programs::bound_cut(self.bound, binding)
+        if let RuleCut::Split(cut) =
+            ryo_programs::bind::types::BoundCutView::from((self.bound, binding)).0
             && let Some(crossing) = cut.crossing.get(usize::from(place.input))
             && matches!(
                 crossing.bound,
@@ -413,7 +428,8 @@ impl<
     D: InternServicePort<Instruments = I>,
     Tab: TableServicePort,
     Lookup: TreeLookupServicePort,
-> FileInputs<'_, '_, S, F, CatalogWords<D, Tab, Lookup>>
+    W,
+> FileInputsReader<'_, '_, S, F, CatalogWords<D, Tab, Lookup>, W>
 {
     /// Borrows the slot for `relation` when it is not recorded as partial.
     fn complete_slot(&self, relation: Relation) -> Option<&OnceCell<RelationSlot<S::Table>>> {
@@ -444,6 +460,21 @@ impl<
     }
 }
 
+/// A query's relation demand bound to the session writer, inputs, and mutable run dictionary.
+pub(crate) struct CatalogWriter<'a, Inputs, W>(&'a mut Inputs, W, &'a mut Dictionary);
+
+impl<'a, Inputs, W> CatalogWriter<'a, Inputs, W> {
+    /// Borrow the resources already selected by this evaluation.
+    pub(super) fn with(inputs: &'a mut Inputs, writes: W, words: &'a mut Dictionary) -> Self {
+        Self(inputs, writes, words)
+    }
+}
+impl<'a, Inputs, W> From<(&'a mut Inputs, W, &'a mut Dictionary)> for CatalogWriter<'a, Inputs, W> {
+    fn from((inputs, writes, words): (&'a mut Inputs, W, &'a mut Dictionary)) -> Self {
+        Self::with(inputs, writes, words)
+    }
+}
+
 impl<
     S: Tables,
     F: FactAccess,
@@ -451,7 +482,65 @@ impl<
     D: InternServicePort<Instruments = I>,
     Tab: TableServicePort,
     Lookup: TreeLookupServicePort,
-> PlanInputs<S> for FileInputs<'_, '_, S, F, CatalogWords<D, Tab, Lookup>>
+    W: WorkerWriteServicePort<Store = S>,
+> RelationFillServicePort
+    for CatalogWriter<'_, FileInputsReader<'_, '_, S, F, CatalogWords<D, Tab, Lookup>>, W>
+{
+    fn fill(self, relation: RelationInput, demand: &Demand) -> Result<(), OperatorFault> {
+        let Self(inputs, mut writer, symbols) = self;
+        let buffers = &mut writer;
+        let InputSource::Filled(rel) = BoundInputView::from((inputs.bound, relation)).0 else {
+            return Ok(());
+        };
+        inputs.record_demanded_catalog(rel);
+        let ordinal = inputs.catalog.number_of(rel);
+        let Some(slot_cell) = inputs.cache.slot(ordinal) else {
+            return Err(OperatorFault::MissingInput);
+        };
+        if slot_cell.get().is_some() {
+            return Ok(());
+        }
+        if inputs.catalog.engine_kind(rel).is_some()
+            || inputs.catalog.scope_of(rel) == RowScope::Project
+            || inputs.walk.project_supplied.contains(&rel)
+        {
+            return Err(OperatorFault::MissingInput);
+        }
+        let Some(provider) = inputs.provider.as_ref() else {
+            if inputs.file_language != FileLanguage::Unclaimed
+                && !inputs.walk.absent_coverage.contains(&rel)
+            {
+                inputs.cache.record_unavailable(rel);
+            }
+            let empty_shape = Shape::from(Vec::new());
+            let shape = inputs.catalog.shape(rel).unwrap_or(&empty_shape);
+            let prepared = buffers.prepare(shape);
+            store_absent_slot(buffers, &prepared, slot_cell);
+            return Ok(());
+        };
+        let req = CatalogFillRequest {
+            catalog: inputs.catalog,
+            relation: rel,
+            demand: &demand::resolve_whole_demand(inputs.bound, inputs.catalog, rel, demand),
+            provider,
+            facts: inputs.cache,
+            timing: FillTiming::Lazy,
+        };
+        inputs
+            .catalog_words
+            .fill_catalog_relation::<S, F>(&req, buffers, symbols)
+            .map_err(|err| record_refusal(inputs.refusal_out, &err))
+    }
+}
+
+impl<
+    S: Tables,
+    F: FactAccess,
+    I: Instruments,
+    D: InternServicePort<Instruments = I>,
+    Tab: TableServicePort,
+    Lookup: TreeLookupServicePort,
+> PlanInputs<S> for FileInputsReader<'_, '_, S, F, CatalogWords<D, Tab, Lookup>>
 {
     type TreeReader = Lookup;
     fn tree_reader(&self) -> &Lookup {
@@ -459,7 +548,7 @@ impl<
     }
 
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table> {
-        match ryo_programs::input(self.bound, relation) {
+        match BoundInputView::from((self.bound, relation)).0 {
             InputSource::Filled(rel) => {
                 self.record_demanded_catalog(rel);
                 let ordinal = self.catalog.number_of(rel);
@@ -507,54 +596,11 @@ impl<
         }
     }
 
-    fn fill(
-        &mut self,
-        relation: RelationInput,
-        demand: &Demand,
-        buffers: &mut FileBuffers<S>,
-        symbols: &mut Dictionary,
-    ) -> Result<(), OperatorFault> {
-        let InputSource::Filled(rel) = ryo_programs::input(self.bound, relation) else {
-            return Ok(());
-        };
-        self.record_demanded_catalog(rel);
-        let ordinal = self.catalog.number_of(rel);
-        let Some(slot_cell) = self.cache.slot(ordinal) else {
-            return Err(OperatorFault::MissingInput);
-        };
-        if slot_cell.get().is_some() {
-            return Ok(());
-        }
-        if self.catalog.engine_kind(rel).is_some()
-            || self.catalog.scope_of(rel) == RowScope::Project
-            || self.walk.project_supplied.contains(&rel)
-        {
-            return Err(OperatorFault::MissingInput);
-        }
-        let Some(provider) = self.provider.as_ref() else {
-            if self.file_language != FileLanguage::Unclaimed
-                && !self.walk.absent_coverage.contains(&rel)
-            {
-                self.cache.record_unavailable(rel);
-            }
-            let empty_shape = Shape::from(Vec::new());
-            let shape = self.catalog.shape(rel).unwrap_or(&empty_shape);
-            let prepared = buffers.writes().prepare(shape);
-            store_absent_slot(buffers, &prepared, slot_cell);
-            return Ok(());
-        };
-        let req = CatalogFillRequest {
-            catalog: self.catalog,
-            relation: rel,
-            demand: &demand::resolve_whole_demand(self.bound, self.catalog, rel, demand),
-            provider,
-            facts: self.cache,
-            timing: FillTiming::Lazy,
-        };
-        self.catalog_words
-            .fill_catalog_relation::<S, F>(&req, buffers, symbols)
-            .map_err(|err| record_refusal(self.refusal_out, &err))
-    }
+    type Fill<'a, W>
+        = CatalogWriter<'a, Self, W>
+    where
+        Self: 'a,
+        W: WorkerWriteServicePort<Store = S> + 'a;
 
     fn frontier(&self, _place: FrontierPlace) -> HeldRows<S::Table> {
         HeldRows::Withheld(0_u32.into())
@@ -619,7 +665,7 @@ impl<
             },
             TreeReading::Filled => NativeExtent::Filled,
         };
-        match ryo_programs::input(self.bound, relation) {
+        match BoundInputView::from((self.bound, relation)).0 {
             InputSource::Absent => match self.walk.input_relations.get(&relation).copied() {
                 Some(rel) => resolve_tree_extent(rel),
                 None => {
@@ -655,9 +701,9 @@ impl<
     }
 }
 
-impl<'f, D: InternServicePort, F: FactAccess> Resources for FileResources<'_, 'f, F, D> {
+impl<'f, D: InternServicePort, F: FactAccess> Resources for FileResourcesReader<'_, 'f, F, D> {
     type Render<'a>
-        = StepRenderer<'a, 'f, F, D>
+        = StepReader<'a, 'f, F, D>
     where
         Self: 'a;
 
@@ -675,7 +721,7 @@ impl<'f, D: InternServicePort, F: FactAccess> Resources for FileResources<'_, 'f
             return Err(OperatorFault::UnboundCaptureFile);
         };
         let owned: Arc<Path> = Arc::from(Path::new(path.as_ref()));
-        Ok(ryo_operators::capture_path(owned))
+        Ok(CapturePath::from(owned))
     }
 
     fn absent_word(&self) -> TextId {
@@ -683,7 +729,7 @@ impl<'f, D: InternServicePort, F: FactAccess> Resources for FileResources<'_, 'f
     }
 
     fn renderer(&mut self) -> Self::Render<'_> {
-        StepRenderer {
+        StepReader {
             dictionaries: self.dictionaries,
             run_words: self.symbols,
             facts: self.facts,
@@ -726,7 +772,7 @@ impl<I: Instruments> FactCacheReset<I> {
     pub(crate) fn reset<S>(
         &self,
         cache: &mut FileFactCache<S>,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut impl WorkerWriteServicePort<Store = S>,
         catalog_len: Count,
     ) where
         S: Tables,
@@ -764,7 +810,7 @@ impl<D: InternServicePort, Tab: TableServicePort, Lookup: TreeLookupServicePort>
         rel_name: RelationName,
         filler: S::Filler,
         slot_cell: &OnceCell<RelationSlot<S::Table>>,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut impl WorkerWriteServicePort<Store = S>,
         run_words: &mut Dictionary,
     ) -> Result<(), FileRefusal>
     where
@@ -823,7 +869,7 @@ impl<D: InternServicePort, Tab: TableServicePort, Lookup: TreeLookupServicePort>
     pub(crate) fn fill_catalog_relation<S, F>(
         &self,
         req: &CatalogFillRequest<'_, '_, S, F>,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut impl WorkerWriteServicePort<Store = S>,
         run_words: &mut Dictionary,
     ) -> Result<(), FileRefusal>
     where
@@ -842,14 +888,13 @@ impl<D: InternServicePort, Tab: TableServicePort, Lookup: TreeLookupServicePort>
         }
         let empty_shape = Shape::from(Vec::new());
         let shape = req.catalog.shape(req.relation).unwrap_or(&empty_shape);
-        let prepared = buffers.writes().prepare(shape);
-        let mut filler = buffers.writes().write_filled(&prepared);
+        let prepared = buffers.prepare(shape);
+        let mut filler = buffers.write_filled(&prepared);
         let safe = demand::safe_whole_demand(req.catalog, req.relation, req.demand);
-        let answer = req.provider.facts.borrow_mut().fill(
+        let answer = F::Fill::from((&mut **req.provider.facts.borrow_mut(), &mut filler)).fill(
             req.relation,
             &safe,
             &mut req.provider.file_words.borrow_mut(),
-            &mut filler,
         );
         let rel_name = req
             .catalog

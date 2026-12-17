@@ -1,6 +1,5 @@
 //! Types identifying incomplete inputs and their uncertainty scope.
-use instrumentation::PointName;
-use ryo_operators::PlanNodeId;
+use ryo_operators::steps::types::PlanNodeId;
 use ryo_relations::cells::types::FileId;
 
 /// One plan input node whose rows were read only in part.
@@ -44,14 +43,4 @@ pub struct CompletenessInputs<I> {
 pub(crate) enum CompletenessPoint {
     /// Determine how a step depends on incomplete inputs.
     Sensitivity,
-}
-
-impl From<CompletenessPoint> for PointName {
-    fn from(point: CompletenessPoint) -> Self {
-        match point {
-            CompletenessPoint::Sensitivity => {
-                const { instrumentation::point_literal(super::constants::POINT_SENSITIVITY) }
-            }
-        }
-    }
 }

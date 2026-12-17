@@ -1,23 +1,35 @@
 //! Unit tests for `file_relations`: catalog snapshot, engine classification, extent checks,
 //! host tables, line counting, and named reads.
-use super::interface::HostTables;
+use super::interface::HostTablesServicePort;
 use super::service::{RelationWords, check_column_extent, count_lines};
 use super::types::{
     CatalogSnapshot, EngineFillRequest, EngineRelationKind, ExtentBounds, NamedReadBuffers,
     NamedReadContext, WordTranslationCache,
 };
-use crate::HostValue;
+use crate::scan::concepts::file_relations::types::HostValue;
 use crate::scan::errors::{FileRefusal, ProviderFault};
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{ExecutablePermission, FileBytes, FileRead, HostSource, InputReadFailure};
 use instrumentation::Off;
-use ryo_language::{
-    ByteSlice, Bytes, Demand, FactAnswer, FactSource, FileColumn, FileCompleteness, FileRelation,
-    FileRows, FillCompleteness, FillExtent, NamedRequest, RenderOutcome, RenderRequest,
-    SyntaxCompleteness, WalkError,
-};
+use ryo_language::Demand;
+use ryo_language::RenderOutcome;
+use ryo_language::RenderRequest;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FileColumn;
+use ryo_language::connection::types::FileCompleteness;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::FileRows;
+use ryo_language::connection::types::FillCompleteness;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::NamedRequest;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::run::types::FileBuffers;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{FileBuffers, HostedNumber};
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::interface::Catalog as _;
 use ryo_relations::catalog::types::{NameRef, Relation};
@@ -45,7 +57,7 @@ struct StaticHost {
     fail_second: bool,
 }
 
-impl HostTables for StaticHost {
+impl HostTablesServicePort for StaticHost {
     fn shapes(&self) -> &[Shape] {
         &self.shapes
     }

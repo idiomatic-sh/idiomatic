@@ -5,8 +5,8 @@ use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{ExecutablePermission, FileRead, InputReadFailure};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::FileRelation;
-use ryo_operators::{FileBuffers, RelationInput};
+use ryo_language::connection::types::FileRelation;
+use ryo_operators::steps::types::RelationInput;
 use ryo_relations::catalog::types::{
     FactForm, NameRef, NodeExtent, Relation, RowScope, TreeReading,
 };
@@ -160,10 +160,7 @@ impl<T> Default for NamedReadResult<T> {
 }
 
 /// Mutable worker handles borrowed during [`super::service::RelationWords::read_named_tables`].
-pub(crate) struct NamedReadBuffers<'a, S>
-where
-    S: Tables,
-{
+pub(crate) struct NamedReadBuffers<'a, W> {
     /// Per-file named relation dictionary written by the language provider.
     pub named_words: &'a mut Dictionary,
     /// Worker run dictionary receiving interned symbols.
@@ -173,7 +170,7 @@ where
     /// Worker named-word translation cache.
     pub named_cache: &'a mut WordTranslationCache,
     /// Group evaluator buffers.
-    pub buffers: &'a mut FileBuffers<S>,
+    pub buffers: &'a mut W,
 }
 
 /// Read-only parameters for reading language-declared named relations.

@@ -1,11 +1,11 @@
-//! Unit tests for `FileInputs` (`ScreenFile` + `PlanInputs`, native tree extent regression,
-//! refused/partial/malformed fills) and `FileResources` (`Resources` + `RenderRows`).
+//! Unit tests for `FileInputsReader` (`ScreenFileServicePort` + `PlanInputs`, native tree extent regression,
+//! refused/partial/malformed fills) and `FileResourcesReader` (`Resources` + `RenderRows`).
 use super::service::{CatalogWords, FactCacheReset};
 use super::types::{
-    CatalogFillRequest, FileFactCache, FileInputs, FileResources, FillTiming, LazyFillState,
-    LentProvider, RelationCoverage, RunWordsView,
+    CatalogFillRequest, FileFactCache, FileInputsReader, FileResourcesReader, FillTiming,
+    LazyFillState, LentProvider, RelationCoverage, RunWordsView,
 };
-use crate::scan::concepts::fact_access::types::NoFactSource;
+use crate::scan::concepts::fact_access::types::NoFactReader;
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, WordTranslationCache,
 };
@@ -13,25 +13,61 @@ use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{FileBytes, FileLanguage};
-use crate::screen::interface::ScreenFile;
+use crate::screen::interface::ScreenFileServicePort;
 use crate::screen::types::{Completeness, Facts, ParseRecovery, ProjectionCoverage, RowsKnown};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_language::{
-    ByteSlice, Bytes, Demand, FactAnswer, FactSource, FileCompleteness, FileRows, FillCompleteness,
-    FillExtent, FillerSentence, LanguageNumber, NamedRequest, PartialRows, RenderOutcome,
-    RenderRequest, SourcePath, SyntaxCompleteness, WalkError,
-};
+use ryo_language::Demand;
+use ryo_language::RenderOutcome;
+use ryo_language::RenderRequest;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FileCompleteness;
+use ryo_language::connection::types::FileRows;
+use ryo_language::connection::types::FillCompleteness;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::FillerSentence;
+use ryo_language::connection::types::NamedRequest;
+use ryo_language::connection::types::PartialRows;
+use ryo_operators::FunctionItems;
+use ryo_operators::PrepareService;
+use ryo_operators::RunService;
+use ryo_operators::StopsService;
+use ryo_operators::file_resources::interface::FileResourcesServicePort as _;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::errors::RenderContext;
+use ryo_operators::operator_catalog::schema::OperatorCall;
+use ryo_operators::plan_inputs::interface::PlanInputsServicePort as PlanInputs;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
+use ryo_operators::prepare::types::ColumnSet;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::TreeForm;
+use ryo_operators::prepare::types::TreeInput;
+use ryo_operators::render_rows::interface::RenderRowsServicePort as _;
+use ryo_operators::run::interface::RunServicePort as _;
+use ryo_operators::run::types::FactRows;
+use ryo_operators::run::types::FileBuffers;
+use ryo_operators::run::types::NativeExtent;
+use ryo_operators::run::types::NodeTable;
+use ryo_operators::run::types::TextCarriage;
+use ryo_operators::run::types::TraversalFieldWords as FieldWords;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
 use ryo_operators::worker::interface::WorkerServicePort as _;
-use ryo_operators::{
-    ColumnSet, FactRows, FieldWords, FileBuffers, FunctionItems, LogicalNode, NativeExtent,
-    NodeTable, OperatorCall, OperatorFault, PlanInput, PlanInputList, PlanInputs, PlanNodeId,
-    Prepare as _, PrepareService, PreparedProgram, RelationInput, RenderContext, RenderRows as _,
-    Resources as _, RuleOrdinal, Run as _, RunService, StepScope, StopsService, TextCarriage,
-    TreeForm, TreeInput,
-};
 use ryo_plan::lower::types::StepNodes;
-use ryo_programs::{BoundPrograms, InputSource};
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::bind::types::InputSource;
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::interface::Catalog as _;
 use ryo_relations::catalog::types::Relation;
@@ -221,7 +257,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     let tree = TreesServicePort::empty(&fake_store::trees(Off));
     let hosted = BTreeMap::new();
 
-    let inputs = FileInputs {
+    let inputs = FileInputsReader {
         catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("a.src"),
@@ -267,7 +303,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     };
 
     assert_eq!(inputs.rows_known(rel), RowsKnown::Unknown);
-    match ScreenFile::facts(&inputs, rel) {
+    match ScreenFileServicePort::facts(&inputs, rel) {
         Facts::Rows(reader) => assert_eq!(reader.rows(), RowCount::from(1_usize)),
         Facts::Unknown => panic!("expected lazy fill rows"),
     }
@@ -291,7 +327,7 @@ fn file_resources_renders_and_translates_by_spelling() {
     let facts_cell = RefCell::new(&mut facts);
     let file_words_cell = RefCell::new(&mut file_words);
     let paths = [SourcePath::from("src/file.src")];
-    let mut resources = FileResources {
+    let mut resources = FileResourcesReader {
         dictionaries: &ryo_symbols::factory::new(Off),
         symbols: &mut run_words,
         paths: &paths,
@@ -335,7 +371,7 @@ fn file_resources_renders_and_translates_by_spelling() {
 fn resources_resolves_paths_and_refuses_render_without_numbered_file() {
     let mut dict = fresh_words();
     let paths = [SourcePath::from("src/main.txt")];
-    let mut resources = FileResources::<NoFactSource, _> {
+    let mut resources = FileResourcesReader::<NoFactReader, _> {
         dictionaries: &ryo_symbols::factory::new(Off),
         symbols: &mut dict,
         paths: &paths,
@@ -422,7 +458,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
         let catalog_words = catalog_fixture();
         let outcome = catalog_words.fill_catalog_relation(&fill_req, &mut buffers, &mut run_words);
         let refusal_cell = RefCell::new(None);
-        let inputs = FileInputs::<_, ModeFacts, _> {
+        let inputs = FileInputsReader::<_, ModeFacts, _> {
             catalog_words: &catalog_words,
             file: FileId::from(0_u32),
             path: SourcePath::from("a.src"),
@@ -568,7 +604,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     let hosted = BTreeMap::new();
     let view_dict = fresh_words();
 
-    let mut file_inputs = FileInputs::<_, NoFactSource, _> {
+    let mut file_inputs = FileInputsReader::<_, NoFactReader, _> {
         catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("src/tree.src"),
@@ -607,7 +643,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     ));
 
     let paths = [SourcePath::from("src/tree.src")];
-    let mut resources = FileResources::<NoFactSource, _> {
+    let mut resources = FileResourcesReader::<NoFactReader, _> {
         dictionaries: &ryo_symbols::factory::new(Off),
         symbols: &mut dict,
         paths: &paths,
@@ -621,7 +657,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     let runner = RunService::new(crate::scan::service_test::test_kernels(), stops, Off);
     runner
         .run(
-            ryo_programs::bound_plan(&bound),
+            ryo_programs::bind::types::BoundPlanView::from((&bound)).0,
             base_node,
             &mut buffers,
             &mut file_inputs,
@@ -729,7 +765,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         BTreeMap::new(),
         fresh_words(),
     );
-    let mut file_inputs = FileInputs::<_, NoFactSource, _> {
+    let mut file_inputs = FileInputsReader::<_, NoFactReader, _> {
         catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("src/macro.src"),
@@ -771,7 +807,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         NativeExtent::Own
     ));
     let paths = [SourcePath::from("src/macro.src")];
-    let mut resources = FileResources::<NoFactSource, _> {
+    let mut resources = FileResourcesReader::<NoFactReader, _> {
         dictionaries: &ryo_symbols::factory::new(Off),
         symbols: &mut dict,
         paths: &paths,
@@ -785,7 +821,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
     let runner = RunService::new(crate::scan::service_test::test_kernels(), stops, Off);
     runner
         .run(
-            ryo_programs::bound_plan(&bound),
+            ryo_programs::bind::types::BoundPlanView::from((&bound)).0,
             base_node,
             &mut buffers,
             &mut file_inputs,
@@ -895,7 +931,7 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
     let cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
     let view_dict = fresh_words();
 
-    let mut inputs = FileInputs {
+    let mut inputs = FileInputsReader {
         catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("a.src"),
@@ -979,7 +1015,7 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
     let walk = LanguageWalkSnapshot::default();
     let view_dict = fresh_words();
     let missing_cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
-    let mut missing_inputs = FileInputs::<_, NoFactSource, _> {
+    let mut missing_inputs = FileInputsReader::<_, NoFactReader, _> {
         catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
         path: SourcePath::from("missing.src"),
@@ -1190,7 +1226,7 @@ fn fill_two_rules_with_incoming(
     );
     let cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
     let view_dict = fresh_words();
-    let mut inputs = FileInputs {
+    let mut inputs = FileInputsReader {
         catalog_words: &catalog_fixture(),
         file: FileId::from(7_u32),
         path: SourcePath::from("a.src"),

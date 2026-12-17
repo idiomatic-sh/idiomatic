@@ -1,7 +1,7 @@
 //! Unit tests for `WordSlice` and `FileFactCache`.
 use super::types::{FileFactCache, LazyFillState, RelationSlot, WordSlice};
 use crate::scan::service_test::fake_store::Store;
-use ryo_operators::FileBuffers;
+use ryo_operators::run::types::FileBuffers;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::interface::Catalog as _;

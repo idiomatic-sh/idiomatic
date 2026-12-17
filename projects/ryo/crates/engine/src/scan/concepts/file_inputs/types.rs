@@ -1,5 +1,4 @@
-//! Shared per-file fact cache, `WordSlice`, `FileInputs`, and `FileResources`.
-use crate::scan::concepts::fact_access::interface::FactAccess;
+//! Shared per-file fact cache, `WordSlice`, `FileInputsReader`, and `FileResourcesReader`.
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, NamedEntry, WordTranslationCache,
 };
@@ -7,9 +6,12 @@ use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{FileBytes, FileLanguage, HostSource};
 use crate::screen::types::{Completeness, ParseRecovery};
-use ryo_language::SourcePath;
-use ryo_operators::{Demand, FieldWords, FileBuffers, TextCarriage};
-use ryo_programs::BoundPrograms;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::run::types::TextCarriage;
+use ryo_operators::run::types::TraversalFieldWords as FieldWords;
+use ryo_programs::bind::types::BoundPrograms;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
@@ -64,17 +66,17 @@ pub(crate) enum RelationSlot<T> {
     Absent(T),
 }
 
-/// Borrowed or interior-mutable view of the group's run dictionary for `ScreenFile`.
+/// Borrowed or interior-mutable view of the group's run dictionary for `ScreenFileServicePort`.
 pub(crate) enum RunWordsView<'a> {
     /// Immutable borrow when lazy fills are disabled (contents pass / no-lend).
     Borrowed(&'a Dictionary),
     /// Frozen base read independently of the mutable run suffix.
     Frozen(&'a FrozenDictionary),
-    /// Interior-mutable borrow shared with lazy fills triggered during `ScreenFile::facts`.
+    /// Interior-mutable borrow shared with lazy fills triggered during `ScreenFileServicePort::facts`.
     Lazy(&'a RefCell<&'a mut Dictionary>),
 }
 
-/// Per-file relation cache shared across `ScreenFile` and `PlanInputs` so each relation is filled
+/// Per-file relation cache shared across `ScreenFileServicePort` and `PlanInputs` so each relation is filled
 /// whole at most once per file.
 #[derive(Debug)]
 pub(crate) struct FileFactCache<S>
@@ -129,8 +131,8 @@ pub(crate) struct LentProvider<'a, 'f, F> {
     pub word_cache: &'a RefCell<WordTranslationCache>,
 }
 
-/// Read-only metadata and borrowed per-file tables exposed to both `ScreenFile` and `PlanInputs`.
-pub(crate) struct FileInputs<'a, 'f, S, F, Words>
+/// Read-only metadata and borrowed per-file tables exposed to both `ScreenFileServicePort` and `PlanInputs`.
+pub(crate) struct FileInputsReader<'a, 'f, S, F, Words, W = ()>
 where
     S: Tables,
     F: FactAccess,
@@ -161,7 +163,7 @@ where
     pub bound: &'a BoundPrograms,
     /// Captured static relation catalog snapshot.
     pub catalog: &'a CatalogSnapshot,
-    /// Lightweight store handle used for read-only `ScreenFile::facts` lending.
+    /// Lightweight store handle used for read-only `ScreenFileServicePort::facts` lending.
     pub reader_store: &'a S,
     /// Shared per-file catalog relation cache.
     pub cache: &'a FileFactCache<S>,
@@ -169,7 +171,7 @@ where
     pub provider: Option<LentProvider<'a, 'f, F>>,
     /// Host tables populated at worker open for the active group, keyed by [`HostSource`].
     pub hosted: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
-    /// Host sources bound to the active rule, resolving each [`ryo_operators::HostedNumber`] to its supplier.
+    /// Host sources bound to the active rule, resolving each [`ryo_operators::prepare::types::HostedNumber`] to its supplier.
     pub binding_hosted: &'a [HostSource],
     /// Language-declared named tables read for this file.
     pub named_tables: &'a [NamedEntry<S::Table>],
@@ -177,10 +179,10 @@ where
     pub named_errors: &'a [NamedEntry<FileRefusal>],
     /// Project tables populated for the active binding's layout.
     pub project_tables: &'a [NamedEntry<S::Table>],
-    /// Borrowed or interior-mutable run dictionary view for `ScreenFile::find` and `test_text`.
+    /// Borrowed or interior-mutable run dictionary view for `ScreenFileServicePort::find` and `word_text`.
     pub run_words_view: RunWordsView<'a>,
-    /// Scoped mutable handles for lazy fills triggered inside `ScreenFile::facts`.
-    pub lazy_buffers: Option<&'a RefCell<&'a mut FileBuffers<S>>>,
+    /// Scoped mutable handles for lazy fills triggered inside `ScreenFileServicePort::facts`.
+    pub lazy_buffers: Option<&'a RefCell<W>>,
     /// Optional out-slot capturing typed `FileRefusal` across the `OperatorFault` boundary.
     pub refusal_out: Option<&'a RefCell<Option<FileRefusal>>>,
     /// Static per-language walk metadata (expansion inclusion and absent coverage).
@@ -193,10 +195,10 @@ where
 
 /// Worker-side resources view owning the mutable run dictionary for operator evaluation and
 /// constructing step-scoped syntax renderers.
-pub(crate) struct FileResources<'a, 'f, F, I> {
+pub(crate) struct FileResourcesReader<'a, 'f, F, I> {
     /// Worker word operations.
     pub dictionaries: &'a I,
-    /// Mutable run dictionary owned/lent exclusively through `FileResources`.
+    /// Mutable run dictionary owned/lent exclusively through `FileResourcesReader`.
     pub symbols: &'a mut Dictionary,
     /// Run-wide repository paths for file cell path lookup and capture paths.
     pub paths: &'a [SourcePath<'a>],

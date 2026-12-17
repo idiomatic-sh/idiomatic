@@ -1,5 +1,6 @@
 //! Propagates uncertainty from incomplete inputs, withholds uncertain negative/group outputs,
 //! excludes affected right partitions before `as-of` ranking, and detects covered-empty emits.
+use super::interface::{CompletenessServicePort, RestrictionServicePort};
 use super::types::{CompletenessPoint, IncompleteRead, IncompleteScope};
 use crate::scan::concepts::file_visit::types::{GroupKey, PreparedGroup};
 use crate::scan::concepts::outcomes::types::PartialRead;
@@ -8,13 +9,24 @@ use crate::scan::constants::NULL_WORD;
 use crate::scan::types::{BindingLayout, ScanPoint};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::completeness::interface::CompletenessServicePort;
+use ryo_operators::completeness::interface::CompletenessServicePort as Classifier;
 use ryo_operators::completeness::types::AbsenceSensitivity;
+use ryo_operators::file_run::interface::FileRunServicePort as _;
+use ryo_operators::prepare::types::BoundSource;
+use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{
-    BoundSource, FileBuffers, NodeTable, OperatorCatalog, OperatorFault, OperatorName, PlanInputs,
-    PlanNodeId, PreparedProgram, Resources, Run, RunPhase,
-};
+use ryo_programs::bind::types::BoundReadsView;
+
+use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::plan_inputs::interface::PlanInputsServicePort as PlanInputs;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::run::interface::RunServicePort as Run;
+use ryo_operators::run::types::NodeTable;
+use ryo_operators::run::types::RunPhase;
+use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::cells::types::FileId;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -27,7 +39,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::collections::BTreeSet;
 
 #[cfg(test)]
-use ryo_operators::Gate;
+use ryo_operators::prepare::types::Gate;
 
 /// Whether a plan node is proved empty from independently complete empty bases.
 #[cfg(test)]
@@ -40,7 +52,7 @@ pub(crate) enum EmptinessProof {
 }
 
 /// Determine when uncertain input changes a step's result.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct CompletenessService<I> {
     /// Worker recorder for the classification operation.
     instruments: I,
@@ -53,7 +65,7 @@ impl<I: Instruments> CompletenessService<I> {
     }
 }
 
-impl<I: Instruments> CompletenessServicePort for CompletenessService<I> {
+impl<I: Instruments> Classifier for CompletenessService<I> {
     fn sensitivity_of(&self, name: OperatorName) -> AbsenceSensitivity {
         self.instruments
             .measure(CompletenessPoint::Sensitivity.into(), || match name {
@@ -98,26 +110,106 @@ impl<I: Instruments> CompletenessServicePort for CompletenessService<I> {
     }
 }
 
-/// Exclusive worker frame used during a single restricted evaluation.
-pub(crate) struct RestrictedFrame<'a, R, P, Op, S, Input, Context>
-where
-    S: Tables,
-{
-    /// The graph bound to this worker.
-    pub(crate) runner: &'a R,
-    /// Operator lookup selected for this worker.
-    pub(crate) operators: &'a Op,
-    /// The absence policy selected at construction.
-    pub(crate) classifier: &'a P,
-    /// Materialized node outputs and scoped memo entries.
-    pub(crate) buffers: &'a mut FileBuffers<S>,
-    /// The active file's inputs or the shard's closed inputs.
-    pub(crate) inputs: &'a mut Input,
-    /// Scoped symbols and rendering state.
-    pub(crate) resources: &'a mut Context,
+impl<I: Instruments> CompletenessServicePort for CompletenessService<I> {
+    type Restriction<'a, S, R, Op, Input, Context>
+        = RestrictionReader<'a, R, Self, Op, Input, Context>
+    where
+        Self: 'a,
+        S: Tables,
+        R: Run<S> + 'a,
+        Op: OperatorCatalog + 'a,
+        Input: PlanInputs<S> + 'a,
+        Context: Resources + 'a;
+    /// Collects project-layout and declared named partial reads relevant to one enabled binding.
+    ///
+    /// Catalog relation partials from `FileFactCache` are NOT pre-attached here; they are attributed
+    /// dynamically per binding in `RuleEvalService` only for catalog relations that this binding
+    /// actually demands during evaluation, so enabling an unrelated rule cannot alter outcomes.
+    fn collect_rule_partials<S, P, O>(
+        &self,
+        key: GroupKey,
+        layout: BindingLayout,
+        group: &PreparedGroup,
+        binding_num: BindingNumber,
+        loop_ctx: &RuleLoopContext<'_, S, P, O>,
+    ) -> Vec<PartialRead>
+    where
+        S: Tables,
+    {
+        let start = self.instruments.enter(ScanPoint::RuleCoverage.into());
+        let mut partials = Vec::new();
+        if let BindingLayout::Selected(layout_idx) = layout
+            && let Some(extra) = loop_ctx.populated.partials.get(&GroupLayoutKey {
+                group: key,
+                layout: layout_idx,
+            })
+        {
+            partials.extend(extra.iter().cloned());
+        }
+        if let Some(named_res) = loop_ctx.group_named.get(&key)
+            && !named_res.partials.is_empty()
+        {
+            if let Ok(reads) = BoundReadsView::from((&group.bound, binding_num)).0 {
+                for entry in &named_res.partials {
+                    if reads.declared.contains(&entry.relation) {
+                        partials.push(entry.value.clone());
+                    }
+                }
+            } else {
+                partials.extend(named_res.partials.iter().map(|entry| entry.value.clone()));
+            }
+        }
+        self.instruments.leave(start, &[]);
+        partials
+    }
 }
 
-impl<R, P, Op, S, Input, Context> RestrictedFrame<'_, R, P, Op, S, Input, Context>
+/// Exclusive worker frame used during a single restricted evaluation.
+pub(super) struct RestrictionReader<'a, R, P, Op, Input, Context> {
+    runner: &'a mut R,
+    operators: &'a Op,
+    classifier: &'a P,
+    inputs: &'a mut Input,
+    resources: &'a mut Context,
+}
+
+impl<'a, R, P, Op, Input, Context> RestrictionReader<'a, R, P, Op, Input, Context> {
+    /// Bind the worker and both file ports as one restriction.
+    pub(super) fn with(
+        classifier: &'a P,
+        runner: &'a mut R,
+        operators: &'a Op,
+        inputs: &'a mut Input,
+        resources: &'a mut Context,
+    ) -> Self {
+        Self {
+            classifier,
+            runner,
+            operators,
+            inputs,
+            resources,
+        }
+    }
+}
+
+impl<'a, R, P, Op, Input, Context> From<(&'a P, &'a mut R, &'a Op, &'a mut Input, &'a mut Context)>
+    for RestrictionReader<'a, R, P, Op, Input, Context>
+{
+    fn from(
+        (classifier, runner, operators, inputs, resources): (
+            &'a P,
+            &'a mut R,
+            &'a Op,
+            &'a mut Input,
+            &'a mut Context,
+        ),
+    ) -> Self {
+        Self::with(classifier, runner, operators, inputs, resources)
+    }
+}
+
+impl<R, P, Op, S, Input, Context> RestrictionServicePort<S>
+    for RestrictionReader<'_, R, P, Op, Input, Context>
 where
     S: Tables,
     R: Run<S>,
@@ -130,7 +222,7 @@ where
     ///
     /// # Errors
     /// Propagate the runner's error for a failed restricted step.
-    pub(crate) fn restrict_uncertain(
+    fn restrict_uncertain(
         self,
         plan: &PreparedProgram,
         root: PlanNodeId,
@@ -140,7 +232,6 @@ where
             runner,
             classifier,
             operators,
-            buffers,
             inputs,
             resources,
         } = self;
@@ -160,17 +251,18 @@ where
             if let Some(scopes) = direct.get(&node) {
                 here.extend(scopes.iter().copied());
             }
-            let node_inputs = ryo_operators::prepare::service::inputs(plan, node);
+            let node_inputs = PreparedNode::from((plan, node)).inputs;
             for &src in node_inputs {
                 if let Some(src_scopes) = affected.get(&src) {
                     here.extend(src_scopes.iter().copied());
                 }
             }
-            let name = operators.name(ryo_operators::prepare::service::call(plan, node));
+            let name = operators.name(PreparedNode::from((plan, node)).call);
             match classifier.sensitivity_of(name) {
                 AbsenceSensitivity::Monotonic => {}
                 AbsenceSensitivity::OrderedRight(src_idx) => {
-                    let src_scopes = match ryo_operators::prepare::service::sources(plan, node)
+                    let src_scopes = match PreparedNode::from((plan, node))
+                        .sources
                         .get(usize::from(src_idx))
                     {
                         Some(BoundSource::Node(src)) => affected.get(src),
@@ -182,9 +274,9 @@ where
                     if let Some(src_scopes) = src_scopes
                         && !src_scopes.is_empty()
                     {
-                        let shape = ryo_operators::prepare::service::shape(plan, node);
+                        let shape = PreparedNode::from((plan, node)).shape;
                         if !after_last_file || src_scopes.contains(&IncompleteScope::Repository) {
-                            seed_empty_node(buffers, shape, node);
+                            seed_empty_node(runner, shape, node);
                         } else {
                             let excluded =
                                 Vec::from_iter(src_scopes.iter().filter_map(|scope| match scope {
@@ -193,22 +285,22 @@ where
                                     }
                                     IncompleteScope::Repository => None,
                                 }));
-                            runner.as_of_excluding(
-                                plan, node, &excluded, buffers, inputs, resources,
-                            )?;
-                            match ryo_operators::run::service::table(buffers, node) {
+                            R::Session::from((&mut *runner, &mut *inputs, &mut *resources))
+                                .as_of_excluding(plan, node, &excluded)?;
+                            match runner.table(node) {
                                 NodeTable::Materialized(table) => {
-                                    ryo_operators::run::service::seed(buffers, node, table);
+                                    runner.seed(node, table);
                                 }
                                 NodeTable::Absent | NodeTable::Empty => {
-                                    seed_empty_node(buffers, shape, node);
+                                    seed_empty_node(runner, shape, node);
                                 }
                             }
                         }
                     }
                 }
                 AbsenceSensitivity::WithholdInput(src_idx) => {
-                    let src_scopes = match ryo_operators::prepare::service::sources(plan, node)
+                    let src_scopes = match PreparedNode::from((plan, node))
+                        .sources
                         .get(usize::from(src_idx))
                     {
                         Some(BoundSource::Node(src)) => affected.get(src),
@@ -220,12 +312,13 @@ where
                     if let Some(src_scopes) = src_scopes
                         && !src_scopes.is_empty()
                     {
-                        let shape = ryo_operators::prepare::service::shape(plan, node);
+                        let shape = PreparedNode::from((plan, node)).shape;
                         if !after_last_file || src_scopes.contains(&IncompleteScope::Repository) {
-                            seed_empty_node(buffers, shape, node);
+                            seed_empty_node(runner, shape, node);
                         } else {
-                            runner.run(plan, node, buffers, inputs, resources)?;
-                            filter_uncertain_output(buffers, node, shape, src_scopes);
+                            R::Session::from((&mut *runner, &mut *inputs, &mut *resources))
+                                .run(plan, node)?;
+                            filter_uncertain_output(runner, node, shape, src_scopes);
                         }
                     }
                 }
@@ -250,7 +343,7 @@ fn topological_demanded(plan: &PreparedProgram, root: PlanNodeId) -> Vec<PlanNod
             continue;
         }
         stack.push((node, true));
-        for &src in ryo_operators::prepare::service::inputs(plan, node) {
+        for &src in PreparedNode::from((plan, node)).inputs {
             if !visited.contains(&src) {
                 stack.push((src, false));
             }
@@ -260,28 +353,28 @@ fn topological_demanded(plan: &PreparedProgram, root: PlanNodeId) -> Vec<PlanNod
 }
 
 /// Constructs an empty table matching `shape` in `buffers` and seeds it at `node`.
-fn seed_empty_node<S>(buffers: &mut FileBuffers<S>, shape: &Shape, node: PlanNodeId)
+fn seed_empty_node<S>(runner: &mut impl Run<S>, shape: &Shape, node: PlanNodeId)
 where
     S: Tables,
 {
-    let prepared = buffers.writes().prepare(shape);
-    let writer = buffers.writes().write(&prepared, RowCount::from(0_usize));
+    let prepared = runner.writes().prepare(shape);
+    let writer = runner.writes().write(&prepared, RowCount::from(0_usize));
     let empty = writer.finish();
-    ryo_operators::run::service::seed(buffers, node, empty);
+    runner.seed(node, empty);
 }
 
 /// Filters a materialized output table to rows whose file/node key is outside `affected_files`.
 fn filter_uncertain_output<S>(
-    buffers: &mut FileBuffers<S>,
+    runner: &mut impl Run<S>,
     node: PlanNodeId,
     shape: &Shape,
     affected_files: &BTreeSet<IncompleteScope>,
 ) where
     S: Tables,
 {
-    let handle = match ryo_operators::run::service::table(buffers, node) {
+    let handle = match runner.table(node) {
         NodeTable::Absent | NodeTable::Empty => {
-            seed_empty_node(buffers, shape, node);
+            seed_empty_node(runner, shape, node);
             return;
         }
         NodeTable::Materialized(table) => table,
@@ -298,11 +391,11 @@ fn filter_uncertain_output<S>(
             )
         });
     let Some((key_col, key_kind)) = file_col else {
-        seed_empty_node(buffers, shape, node);
+        seed_empty_node(runner, shape, node);
         return;
     };
     let kept_rows = {
-        let reader = buffers.as_ref().read(&handle);
+        let reader = runner.as_ref().read(&handle);
         let row_count = usize::from(reader.rows());
         let key_cursor = reader.column(key_col);
         let mut kept = Vec::with_capacity(row_count);
@@ -326,12 +419,12 @@ fn filter_uncertain_output<S>(
     let all_cols: Vec<ColumnNumber> = (0_usize..columns.len())
         .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
         .collect();
-    let prepared = buffers.writes().prepare(shape);
-    let mut writer = buffers
+    let prepared = runner.writes().prepare(shape);
+    let mut writer = runner
         .writes()
         .write(&prepared, RowCount::from(kept_rows.len()));
     {
-        let reader = buffers.as_ref().read(&handle);
+        let reader = runner.as_ref().read(&handle);
         writer.gather(
             all_cols
                 .iter()
@@ -340,7 +433,7 @@ fn filter_uncertain_output<S>(
         );
     }
     let filtered = writer.finish();
-    ryo_operators::run::service::seed(buffers, node, filtered);
+    runner.seed(node, filtered);
 }
 
 /// Computes the set of plan nodes proved empty from independently complete empty bases.
@@ -357,11 +450,11 @@ fn prove_empty_nodes(
             let _inserted = empty.insert(node);
             continue;
         }
-        let node_inputs = ryo_operators::prepare::service::inputs(plan, node);
+        let node_inputs = PreparedNode::from((plan, node)).inputs;
         if node_inputs.is_empty() {
             continue;
         }
-        let proved = match ryo_operators::prepare::service::gate(plan, node) {
+        let proved = match PreparedNode::from((plan, node)).summary.gate {
             Gate::Always => false,
             Gate::AllOf(req) => {
                 !req.0.is_empty()
@@ -417,66 +510,9 @@ pub(crate) fn reachable_partials(
         if empty.contains(&node) || !reached.insert(node) {
             continue;
         }
-        for &src in ryo_operators::prepare::service::inputs(plan, node) {
+        for &src in PreparedNode::from((plan, node)).inputs {
             stack.push(src);
         }
     }
     reached
-}
-
-/// Determines the completeness of each binding's inputs before evaluation.
-#[derive(Debug)]
-pub(crate) struct CoverageService<I> {
-    /// Recorder bound by rule dispatch.
-    instruments: I,
-}
-
-impl<I: Instruments> CoverageService<I> {
-    /// Bind the recorder once for all files.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
-    }
-
-    /// Collects project-layout and declared named partial reads relevant to one enabled binding.
-    ///
-    /// Catalog relation partials from `FileFactCache` are NOT pre-attached here; they are attributed
-    /// dynamically per binding in `RuleEvalService` only for catalog relations that this binding
-    /// actually demands during evaluation, so enabling an unrelated rule cannot alter outcomes.
-    pub(crate) fn collect_rule_partials<S, P, O>(
-        &self,
-        key: GroupKey,
-        layout: BindingLayout,
-        group: &PreparedGroup,
-        binding_num: BindingNumber,
-        loop_ctx: &RuleLoopContext<'_, S, P, O>,
-    ) -> Vec<PartialRead>
-    where
-        S: Tables,
-    {
-        let start = self.instruments.enter(ScanPoint::RuleCoverage.into());
-        let mut partials = Vec::new();
-        if let BindingLayout::Selected(layout_idx) = layout
-            && let Some(extra) = loop_ctx.populated.partials.get(&GroupLayoutKey {
-                group: key,
-                layout: layout_idx,
-            })
-        {
-            partials.extend(extra.iter().cloned());
-        }
-        if let Some(named_res) = loop_ctx.group_named.get(&key)
-            && !named_res.partials.is_empty()
-        {
-            if let Ok(reads) = ryo_programs::reads(&group.bound, binding_num) {
-                for entry in &named_res.partials {
-                    if reads.declared.contains(&entry.relation) {
-                        partials.push(entry.value.clone());
-                    }
-                }
-            } else {
-                partials.extend(named_res.partials.iter().map(|entry| entry.value.clone()));
-            }
-        }
-        self.instruments.leave(start, &[]);
-        partials
-    }
 }

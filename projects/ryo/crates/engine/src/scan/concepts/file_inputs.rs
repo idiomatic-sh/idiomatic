@@ -1,5 +1,6 @@
-//! Per-file `FileInputs` (`PlanInputs` + `ScreenFile`) and `FileResources` (`Resources` + `RenderRows`).
+//! Per-file `FileInputsReader` (`PlanInputs` + `ScreenFileServicePort`) and `FileResourcesReader` (`Resources` + `RenderRows`).
 
+mod constants;
 pub(crate) mod service;
 #[cfg(test)]
 mod service_test;

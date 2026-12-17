@@ -1,24 +1,55 @@
 //! Unit tests for `restrict_uncertain`, `covered_empty`, and `reachable_partials`.
 use super::service;
-use super::service::{EmptinessProof, RestrictedFrame};
+use super::service::{EmptinessProof, RestrictionReader};
 use super::types::{IncompleteRead, IncompleteScope};
-use crate::CompletenessParts;
+use crate::completeness::types::CompletenessParts;
 use crate::scan::service_test::fake_store::{Store, TestTable};
 use instrumentation::Off;
+use ryo_operators::OperatorCatalogService;
+use ryo_operators::OperatorItems;
+use ryo_operators::PrepareService;
 use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::completeness::types::AbsenceSensitivity;
+use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
+use ryo_operators::file_resources::types::CapturePath;
+use ryo_operators::file_resources::types::OpenFileBytes;
+use ryo_operators::operands::types::AsOfBound;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::schema::OperatorCall;
+use ryo_operators::operator_catalog::types::AntijoinArguments;
+use ryo_operators::operator_catalog::types::AsOfArguments;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::operator_catalog::types::ProjectArguments;
+use ryo_operators::plan_inputs::interface::PlanInputsServicePort as PlanInputs;
 use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
+use ryo_operators::prepare::types::BoundObservationPlace;
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::prepare::types::FrontierPlace;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::render_rows::interface::RenderRowsServicePort as RenderRows;
+use ryo_operators::render_rows::types::RenderOutcome;
+use ryo_operators::render_rows::types::RenderRequest;
+use ryo_operators::run::interface::RunServicePort as Run;
+use ryo_operators::run::types::AdmittedSubjects;
+use ryo_operators::run::types::FactRows;
+use ryo_operators::run::types::FileBuffers;
+use ryo_operators::run::types::HeldRows;
+use ryo_operators::run::types::NativeExtent;
+use ryo_operators::run::types::NodeTable;
+use ryo_operators::run::types::RunPhase;
+use ryo_operators::run::types::TextCarriage;
+use ryo_operators::run::types::TraversalFieldWords as FieldWords;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{
-    AdmittedSubjects, AntijoinArguments, AsOfArguments, AsOfBound, BoundObservationPlace,
-    CapturePath, Demand, FactRows, FieldWords, FileBuffers, FrontierPlace, HeldRows, HostedNumber,
-    InputNumber, LogicalNode, NativeExtent, NodeTable, OpenFileBytes, OperatorCall,
-    OperatorCatalogService, OperatorFault, OperatorItems, OperatorName, PlanInput, PlanInputList,
-    PlanInputs, PlanNodeId, Prepare as _, PrepareService, PreparedProgram, ProjectArguments,
-    RelationInput, RenderOutcome, RenderRequest, RenderRows, Resources, Run, RunPhase, StepScope,
-    TextCarriage,
-};
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -166,7 +197,7 @@ impl<Prefix: PrefixServicePort> Run<TestStore> for RecordingRunner<Prefix> {
         _resources: &mut impl Resources,
     ) -> Result<(), OperatorFault> {
         let rows = self.run_rows.as_ref().map_err(Clone::clone)?;
-        let shape = ryo_operators::prepare::service::shape(program, node);
+        let shape = ryo_operators::prepare::types::PreparedNode::from((program, node)).shape;
         let prepared = buffers.writes().prepare(shape);
         let mut writer = buffers
             .writes()
@@ -191,7 +222,7 @@ impl<Prefix: PrefixServicePort> Run<TestStore> for RecordingRunner<Prefix> {
             .lock()
             .expect("lock")
             .extend(excluded_files.iter().copied().map(u64::from));
-        let shape = ryo_operators::prepare::service::shape(program, node);
+        let shape = ryo_operators::prepare::types::PreparedNode::from((program, node)).shape;
         let prepared = buffers.writes().prepare(shape);
         let writer = buffers.writes().write(&prepared, RowCount::from(0_usize));
         ryo_operators::run::service::seed(buffers, node, writer.finish());
@@ -308,7 +339,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
         operators: OperatorCatalogService::new(OperatorItems::all(), Off),
         classifier: super::factory::new(Off),
     };
-    RestrictedFrame {
+    RestrictionReader {
         runner: &completeness.runner,
         operators: &completeness.operators,
         classifier: &completeness.classifier,
@@ -330,7 +361,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
         tree: TreesServicePort::empty(&trees),
         after_last_file: true,
     };
-    RestrictedFrame {
+    RestrictionReader {
         runner: &completeness.runner,
         operators: &completeness.operators,
         classifier: &completeness.classifier,
@@ -412,7 +443,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         operators: OperatorCatalogService::new(OperatorItems::all(), Off),
         classifier: super::factory::new(Off),
     };
-    RestrictedFrame {
+    RestrictionReader {
         runner: &completeness.runner,
         operators: &completeness.operators,
         classifier: &completeness.classifier,
@@ -459,7 +490,7 @@ fn withholding_avoids_the_runner_but_scoped_filtering_propagates_its_fault() {
         scope: IncompleteScope::File(FileId::from(1_u32)),
     }];
     assert_eq!(
-        RestrictedFrame {
+        RestrictionReader {
             runner: &completeness.runner,
             operators: &completeness.operators,
             classifier: &completeness.classifier,
@@ -482,7 +513,7 @@ fn withholding_avoids_the_runner_but_scoped_filtering_propagates_its_fault() {
         after_last_file: true,
     };
     assert_eq!(
-        RestrictedFrame {
+        RestrictionReader {
             runner: &completeness.runner,
             operators: &completeness.operators,
             classifier: &completeness.classifier,

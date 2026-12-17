@@ -1,11 +1,11 @@
-//! Static `HostTables` contract for file-scope host table fills.
+//! Static `HostTablesServicePort` contract for file-scope host table fills.
 use super::types::HostValue;
 use crate::scan::errors::FileRefusal;
-use ryo_operators::HostedNumber;
+use ryo_operators::prepare::types::HostedNumber;
 use ryo_table::table::schema::Shape;
 
 /// Supplies request-declared host tables written once at worker open.
-pub trait HostTables: Sync {
+pub trait HostTablesServicePort: Sync {
     /// Declared host relation shapes in [`HostedNumber`] order.
     fn shapes(&self) -> &[Shape];
 
