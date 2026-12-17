@@ -466,7 +466,7 @@ impl<I: Instruments, D: Dictionaries> Fillers for MockWalk<I, D> {
 
     compact_methods! {
         fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::filled_keyed(&mut crate::fills!(@bind &self.0, rows,crate::walk::factory::new(self.instruments())), &mut file.file, words, demand)
+            crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::filled_keyed(&mut crate::fills!(@bind &self.0, rows,crate::walk::factory::new(self.instruments().clone())), &mut file.file, words, demand)
         }
         fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }

@@ -9,6 +9,7 @@ pub mod fill_item;
 pub mod filler_writer;
 pub mod fillers;
 pub mod fixed;
+pub mod keyed_fill_binding;
 pub mod keyed_fill_dispatch;
 pub mod keyed_fill_item;
 pub mod parsed_file_visit;

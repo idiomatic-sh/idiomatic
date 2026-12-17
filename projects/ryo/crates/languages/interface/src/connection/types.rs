@@ -60,7 +60,7 @@ pub enum RenderSupport {
     /// The language implements syntax rendering through `Fillers::renderer`.
     Supported,
     /// The language does not implement syntax rendering; the wrapper answers uniformly
-    /// with `RenderOutcome::Unsupported(RenderReason::from(UNRENDERED_LANGUAGE_REASON))`.
+    /// with `RenderOutcome::Unsupported(RenderReason::from(NoSyntaxRenderer))`.
     Unsupported,
 }
 

@@ -97,7 +97,7 @@ pub fn new<I, D, R, F, C, Roles>(
     catalog: impl CatalogServicePort + Send + Sync + 'static,
     description: impl DescriptionServicePort + Send + Sync + 'static,
     registrar: R,
-) -> Result<LanguageConnection<impl NumberedServicePort, impl LinkedServicePort>, FixedNamesError>
+) -> Result<LanguageConnection<impl NumberedServicePort + 'static, impl LinkedServicePort + 'static>, FixedNamesError>
 where
     I: Instruments,
     D: ProjectServicePort<I>,
@@ -214,7 +214,7 @@ pub fn new<I, D, R, F, C, Roles>(
     catalog: impl CatalogServicePort + Send + Sync + 'static,
     description: impl DescriptionServicePort + Send + Sync + 'static,
     registrar: R,
-) -> Result<LanguageConnection<impl NumberedServicePort, impl LinkedServicePort>, FixedNamesError>
+) -> Result<LanguageConnection<impl NumberedServicePort + 'static, impl LinkedServicePort + 'static>, FixedNamesError>
 where
     I: Instruments,
     D: ProjectServicePort<I>,
@@ -324,7 +324,7 @@ pub fn new<I, D, R, F, C, Roles>(
     catalog: impl CatalogServicePort + Send + Sync + 'static,
     description: impl DescriptionServicePort + Send + Sync + 'static,
     registrar: R,
-) -> Result<LanguageConnection<impl NumberedServicePort, impl LinkedServicePort>, FixedNamesError>
+) -> Result<LanguageConnection<impl NumberedServicePort + 'static, impl LinkedServicePort + 'static>, FixedNamesError>
 where
     I: Instruments,
     D: ProjectServicePort<I>,

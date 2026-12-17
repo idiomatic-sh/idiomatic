@@ -108,6 +108,10 @@ pub struct Collect<C> {
     rows: BTreeMap<Relation, Vec<Vec<u64>>>,
     /// Partial causes keyed by `Relation`.
     partials: BTreeMap<Relation, Vec<String>>,
+    /// Original reports before text formatting for replay.
+    raw: Vec<(Relation, String, Missing)>,
+    /// Reports scoped to one source file.
+    at: Vec<(Relation, FileId, String, Missing)>,
 }
 
 impl<C> Debug for Collect<C> {
@@ -132,6 +136,18 @@ impl<C: CellsServicePort> Collect<C> {
         &self.partials
     }
 
+    /// Reports for the entire project, in delivery order.
+    #[must_use = "compare the project reports with the fixture"]
+    pub fn raw_partials(&self) -> &[(Relation, String, Missing)] {
+        &self.raw
+    }
+
+    /// Reports associated with one file, in delivery order.
+    #[must_use = "compare file identifiers and the scope of each report"]
+    pub fn raw_partials_at(&self) -> &[(Relation, FileId, String, Missing)] {
+        &self.at
+    }
+
     /// Preserve file attribution and partial scope alongside the diagnostic.
     fn report(
         &mut self,
@@ -141,6 +157,10 @@ impl<C: CellsServicePort> Collect<C> {
         missing: Missing,
     ) {
         let cause = <&str>::from(cause);
+        match file {
+            Some(id) => self.at.push((relation, id, cause.to_owned(), missing)),
+            None => self.raw.push((relation, cause.to_owned(), missing)),
+        }
         let scoped = match missing {
             // Reserve scope prefixes so an unscoped cause cannot imitate a scoped report.
             Missing::Any
@@ -167,6 +187,8 @@ impl<C: CellsServicePort> Collect<C> {
             cells,
             rows: BTreeMap::new(),
             partials: BTreeMap::new(),
+            raw: Vec::new(),
+            at: Vec::new(),
         }
     }
 }

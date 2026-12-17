@@ -1,3 +1,7 @@
+## 0.4.81
+
+Adopt the closed parser pass collection from language 0.5.71.
+
 ## 0.4.80
 
 Compose providers using the typed language contracts and manifest symbol policy.
