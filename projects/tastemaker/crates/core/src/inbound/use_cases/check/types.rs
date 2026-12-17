@@ -79,3 +79,12 @@ pub struct Listing {
     /// The symbolic links, sorted.
     pub links: Vec<RepoPath>,
 }
+
+/// Whether two sorted file inventories hold identical locations and content digests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InventoryMatch {
+    /// Every file matches in location and digest (and stamp when unreadable).
+    Same,
+    /// At least one file was added, removed, or changed.
+    Different,
+}

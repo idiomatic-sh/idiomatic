@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::errors::CheckError;
-use super::types::Listing;
+use super::types::{InventoryMatch, Listing};
 use crate::domain::reporting::types::Reuse;
 use crate::outbound::analysis::types::AnalysisReport;
 use crate::outbound::check_store::types::{
@@ -154,13 +154,18 @@ pub(super) fn checked_of(
 /// File stamps (size and modification time) are ignored when a content digest was computed,
 /// because stamps are only a fast-path to avoid re-reading; for unreadable files whose digest
 /// is empty, matching stamps are still required so edits cannot produce a stale cache hit.
-pub(super) fn same_digests(left: &[CheckedFile], right: &[CheckedFile]) -> bool {
-    left.len() == right.len()
+pub(super) fn inventory_match(left: &[CheckedFile], right: &[CheckedFile]) -> InventoryMatch {
+    if left.len() == right.len()
         && left.iter().zip(right).all(|(left_file, right_file)| {
             left_file.location == right_file.location
                 && left_file.digest == right_file.digest
                 && (!left_file.digest.0.is_empty() || left_file.stamp == right_file.stamp)
         })
+    {
+        InventoryMatch::Same
+    } else {
+        InventoryMatch::Different
+    }
 }
 
 /// What the last check settled, for the files that are as they were: the same digest, settled against the same rules.

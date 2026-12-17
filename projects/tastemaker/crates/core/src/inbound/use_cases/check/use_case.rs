@@ -11,9 +11,12 @@ use rayon::prelude::*;
 use super::errors::CheckError;
 use super::interface::CheckUseCase;
 use super::service::{
-    checked_of, lint_answers, listing, manifest_error, package_of, reusable, same_digests, scoped,
+    checked_of, inventory_match, lint_answers, listing, manifest_error, package_of, reusable,
+    scoped,
 };
-use super::types::{CheckReport, CheckRequest, Fixing, LintInputs, LockOutcome, PreparedPlan};
+use super::types::{
+    CheckReport, CheckRequest, Fixing, InventoryMatch, LintInputs, LockOutcome, PreparedPlan,
+};
 use crate::domain::contract_rendering::service::{rendered, requests};
 use crate::domain::contract_rendering::types::{Rendered, Requested};
 use crate::domain::loading::service::{begin, definition_read, finish, wanted};
@@ -1094,8 +1097,7 @@ impl CheckUseCaseImpl {
         if kept.files.is_empty() {
             return Ok(None);
         }
-        let Some(packages) = self.packages(inputs).ok() else {
-            // ignore: idiomatic.arch/no-ok-on-result - packages that do not resolve leave no kept answer to reuse: the check runs, and resolving them there reports why
+        let Ok(packages) = self.packages(inputs) else {
             return Ok(None);
         };
         let Some(read) = kept
@@ -1118,7 +1120,7 @@ impl CheckUseCaseImpl {
             return Ok(None);
         };
         let current = self.files(repository, inputs, &read, &kept.files)?;
-        if same_digests(&current, &kept.files) {
+        if inventory_match(&current, &kept.files) == InventoryMatch::Same {
             let lock = self
                 .parsed_lock(&inputs.lock_text)?
                 .map(|read_lock| read_lock.packages)

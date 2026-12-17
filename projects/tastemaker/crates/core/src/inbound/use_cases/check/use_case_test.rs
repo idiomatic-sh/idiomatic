@@ -1095,6 +1095,42 @@ fn portable_cache() -> Result<Value, Failure> {
             .all(|path| path.0.ends_with("tastemaker.toml") || path.0.ends_with("tastemaker.lock")),
         "refreshed stamps must skip reading governed files: {read:?}"
     );
+    // Unreadable files (empty digest) must still require matching stamps so edits never hit stale cache.
+    let unreadable = |digest: &str, modified: u64| {
+        use crate::outbound::check_store::types::{CheckedFile, CheckedPath};
+        use tastemaker_values::domain::digests::types::Digest;
+        use tastemaker_values::domain::files::types::Stamp;
+        CheckedFile {
+            location: CheckedLocation::Repository(CheckedPath("src/bin.dat".into())),
+            digest: Digest(digest.into()),
+            stamp: Stamp {
+                modified: ModifiedTime(modified),
+                ..Stamp::default()
+            },
+        }
+    };
+    let symlink = crate::outbound::check_store::types::CheckedFile {
+        location: CheckedLocation::Repository(crate::outbound::check_store::types::CheckedPath(
+            "src/link".into(),
+        )),
+        digest: tastemaker_values::domain::digests::types::Digest::default(),
+        stamp: tastemaker_values::domain::files::types::Stamp::default(),
+    };
+    assert_eq!(
+        super::service::inventory_match(&[unreadable("abc123", 10)], &[unreadable("abc123", 20)]),
+        super::types::InventoryMatch::Same,
+    );
+    assert_eq!(
+        super::service::inventory_match(
+            std::slice::from_ref(&symlink),
+            std::slice::from_ref(&symlink),
+        ),
+        super::types::InventoryMatch::Same,
+    );
+    assert_eq!(
+        super::service::inventory_match(&[unreadable("", 10)], &[unreadable("", 20)]),
+        super::types::InventoryMatch::Different,
+    );
     Ok(String::new())
 }
 
@@ -1115,38 +1151,4 @@ fn relocated_package_edit() -> Result<Value, Failure> {
         "editing a package file must miss check.store and invoke analysis, got {outcome:?}"
     );
     Ok(String::new())
-}
-
-#[test]
-fn same_digests_rejects_empty_digest_with_moved_stamp() {
-    use crate::outbound::check_store::types::{CheckedFile, CheckedLocation, CheckedPath};
-    use tastemaker_values::domain::digests::types::Digest;
-    use tastemaker_values::domain::files::types::{ModifiedTime, Stamp};
-
-    let entry = |digest: &str, modified: u64| CheckedFile {
-        location: CheckedLocation::Repository(CheckedPath("src/bin.dat".into())),
-        digest: Digest(digest.into()),
-        stamp: Stamp {
-            modified: ModifiedTime(modified),
-            ..Stamp::default()
-        },
-    };
-    let symlink = CheckedFile {
-        location: CheckedLocation::Repository(CheckedPath("src/link".into())),
-        digest: Digest::default(),
-        stamp: Stamp::default(),
-    };
-
-    assert!(super::service::same_digests(
-        &[entry("abc123", 10)],
-        &[entry("abc123", 20)],
-    ));
-    assert!(super::service::same_digests(
-        std::slice::from_ref(&symlink),
-        std::slice::from_ref(&symlink),
-    ));
-    assert!(!super::service::same_digests(
-        &[entry("", 10)],
-        &[entry("", 20)],
-    ));
 }
