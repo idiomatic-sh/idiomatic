@@ -108,7 +108,7 @@ fn join_the_shared_item() {
     });
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &call,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
         &[shape.clone(), shape.clone()],
@@ -123,7 +123,7 @@ fn join_the_shared_item() {
     let partner = work.input.tables[1].clone();
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::evaluation(&mut work, &slots);
-    let owner = service_test::worker(ryo_symbols::factory::new(Off), Off);
+    let owner = service_test::worker(crate::kernel_fixture::symbols(Off), Off);
     check(
         &mut super::super::super::interface_test::open(&owner, &mut frame),
         &kept,

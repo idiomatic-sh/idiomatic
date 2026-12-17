@@ -92,7 +92,7 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
     })
     .map(Shape::from)
     .expect("valid projection");
-    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let store = Store::<true>::default();
     for count in [1_u64, 64] {
         let make_table = |offset| {
@@ -155,7 +155,7 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
 
 #[test]
 fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = crate::kernel_fixture::symbols(Off);
     let mut dictionary = symbols.layer(&FrozenDictionary::default());
     let alpha = u64::from(u32::from(
         symbols.intern(&mut dictionary, "alpha".as_bytes().into()),

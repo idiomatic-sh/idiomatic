@@ -38,7 +38,7 @@ fn shared_literal_postings() -> Result<(), OperatorFault> {
         .collect();
     let mut worker = streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &words,
         words.iter().map(|name| (*name, 1)),
@@ -98,7 +98,7 @@ fn literal_lookup_and_scan() -> Result<(), OperatorFault> {
         let restore = |steps: &[(OperatorCall, Vec<PlanInput<'static>>)]| {
             streams::file(
                 crate::builder::empty_tree(),
-                ryo_symbols::factory::new(Off),
+                crate::kernel_fixture::symbols(Off),
                 steps,
                 &["n1", "n2"],
                 ["n2", "n1", "n2", "n1"].map(|name| (name, 1)),
@@ -132,7 +132,7 @@ fn literal_lookup_and_scan() -> Result<(), OperatorFault> {
 }
 
 fn stage_faults(total: usize, early: usize, late: usize) -> Result<[String; 3], OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut symbols = fixture_words.layer(&FrozenDictionary::default());
     for key in ["a", "(", "["] {
         let _word = fixture_words.intern(&mut symbols, key.as_bytes().into());
@@ -159,7 +159,7 @@ fn stage_faults(total: usize, early: usize, late: usize) -> Result<[String; 3], 
     ];
     let mut work = streams::with_definitions(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &physical,
         Off,
@@ -175,7 +175,7 @@ fn stage_faults(total: usize, early: usize, late: usize) -> Result<[String; 3], 
 
 #[test]
 fn whole_stage_faults() -> Result<(), OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     for (label, n, early, late) in [
         ("a_later_stage_fault_on_an_earlier_row_wins", 3, 0, 2),
         (
@@ -206,7 +206,7 @@ fn whole_stage_faults() -> Result<(), OperatorFault> {
     }
     let mut work = streams::with_definitions(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &[[0, 0, 0, 2, 0, 0, 1], [1, 1, 1, 2, 1, 0, 1]],
         Off,
@@ -242,7 +242,7 @@ fn existence_answers() -> Result<(), OperatorFault> {
     let call = |op: &OperatorCall, right: &[&[u64]]| {
         let mut worker = test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             op,
             [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
             &[shape.clone(), shape.clone()],
@@ -295,7 +295,7 @@ fn source_population_and_distinct_empty_projection() -> Result<(), OperatorFault
     ];
     let mut work = streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &["n1", "n2"],
         [("n1", 1), ("n1", 1), ("n2", 1), ("n1", 1)],

@@ -114,7 +114,7 @@ where
 {
     let ordered = "ryo_operators::kernels::concepts::traversal::service::ordered_dfs";
     assert_eq!(policy.walk_policy(), &Calls(ordered, 0));
-    let physical = crate::builder::execution(Off, ryo_symbols::factory::new(Off));
+    let physical = crate::builder::execution(Off, crate::kernel_fixture::symbols(Off));
     let mut work = test_operations::workload(OperatorName::OrderedDfs, 4, Off).unwrap();
     let tables = work.input.tables.clone();
     let roots = tables[0].reader();
@@ -155,7 +155,7 @@ fn check_other_kinds<V>(policy: &V)
 where
     V: TraversalServicePort,
 {
-    let physical = crate::builder::execution(Off, ryo_symbols::factory::new(Off));
+    let physical = crate::builder::execution(Off, crate::kernel_fixture::symbols(Off));
     for (kind, expected) in [
         (OperatorName::SubtreeClass, vec![0, 0, 0, 0]),
         (OperatorName::Worklist, vec![0, 0, 0, 0]),

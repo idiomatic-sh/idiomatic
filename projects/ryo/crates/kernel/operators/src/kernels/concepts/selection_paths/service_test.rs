@@ -81,7 +81,7 @@ fn a_declined_pair_and_failed_projection_do_not_publish_extra_rows() {
     let shape = test_dispatch::numeric_shape(1);
     let table = TestTable::from_rows(&shape, &[&[7], &[2], &[7]]);
     let [mut writer, mut rejected] = [(); 2].map(|()| TestWriter::new(&shape));
-    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let state = &mut work.worker.frame_mut().scratch;
     let other = &mut invalid.worker.frame_mut().scratch;
     check_single(
@@ -148,7 +148,7 @@ fn a_rejected_pair_emits_nothing_before_a_valid_cartesian_scan() {
     let left = TestTable::from_rows(&shape, &[&[7], &[2]]);
     let right = TestTable::from_rows(&shape, &[&[9]]);
     let mut writer = TestWriter::new(&test_dispatch::numeric_shape(2));
-    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let state = &mut work.worker.frame_mut().scratch;
     check(
         &mut open(
@@ -175,7 +175,7 @@ fn distinct_pairs_keep_the_first_projected_row_even_with_no_output_columns() {
     let left = TestTable::from_rows(&shape, &[&[7], &[2], &[7]]);
     let right = TestTable::from_rows(&shape, &[&[9]]);
     let readers = [left.reader(), right.reader()];
-    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     // Reuse the same distinct scratch across scans. No row may survive into the next scan.
     for (multiplicity, width, expected) in [
         (Multiplicity::Distinct, 1, vec![vec![7], vec![2]]),
@@ -224,7 +224,7 @@ fn missing_second_projection_discards_the_partial_pair_in_both_modes() {
     let left = TestTable::from_rows(&shape, &[&[7]]);
     let right = TestTable::from_rows(&shape, &[&[9]]);
     let readers = [left.reader(), right.reader()];
-    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     for multiplicity in [Multiplicity::All, Multiplicity::Distinct] {
         let recipe = Selection {
             admission: None,

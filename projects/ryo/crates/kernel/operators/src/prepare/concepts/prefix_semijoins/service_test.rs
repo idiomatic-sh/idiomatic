@@ -35,7 +35,7 @@ mod unification;
 
 #[test]
 fn probe_keys_and_kind_filters_determine_semijoin_lowering() {
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     check(&super::factory::new(
         Off,
         prefix_patterns::factory::new(
@@ -77,7 +77,7 @@ fn check(service: &impl PrefixSemijoinsServicePort) {
     }]);
     let chain =
         Option::<ChainState>::from(TreeProjection::Elements(0.into(), &[], &shape)).unwrap();
-    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let id = |side: usize| Scalar::Column(side.into(), 0.into(), CellKind::Node);
     let select = |condition| Selection {
         admission: None,
@@ -158,7 +158,7 @@ fn antijoin(shape: Shape) -> (PreparedProgram, PlanNodeId, AntijoinArguments) {
     });
     let work = crate::test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &OperatorCall::Antijoin(args.clone()),
         [source, PlanInput::Relation(1.into())],
         &[shape.clone(), shape],

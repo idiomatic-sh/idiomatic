@@ -48,7 +48,7 @@ fn output(
     texts: &[&str],
     provided: bool,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let shape = Shape::from(vec![ShapeColumn {
         name: "text".to_owned().into(),
         kind: CellKind::Symbol,
@@ -70,7 +70,7 @@ fn output(
     };
     let mut worker = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(call, &[PlanInput::Relation(0.into())])],
         &[shape],
         tables,

@@ -127,7 +127,7 @@ fn prepared(
     };
     test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &select,
         [PlanInput::Tree(input)],
         &[shape],

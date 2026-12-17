@@ -17,7 +17,7 @@ fn worker_and_driver_recorders_stay_separate() -> Result<(), OperatorFault> {
     let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
     let outer = Recorder::default();
     let nested = Recorder::default();
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
     let functions = kernels.selected_functions().clone();
     let driver = crate::run_driver::factory::new(
         kernels,

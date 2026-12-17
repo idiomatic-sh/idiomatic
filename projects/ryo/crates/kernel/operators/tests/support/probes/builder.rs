@@ -38,7 +38,7 @@ pub(crate) fn paired(
         .map(|i| format!("n{i}"))
         .collect::<Vec<_>>();
     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let (physical, dictionary) =
         test_streams::definitions(&words, &names, (0..size).map(|i| (names[i / 2], 1)));
     test_streams::with_definitions(
@@ -86,7 +86,7 @@ pub(crate) fn candidate_rows(size: usize) -> Vec<Vec<u64>> {
 }
 pub(crate) fn wide_tree()
 -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let shape = |fields: &[(&str, CellKind)]| {
         Shape::from(
             fields
@@ -151,7 +151,7 @@ pub(crate) fn wide_tree()
     );
     let mut worker = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 &test_streams::all_selected(),
@@ -242,7 +242,7 @@ pub(crate) fn indexed_worker(
     impl InternServicePort + use<>,
     impl RunServicePort<Store> + use<>,
 > {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let shape = Shape::from(
         [
             ("node", CellKind::Node),
@@ -269,7 +269,7 @@ pub(crate) fn indexed_worker(
         .collect::<Vec<_>>();
     test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &steps,
         &vec![shape.clone(); 4],
         indexed_inputs(names, &shape, shared),

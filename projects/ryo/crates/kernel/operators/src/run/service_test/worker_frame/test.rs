@@ -20,7 +20,6 @@ use crate::worker_frame::interface::WorkerFrameServicePort;
 use crate::worker_write::interface::WorkerWriteServicePort;
 use instrumentation::Off;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
-use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::{CellKind, CellWord, WordMap, WordRenumbering};
@@ -77,7 +76,7 @@ fn check<W>(
     };
     let slot = fill_slot(service);
     let other = fill_slot(service);
-    let tables = ryo_table::factory::new(Off, IndexSpare::default());
+    let tables = crate::kernel_fixture::tables(Off);
     let WordBindingSlot::Vacant(bind) = service.word_slot(&slot) else {
         panic!("new slot must be unbound");
     };

@@ -20,7 +20,7 @@ fn forward_reference_fails_before_graph_allocation() {
     )) {
         return;
     }
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
     let prepare = crate::builder::planner(
         crate::builder::kernels(words.clone(), Off),

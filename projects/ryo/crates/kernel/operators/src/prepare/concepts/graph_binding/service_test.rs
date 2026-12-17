@@ -42,17 +42,17 @@ fn binds_logical_projection_graph() {
         },
     );
     builder.emit(&mut logical, 0.into(), n, 0.into());
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
     let prepare = crate::builder::planner(
         kernels.clone(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     );
-    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let demands =
-        crate::prepare::concepts::demands::factory::new(ryo_symbols::factory::new(Off), Off);
+        crate::prepare::concepts::demands::factory::new(crate::kernel_fixture::symbols(Off), Off);
     let binding = super::factory::new(kernels, demands, crate::builder::relation_catalog(Off), Off);
     let skeleton = binding
         .build_graph(&logical, &mut symbols)
@@ -68,10 +68,10 @@ fn binds_logical_projection_graph() {
 fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding() {
     let kit = Recorder::default();
     let service = crate::builder::planner(
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone()),
-        ryo_symbols::factory::new(kit.clone()),
+        crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), kit.clone()),
+        crate::kernel_fixture::symbols(kit.clone()),
         crate::builder::relation_catalog(kit.clone()),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(kit.clone()), kit.clone()),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(kit.clone()), kit.clone()),
         kit.clone(),
     );
     let call = OperatorCall::Project(ProjectArguments {
@@ -91,7 +91,7 @@ fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding(
     );
     let mut missing_output = LogicalProgram::default();
     builder.emit(&mut missing_output, 0.into(), 0.into(), 0.into());
-    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     for program in [&forward, &missing_output] {
         assert!(matches!(
             service.prepare(program, &[], &mut symbols),
@@ -109,7 +109,7 @@ fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding(
 
 #[test]
 fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let mut symbols = words.layer(&FrozenDictionary::default());
     let kernels = crate::test_worker::kernels(words.clone(), Off);
     let demands = crate::prepare::concepts::demands::factory::new(words, Off);
@@ -160,7 +160,7 @@ fn graph_keeps_resolved_inputs_only_when_the_projection_itself_failed() {
 
 #[test]
 fn binding_rejects_a_dangling_output_and_accepts_its_declared_producer() {
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let kernels = Recorder::default();
     let demands = Recorder::default();
     check(

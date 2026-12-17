@@ -126,7 +126,7 @@ pub(crate) fn kind_filter() -> (
     PreparedProgram,
     PlanNodeId,
 ) {
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
     let kinds = TestTable::vocabulary(["root", "ident", "number"].map(|name| {
         u64::from(u32::from(

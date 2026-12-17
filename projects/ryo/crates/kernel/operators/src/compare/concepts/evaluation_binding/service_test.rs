@@ -198,7 +198,7 @@ fn check(
         Err(OperatorFault::WrongTest)
     );
 
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
     let prefix = dictionaries.intern(&mut dictionary, b"django/".as_slice().into());
     let suffix = dictionaries.intern(&mut dictionary, b".py".as_slice().into());

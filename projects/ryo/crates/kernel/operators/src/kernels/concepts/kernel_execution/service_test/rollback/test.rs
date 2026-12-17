@@ -16,7 +16,7 @@ fn close_the_selected_workers_probes() {
     let mut frame = super::super::evaluation(&mut work, &slots);
     let probes = Probes(Recorder::default());
     let recorded_worker = |observed: &Probes| {
-        service_test::worker(ryo_symbols::factory::new(Off), observed.0.clone())
+        service_test::worker(crate::kernel_fixture::symbols(Off), observed.0.clone())
     };
     check(
         &mut super::super::super::interface_test::open(&recorded_worker(&probes), &mut frame),

@@ -26,7 +26,7 @@ fn layers(sets: &[&[&str]]) -> PlanConstant {
     )
 }
 fn ranked(values: &[&str], sets: PlanConstant) -> Result<Vec<(String, u64)>, OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: "value".to_owned().into(),
@@ -52,7 +52,7 @@ fn ranked(values: &[&str], sets: PlanConstant) -> Result<Vec<(String, u64)>, Ope
     });
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![table],

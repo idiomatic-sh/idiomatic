@@ -52,7 +52,7 @@ fn read(
         .map(|index| PlanInput::Relation(index.into()));
     let work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         operation,
         sources,
         &shapes,

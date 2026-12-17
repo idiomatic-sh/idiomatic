@@ -55,7 +55,7 @@ fn observe(
     let kept = test_streams::project(&["file"]);
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&kept, &[PlanInput::Relation(0.into())]),
             (&kept, &[PlanInput::Relation(1.into())]),
@@ -178,7 +178,7 @@ fn fill_survives_lending_and_width_errors() -> Result<(), OperatorFault> {
     let short = TestTable::from_rows(&declared(&[("node", CellKind::Node)]), &[&[1]]);
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &test_streams::project(&["file"]),
             &[PlanInput::Relation(relation)],
@@ -228,7 +228,7 @@ fn provider_writes_through_the_scoped_port_and_recomputes_empty_fills() -> Resul
     let stale = TestTable::from_rows(&shape, &[&[99]]);
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &test_streams::project(&["length"]),
             &[PlanInput::Relation(relation)],
@@ -280,7 +280,7 @@ fn empty_loan_after_refusal_invalidates_the_file_memo_without_refilling()
     let empty = TestTable::from_rows(&shape, &[]);
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(relation),
             &[PlanInput::Relation(relation)],

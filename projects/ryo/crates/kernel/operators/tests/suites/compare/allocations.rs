@@ -80,7 +80,7 @@ fn borrowing_a_worker_and_matching_symbol_cells_allocates_nothing() {
     let predicate = compare
         .bind(Function::StartsWith, b"data/".as_slice().into())
         .expect("prefix");
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
     let cells = [b"data/input".as_slice(), b"other/input"].map(|path| {
         let id = dictionaries.intern(&mut dictionary, path.into());

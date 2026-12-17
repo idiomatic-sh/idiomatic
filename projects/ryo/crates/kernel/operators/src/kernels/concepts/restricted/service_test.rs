@@ -59,7 +59,7 @@ fn refusing_an_unavailable_right_releases_the_left_and_keeps_the_worker_usable()
         left,
     };
     let kit = Recorder::default();
-    let owner = test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let owner = test_kernels::worker(crate::kernel_fixture::symbols(Off), kit.clone());
     let mut buffers = FileBuffers::from(Store::<true>::default());
     check_missing_right(
         open(
@@ -101,7 +101,7 @@ const THIRD: &[u64] = &[12, 0, 1, 5, 2, 1, 7, 0, 0, 12];
 
 #[test]
 fn probe_descends_only_for_a_nonempty_proper_subset() {
-    let owner = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let owner = test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let right = TestTable::from_rows(&test_operations::schema(), &[FIRST, SECOND]);
     check(&mut open(

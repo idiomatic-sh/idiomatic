@@ -30,7 +30,7 @@ const METER: &str =
 fn lent_and_refused() {
     let mut work = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(test_streams::all_selected(), vec![relation()])],
         &["one"],
         [("one", 1)],
@@ -62,7 +62,7 @@ fn lent_and_refused() {
 fn file_disposes_materialized_nodes() {
     let mut work = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(test_streams::all_selected(), vec![relation()])],
         &["one"],
         [("one", 1)],
@@ -224,7 +224,7 @@ fn whole_chain_and_end() {
         ];
         let mut work = test_streams::file(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &calls,
             &["one"],
             std::iter::repeat_n(("one", 1), size),

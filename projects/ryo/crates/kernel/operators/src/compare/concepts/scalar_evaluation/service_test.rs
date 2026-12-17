@@ -93,7 +93,7 @@ where
 
 #[test]
 fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
     let mixed = dictionaries.intern(&mut dictionary, b"Django/Input.py".as_slice().into());
     let path = dictionaries.intern(&mut dictionary, b"django/input.py".as_slice().into());
@@ -308,7 +308,7 @@ fn check_conjuncts(
 
 #[test]
 fn file_gate_borrows_selection_and_recorder_from_the_active_worker() {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
     let symbol = dictionaries.intern(&mut dictionary, b"django/".as_slice().into());
     let mut words = Context {
@@ -402,7 +402,7 @@ impl<B: ExpressionBindingServicePort> ExpressionBindingServicePort for RejectVer
 
 #[test]
 fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
     let id = dictionaries.intern(&mut dictionary, b"django/".as_slice().into());
     let mut words = Context {
@@ -460,7 +460,7 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
 
 #[test]
 fn symbol_answers_reuse_positive_and_negative_verdicts_across_pages() {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let mut base = dictionaries.layer(&FrozenDictionary::default());
     let accepted = dictionaries.intern(&mut base, b"base0".as_slice().into());
     let rejected = dictionaries.intern(&mut base, b"base1".as_slice().into());
@@ -507,7 +507,7 @@ fn symbol_answers_reuse_positive_and_negative_verdicts_across_pages() {
 
 #[test]
 fn one_column_scan_reuses_the_workers_positive_and_negative_symbol_answers() {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
     let mut input = [[0_u64; 10]; 2];
     for (row, text) in input.iter_mut().zip(["src/ok", "other"]) {

@@ -283,7 +283,7 @@ pub(crate) fn prepared(
     impl InternServicePort + use<>,
     impl RunServicePort<Store> + use<>,
 > {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let mut id = |word: &str| {
         u64::from(u32::from(
@@ -369,7 +369,7 @@ pub(crate) fn prepared(
         .collect::<Vec<_>>();
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &refs,
         &shapes,
         tables,

@@ -52,7 +52,7 @@ pub(crate) fn hosted_rowset(
         (0..u32::try_from(populations.len()).unwrap()).map(|n| PlanInput::Hosted(n.into()));
     let mut work = crate::test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         call,
         sources,
         &shapes,
@@ -99,7 +99,7 @@ pub(crate) fn entered_kernel(
         .map(|id| PlanInput::Relation(id.into()));
     let mut worker = crate::test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         call,
         sources,
         &shapes,
@@ -302,7 +302,7 @@ pub(crate) fn traced<I>(
 where
     I: Instruments,
 {
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), kit.clone());
     let stops = ryo_operators::stops::factory::new(
         ryo_operators::stops::concepts::decision::factory::new(
             crate::builder::evaluation(kernels.selected_functions().clone(), &kit),

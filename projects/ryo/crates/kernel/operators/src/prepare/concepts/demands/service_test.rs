@@ -29,7 +29,7 @@ fn collects_empty_demands_for_empty_program() {
     let mut prepared = PreparedProgram::default();
     let faults = FxHashMap::default();
     let recorder = Recorder::default();
-    let observation = super::factory::new(ryo_symbols::factory::new(Off), recorder.clone());
+    let observation = super::factory::new(crate::kernel_fixture::symbols(Off), recorder.clone());
     observation
         .collect_demands(&mut prepared, &logical, &faults)
         .expect("empty program collects");
@@ -69,7 +69,7 @@ fn test_select_fixture() -> (Shape, SelectArguments) {
 
 #[test]
 fn extracts_wildcard_free_equal_and_in_tests() {
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let binder = crate::prepare::concepts::demands::factory::new(words, Off);
 
     let (shape, select) = test_select_fixture();
@@ -95,7 +95,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
             )),
         })
     };
-    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let expr = PlanExpression::And(ExpressionPair {
         left: Box::new(PlanExpression::And(ExpressionPair {
             left: Box::new(eq(col("kind"), lit("function_definition"))),
@@ -143,7 +143,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
 
 #[test]
 fn skips_wildcard_literals_in_equal_and_in() {
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let binder = crate::prepare::concepts::demands::factory::new(words, Off);
 
     let (shape, select) = test_select_fixture();
@@ -169,7 +169,7 @@ fn skips_wildcard_literals_in_equal_and_in() {
             )),
         })
     };
-    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     for wildcard in ["a*b", "a?b", "a[0]", "a]b", "{a,b}", "a\\b"] {
         let mut rejected = Vec::new();
         binder.tests(
@@ -197,7 +197,7 @@ fn skips_wildcard_literals_in_equal_and_in() {
 #[test]
 fn collect_demands_rejects_missing_graph_inputs_and_retains_admission_faults() {
     let kit = Recorder::default();
-    let planner = super::factory::new(ryo_symbols::factory::new(Off), kit.clone());
+    let planner = super::factory::new(crate::kernel_fixture::symbols(Off), kit.clone());
     let mut work = crate::test_operations::workload(OperatorName::Words, 2, Off).unwrap();
     let builder = crate::prepare::concepts::logical_program::factory::new(Off);
     let mut logical = LogicalProgram::default();
@@ -250,7 +250,7 @@ fn collect_demands_rejects_missing_graph_inputs_and_retains_admission_faults() {
 
 #[test]
 fn demanded_inputs_and_tests_follow_the_declared_operation() {
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let mut reference = words.layer(&FrozenDictionary::default());
     let first = words.intern(&mut reference, b"ident".as_slice().into());
     let mut fresh = words.layer(&FrozenDictionary::default());

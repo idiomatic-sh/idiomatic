@@ -58,7 +58,7 @@ fn empty_graph_validates_both_endpoints_before_finishing_without_rows() {
         .unwrap()
         .context;
     let owner = crate::kernels::concepts::unary_binding::service_test::worker(
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         Off,
     );
     let mut writer = TestWriter::new(&shape);
@@ -113,7 +113,7 @@ fn graph_invocations_recover_after_invalid_endpoints_without_partial_rows() {
         .unwrap()
         .context;
     let owner = crate::kernels::concepts::unary_binding::service_test::worker(
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         Off,
     );
     let mut worker = FileBuffers::from(Store::<false>::default());
@@ -148,7 +148,7 @@ fn partitioned_closure_does_not_follow_another_groups_edges() {
         .unwrap()
         .context;
     let owner = crate::kernels::concepts::unary_binding::service_test::worker(
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         Off,
     );
     let mut worker = FileBuffers::from(Store::<false>::default());

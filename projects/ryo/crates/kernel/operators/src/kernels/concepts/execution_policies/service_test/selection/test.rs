@@ -259,7 +259,10 @@ fn scan_rows(
         crate::kernels::concepts::recipe_binding::factory::new(
             &builder::operator_catalog(Off),
             crate::compare::factory::new(builder::native_evaluation(&Off), Off),
-            crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
+            crate::compare::concepts::binding::factory::new(
+                Off,
+                crate::kernel_fixture::symbols(Off),
+            ),
             Off,
             SelectionPolicies {
                 planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),

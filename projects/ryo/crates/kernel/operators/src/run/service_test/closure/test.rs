@@ -74,7 +74,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         panic!("expected select");
     };
     let shapes = node.source_shapes.iter().collect::<Vec<_>>();
-    let kernel_words = ryo_symbols::factory::new(Off);
+    let kernel_words = crate::kernel_fixture::symbols(Off);
     let kernels = crate::kernels::factory::new::<Store, _, _, _>(
         Off,
         crate::kernels::concepts::recipe_binding::factory::new(

@@ -233,7 +233,7 @@ pub(crate) fn empty_observed() {
     let kit = Recorder::default();
     let mut worker = builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&call, &[PlanInput::Relation(0.into())]),
             (&call, &[PlanInput::Node(0.into())]),

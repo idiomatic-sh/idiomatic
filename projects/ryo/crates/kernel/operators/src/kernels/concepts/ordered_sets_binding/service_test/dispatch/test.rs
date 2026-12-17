@@ -69,7 +69,7 @@ where
         > + ObservationServicePort<Kit = ScanRecorder>,
 {
     let mut work = test_operations::workload(OperatorName::Rows, 4, Off).unwrap();
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let rows = kernels
         .prepare(
             &work.plan,

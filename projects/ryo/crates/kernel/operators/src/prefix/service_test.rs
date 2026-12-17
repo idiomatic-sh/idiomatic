@@ -158,7 +158,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
 
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
             &[PlanInput::Relation(0.into())],
@@ -320,7 +320,7 @@ fn check_active_selection<W>(
     check_pass_resolvers(service, active, input);
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
             &[PlanInput::Relation(0.into())],

@@ -19,7 +19,7 @@ use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn field_algebra_preserves_empty_and_disjunction_semantics() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let empty_id = fixture_words.intern(&mut dict, [].as_slice().into());
     let left_id = fixture_words.intern(&mut dict, b"left".as_slice().into());

@@ -38,7 +38,7 @@ fn digest(input: &[&[u64]], column: &str, provide: bool) -> Result<Vec<Vec<u64>>
     });
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &call,
         [if provide {
             PlanInput::Hosted(0.into())
@@ -186,7 +186,7 @@ fn historical_group_digest() {
 }
 #[test]
 fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let numeric = digest(&[&[0, 7], &[1, 7]], "value", true)?;
     let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let first_id = u64::from(u32::from(
@@ -215,7 +215,7 @@ fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
     });
     let mut worker = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Supplied(0.into())])],
         &[shape],
         vec![table],

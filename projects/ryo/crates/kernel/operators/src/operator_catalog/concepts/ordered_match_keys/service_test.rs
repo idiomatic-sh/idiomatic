@@ -26,7 +26,7 @@ impl ColumnRead for SliceColumn<'_> {
 
 #[test]
 fn orders_symbols_lexically_and_numbers_signed() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let zebra = CellWord::from(u64::from(u32::from(
         fixture_words.intern(&mut dict, b"zebra".as_slice().into()),

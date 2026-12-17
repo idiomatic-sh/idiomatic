@@ -51,7 +51,7 @@ fn reads_lent_relation_inputs_for_union() {
         )),
         ProducerLoan::Node
     ));
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
     let functions = kernels.selected_functions().clone();
     let mut driver = crate::run::factory::new(
         crate::run_driver::factory::new(

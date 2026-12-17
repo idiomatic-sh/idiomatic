@@ -33,7 +33,6 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::answer_write::interface::AnswerWriteServicePort as AnswerWrite;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
-use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::Shape;
@@ -57,6 +56,9 @@ use test_worker::Work;
 #[cfg(test)]
 #[path = "../../tests/support/file_loans/builder.rs"]
 pub(crate) mod file_loans;
+#[cfg(test)]
+#[path = "../../tests/support/kernel/builder.rs"]
+pub(crate) mod kernel_fixture;
 #[cfg(test)]
 #[path = "../../tests/support/admission/builder.rs"]
 pub(crate) mod test_admission;
@@ -161,7 +163,7 @@ pub(super) fn projections(
     let producer = [PlanInput::Node(0.into())];
     builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        kernel_fixture::symbols(Off),
         &[(&call, &external), (&call, &producer)],
         &[shape],
         vec![table],
@@ -220,7 +222,7 @@ fn only_publishing_the_first_dictionary_records_the_worker_write() {
     let mut fill = worker.writes().write_filled(&layout);
     TableFill::column(&mut fill, vec![1.into(), 0.into(), 1.into()]);
     let slot = FillWriterServicePort::filled(fill).unwrap();
-    let tables = ryo_table::factory::new(Off, IndexSpare::default());
+    let tables = kernel_fixture::tables(Off);
     // Merely borrowing a write does not install a map or count a publication.
     assert!(matches!(
         worker.word_slot(&slot),
@@ -325,7 +327,7 @@ fn a_direct_projection_preserves_the_first_occurrence_of_each_row() {
     });
     let mut work = builder::restore(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        kernel_fixture::symbols(Off),
         &project,
         [PlanInput::Relation(0.into())],
         &[shape],
@@ -355,7 +357,7 @@ fn fill_once_per_relation_per_file() {
     });
     let mut work = builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        kernel_fixture::symbols(Off),
         &[(&union, &relation)],
         &[shape],
         vec![source],
@@ -416,7 +418,7 @@ fn view_lent_unmade_then_made_once() {
     });
     let mut work = builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        kernel_fixture::symbols(Off),
         &[
             (&base, &[PlanInput::Relation(0.into())]),
             (&project, &[PlanInput::Node(0.into())]),
@@ -520,7 +522,7 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     let slot = FillWriterServicePort::filled(filled).expect("one complete column");
     let raw = buffers.as_ref().raw(&slot);
     assert_eq!(raw.cell(0.into(), 0.into()), 1.into());
-    let tables = ryo_table::factory::new(Off, IndexSpare::default());
+    let tables = kernel_fixture::tables(Off);
     let WordBindingSlot::Vacant(bind) = buffers.word_slot(&slot) else {
         panic!("new slot must be unbound");
     };
@@ -752,7 +754,7 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
     });
     let mut work_one = builder::restore(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        kernel_fixture::symbols(Off),
         &project_one,
         [PlanInput::Relation(0.into())],
         std::slice::from_ref(&shape_one),
@@ -762,7 +764,7 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
     .unwrap();
     let mut work_two = builder::restore(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        kernel_fixture::symbols(Off),
         &project_two,
         [PlanInput::Relation(0.into())],
         std::slice::from_ref(&shape_two),
@@ -812,7 +814,7 @@ fn prefix_driver(
     prefix: impl PrefixServicePort,
     instruments: impl Instruments,
 ) -> impl RunDriverServicePort<Store> {
-    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = builder::kernels(kernel_fixture::symbols(Off), Off);
     let functions = kernels.selected_functions().clone();
     let stops = crate::stops::factory::new(
         crate::stops::concepts::decision::factory::new(

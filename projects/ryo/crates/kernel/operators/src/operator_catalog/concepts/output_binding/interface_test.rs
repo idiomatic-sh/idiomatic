@@ -213,7 +213,7 @@ impl<S: Tables> UnionKernelServicePort for Refusal<'_, &mut S> {
 fn restricted_union_uses_the_selected_writer() {
     let work = test_operations::workload(OperatorName::Union, 3, Off).unwrap();
     let node = Index::index(work.plan.as_ref(), work.node);
-    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let refusing = RejectOutputs(&worker, Arc::default());
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let mut first = [0_u64; 10];
@@ -277,8 +277,8 @@ fn outputs_retain_the_selected_worker_and_destination() {
     }]);
     let first = Recorder::default();
     let second = Recorder::default();
-    let left_worker = test_kernels::worker(ryo_symbols::factory::new(Off), first.clone());
-    let right_worker = test_kernels::worker(ryo_symbols::factory::new(Off), second.clone());
+    let left_worker = test_kernels::worker(crate::kernel_fixture::symbols(Off), first.clone());
+    let right_worker = test_kernels::worker(crate::kernel_fixture::symbols(Off), second.clone());
     let mut left = TestWriter::new(&shape);
     let mut right = TestWriter::new(&shape);
     let one = rows(&left_worker, &mut left);
@@ -313,7 +313,7 @@ fn outputs_retain_the_selected_worker_and_destination() {
 
 #[test]
 fn selected_policy_can_decline_base_publication_and_leave_a_literal_output_empty() {
-    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let refusing = RejectOutputs(&worker, Arc::default());
     let mut buffers = FileBuffers::from(Store::<true>::default());
     let shape = Shape::from(vec![ShapeColumn {
@@ -358,7 +358,7 @@ fn check_refusal<W>(policy: &W)
 where
     W: WorkerRecipeServicePort,
 {
-    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let refusing = RejectOutputs(&worker, Arc::default());
     let mut buffers = FileBuffers::from(Store::<true>::default());
     let table = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[23]]);

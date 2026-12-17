@@ -38,11 +38,11 @@ fn source_not_text_before_rows() {
         tab_width: 4.into(),
     };
     let mut writer = TestWriter::new(&shape);
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let symbols = dictionaries.layer(&FrozenDictionary::default());
     let worker = crate::kernels::concepts::unary_binding::service_test::worker(dictionaries, Off);
     let mut file = Context {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::kernel_fixture::symbols(Off),
         dictionary: symbols,
         rendered: BTreeMap::new(),
         bytes: vec![0xff],
@@ -98,7 +98,7 @@ fn dispatch_filters_the_wide_replacement_after_a_tab_but_keeps_it_on_a_fresh_lin
     });
     let mut work = crate::test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &call,
         [PlanInput::Relation(0.into())],
         &[shape],

@@ -98,7 +98,7 @@ fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
     let kit = Recorder::default();
     let owner = super::factory::new(
         kit.clone(),
-        ryo_symbols::factory::new(kit.clone()),
+        crate::kernel_fixture::symbols(kit.clone()),
         prefix_predicates::factory::new(kit.clone()),
         prefix_fields::factory::new(kit.clone()),
     );
@@ -134,7 +134,7 @@ fn check(owner: &impl PrefixPatternsServicePort) {
     let chain = edge_chain(0);
     let columns = PrefixColMap::Single(&chain.output_cols);
     let mut compiler = PrefixCompiler::default();
-    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     assert_eq!(
         owner.compile_single_reg_select(
             &chain,
@@ -239,7 +239,7 @@ fn pair_plan(inputs: [PlanInput<'static>; 2]) -> (PreparedProgram, PlanNodeId) {
     });
     let work = crate::test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &union,
         inputs,
         &[edges_shape(), edges_shape()],

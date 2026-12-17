@@ -22,7 +22,7 @@ fn name(value: &str) -> ColumnName {
 }
 
 fn match_spans(orders: &[u32], right_output: &str) -> Result<Vec<Vec<u64>>, OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let shape = Shape::from(vec![
         ShapeColumn {
             name: name("word"),
@@ -78,7 +78,7 @@ fn match_spans(orders: &[u32], right_output: &str) -> Result<Vec<Vec<u64>>, Oper
     let branches = [PlanInput::Node(0.into()), PlanInput::Node(1.into())];
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&bounds, &relation),
             (&bounds, &relation),

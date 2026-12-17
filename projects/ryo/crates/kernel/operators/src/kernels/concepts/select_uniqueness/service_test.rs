@@ -150,7 +150,7 @@ fn work_from_prepared(
     tables: Vec<TestTable>,
     dictionary: Dictionary,
 ) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
     let tree = crate::builder::empty_tree();
     let functions = kernels.selected_functions().clone();
     Work {
@@ -186,7 +186,7 @@ fn work_from_prepared(
             extent: NativeExtent::Filled,
         },
         context: Context {
-            dictionaries: ryo_symbols::factory::new(Off),
+            dictionaries: crate::kernel_fixture::symbols(Off),
             rendered: BTreeMap::new(),
             dictionary,
             bytes: Vec::new(),
@@ -198,7 +198,7 @@ fn work_from_prepared(
 #[test]
 fn capture_projection_deduplicates_and_group_count_every_counts_once() -> Result<(), OperatorFault>
 {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = crate::kernel_fixture::symbols(Off);
     let mut dictionary = symbols.layer(&FrozenDictionary::default());
     let path_word = u64::from(u32::from(
         symbols.intern(&mut dictionary, "xyz".as_bytes().into()),
@@ -276,12 +276,12 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once() -> Result
     );
     builder.emit(&mut logical, 0.into(), cnt_id, 0.into());
 
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
     let prepare = crate::builder::planner(
         kernels,
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     );
     let plan = prepare.prepare(&logical, &[], &mut dictionary)?;
@@ -428,13 +428,13 @@ fn build_group_min_pair_plan(
         },
     );
     builder.emit(&mut logical, 0.into(), anti_id, 0.into());
-    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let mut dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
+    let kernels = crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
     let prepare = crate::builder::planner(
         kernels,
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     );
     let plan = prepare.prepare(&logical, &[], &mut dictionary)?;

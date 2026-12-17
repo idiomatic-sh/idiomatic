@@ -70,7 +70,7 @@ pub(in crate::run::service_test::streaming) fn anti_fixture(
     });
     builder::restore_graph(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (right, right_inputs),
             (
@@ -306,7 +306,7 @@ fn one_large_match() {
     ];
     let mut worker = test_streams::file(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &["x", "y"],
         std::iter::repeat_n(("x", 1), 20_000).chain([("y", 1)]),
@@ -395,7 +395,7 @@ fn ordered_refusals() {
         };
         let mut work = test_streams::file(
             builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &calls,
             columns,
             shape(span_fault),
@@ -416,7 +416,7 @@ fn ordered_refusals() {
             crate::cases::check(SOURCE, label, &OperatorFault::InvalidSpan, &refusal);
             let mut fixed = test_streams::file(
                 builder::empty_tree(),
-                ryo_symbols::factory::new(Off),
+                crate::kernel_fixture::symbols(Off),
                 &calls,
                 columns,
                 shape(false),

@@ -81,7 +81,7 @@ fn single_source_projection_skips_distinct_when_retaining_elements_id() {
     let tree_cols = [0.into(), 1.into(), 2.into()];
     let work = test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 &base_call,
@@ -122,7 +122,7 @@ fn build_selection_preserves_deferred_fault_and_records_both_decisions() {
     let bound = Index::index(work.plan.as_ref(), work.node);
     let kit = Recorder::default();
     let kernels = crate::kernels::concepts::recipe_binding::service_test::worker(
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         kit.clone(),
     );
     for fault in [None, Some(Box::new(OperatorFault::SourceNotText))] {
@@ -207,7 +207,7 @@ impl SelectUniquenessServicePort for Deduplicate {
 fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
     let work = test_operations::workload(OperatorName::Select, 1, Off).unwrap();
     let node = Index::index(work.plan.as_ref(), work.node);
-    let kernel_words = ryo_symbols::factory::new(Off);
+    let kernel_words = crate::kernel_fixture::symbols(Off);
     let candidate_kit = Recorder::default();
     let planner = crate::kernels::concepts::recipe_binding::service_test::selected(
         kernel_words,
@@ -229,7 +229,7 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
     };
     let source = [&node.source_shapes[0]];
     let baseline = crate::kernels::concepts::recipe_binding::service_test::worker(
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         Off,
     )
     .build_selection(

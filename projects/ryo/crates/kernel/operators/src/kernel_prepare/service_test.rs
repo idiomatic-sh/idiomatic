@@ -21,8 +21,8 @@ fn replacement_handles_both_binding_and_dispatch() {
     let primary = Recorder::default();
     let selected = Recorder::default();
     let router = Recorder::default();
-    let first = crate::test_worker::kernels(ryo_symbols::factory::new(Off), primary.clone());
-    let second = crate::test_worker::kernels(ryo_symbols::factory::new(Off), selected.clone());
+    let first = crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), primary.clone());
+    let second = crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), selected.clone());
     check(&super::factory::new(
         first,
         OperatorName::Project,
@@ -63,9 +63,9 @@ fn unselected_project_uses_the_primary_worker_through_publication() {
     let replacement = Recorder::default();
     let router = Recorder::default();
     check(&super::factory::new(
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), primary.clone()),
+        crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), primary.clone()),
         OperatorName::Rows,
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), replacement.clone()),
+        crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), replacement.clone()),
         router.clone(),
     ));
     let snapshot = primary.snapshot().expect("primary dispatch completed");

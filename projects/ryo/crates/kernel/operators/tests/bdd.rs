@@ -27,6 +27,8 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 use tables::TestTable;
 #[path = "support/run/builder.rs"]
 mod builder;
+#[path = "support/kernel/builder.rs"]
+mod kernel_fixture;
 #[path = "support/tables/fake.rs"]
 mod tables;
 
@@ -256,12 +258,12 @@ fn plan(input: &str) -> String {
             scope: StepScope::PerFile,
         },
     );
-    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut symbols = kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     match builder::planner(
-        builder::kernels(ryo_symbols::factory::new(Off), Off),
-        ryo_symbols::factory::new(Off),
+        builder::kernels(kernel_fixture::symbols(Off), Off),
+        kernel_fixture::symbols(Off),
         builder::relation_catalog(Off),
-        builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        builder::prefix_compiler(kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&graph, &[], &mut symbols)
@@ -305,7 +307,7 @@ fn observe(input: &str) -> String {
     };
     match builder::restore(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        kernel_fixture::symbols(Off),
         &select,
         [PlanInput::Relation(0.into())],
         &[shape],

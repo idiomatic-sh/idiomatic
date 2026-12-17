@@ -151,12 +151,12 @@ fn prepare_probed_antijoin_plan(
         },
     );
     builder.emit(&mut logical, 0.into(), outer_id, 0.into());
-    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let plan = crate::builder::planner(
-        crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
-        ryo_symbols::factory::new(Off),
+        crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], &mut dictionary)?;
@@ -169,7 +169,7 @@ fn open_probed_work(
     tables: Vec<TestTable>,
     dictionary: Dictionary,
 ) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let tree = crate::builder::empty_tree();
     let functions = kernels.selected_functions().clone();
     Work {
@@ -205,7 +205,7 @@ fn open_probed_work(
             extent: NativeExtent::Filled,
         },
         context: Context {
-            dictionaries: ryo_symbols::factory::new(Off),
+            dictionaries: crate::kernel_fixture::symbols(Off),
             rendered: BTreeMap::new(),
             dictionary,
             bytes: Vec::new(),

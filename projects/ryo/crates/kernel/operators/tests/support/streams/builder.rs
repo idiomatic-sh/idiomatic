@@ -60,7 +60,7 @@ pub(crate) fn definitions<'a>(
     vocabulary: &[&str],
     rows: impl IntoIterator<Item = (&'a str, u64)>,
 ) -> (Vec<[u64; 7]>, Dictionary) {
-    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     for word in vocabulary {
         let _id = fixture_words.intern(&mut dictionary, word.as_bytes().into());
     }
@@ -216,7 +216,7 @@ pub(crate) fn fault_program(
     }
     file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &["a", "["],
         (0..total).map(move |i| {
@@ -261,7 +261,7 @@ pub(crate) fn three_stages(size: usize) -> (u64, Vec<Vec<u64>>) {
     ];
     let mut work = file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &names,
         (0..size).map(|i| (names[i % 3], 1)),
@@ -347,7 +347,7 @@ pub(crate) fn relational(
     steps: &[(OperatorCall, Vec<PlanInput<'static>>)],
     input: &[(&str, &str)],
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
     let mut identifier = |text: &str| {
         u64::from(u32::from(
@@ -390,7 +390,7 @@ pub(crate) fn relational(
         .collect::<Vec<_>>();
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &[shape],
         vec![table],

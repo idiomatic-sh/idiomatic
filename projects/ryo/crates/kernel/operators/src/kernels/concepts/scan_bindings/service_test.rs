@@ -89,7 +89,7 @@ const SELECT: &str = "ryo_operators::kernels::concepts::selection_scan::service:
 
 #[test]
 fn selected_bindings_are_retained_across_operations() {
-    let policies = builder::execution(Recorder::default(), ryo_symbols::factory::new(Off));
+    let policies = builder::execution(Recorder::default(), crate::kernel_fixture::symbols(Off));
     let selected = policies.scans();
     let hierarchy = selected.hierarchy();
     let unary = selected.single_source();
@@ -142,7 +142,7 @@ fn scans_reach_the_independently_selected_policies() {
                 scope: "unary",
                 events: Recorder::default(),
             },
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             single,
             crate::kernels::concepts::graph_index_binding::factory::new(
                 Off,
@@ -281,7 +281,7 @@ fn selected_rows(binding: &impl SelectionBindingServicePort) -> Vec<Vec<u64>> {
     let shape = crate::test_dispatch::numeric_shape(1);
     let left = TestTable::from_rows(&shape, &[&[1], &[7], &[7], &[3]]);
     let paths_policy = crate::kernels::concepts::selection_paths::factory::new(Off);
-    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let mut work = test_operations::workload(OperatorName::Select, 4, Off).unwrap();
     let bound = &work.plan.as_ref()[work.node];
     let OperatorCall::Select(args) = &bound.call else {
@@ -478,7 +478,7 @@ where
     assert_eq!(selected_rows(service.selection()), [[1], [7], [7], [3]]);
 
     check_grouping(service);
-    let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let mut work = test_operations::workload(OperatorName::Rows, 3, Off).unwrap();
     let step = worker
         .prepare(

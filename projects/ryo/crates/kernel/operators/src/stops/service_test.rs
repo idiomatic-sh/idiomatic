@@ -110,7 +110,7 @@ fn stops_no_rows_leaf_only_after_relation_is_already_filled() {
     let base = OperatorCall::Base(0.into());
     let mut work = worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &base,
         [PlanInput::Relation(0.into())],
         &[schema],
@@ -143,7 +143,7 @@ fn stops_literal_absent_leaf_is_non_filling_and_uses_already_filled_relation() {
     let call = select(equals("name", "field"));
     let mut work = worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &call,
         [PlanInput::Relation(0.into())],
         &[schema],
@@ -185,7 +185,7 @@ fn file_path_mismatch_stops_only_the_open_file() {
     ] {
         let mut work = worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &select(equals("file", path)),
             [catalog],
             std::slice::from_ref(&schema),
@@ -242,7 +242,7 @@ fn general_file_domain_does_not_falsely_reject_foreign_or_absent_file_rows() {
     });
     let mut work = worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &join_call,
             &[PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
@@ -280,7 +280,7 @@ fn stops_kinds_absent() {
     };
     let mut work = worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&select(equals("kind", "Class")), &[PlanInput::Tree(tree)])],
         &[schema],
         vec![source],
@@ -314,7 +314,7 @@ fn stops_leaf_order() {
     };
     let mut work = worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &select(test),
         [catalog],
         &[schema],
@@ -340,7 +340,7 @@ fn a_file_reads_only_the_tests_decided_for_it() {
     for (right, expected) in [(1, StopAnswer::Proceed), (2, StopAnswer::Empty)] {
         let mut worker = worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &select(PlanExpression::Compare(RowComparison {
                 comparator: Comparator::Equal,
                 left: Box::new(numeric(1)),
@@ -388,7 +388,7 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
     let rare_syntax = select(equals("kind", "RareKind"));
     let mut work_absent = worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&base_sem, &[PlanInput::Relation(0.into())]),
             (&rare_syntax, &[PlanInput::Tree(tree_input)]),
@@ -431,7 +431,7 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
     }));
     let mut work_runtime = worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&base_sem, &[PlanInput::Relation(0.into())]),
             (&selective_syntax, &[PlanInput::Tree(tree_input)]),
@@ -486,7 +486,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     });
     let mut work = worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&base, &[PlanInput::Relation(0.into())]),
             (&project, &[PlanInput::Node(0.into())]),
@@ -535,7 +535,7 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     let base_b = OperatorCall::Base(1.into());
     let mut work = worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&base_a, &[PlanInput::Relation(0.into())]),
             (&base_b, &[PlanInput::Relation(1.into())]),
@@ -621,7 +621,7 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
     // Tree input is SingleFileClean -> STOP_FLAG_FILE must be set and stop on mismatched open file.
     let mut clean_work = worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &call,
         [tree_input],
         std::slice::from_ref(&file_schema),
@@ -658,7 +658,7 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
     );
     let mut general_work = worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &call,
         [PlanInput::Relation(0.into())],
         std::slice::from_ref(&file_schema),
@@ -704,7 +704,7 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
     let downstream = select(equals("kind", "call"));
     let mut work = worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&scan, &[tree_input]),
             (&downstream, &[PlanInput::Node(0.into())]),
@@ -797,7 +797,7 @@ fn check<B>(
 {
     let mut work = worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &select(equals("file", "other.py")),
         [PlanInput::Catalog {
             input: 0.into(),

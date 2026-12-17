@@ -469,7 +469,7 @@ impl<P: OutputBindingServicePort + 'static, const REVERSE: bool> ReplayCase<Reco
                 return Err(fixtures::err("reversal must distinguish the literal IDs"));
             }
         }
-        let words = ryo_symbols::factory::new(Off);
+        let words = crate::kernel_fixture::symbols(Off);
         let mut dictionary = words.layer(&FrozenDictionary::default());
         for (ordinal, symbol) in input.symbols.iter().enumerate() {
             let id = words.intern(&mut dictionary, symbol.as_bytes().into());

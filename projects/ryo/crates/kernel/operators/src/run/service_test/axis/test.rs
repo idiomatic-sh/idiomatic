@@ -57,7 +57,7 @@ fn computed_axis(
     });
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &axis,
         [0, 1, 2].map(|slot| PlanInput::Relation(slot.into())),
         &[source, edge, domain],

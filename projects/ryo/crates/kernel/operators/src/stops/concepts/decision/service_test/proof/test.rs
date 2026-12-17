@@ -32,7 +32,7 @@ fn recursive_proofs_for_a_stored_empty_producer_expire_after_replacement() {
     });
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 &OperatorCall::Base(0.into()),

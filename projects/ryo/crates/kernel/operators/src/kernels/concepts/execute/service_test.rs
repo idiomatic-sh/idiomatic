@@ -29,7 +29,7 @@ use std::cell::OnceCell;
 #[test]
 fn check_step_ready_rejects_unprepared_worker_shape() {
     let mut work = test_operations::workload(OperatorName::Rows, 1, Off).expect("rows workload");
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let prepared_step = kernels
         .prepare(
             &work.plan,
@@ -67,7 +67,8 @@ fn check_step_ready_rejects_unprepared_worker_shape() {
 fn standard_dispatch_uses_the_bound_recorder_and_preserves_a_missing_primary() {
     let mut work = test_operations::workload(OperatorName::Project, 1, Off).unwrap();
     let observer = Recorder::default();
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), observer.clone());
+    let kernels =
+        crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), observer.clone());
     let node = &work.plan.as_ref().nodes[NodeAddress::from(work.node).0];
     let shapes: Vec<_> = node.source_shapes.iter().collect();
     let step = kernels
@@ -128,7 +129,7 @@ fn check_missing_primary<'frame>(
 #[test]
 fn intersection_advances_from_primary_to_secondary_then_stops_pulling() {
     let mut work = test_operations::workload(OperatorName::Intersection, 2, Off).unwrap();
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let node = &work.plan.as_ref().nodes[NodeAddress::from(work.node).0];
     let readers = Store::<false>::default();
     let left = work.input.tables[0].clone();
@@ -198,7 +199,7 @@ fn check<E>(policy: &E)
 where
     E: ExecuteServicePort,
 {
-    let physical = crate::builder::execution(Off, ryo_symbols::factory::new(Off));
+    let physical = crate::builder::execution(Off, crate::kernel_fixture::symbols(Off));
     let mut work = test_operations::workload(OperatorName::Project, 3, Off).unwrap();
     let source = work.input.tables[0].clone();
     let slots = [const { OnceCell::new() }; 2];
@@ -327,7 +328,7 @@ fn check_walk<E>(worker: &E)
 where
     E: ExecuteServicePort,
 {
-    let physical = crate::builder::execution(Off, ryo_symbols::factory::new(Off));
+    let physical = crate::builder::execution(Off, crate::kernel_fixture::symbols(Off));
     let mut work = test_operations::workload(OperatorName::OrderedDfs, 4, Off).unwrap();
     let tables = work.input.tables.clone();
     let slots = [const { OnceCell::new() }; 2];
@@ -434,7 +435,7 @@ fn check_ready<'frame>(
 #[test]
 fn render_preserves_only_rows_with_a_spelling() {
     let mut work = test_operations::workload(OperatorName::RenderSyntax, 2, Off).unwrap();
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let source = work.input.tables[0].clone();
     let mut expected = source.rows_as_words().remove(1);
     let spelling = "rendered_name";
@@ -470,7 +471,7 @@ fn render_preserves_only_rows_with_a_spelling() {
 #[test]
 fn filled_axis_appends_each_child_in_source_order() {
     let mut work = test_operations::workload(OperatorName::Axis, 4, Off).unwrap();
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let tables = work.input.tables.clone();
     let starts = tables[0].rows_as_words();
     let expected = [0_usize, 2].map(|index| {

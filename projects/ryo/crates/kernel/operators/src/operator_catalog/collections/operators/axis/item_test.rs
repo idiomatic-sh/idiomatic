@@ -86,7 +86,7 @@ fn file_axis(
     }
     let mut job = test_worker::restore_graph(
         tree,
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &steps,
         &[id.clone(), edges, id],
         vec![],
@@ -281,7 +281,7 @@ fn the_selected_element_domain_controls_the_native_walk() {
         };
         let mut work = test_worker::restore_graph(
             tree,
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &[
                 (
                     &selected,

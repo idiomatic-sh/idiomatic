@@ -20,7 +20,7 @@ fn selected(call: OperatorCall, expected_rows: &[u64]) -> Result<(bool, usize), 
     let recorder = Recorder::default();
     let mut work = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(call, vec![test_streams::relation()])],
         &["alpha", "beta"],
         [("alpha", 2), ("beta", 3), ("alpha", 7)],
@@ -105,7 +105,7 @@ fn domain_equality_join_service_test_succeeds() -> Result<(), OperatorFault> {
     let joined = test_streams::join("0", "2", &[("origin", "l", "0"), ("value", "r", "5")]);
     let mut work = test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&view, &[PlanInput::Relation(1.into())]),
             (&joined, &[test_streams::relation(), test_streams::node(0)]),
@@ -122,7 +122,7 @@ fn domain_equality_join_service_test_succeeds() -> Result<(), OperatorFault> {
     );
     let mut unprojected = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &test_streams::join("1", "3", &[("ref", "r", "0")]),
         [test_streams::relation(), PlanInput::Relation(1.into())],
         &shapes,
@@ -138,7 +138,7 @@ fn domain_equality_join_service_test_succeeds() -> Result<(), OperatorFault> {
     let recorder = Recorder::default();
     let mut unseeded = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &test_streams::join("0", "1", &[("origin", "l", "0"), ("right", "r", "0")]),
         [test_streams::relation(), PlanInput::Relation(1.into())],
         &shapes,
@@ -209,7 +209,7 @@ fn numeric_selection(
     let shape = crate::test_dispatch::numeric_shape(width);
     let mut worker = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &OperatorCall::Select(select),
         [PlanInput::Hosted(0.into())],
         std::slice::from_ref(&shape),
@@ -249,7 +249,7 @@ fn select_succeeds() -> Result<(), OperatorFault> {
 }
 
 fn text_selections() -> Result<(), OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let class = test_streams::column("class");
     let pascal = function(Function::Pascal, vec![test_streams::column("package")]);
     let suffix = test_streams::literal("Service");
@@ -305,7 +305,7 @@ fn text_selections() -> Result<(), OperatorFault> {
         let table = TestTable::from_rows(&shape, &rows.each_ref().map(<[_; 2]>::as_slice));
         let mut worker = test_worker::using_dictionary(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &[(
                 &test_streams::select(expression),
                 &[PlanInput::Hosted(0.into())],

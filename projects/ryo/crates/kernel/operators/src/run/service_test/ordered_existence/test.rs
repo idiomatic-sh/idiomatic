@@ -68,7 +68,7 @@ fn evaluate(
     key: &[&str],
     consumer: Consumer,
 ) -> Result<Observed, OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let source = PlanInput::Relation(0.into());
     let join = test_streams::join(
         "parent",
@@ -122,7 +122,7 @@ fn evaluate(
     );
     let mut work = crate::test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &steps,
         &[shape],
         vec![table],

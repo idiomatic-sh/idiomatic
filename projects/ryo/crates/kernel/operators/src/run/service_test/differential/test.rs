@@ -228,7 +228,7 @@ fn eval_expr(
     sources: &[(Option<&str>, &RefTable, usize)],
     dict: &mut Dictionary,
 ) -> (CellKind, u64) {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     match expr {
         PlanExpression::Column(col_ref) => {
             let wanted_alias = match &col_ref.alias {
@@ -890,7 +890,7 @@ fn ref_order(args: &OrderArguments, src: &RefTable, dict: &Dictionary) -> RefTab
 
 /// Evaluate `OperatorCall::Capture` with plain uncached recursive slot matching.
 fn ref_capture(args: &CaptureArguments, src: &RefTable, dict: &mut Dictionary) -> RefTable {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut out_cols = src.shape.as_ref().to_vec();
     for cap in &args.captures {
         out_cols.push(ShapeColumn {
@@ -1248,10 +1248,10 @@ fn prepare_real_plan(
     builder.emit(&mut logical, 0_u32.into(), last_id, 0_u32.into());
 
     let plan = builder::planner(
-        builder::kernels(ryo_symbols::factory::new(Off), Off),
-        ryo_symbols::factory::new(Off),
+        builder::kernels(crate::kernel_fixture::symbols(Off), Off),
+        crate::kernel_fixture::symbols(Off),
         builder::relation_catalog(Off),
-        builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], dict)
@@ -1301,7 +1301,7 @@ fn run_real_plan(
     let (plan, last_id) =
         prepare_real_plan(steps, base_tables, &mut dict, is_targeted_heavy, coverage);
     let mut tree = builder::empty_tree();
-    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = builder::kernels(crate::kernel_fixture::symbols(Off), Off);
     let functions = kernels.selected_functions().clone();
     let mut worker = crate::run::factory::new(
         crate::run_driver::factory::new(
@@ -1322,7 +1322,7 @@ fn run_real_plan(
         crate::frame_owner::factory::new(Store::<false>::default(), Off),
     );
     let mut context = Context {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::kernel_fixture::symbols(Off),
         rendered: BTreeMap::new(),
         dictionary: dict,
         bytes: b"fixture text".to_vec(),
@@ -1355,7 +1355,7 @@ fn run_real_plan(
 
 /// Build a fresh dictionary pre-interned with `VOCAB`.
 fn base_dictionary() -> (Dictionary, Vec<u64>) {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let ids = VOCAB
         .iter()

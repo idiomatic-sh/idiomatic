@@ -62,7 +62,7 @@ pub(crate) fn file_equals(path: &str) -> impl FnMut(bool) -> StopAnswer + use<> 
     }]);
     let mut work = builder::restore(
         tree,
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &select,
         [source],
         &[shape],

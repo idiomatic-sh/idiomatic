@@ -31,7 +31,7 @@ fn register_union_matcher_declines_an_empty_union_without_visiting_branches() {
     let kit = Recorder::default();
     let owner = super::factory::new(
         kit.clone(),
-        ryo_symbols::factory::new(kit.clone()),
+        crate::kernel_fixture::symbols(kit.clone()),
         prefix_predicates::factory::new(kit.clone()),
         prefix_anchors::factory::new(kit.clone(), prefix_fields::factory::new(kit.clone())),
     );
@@ -58,7 +58,7 @@ fn register_union_matcher_declines_an_empty_union_without_visiting_branches() {
 #[test]
 fn projection_constants_and_distinct_kind_filters_share_the_compiler() {
     let kit = Off;
-    let words = ryo_symbols::factory::new(kit);
+    let words = crate::kernel_fixture::symbols(kit);
 
     check(&super::factory::new(
         kit,
@@ -115,7 +115,7 @@ fn check(service: &impl PrefixExpandServicePort) {
     );
     let (plan, node) = projection(shape);
     let bound = Index::index(plan.as_ref(), node);
-    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let chains = [Some(unconstrained.clone())];
     assert_eq!(
         service.compile_unary_step(
@@ -195,7 +195,7 @@ fn verify_union(
 fn projection(shape: Shape) -> (PreparedProgram, PlanNodeId) {
     let work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 &OperatorCall::Base(0.into()),

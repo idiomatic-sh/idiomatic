@@ -18,7 +18,7 @@ fn unify_single_reg_probed_declines_missing_registers_or_unsatisfiable_fields() 
         kit.clone(),
         prefix_patterns::factory::new(
             kit.clone(),
-            ryo_symbols::factory::new(kit.clone()),
+            crate::kernel_fixture::symbols(kit.clone()),
             prefix_predicates::factory::new(kit.clone()),
             prefix_fields::factory::new(kit.clone()),
         ),

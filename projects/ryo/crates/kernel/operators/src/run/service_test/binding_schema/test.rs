@@ -54,7 +54,7 @@ fn lazy_bad_patterns() {
         );
         let mut work = test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &call,
             [test_streams::relation()],
             std::slice::from_ref(&shape),
@@ -157,12 +157,12 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
             },
         );
         builder.emit(&mut logical, 7.into(), id, 0.into());
-        let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+        let mut words = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
         let plan = crate::builder::planner(
-            test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-            ryo_symbols::factory::new(Off),
+            test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
+            crate::kernel_fixture::symbols(Off),
             crate::builder::relation_catalog(Off),
-            crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+            crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
             Off,
         )
         .prepare(&logical, &[], &mut words)
@@ -173,7 +173,7 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
             .map(|record| record.fault.clone());
         let mut work = test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &call,
             source,
             std::slice::from_ref(&shape),

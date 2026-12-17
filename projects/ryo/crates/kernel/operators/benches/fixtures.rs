@@ -696,5 +696,5 @@ pub(crate) fn bind_scan<Tree, Words, Bind>(
 
 /// Prepare just the symbol service for programs without a file.
 pub(crate) fn bind_words(kit: RecordingKit) -> (RecordingKit, impl InternServicePort) {
-    (kit, ryo_symbols::factory::new(Off))
+    (kit, crate::kernel_fixture::symbols(Off))
 }

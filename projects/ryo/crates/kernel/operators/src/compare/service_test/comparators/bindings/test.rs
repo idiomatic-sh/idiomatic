@@ -22,7 +22,7 @@ fn rejects_absent_and_list_comparison_operands() {
     const SERVICE: &str = "crates/ryo/crates/operators/src/domain/comparing/service_test.rs";
     const OPERANDS: &str = "crates/ryo/crates/operators/src/domain/operands/service_test.rs";
     const NUMERIC: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/numeric/item_test.rs";
-    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
+    let mut worker = Worker::empty(crate::kernel_fixture::symbols(Off));
     for (source, name, literal) in [
         (
             SERVICE,
@@ -51,7 +51,7 @@ fn rejects_absent_and_list_comparison_operands() {
         ),
     ] {
         let result = PureBinder::new(
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
         )
         .bind_pure(
@@ -74,7 +74,7 @@ fn rejects_absent_and_list_comparison_operands() {
 fn an_unlocated_span_keeps_the_executor_text_coercion() {
     const AFFIX: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/affix/item_test.rs";
     const NUMERIC: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/numeric/item_test.rs";
-    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
+    let mut worker = Worker::empty(crate::kernel_fixture::symbols(Off));
     let absent = || Scalar::Value(CellKind::Span, u64::MAX.into());
     let cases = [
         (
@@ -115,7 +115,7 @@ fn an_unlocated_span_keeps_the_executor_text_coercion() {
 /// A missing symbol is rendered through the public lookup contract before applying the function.
 #[test]
 fn checks_the_four_unknown_name_comparisons() {
-    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
+    let mut worker = Worker::empty(crate::kernel_fixture::symbols(Off));
     let snake = || {
         Scalar::Call(
             Function::Snake,
@@ -179,7 +179,7 @@ fn an_earlier_missing_operand_precedes_a_rejected_literal() {
             &predicate,
             &[],
             &[],
-            &mut Worker::empty(ryo_symbols::factory::new(Off)),
+            &mut Worker::empty(crate::kernel_fixture::symbols(Off)),
         ),
         Err(OperatorFault::MissingInput)
     );

@@ -66,7 +66,7 @@ fn execute(
     let input = TestTable::from_rows(&shape, &[&[span, 1]]);
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &OperatorCall::SourceMatches(arguments),
         [PlanInput::Relation(0.into())],
         &[shape],
@@ -84,7 +84,7 @@ fn execute(
         rows,
         std::mem::replace(
             work.context.symbols(),
-            ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+            crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default()),
         ),
     ))
 }
@@ -93,7 +93,7 @@ fn packed(start: u64, end: u64) -> u64 {
 }
 #[test]
 fn domain_source_matches_service_test_succeeds() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let (rows, words) = execute(arguments(), 8).unwrap();
     let id = |spelling: &[u8]| match fixture_words.find(&words, spelling.into()) {
         TextLookup::Found(id) => u64::from(u32::from(id)),
@@ -112,7 +112,7 @@ fn domain_source_matches_service_test_succeeds() {
 }
 #[test]
 fn domain_source_matches_service_test_refuses() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut unknown = arguments();
     unknown.capture = named("absent");
     let expected = OperatorFault::MissingCapture(Box::new("absent".to_owned().into()));
@@ -134,7 +134,7 @@ fn domain_source_matches_service_test_refuses() {
     let regex = Regex::new("(?P<cap>b|c)").unwrap();
     let args = arguments();
     let mut resources = Context {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::kernel_fixture::symbols(Off),
         dictionary: fixture_words.layer(&FrozenDictionary::default()),
         bytes: Vec::new(),
         rendered: BTreeMap::new(),
@@ -243,8 +243,8 @@ fn matched(
     args.line_output = OptionalColumn::Unwritten;
     let regex = Regex::new(pattern).unwrap();
     let mut resources = Context {
-        dictionaries: ryo_symbols::factory::new(Off),
-        dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        dictionaries: crate::kernel_fixture::symbols(Off),
+        dictionary: crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default()),
         bytes: Vec::new(),
         rendered: BTreeMap::new(),
     };
@@ -417,7 +417,7 @@ fn extra_capture_texts_keep_the_declared_order_and_preserve_unmatched_slots() {
         })
         .to_vec();
     let (rows, dictionary) = execute(args, 8).unwrap();
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let id = |text: &[u8]| match words.find(&dictionary, text.into()) {
         TextLookup::Found(id) => u64::from(u32::from(id)),
         TextLookup::Missing => panic!("expected interned text"),

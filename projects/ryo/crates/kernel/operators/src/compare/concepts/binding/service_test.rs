@@ -51,7 +51,7 @@ fn binds_columns_literals_and_patterns() {
     }]);
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
-    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let mut admission = None;
     let expr = PlanExpression::Call(FunctionCall {
         function: Function::Matches,
@@ -64,7 +64,7 @@ fn binds_columns_literals_and_patterns() {
         ],
     });
     let bound = PureBinder::new(
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
     )
     .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
@@ -83,7 +83,7 @@ fn binds_columns_literals_and_patterns() {
         ],
     });
     let deferred = PureBinder::new(
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
     )
     .bind_pure(&bad, &shapes, aliases.iter(), &mut symbols, &mut admission)
@@ -109,7 +109,7 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
     ]);
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
-    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let mut admission = None;
 
     let leaf = |idx: usize| {
@@ -133,7 +133,7 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
     }
 
     let bound = PureBinder::new(
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
     )
     .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
@@ -171,7 +171,7 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
     ]);
     let shapes = [&shape];
     let aliases = [SourceAlias::Unwritten];
-    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let mut admission = None;
 
     let ne_text = |name: &str| {
@@ -208,7 +208,7 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
     });
 
     let bound = PureBinder::new(
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
     )
     .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
@@ -228,7 +228,7 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
 
     // Verify u64::MAX (absent) fails OutsidePresent (matching `col != lit`) while holding Outside (`not in`).
     let mut res = Context {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::kernel_fixture::symbols(Off),
         dictionary: symbols,
         rendered: BTreeMap::new(),
         bytes: Vec::new(),
@@ -285,7 +285,7 @@ fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
     let kit = Recorder::default();
     let words = Recorder::default();
     check(
-        &super::factory::new(kit.clone(), ryo_symbols::factory::new(words.clone())),
+        &super::factory::new(kit.clone(), crate::kernel_fixture::symbols(words.clone())),
         &words,
     );
     let snapshot = kit.snapshot().expect("binding faults close their own call");
@@ -297,7 +297,7 @@ fn bind_select_step_preserves_the_first_fault_and_rejects_a_spurious_resume() {
 }
 
 fn check(service: &impl BindingServicePort, words: &Recorder) {
-    let seed = ryo_symbols::factory::new(Off);
+    let seed = crate::kernel_fixture::symbols(Off);
     let mut base = seed.layer(&FrozenDictionary::default());
     let inherited = b"beta".as_slice().into();
     let known = seed.intern(&mut base, inherited);

@@ -101,7 +101,7 @@ pub(crate) fn stopped(bencher: Bencher<'_, '_>, size: u32, empty: bool) {
     let mut work = crate::fixtures::checked(
         crate::builder::restore_graph(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &[(&call, &ext), (&call, &node)],
             &[schema],
             vec![data],
