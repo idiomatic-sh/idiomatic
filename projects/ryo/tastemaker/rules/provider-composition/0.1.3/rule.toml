@@ -65,9 +65,17 @@ let named-redirects = union(left=local-types,right=sdk-aliases);
 let wildcard-tokens = select id from "syntax-tree" where text="*";
 let use-items = select id,file from "syntax-tree" where kind="use";
 let wildcard-uses = axis(from=use-items,relation="syntax-child",direction=descendant,domain=wildcard-tokens);
-let glob-redirects = select u.file as file from use-items as u join wildcard-uses as w on u.id=w.id;
-let redirected = union(left=named-redirects,right=glob-redirects);
-let blocked = select f.id as owner from "function" as f join redirected as d on f.file=d.file;
+let root-files = select id,file from "syntax-tree" where kind="source-file";
+let root-items = select c.child as id,r.file as file from "syntax-child" as c join root-files as r on c.parent=r.id;
+let root-globs = select r.file as file from root-items as r join wildcard-uses as w on r.id=w.id;
+let module-blocked = select f.id as owner from "function" as f join root-globs as d on f.file=d.file;
+let imported-stars = select id from wildcard-uses;
+let functions-with-body = select id from "function";
+let local-globs = axis(from=imported-stars,relation="syntax-child",direction=nearest-ancestor,domain=functions-with-body);
+let local-blocked = select related as owner from local-globs;
+let glob-blocked = union(left=module-blocked,right=local-blocked);
+let named-blocked = select f.id as owner from "function" as f join named-redirects as d on f.file=d.file;
+let blocked = union(left=named-blocked,right=glob-blocked);
 let sdk-extractions = antijoin(left=identified,right=blocked,left-on=["owner"],right-on=["owner"]);
 let selected-calls = select l.stmt as stmt,r.owner as owner,r.call as call from callees as l join sdk-extractions as r on l.node=r.call;
 let chosen-calls = select s.owner as owner,s.call as call from selected-calls as s join names as n on s.stmt=n.stmt where n.name="selection";
@@ -564,3 +572,12 @@ fn build_project() {}
 pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "unrelated-glob"
+scenario = "A nested sibling module does not change how the worker factory resolves names."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {} mod helpers { use foreign::*; }
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''

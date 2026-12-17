@@ -59,9 +59,17 @@ let named-redirects = union(left=local-types,right=sdk-aliases);
 let wildcard-tokens = select id from "syntax-tree" where text="*";
 let use-items = select id,file from "syntax-tree" where kind="use";
 let wildcard-uses = axis(from=use-items,relation="syntax-child",direction=descendant,domain=wildcard-tokens);
-let glob-redirects = select u.file as file from use-items as u join wildcard-uses as w on u.id=w.id;
-let redirected = union(left=named-redirects,right=glob-redirects);
-let blocked = select f.id as owner from "function" as f join redirected as d on f.file=d.file;
+let root-files = select id,file from "syntax-tree" where kind="source-file";
+let root-items = select c.child as id,r.file as file from "syntax-child" as c join root-files as r on c.parent=r.id;
+let root-globs = select r.file as file from root-items as r join wildcard-uses as w on r.id=w.id;
+let module-blocked = select f.id as owner from "function" as f join root-globs as d on f.file=d.file;
+let imported-stars = select id from wildcard-uses;
+let functions-with-body = select id from "function";
+let local-globs = axis(from=imported-stars,relation="syntax-child",direction=nearest-ancestor,domain=functions-with-body);
+let local-blocked = select related as owner from local-globs;
+let glob-blocked = union(left=module-blocked,right=local-blocked);
+let named-blocked = select f.id as owner from "function" as f join named-redirects as d on f.file=d.file;
+let blocked = union(left=named-blocked,right=glob-blocked);
 let all-extractions = antijoin(left=identified,right=blocked,left-on=["owner"],right-on=["owner"]);
 let used-extractions = select x.owner as owner,x.call as call from all-extractions as x join selections as s on x.owner=s.owner;
 let initializers = select x.owner as owner,x.call as call,c.parent as id from used-extractions as x join children as c on x.call=c.id where c.kind="path-expr";
@@ -324,3 +332,11 @@ use foreign::*;
 pub fn new(source: D) {  let selection = ryo_language::project::interface::ProjectServicePort::into_worker(source); build_walk(kit.clone(), selection.worker); }
 '''
 then.findings = [{ path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "unrelated-glob"
+scenario = "A nested sibling module does not change how the worker factory resolves names."
+given.files."src/factory.rs" = '''
+mod helpers { use foreign::*; }
+pub fn new(source: D) {  let selection = ryo_language::project::interface::ProjectServicePort::into_worker(source); build_walk(kit.clone(), selection.worker); }
+'''
