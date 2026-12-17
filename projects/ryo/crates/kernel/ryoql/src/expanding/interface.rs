@@ -1,7 +1,7 @@
 //! Reserve fresh identities and retain checked imports for expansion.
 use super::types::PreparedRootLink;
-use crate::binding::types::Bindings;
 use crate::checking::types::ImportIndexes;
+use crate::fragment_binding::types::Bindings;
 use crate::linking::errors::LinkingError;
 use crate::program::types::FragmentContract;
 use crate::program::types::FragmentProgram;

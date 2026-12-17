@@ -1,13 +1,13 @@
-//! The `binding` service: free functions named by verb over what a call binds its fragment's inputs and parameters to.
-use super::interface::BindingServicePort;
+//! The `fragment_binding` service: free functions named by verb over what a call binds its fragment's inputs and parameters to.
+use super::interface::FragmentBindingServicePort;
 use super::types::SuppliedName;
-use crate::binding::types::Bindings;
-use crate::binding::types::BoundArguments;
-use crate::binding::types::CallSite;
-use crate::binding::types::FragmentBindingKey;
-use crate::binding::types::ScalarMatch;
+use crate::fragment_binding::types::Bindings;
+use crate::fragment_binding::types::BoundArguments;
+use crate::fragment_binding::types::CallSite;
+use crate::fragment_binding::types::FragmentBindingKey;
+use crate::fragment_binding::types::ScalarMatch;
 use crate::linking::errors::LinkingError;
-use crate::linking::types::Refusal;
+use crate::linking::types::LinkRefusal;
 use crate::operation_shapes::constants as operation_shapes_constants;
 use crate::operation_shapes::constants::BOOLEAN_WORDS;
 use crate::operation_shapes::types::ArgumentRole;
@@ -31,17 +31,17 @@ use std::collections::BTreeSet;
 
 /// Bind required relation inputs and scalar parameters for a fragment invocation.
 #[derive(Debug)]
-pub(super) struct BindingService<I> {
+pub(super) struct FragmentBindingService<I> {
     /// Instruments supplied by the checker.
     instruments: I,
 }
-impl<I: Instruments> BindingService<I> {
+impl<I: Instruments> FragmentBindingService<I> {
     /// Bind the checker instrumentation before any query is admitted.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: Instruments> BindingServicePort for BindingService<I> {
+impl<I: Instruments> FragmentBindingServicePort for FragmentBindingService<I> {
     /// Binds a call's named inputs and scalar parameters to a fragment signature.
     fn bind_arguments(
         &self,
@@ -61,7 +61,7 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
                     .insert(SuppliedName(argument.name.as_ref()), &argument.value)
                     .is_some()
                 {
-                    return Err(LinkingError::from(Refusal {
+                    return Err(LinkingError::from(LinkRefusal {
                         source_id: source,
                         span: call.span,
                         trace,
@@ -76,7 +76,7 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
             let mut inputs = Bindings::default();
             for input in &fragment.inputs {
                 let value = given.get(input.name.as_ref()).ok_or_else(|| {
-                    LinkingError::from(Refusal {
+                    LinkingError::from(LinkRefusal {
                         source_id: source,
                         span: call.span,
                         trace,
@@ -88,7 +88,7 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
                     value,
                     ArgumentValue::Text(_) | ArgumentValue::Step(_) | ArgumentValue::Word(_)
                 ) {
-                    return Err(LinkingError::from(Refusal {
+                    return Err(LinkingError::from(LinkRefusal {
                         source_id: source,
                         span: call.span,
                         trace,
@@ -105,7 +105,7 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
             let mut parameters = Bindings::default();
             for parameter in &fragment.parameters {
                 let value = given.get(parameter.parameter.as_ref()).ok_or_else(|| {
-                    LinkingError::from(Refusal {
+                    LinkingError::from(LinkRefusal {
                         source_id: source,
                         span: call.span,
                         trace,
@@ -118,7 +118,7 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
                 let value = substitute_value(value, &inherited.parameters);
                 if scalar_matches(&parameter.kind, &value, root_parameters) == ScalarMatch::Differs
                 {
-                    return Err(LinkingError::from(Refusal {
+                    return Err(LinkingError::from(LinkRefusal {
                         source_id: source,
                         span: call.span,
                         trace,
@@ -155,7 +155,7 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
                 .iter()
                 .find_map(|argument| unbound_parameter(&argument.value, parameters))
         {
-            return Err(LinkingError::from(Refusal {
+            return Err(LinkingError::from(LinkRefusal {
                 source_id: source,
                 span: call.span,
                 trace,
@@ -191,7 +191,7 @@ impl<I: Instruments> BindingServicePort for BindingService<I> {
                 argument.value,
                 ArgumentValue::Text(_) | ArgumentValue::Step(_) | ArgumentValue::Word(_)
             ) {
-                return Err(LinkingError::from(Refusal {
+                return Err(LinkingError::from(LinkRefusal {
                     source_id: source,
                     span: call.span,
                     trace,
@@ -341,7 +341,7 @@ fn validate_names(
         )
         .collect::<BTreeSet<_>>();
     if let Some(unexpected) = given.keys().find(|name| !expected.contains(name.0)) {
-        return Err(LinkingError::from(Refusal {
+        return Err(LinkingError::from(LinkRefusal {
             source_id: source,
             span: call.span,
             trace,

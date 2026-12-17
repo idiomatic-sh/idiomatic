@@ -30,7 +30,7 @@ use crate::ryo_ql_syntax::schema::QueryBundle;
 use crate::ryo_ql_syntax::schema::QueryModuleCatalog;
 use crate::ryo_ql_syntax::schema::QueryModuleSource;
 use crate::ryo_ql_syntax::schema::RyoQlQuery;
-use crate::ryo_ql_syntax::types::ModuleText;
+use crate::ryo_ql_syntax::types::QueryModuleText;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use winnow::stream::Stream as _;
@@ -43,7 +43,7 @@ const UNCLOSED: &str = "let a = select * from \"syntax-tree\" where (kind = \"a\
 const DANGLING_OR: &str = "let a = select * from \"syntax-tree\" where kind = \"a\" or;\nemit a subject \"file\" key(\"span\");";
 #[test]
 fn fragment_emit_is_rejected_at_its_original_module_span() {
-    let fragment=QueryModuleSource::try_from(ModuleText{id:"fragment".into(),text:"output relation<id: node>;\nlet rows = select id from \"syntax-tree\";\nreturn rows;\nemit rows subject id key(id);".into()}).unwrap();
+    let fragment=QueryModuleSource::try_from(QueryModuleText{id:"fragment".into(),text:"output relation<id: node>;\nlet rows = select id from \"syntax-tree\";\nreturn rows;\nemit rows subject id key(id);".into()}).unwrap();
     let modules = QueryModuleCatalog::try_from(Vec::from([fragment])).unwrap();
     let bundle = RyoQlQuery::try_from(QueryBundle {
         id: "root".into(),

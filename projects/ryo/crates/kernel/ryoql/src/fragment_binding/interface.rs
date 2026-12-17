@@ -1,6 +1,6 @@
 //! Binds a call's named inputs and scalar parameters to a fragment signature.
-use crate::binding::types::BoundArguments;
-use crate::binding::types::CallSite;
+use crate::fragment_binding::types::BoundArguments;
+use crate::fragment_binding::types::CallSite;
 use crate::linking::errors::LinkingError;
 use crate::operation_shapes::types::ArgumentSlot;
 use crate::program::types::FragmentProgram;
@@ -11,7 +11,7 @@ use crate::query_tokens::types::StepName;
 use crate::remapping::types::ParameterCheck;
 
 /// Binds a call's named inputs and scalar parameters to a fragment signature.
-pub trait BindingServicePort: Send + Sync {
+pub trait FragmentBindingServicePort: Send + Sync {
     /// Binds a call's named inputs and scalar parameters to a fragment signature.
     ///
     /// # Errors

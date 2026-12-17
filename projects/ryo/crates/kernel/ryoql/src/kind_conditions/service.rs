@@ -1,5 +1,5 @@
 //! Locate the unique comparison between a kind column and the requested spelling.
-use super::interface::ConditionsServicePort;
+use super::interface::KindConditionsServicePort;
 use crate::parse::types::RyoqlPoint;
 use crate::program::types::LetStep;
 use crate::program::types::WrittenProgram;
@@ -58,18 +58,18 @@ fn visit<'a>(
 
 /// Attribute a unique comparison in a linked query to the original document.
 #[derive(Debug)]
-pub(super) struct ConditionsService<I> {
+pub(super) struct KindConditionsService<I> {
     /// Instruments selected for the checker.
     instruments: I,
 }
-impl<I: Instruments> ConditionsService<I> {
+impl<I: Instruments> KindConditionsService<I> {
     /// Bind source attribution to the checker instrumentation.
     #[must_use = "use the locator to attribute kind comparisons"]
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: Instruments> ConditionsServicePort for ConditionsService<I> {
+impl<I: Instruments> KindConditionsServicePort for KindConditionsService<I> {
     fn located(&self, program: &WrittenProgram, word: QueryView<'_>) -> Attribution {
         self.instruments
             .measure(PointName::from(RyoqlPoint::Locate), || {

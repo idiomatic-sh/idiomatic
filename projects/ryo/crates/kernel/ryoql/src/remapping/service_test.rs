@@ -1,9 +1,9 @@
 //! A fragment's parameters are replaced by what its call binds them to, and a parameter nothing binds is refused.
 use super::interface::RemappingServicePort as _;
-use crate::binding::types::Bindings;
-use crate::binding::types::FragmentBindingKey;
 use crate::cases_test as cases;
 use crate::check::interface::CheckServicePort as _;
+use crate::fragment_binding::types::Bindings;
+use crate::fragment_binding::types::FragmentBindingKey;
 use crate::linking::errors::LinkingError;
 use crate::query_syntax::types::ArgumentValue;
 use crate::query_syntax::types::Condition;

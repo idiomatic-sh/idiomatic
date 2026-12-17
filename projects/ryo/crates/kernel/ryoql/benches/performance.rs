@@ -9,11 +9,11 @@ use std::io;
 use std::io::{Error, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use suites::binding::{ArgumentsReplay, BindingReplay};
 use suites::check::{BASE_INPUTS, CheckReplay, SummaryReplay};
 use suites::checking::{CheckingReplay, SignatureReplay};
-use suites::conditions::{ConditionsReplay, LocationReplay, SiteReplay};
 use suites::expanding::{ExpandingReplay, RootLinkReplay};
+use suites::fragment_binding::{ArgumentsReplay, BindingReplay};
+use suites::kind_conditions::{ConditionsReplay, LocationReplay, SiteReplay};
 use suites::linking::{CallLinkReplay, LinkingReplay};
 use suites::observation_inputs::{ColumnsReplay, LocalReplay, ObservationInputsReplay};
 use suites::operation_shapes::{FirstUseReplay, OperationShapesReplay};
@@ -93,7 +93,7 @@ where
 
 /// Compose independent control readers outside the timed checker.
 fn verify_binding(capture: &Capture, expected: &[String]) -> Result<(), ReplayError> {
-    suites::binding::verify_invocation(
+    suites::fragment_binding::verify_invocation(
         capture,
         expected,
         &suites::check::reader(Off),
@@ -105,7 +105,7 @@ fn verify_binding(capture: &Capture, expected: &[String]) -> Result<(), ReplayEr
             linking: ryo_ryoql::linking::factory::new(Off),
         },
         &CallBinding {
-            binding: ryo_ryoql::binding::factory::new(Off),
+            binding: ryo_ryoql::fragment_binding::factory::new(Off),
             remapping: ryo_ryoql::remapping::factory::new(Off),
         },
     )
@@ -159,7 +159,7 @@ fn replay() -> Result<(), ReplayError> {
     })?;
     suite.run_corpus_matrix_with::<SiteReplay, _>(
         &subject_dir,
-        ryo_ryoql::conditions::factory::new,
+        ryo_ryoql::kind_conditions::factory::new,
     )?;
     suite.run_corpus_matrix_with::<LocalReplay, _>(
         &subject_dir,
@@ -174,7 +174,9 @@ fn replay() -> Result<(), ReplayError> {
     })?;
     suite.run_corpus_matrix_with::<ArgumentsReplay, _>(&subject_dir, |kit| {
         (
-            suites::check::checker(kit.at_point("ryo_ryoql::binding::service::bind_arguments")),
+            suites::check::checker(
+                kit.at_point("ryo_ryoql::fragment_binding::service::bind_arguments"),
+            ),
             verify_binding,
         )
     })?;

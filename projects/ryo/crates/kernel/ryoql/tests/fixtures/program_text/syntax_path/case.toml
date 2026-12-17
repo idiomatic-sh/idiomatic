@@ -40,7 +40,7 @@ counts = {}
 
 [[points]]
 operation = "ryoql.syntax_path"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 1
 counts = {}
 

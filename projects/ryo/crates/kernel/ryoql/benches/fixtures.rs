@@ -4,7 +4,7 @@ use ryo_ryoql::check::types::{NamedRelationSchema, QueryRequest};
 use ryo_ryoql::ryo_ql_syntax::schema::{
     QueryBundle, QueryModuleCatalog, QueryModuleSource, RyoQlQuery,
 };
-use ryo_ryoql::ryo_ql_syntax::types::ModuleText;
+use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -101,7 +101,7 @@ fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog
                 .split_once('\t')
                 .ok_or_else(|| ReplayError::new("missing captured document identity or path"))?;
             let body = text(capture, path)?;
-            QueryModuleSource::try_from(ModuleText {
+            QueryModuleSource::try_from(QueryModuleText {
                 id: id.into(),
                 text: body.into(),
             })

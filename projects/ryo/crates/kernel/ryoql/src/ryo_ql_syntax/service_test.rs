@@ -14,7 +14,7 @@ use crate::ryo_ql_syntax::schema::QueryBundle;
 use crate::ryo_ql_syntax::schema::QueryModuleCatalog;
 use crate::ryo_ql_syntax::schema::QueryModuleSource;
 use crate::ryo_ql_syntax::schema::RyoQlQuery;
-use crate::ryo_ql_syntax::types::ModuleText;
+use crate::ryo_ql_syntax::types::QueryModuleText;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use std::collections::BTreeMap;
@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 #[test]
 fn blank_inputs_and_root_collisions_keep_their_original_refusals() {
     let catalog =
-        QueryModuleCatalog::try_from(Vec::from([QueryModuleSource::try_from(ModuleText {
+        QueryModuleCatalog::try_from(Vec::from([QueryModuleSource::try_from(QueryModuleText {
             id: "taken".into(),
             text: "input".into(),
         })

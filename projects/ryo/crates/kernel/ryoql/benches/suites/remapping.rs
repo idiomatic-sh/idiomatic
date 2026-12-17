@@ -1,7 +1,7 @@
 //! Original remapping phase observations reached through the public checker.
-use super::binding;
 use super::check;
 use super::check::Input;
+use super::fragment_binding;
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
@@ -70,6 +70,6 @@ impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for RemapRe
     where
         Self::Prepared: 'a,
     {
-        binding::verify_bound(expected, actual, checks);
+        fragment_binding::verify_bound(expected, actual, checks);
     }
 }

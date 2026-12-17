@@ -8,12 +8,12 @@ This crate reads RyoQL rules and links them to named fragments. It checks declar
 use ryo_ryoql::ryo_ql_syntax::{
     errors::QueryBundleError,
     schema::{QueryModuleCatalog, QueryModuleSource},
-    types::ModuleText,
+    types::QueryModuleText,
 };
 
 let text =
     r#"output relation<file:file>; let hits = select file from "function"; return hits;"#;
-let module = QueryModuleSource::try_from(ModuleText { id: "files".into(), text: text.into() }).unwrap();
+let module = QueryModuleSource::try_from(QueryModuleText { id: "files".into(), text: text.into() }).unwrap();
 let result = QueryModuleCatalog::try_from(vec![module.clone(), module]);
 assert!(matches!(
     result,
