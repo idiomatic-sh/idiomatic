@@ -29,8 +29,8 @@ pub(crate) fn linked() -> Result<
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
@@ -97,8 +97,8 @@ pub(crate) fn linked() -> Result<
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
@@ -162,8 +162,8 @@ pub(crate) fn linked() -> Result<
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),

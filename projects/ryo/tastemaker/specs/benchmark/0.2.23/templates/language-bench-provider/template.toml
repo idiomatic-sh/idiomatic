@@ -169,9 +169,16 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         .collect()
 }
 
-/// Verify the linked worker can answer exactly the planned non-tree relations.
+/// Check every required answer and reject extra answers from the non-tree catalog.
 fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
+    for (relation, _) in &reads {
+        assert_eq!(
+            walk.coverage(*relation) == Coverage::Answers,
+            EXPECTED_RELATIONS.contains(relation),
+            "unexpected coverage for {relation:?}"
+        );
+    }
+    reads.retain(|(relation, _)| EXPECTED_RELATIONS.contains(relation));
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -291,8 +298,8 @@ fn link_provider(workload: Workload<'_, '_>) {
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
@@ -600,9 +607,16 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         .collect()
 }
 
-/// Verify the linked worker can answer exactly the planned non-tree relations.
+/// Check every required answer and reject extra answers from the non-tree catalog.
 fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
+    for (relation, _) in &reads {
+        assert_eq!(
+            walk.coverage(*relation) == Coverage::Answers,
+            EXPECTED_RELATIONS.contains(relation),
+            "unexpected coverage for {relation:?}"
+        );
+    }
+    reads.retain(|(relation, _)| EXPECTED_RELATIONS.contains(relation));
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -722,8 +736,8 @@ fn link_provider(workload: Workload<'_, '_>) {
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
@@ -1028,9 +1042,16 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         .collect()
 }
 
-/// Verify the linked worker can answer exactly the planned non-tree relations.
+/// Check every required answer and reject extra answers from the non-tree catalog.
 fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
+    for (relation, _) in &reads {
+        assert_eq!(
+            walk.coverage(*relation) == Coverage::Answers,
+            EXPECTED_RELATIONS.contains(relation),
+            "unexpected coverage for {relation:?}"
+        );
+    }
+    reads.retain(|(relation, _)| EXPECTED_RELATIONS.contains(relation));
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -1140,8 +1161,8 @@ fn link_provider(workload: Workload<'_, '_>) {
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),

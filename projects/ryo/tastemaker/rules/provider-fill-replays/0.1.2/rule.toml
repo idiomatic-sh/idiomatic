@@ -772,3 +772,12 @@ then.findings = [
   { path = "demo/src/thing/item.rs" },
   { path = "demo/src/thing/item.rs" },
 ]
+
+[[scenarios]]
+id = "binding-service"
+scenario = "A direct SDK binding service requires its own ordinary replay even through an import alias."
+given.files.'demo/src/thing/item.rs' = '''
+use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort as Binding;
+impl Binding for Thing {}
+'''
+then.findings = [{ path = "demo/src/thing/item.rs" }]
