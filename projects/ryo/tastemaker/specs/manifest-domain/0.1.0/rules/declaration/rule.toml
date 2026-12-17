@@ -43,7 +43,16 @@ let pairs = select file from counts where total=2;
 let members = select b.file as file,e.child as id from bodies as b join edges as e on b.id=e.parent;
 let fields = select m.file as file from members as m join tree as t on m.id=t.id where glob_any(t.kind,"{record-field-list,tuple-field-list,generic-param-list,attr}");
 let complete = select p.file as file from pairs as p join bound as b on p.file=b.file;
-let state = union(left=extra,right=fields);
+let import-sites = select id from declarations where kind="use";
+let unsafe-tokens = select id from tree where text="*" or text="pub" or text="factory";
+let invalid-imports = axis(from=import-sites,relation="syntax-child",direction=descendant,domain=unsafe-tokens);
+let redirects-or-exports = select t.file as file from invalid-imports as i join tree as t on i.id=t.id;
+let executable = select id from tree where glob_any(text,"{factory,Factory,fn,impl,trait,struct,mod,static,const,type,enum,extern,use,macro_rules}");
+let nested = axis(from=macros,relation="syntax-child",direction=descendant,domain=executable);
+let unexpected = select t.file as file from nested as n join tree as t on n.id=t.id;
+let invalid = union(left=redirects-or-exports,right=unexpected);
+let extra-members = union(left=extra,right=fields);
+let state = union(left=extra-members,right=invalid);
 let valid = antijoin(left=complete,right=state,left-on=["file"],right-on=["file"]);
 let missing = antijoin(left=files,right=valid,left-on=["file"],right-on=["file"]);
 emit missing subject "file" key("file");
@@ -102,4 +111,40 @@ then.findings = [{ path = "files/item.rs" }]
 id = "shadow"
 scenario = "Check the shadow declaration."
 given.files."files/item.rs" = "use fake as ryo_language; pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| {} }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "glob"
+scenario = "Reject glob inside the type-level route."
+given.files."files/item.rs" = "use fake::*; pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| {} }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "export"
+scenario = "Reject export inside the type-level route."
+given.files."files/item.rs" = "pub use crate::internal::Secret; pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| {} }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "factory"
+scenario = "Reject factory inside the type-level route."
+given.files."files/item.rs" = "pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| { let _ = dep::factory::new(); } }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "hidden-factory"
+scenario = "Reject hidden-factory inside the type-level route."
+given.files."files/item.rs" = "use dep::factory::new as make; pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| { let _ = make(); } }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "nested"
+scenario = "Reject nested inside the type-level route."
+given.files."files/item.rs" = "pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| { fn hidden() {} } }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "embedded-constant"
+scenario = "A marker cannot introduce a second item inside the reader body."
+given.files."files/item.rs" = "pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| { const X: Type = dep::make(); } }"
 then.findings = [{ path = "files/item.rs" }]

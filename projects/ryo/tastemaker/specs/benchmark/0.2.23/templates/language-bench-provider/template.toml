@@ -169,9 +169,16 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         .collect()
 }
 
-/// Verify the linked worker can answer exactly the planned non-tree relations.
+/// Check every required answer and reject extra answers from the non-tree catalog.
 fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
+    for (relation, _) in &reads {
+        assert_eq!(
+            walk.coverage(*relation) == Coverage::Answers,
+            EXPECTED_RELATIONS.contains(relation),
+            "unexpected coverage for {relation:?}"
+        );
+    }
+    reads.retain(|(relation, _)| EXPECTED_RELATIONS.contains(relation));
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -283,37 +290,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = wiring::dictionaries(kit);
+    let dictionaries = ryo_replay::provider::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(wiring::table(kit), kit),
-        wiring::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
+        ryo_replay::provider::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
+    let cells = ryo_replay::provider::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = ryo_replay::provider::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: wiring::source(observer),
+            source: crate::wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: wiring::terms(observer),
+            relations: ryo_replay::provider::terms(observer),
         }
     });
-    let catalog = wiring::catalog(kit);
+    let catalog = ryo_replay::provider::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_{{ lang }}::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        wiring::description(kit),
+        ryo_replay::provider::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -600,9 +607,16 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         .collect()
 }
 
-/// Verify the linked worker can answer exactly the planned non-tree relations.
+/// Check every required answer and reject extra answers from the non-tree catalog.
 fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
+    for (relation, _) in &reads {
+        assert_eq!(
+            walk.coverage(*relation) == Coverage::Answers,
+            EXPECTED_RELATIONS.contains(relation),
+            "unexpected coverage for {relation:?}"
+        );
+    }
+    reads.retain(|(relation, _)| EXPECTED_RELATIONS.contains(relation));
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -714,37 +728,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = wiring::dictionaries(kit);
+    let dictionaries = ryo_replay::provider::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(wiring::table(kit), kit),
-        wiring::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
+        ryo_replay::provider::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
+    let cells = ryo_replay::provider::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = ryo_replay::provider::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: wiring::source(observer),
+            source: crate::wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: wiring::terms(observer),
+            relations: ryo_replay::provider::terms(observer),
         }
     });
-    let catalog = wiring::catalog(kit);
+    let catalog = ryo_replay::provider::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        wiring::description(kit),
+        ryo_replay::provider::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
@@ -1028,9 +1042,16 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         .collect()
 }
 
-/// Verify the linked worker can answer exactly the planned non-tree relations.
+/// Check every required answer and reject extra answers from the non-tree catalog.
 fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
+    for (relation, _) in &reads {
+        assert_eq!(
+            walk.coverage(*relation) == Coverage::Answers,
+            EXPECTED_RELATIONS.contains(relation),
+            "unexpected coverage for {relation:?}"
+        );
+    }
+    reads.retain(|(relation, _)| EXPECTED_RELATIONS.contains(relation));
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -1132,37 +1153,37 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = wiring::dictionaries(kit);
+    let dictionaries = ryo_replay::provider::dictionaries(kit);
     let registrar = BenchRegistration(
-        ryo_language::author::concepts::token_words::factory::new(wiring::table(kit), kit),
-        wiring::trees(kit),
+        ryo_language::author::concepts::token_words::factory::new(crate::wiring::table(kit), kit),
+        ryo_replay::provider::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
+    let cells = ryo_replay::provider::cells(kit);
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = ryo_replay::provider::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
             cells: worker_cells.clone(),
-            source: wiring::source(observer),
+            source: crate::wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
                 worker_cells.clone(),
             ),
-            relations: wiring::terms(observer),
+            relations: ryo_replay::provider::terms(observer),
         }
     });
-    let catalog = wiring::catalog(kit);
+    let catalog = ryo_replay::provider::catalog(kit);
     let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
         selected,
         dictionaries,
         cells,
         catalog,
-        wiring::description(kit),
+        ryo_replay::provider::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
