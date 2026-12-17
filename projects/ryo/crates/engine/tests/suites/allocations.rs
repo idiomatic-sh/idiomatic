@@ -1,5 +1,7 @@
 //! Native allocation suite module registration.
 
+#[path = "answers/allocations_suite.rs"]
+mod answers;
 #[path = "completeness/allocations_suite.rs"]
 mod completeness;
 #[path = "cross_file/allocations_suite.rs"]
@@ -10,3 +12,5 @@ mod rule_budget;
 mod scan;
 #[path = "screen/allocations_suite.rs"]
 mod screen;
+#[path = "spread/allocations_suite.rs"]
+mod spread;

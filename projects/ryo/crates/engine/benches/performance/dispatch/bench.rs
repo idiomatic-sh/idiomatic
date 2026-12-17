@@ -328,3 +328,53 @@ single_dispatch!(
     "screen.checks.fact_words",
     |capture, kit| screen::branch_case(capture, kit, Branch::Miss)
 );
+
+single_dispatch!(
+    OpenProjectTables,
+    cross_file::CrossFileReplay<1>,
+    "engine.cross_file.project.open",
+    "ryo_engine::cross_file::concepts::project_writing::service::open"
+);
+
+/// A carried block for every file in the captured group.
+pub(crate) struct PackCarried;
+impl PackCarried {
+    /// Charge each original block once. Retain the coordinator's complete answer oracle.
+    pub(crate) fn bind(kit: RecordingKit) -> impl CrossFileSetup<ComponentKit> + 'static {
+        cross_file_workers(
+            kit.at_batch_point("ryo_engine::cross_file::concepts::packing::service::pack"),
+        )
+    }
+}
+impl<Setup> ReplayCase<RecordingKit, Setup> for PackCarried
+where
+    Setup: CrossFileSetup<ComponentKit> + 'static,
+{
+    const OPERATION: OperationId = OperationId::new("engine.cross_file.pack");
+    type Prepared = <cross_file::CrossFileReplay as ReplayCase<ComponentKit, Setup>>::Prepared;
+    type Expected = <cross_file::CrossFileReplay as ReplayCase<ComponentKit, Setup>>::Expected;
+    type Output<'a> = <cross_file::CrossFileReplay as ReplayCase<ComponentKit, Setup>>::Output<'a>;
+    fn prepare(
+        capture: &Capture,
+        kit: Setup,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let blocks = crate::corpus::decode_capture(capture)?.files.len();
+        check_ops(
+            capture,
+            <Self as ReplayCase<RecordingKit, Setup>>::OPERATION,
+            blocks,
+        )?;
+        <cross_file::CrossFileReplay as ReplayCase<ComponentKit, Setup>>::prepare(capture, kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        <cross_file::CrossFileReplay as ReplayCase<ComponentKit, Setup>>::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        <cross_file::CrossFileReplay as ReplayCase<ComponentKit, Setup>>::verify(
+            expected, actual, checks,
+        );
+    }
+}
