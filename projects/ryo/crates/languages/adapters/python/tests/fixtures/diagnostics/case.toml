@@ -10,13 +10,13 @@ sha256 = "56cab51cc7f11bc69f5ee0294392279949029822b660eb82d123f9837abc079b"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "9b21a1c23299cd8d570095afac84873692d8ed4b8403c11faea2063da0e611e3"
+sha256 = "305ab608af66cf3cc38b9065c433bc689d69530a54ffac96b5a790fd86a7c9b8"
 
 [components]
-"ruff.directives" = "src/outbound/syntax/adapters/ruff_python_parser/future/service.rs"
-"ruff.module_scope" = "src/outbound/syntax/adapters/ruff_python_parser/scopes/service.rs"
-"ruff.declarations" = "src/outbound/syntax/adapters/ruff_python_parser/declaration/service.rs"
-"ruff.annotations" = "src/outbound/syntax/adapters/ruff_python_parser/annotation/service.rs"
+"ruff.directives" = "src/outbound/syntax/adapters/ruff_python_parser/passes/future.rs"
+"ruff.module_scope" = "src/outbound/syntax/adapters/ruff_python_parser/passes/scopes.rs"
+"ruff.declarations" = "src/outbound/syntax/adapters/ruff_python_parser/passes/declaration.rs"
+"ruff.annotations" = "src/outbound/syntax/adapters/ruff_python_parser/passes/annotation.rs"
 
 [operations]
 "ruff.directives" = 1
@@ -25,10 +25,10 @@ sha256 = "9b21a1c23299cd8d570095afac84873692d8ed4b8403c11faea2063da0e611e3"
 "ruff.annotations" = 1
 
 [entry_clocks]
-"ruff.directives" = "ryo_python::outbound::syntax::adapters::ruff_python_parser::future::service::RuffPasses.directives"
-"ruff.module_scope" = "ryo_python::outbound::syntax::adapters::ruff_python_parser::scopes::service::RuffPasses.module_scope"
-"ruff.declarations" = "ryo_python::outbound::syntax::adapters::ruff_python_parser::declaration::service::RuffPasses.declarations"
-"ruff.annotations" = "ryo_python::outbound::syntax::adapters::ruff_python_parser::annotation::service::RuffPasses.annotations"
+"ruff.directives" = "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::future::RuffPasses.directives"
+"ruff.module_scope" = "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::scopes::RuffPasses.module_scope"
+"ruff.declarations" = "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::declaration::RuffPasses.declarations"
+"ruff.annotations" = "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::annotation::RuffPasses.annotations"
 
 [expected_outputs]
 "ruff.directives" = ["decoded-rows"]
@@ -38,24 +38,24 @@ sha256 = "9b21a1c23299cd8d570095afac84873692d8ed4b8403c11faea2063da0e611e3"
 
 [[points]]
 operation = "ruff.directives"
-point = "ryo_python::outbound::syntax::adapters::ruff_python_parser::future::service::RuffPasses.directives"
+point = "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::future::RuffPasses.directives"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "ruff.module_scope"
-point = "ryo_python::outbound::syntax::adapters::ruff_python_parser::scopes::service::RuffPasses.module_scope"
+point = "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::scopes::RuffPasses.module_scope"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "ruff.declarations"
-point = "ryo_python::outbound::syntax::adapters::ruff_python_parser::declaration::service::RuffPasses.declarations"
+point = "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::declaration::RuffPasses.declarations"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "ruff.annotations"
-point = "ryo_python::outbound::syntax::adapters::ruff_python_parser::annotation::service::RuffPasses.annotations"
+point = "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::annotation::RuffPasses.annotations"
 calls = 1
 counts = {}

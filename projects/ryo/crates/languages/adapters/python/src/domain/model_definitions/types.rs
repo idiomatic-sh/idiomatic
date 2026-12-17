@@ -2,7 +2,10 @@
 
 use crate::domain::model_lexical::types::NamespaceKey;
 use crate::domain::model_names::types::{KeyHasher, NameCode};
-use ryo_language::{ByteSpan, Count, DeclarationKind, Position};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::DeclarationKind;
+use ryo_language::Position;
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 
@@ -114,18 +117,4 @@ pub(crate) struct DefinitionModel {
     pub sorted: Vec<DefinitionCode>,
     /// Where the definitions of each (namespace, name) are in `sorted`.
     pub index: HashMap<NamespaceKey, DefinitionRange, BuildHasherDefault<KeyHasher>>,
-}
-
-/// The whole-file definitions pass selected at link time.
-#[derive(Clone, Debug)]
-pub(crate) struct DefinitionsBuilder<I, L, D, N> {
-    /// Lexical for the linked worker.
-    pub(crate) lexical: L,
-    /// Declarations for the linked worker.
-    pub(crate) declarations: D,
-    /// Names for the linked worker.
-    pub(crate) names: N,
-
-    /// Kit selected by the provider.
-    pub(crate) instruments: I,
 }

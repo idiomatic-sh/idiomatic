@@ -1,5 +1,5 @@
 // One malformed conversion after a multi-byte scalar, and three fields from a single valid carrier.
-use super::super::contract::{
+use super::super::reading::{
     Expected, FormatFieldExpectedRow, FormatParseExpectedRow, expected_rows, file, name, node,
     number, span,
 };

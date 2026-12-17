@@ -1,19 +1,24 @@
 //! Canonical spelling and row projection of parsed percent fields.
-use super::interface::FormatSyntaxServicePort;
+use super::interface::{FormatSyntaxProjectionServicePort as _, FormatSyntaxServicePort};
 use super::types::{FlagSpelling, FormatFlag, FormatFlags, PercentOutcome};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model_names::types::FixedWords;
+use crate::fixtures::SyntaxFixture;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{Projected, symbol};
-use crate::fixtures::syntax_files::SyntaxFixture;
-use crate::fixtures::{contracts, syntax_files};
+use crate::fixtures::{self as syntax_files, contracts};
 use ruff_python_ast::PySourceType;
 use ruff_python_parser::ParseOptions;
-use ryo_language::{
-    ByteSpan, FileId, FileTrees, FillExtent, FormatField, FormatFieldRow, FormatParse,
-    FormatParseRow, Offset,
-};
+use ryo_language::ByteSpan;
+use ryo_language::FileId;
+use ryo_language::FormatField;
+use ryo_language::FormatFieldRow;
+use ryo_language::FormatParse;
+use ryo_language::FormatParseRow;
+use ryo_language::Offset;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::connection::types::FillExtent;
 
 /// Flags in their original source order.
 type Input = &'static [FormatFlag];
@@ -95,7 +100,10 @@ fn expected_projection() -> (Projected<FormatParseRow>, Projected<FormatFieldRow
 }
 
 /// Check the worker projection on a single string expression.
-fn check(service: &impl FormatSyntaxServicePort) {
+fn check<S>(service: &S)
+where
+    S: FormatSyntaxServicePort,
+{
     let (expected_parse, expected) = expected_projection();
     let source = syntax_files::PERCENT_LITERAL;
     let parsed =
@@ -103,7 +111,7 @@ fn check(service: &impl FormatSyntaxServicePort) {
     let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
     );
     let file = fixture.file();
     let id = syntax_files::literal_id(&file);
@@ -119,18 +127,31 @@ fn check(service: &impl FormatSyntaxServicePort) {
     };
     let mut summaries = Projected::default();
     assert_ne!(summaries, expected_parse);
-    service.parse_rows(&file, outcomes(), &mut words, &mut memo, &mut summaries);
+    S::Projection::from((service, &mut summaries)).parse_rows(
+        &file,
+        outcomes(),
+        &mut words,
+        &mut memo,
+    );
     assert_eq!(summaries, expected_parse);
 
     let mut emitted = Projected::default();
     assert_ne!(emitted, expected);
-    service.field_rows(&file, outcomes(), &mut words, &mut memo, &mut emitted);
+    S::Projection::from((service, &mut emitted)).field_rows(
+        &file,
+        outcomes(),
+        &mut words,
+        &mut memo,
+    );
     assert_eq!(emitted, expected);
     check_boundaries(service);
 }
 
 /// Keep the original boundary checks alongside the complete row comparison.
-fn check_boundaries(service: &impl FormatSyntaxServicePort) {
+fn check_boundaries<S>(service: &S)
+where
+    S: FormatSyntaxServicePort,
+{
     syntax_files::with_file("'value'\n", &mut |file| {
         let mut words = contracts::projection_words();
         let mut memo = FixedWords::default();
@@ -138,10 +159,20 @@ fn check_boundaries(service: &impl FormatSyntaxServicePort) {
 
         let mut rows = Projected::default();
         let outcomes = || std::iter::once(PercentOutcome { id, parsed: None });
-        service.parse_rows(file, outcomes(), &mut words, &mut memo, &mut rows);
+        S::Projection::from((service, &mut rows)).parse_rows(
+            file,
+            outcomes(),
+            &mut words,
+            &mut memo,
+        );
         assert_eq!(rows.rows.len(), 1);
         let mut fields = Projected::default();
-        service.field_rows(file, outcomes(), &mut words, &mut memo, &mut fields);
+        S::Projection::from((service, &mut fields)).field_rows(
+            file,
+            outcomes(),
+            &mut words,
+            &mut memo,
+        );
         assert_eq!(fields.rows.len(), 0);
         assert_eq!(rows.rows[0].id, contracts::node(u32::from(id)));
         assert_eq!(rows.partial, 0);
@@ -170,7 +201,7 @@ fn succeeds() {
     );
     check(&super::factory::new(
         contracts::spelling(),
-        crate::domain::node::factory::new(),
+        contracts::nodes(),
         QuietKit,
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));

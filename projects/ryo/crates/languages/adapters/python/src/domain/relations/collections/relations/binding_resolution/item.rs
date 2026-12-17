@@ -1,7 +1,9 @@
 //! The `binding_resolution` relation of the language: binding events resolving each read in Python control flow.
-use crate::domain::binding_facts::interface::BindingFactsServicePort;
-use crate::types::IndexedFile;
-use ryo_language::{BindingResolution, FillItem, Instruments};
+use crate::domain::binding_facts::interface::{
+    BindingFactsServicePort, BindingProjectionServicePort as _,
+};
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::BindingResolution;
 use std::sync::Arc;
 
 /// Reads the `binding_resolution` rows of one Python file from its syntax tree.
@@ -22,19 +24,8 @@ impl<I, W> BindingResolutionItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: BindingFactsServicePort> FillItem for BindingResolutionItem<I, W> {
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = BindingResolution;
-
-    ryo_language::fills! {
-        method BindingResolutionItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-        ) {
-            self.bindings.binding_resolution_rows(file, words, rows);
+ryo_language::fills! {
+    BindingResolutionItem<I, W: BindingFactsServicePort> => BindingResolution, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            W::Projection::from((owner.bindings.as_ref(),file,rows)).binding_resolution_rows(words);
         }
-    }
 }

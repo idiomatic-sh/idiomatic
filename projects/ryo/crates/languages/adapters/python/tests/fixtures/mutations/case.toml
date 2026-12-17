@@ -10,7 +10,7 @@ sha256 = "a1ff277f10e4261fb695dc8b71aaa84f059be6925e17f1fd8d7529a08672f9d9"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "fd0092bbee14f085d2772b209c26fc41063639b5af4cabbc30a625ff6c673c74"
+sha256 = "199c212c0c5aaf8a95fa32558af29f369f8a33152e8dece50f54b646a00edcf3"
 
 [components]
 "model.mutations" = "src/domain/model_reaching/service.rs"

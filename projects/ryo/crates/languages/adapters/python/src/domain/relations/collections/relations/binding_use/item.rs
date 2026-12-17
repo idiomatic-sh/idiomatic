@@ -1,7 +1,9 @@
 //! The `binding_use` relation of the language: pairs of binding events reaching reads in Python control flow.
-use crate::domain::binding_facts::interface::BindingFactsServicePort;
-use crate::types::IndexedFile;
-use ryo_language::{BindingUse, FillItem, Instruments};
+use crate::domain::binding_facts::interface::{
+    BindingFactsServicePort, BindingProjectionServicePort as _,
+};
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::BindingUse;
 use std::sync::Arc;
 
 /// Reads the `binding_use` rows of one Python file from its syntax tree.
@@ -22,19 +24,8 @@ impl<I, W> BindingUseItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: BindingFactsServicePort> FillItem for BindingUseItem<I, W> {
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = BindingUse;
-
-    ryo_language::fills! {
-        method BindingUseItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-        ) {
-            self.bindings.binding_use_rows(file, words, rows);
+ryo_language::fills! {
+    BindingUseItem<I, W: BindingFactsServicePort> => BindingUse, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            W::Projection::from((owner.bindings.as_ref(),file,rows)).binding_use_rows(words);
         }
-    }
 }

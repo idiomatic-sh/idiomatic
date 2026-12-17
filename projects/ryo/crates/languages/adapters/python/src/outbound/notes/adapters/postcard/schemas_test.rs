@@ -11,7 +11,9 @@ use crate::domain::fact_notes::types::{
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesOutboundPort as _;
-use ryo_language::{Bytes, Offset};
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 
 /// A scenario: either a valid wire-shape check or a corrupted-bytes refusal check.
 #[derive(Clone, Copy, Debug)]
@@ -93,7 +95,7 @@ fn subject(asked: Input) -> Result<Value, Failure> {
         Ask::Corrupted => {
             let adapter = super::super::factory::new(QuietKit);
             let bad = Bytes::from(vec![0xff_u8, 0xfe_u8, 0xfd_u8]);
-            let _decoded = adapter.note_in(bad.as_slice())?;
+            let _decoded = adapter.note_in(ByteSlice::from(&bad))?;
             Ok("decoded")
         }
     }

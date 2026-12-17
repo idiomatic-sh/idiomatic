@@ -1,38 +1,49 @@
 //! The `declarations` service of the model: bound whole-file pass and read operations. A `global` or a `nonlocal`
 //! routes the bindings of a name to another namespace; a deletion leaves the origin of its name unproven after it.
-use super::interface::{BindingScopes, BuildDeclarations, ModelDeclarationsServicePort};
-use super::types::DeclarationsBuilder;
+use super::interface::{
+    BindingScopesServicePort, BuildDeclarationsServicePort, ModelDeclarationsServicePort,
+};
+
 use crate::domain::model_lexical::constants::MODULE;
-use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::{
     LexicalModel, NameHazard, NamespaceKey, NodeClass, ScopeForm, ScopeRedirect, TypedTree,
 };
 use crate::domain::model_names::types::NameCode;
-use ryo_language::{Instruments, PointName, Position};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// Worker-bound declarations operations.
 #[derive(Clone, Debug)]
-pub(crate) struct ModelDeclarationsService<I, L> {
+pub(super) struct ModelDeclarationsService<I, L, B = ()> {
+    /// Lookup bound only for whole-file traversal.
+    bindings: B,
     /// Read syntax positions and lexical scopes.
     lexical: L,
     /// Recorder selected by the provider.
     instruments: I,
 }
 
-impl<I: Instruments, L: ModelLexical> ModelDeclarationsService<I, L> {
+impl<I: Instruments, L: ModelLexicalServicePort> ModelDeclarationsService<I, L> {
     /// Bind the worker's model readers once.
     pub(super) const fn new(lexical: L, instruments: I) -> Self {
         Self {
             lexical,
+            bindings: (),
             instruments,
         }
     }
 }
 
-impl<I: Instruments, L: ModelLexical> ModelDeclarationsServicePort
+impl<I: Instruments, L: ModelLexicalServicePort> ModelDeclarationsServicePort
     for ModelDeclarationsService<I, L>
 {
-    type Builder<K: Instruments, X: ModelLexical, B: BindingScopes> = DeclarationsBuilder<K, X, B>;
+    type Pass<
+        Lex: ModelLexicalServicePort + Clone + Send + Sync,
+        B: BindingScopesServicePort + Clone + Send + Sync,
+        Kit: Instruments,
+    > = ModelDeclarationsService<Kit, Lex, B>;
 
     fn lexical_scope(
         &self,
@@ -90,8 +101,8 @@ impl<I: Instruments, L: ModelLexical> ModelDeclarationsServicePort
     }
 }
 
-impl<I: Instruments, L: ModelLexical, C: BindingScopes> BuildDeclarations
-    for DeclarationsBuilder<I, L, C>
+impl<I: Instruments, L: ModelLexicalServicePort, B: BindingScopesServicePort>
+    BuildDeclarationsServicePort for ModelDeclarationsService<I, L, B>
 {
     fn build(&self, model: &mut LexicalModel, tree: TypedTree<'_, '_>) {
         let mark = self.instruments.enter(PointName::from(concat!(
@@ -129,7 +140,7 @@ impl<I: Instruments, L: ModelLexical, C: BindingScopes> BuildDeclarations
                 continue;
             };
             let name = self.lexical.name_of(model, at);
-            let scope = self.binding_scopes.binding_scope(model, tree, at, name);
+            let scope = self.bindings.binding_scope(model, tree, at, name);
             model.hazards.push(NameHazard { scope, at, name });
         }
         model.hazards.sort_unstable_by_key(|hazard| hazard.at);
@@ -137,7 +148,9 @@ impl<I: Instruments, L: ModelLexical, C: BindingScopes> BuildDeclarations
     }
 }
 
-impl<I: Instruments, L: ModelLexical> BindingScopes for ModelDeclarationsService<I, L> {
+impl<I: Instruments, L: ModelLexicalServicePort> BindingScopesServicePort
+    for ModelDeclarationsService<I, L>
+{
     fn binding_scope(
         &self,
         model: &LexicalModel,
@@ -153,5 +166,14 @@ impl<I: Instruments, L: ModelLexical> BindingScopes for ModelDeclarationsService
             )),
             || self.redirected(model, self.lexical_scope(model, tree, at), name),
         )
+    }
+}
+impl<I, L, B> From<(L, B, I)> for ModelDeclarationsService<I, L, B> {
+    fn from((lexical, bindings, instruments): (L, B, I)) -> Self {
+        Self {
+            bindings,
+            lexical,
+            instruments,
+        }
     }
 }

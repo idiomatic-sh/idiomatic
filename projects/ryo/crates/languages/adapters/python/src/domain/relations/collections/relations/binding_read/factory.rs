@@ -2,8 +2,10 @@
 use super::item::BindingReadItem;
 use crate::domain::binding_facts::interface::BindingFactsServicePort;
 use crate::domain::keyed_rows::interface::KeyedRowsServicePort;
-use crate::types::IndexedFile;
-use ryo_language::{BindingRead, Instruments, KeyedFillItem};
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::BindingRead;
+use ryo_language::Instruments;
+use ryo_language::connection::concepts::keyed_fill_binding::interface::KeyedFillBindingServicePort;
 use std::sync::Arc;
 
 /// Bind the caller's inputs for the worker's lifetime.
@@ -11,8 +13,11 @@ pub(crate) fn new<I, W, K>(
     instruments: I,
     bindings: Arc<W>,
     keyed: Arc<K>,
-) -> impl for<'a> KeyedFillItem<Instruments = I, Relation = BindingRead, File<'a> = IndexedFile<'a, I>>
-+ Send
+) -> impl for<'a> KeyedFillBindingServicePort<
+    Instruments = I,
+    Relation = BindingRead,
+    File<'a> = PythonFile<'a>,
+> + Send
 + Sync
 + 'static
 where

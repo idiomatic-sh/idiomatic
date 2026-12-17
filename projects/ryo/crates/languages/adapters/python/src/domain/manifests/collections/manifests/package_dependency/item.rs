@@ -10,7 +10,7 @@ pub(crate) struct PackageDependencyItem;
 
 // A manifest the tool refused declares nothing, so what it would have said is missing.
 ryo_language::reads! {
-    PackageDependencyItem => ryo_language::PackageDependency, manifests(Linked) |input, symbols|
+    PackageDependencyItem => ryo_language::PackageDependency, manifests(Linked) |input, symbols, _kit, worker|
     model wired: Wired<Wiring> = (Some(&input.derived.wirings)) {
         each (&wired.refused) as refused {
             partial refused.0 => ryo_language::Missing::Any;
@@ -18,8 +18,8 @@ ryo_language::reads! {
         each (&wired.rows) as wiring {
             given names = match &wiring.dependency.name {
                 DependencyName::Named { binding, package } => (
-                    symbols.intern_manifest(ryo_language::NameText::from(binding.0.as_ref())),
-                    symbols.intern_manifest(ryo_language::NameText::from(package.0.as_ref())),
+                    worker.intern(symbols, ryo_language::NameText::from(binding.0.as_ref())),
+                    worker.intern(symbols, ryo_language::NameText::from(package.0.as_ref())),
                 ),
                 DependencyName::Unnamed(term) => (*term, *term),
             };
@@ -29,18 +29,18 @@ ryo_language::reads! {
                 binding: value(names.0),
                 package: value(names.1),
                 kind: value(wiring.dependency.kind),
-                condition: value(symbols.intern_manifest(ryo_language::NameText::from(wiring.dependency.condition.0.as_ref()))),
+                condition: value(worker.intern(symbols, ryo_language::NameText::from(wiring.dependency.condition.0.as_ref()))),
                 optional: value(wiring.dependency.optional),
                 origin: value(wiring.dependency.origin),
-                requirement: value(symbols.intern_manifest(ryo_language::NameText::from(wiring.dependency.requirement.0.as_ref()))),
+                requirement: value(worker.intern(symbols, ryo_language::NameText::from(wiring.dependency.requirement.0.as_ref()))),
                 exact: value(wiring.dependency.exact),
-                branch: value(symbols.intern_manifest(ryo_language::NameText::from(wiring.dependency.checkout.branch.0.as_ref()))),
-                tag: value(symbols.intern_manifest(ryo_language::NameText::from(wiring.dependency.checkout.tag.0.as_ref()))),
-                revision: value(symbols.intern_manifest(ryo_language::NameText::from(wiring.dependency.checkout.revision.0.as_ref()))),
-                interpreter: value(symbols.intern_manifest(ryo_language::NameText::from(wiring.dependency.interpreter.0.as_ref()))),
+                branch: value(worker.intern(symbols, ryo_language::NameText::from(wiring.dependency.checkout.branch.0.as_ref()))),
+                tag: value(worker.intern(symbols, ryo_language::NameText::from(wiring.dependency.checkout.tag.0.as_ref()))),
+                revision: value(worker.intern(symbols, ryo_language::NameText::from(wiring.dependency.checkout.revision.0.as_ref()))),
+                interpreter: value(worker.intern(symbols, ryo_language::NameText::from(wiring.dependency.interpreter.0.as_ref()))),
                 // No Python manifest takes a requirement from a shared table: uv's `workspace = true` is where the package comes from.
                 catalog: value(ryo_language::Symbol::NO_SYMBOL),
-                replacement: value(symbols.intern_manifest(ryo_language::NameText::from(wiring.dependency.replacement.0.as_ref()))),
+                replacement: value(worker.intern(symbols, ryo_language::NameText::from(wiring.dependency.replacement.0.as_ref()))),
             }
         }
     }

@@ -5,7 +5,9 @@ use crate::domain::fact_notes::types::{
     DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note,
 };
 use crate::outbound::notes::errors::NotesError;
-use ryo_language::{ByteSlice, Bytes, Offset};
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 use serde::{Deserialize, Serialize};
 
 /// A number, as it is written: how many packages up an import starts.

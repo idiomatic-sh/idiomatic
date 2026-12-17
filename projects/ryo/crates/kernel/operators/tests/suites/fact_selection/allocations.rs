@@ -19,7 +19,10 @@ fn repeated_file_demands_and_cached_loans_are_allocation_free() {
     }
     let _session = Profiler::builder().testing().build();
     for rows in [4, 4096] {
-        measure_warm_demands(&factory::new(Off), rows);
+        measure_warm_demands(
+            &factory::new(Off, ryo_operators::write_policy::factory::new),
+            rows,
+        );
     }
 }
 
@@ -28,7 +31,11 @@ where
     F: FactSelectionServicePort,
 {
     let mut work = producer::projection(Off, rows, false);
-    let mut frame = frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut frame = frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        ryo_operators::write_policy::factory::new,
+    );
     let shape = work.input.tables[0].shape().clone();
     let source = FactSource {
         program: &work.plan,

@@ -3,7 +3,8 @@ use super::interface::NumericLiteralsServicePort;
 use super::service::NumericLiteralsService;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::interface::NodeServicePort;
-use ryo_language::{Decoded, Instruments};
+use ryo_language::Instruments;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 
 /// Use the selected node reader, symbol writer, decoder and measurement kit.
 pub(crate) fn new(

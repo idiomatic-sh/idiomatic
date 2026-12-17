@@ -75,6 +75,7 @@ pub mod worker;
 pub mod worker_frame;
 /// Restricted table writes for engine workers.
 pub mod worker_write;
+pub mod write_policy;
 
 #[cfg(test)]
 mod cases;

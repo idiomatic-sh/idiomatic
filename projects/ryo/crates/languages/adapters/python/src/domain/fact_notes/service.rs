@@ -7,7 +7,13 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use ruff_python_ast::{AnyNodeRef, Identifier};
 use ruff_text_size::Ranged as _;
-use ryo_language::{ByteSlice, Element, FileColumns, Instruments, NameText, Offset, PointName};
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::author::types::ByteSlice;
 
 /// Extracts whitespace-stripped source spelling for one byte range.
 fn source_spelling(source: ByteSlice<'_>, start: Offset, end: Offset) -> ImportSpelling {

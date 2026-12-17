@@ -3,10 +3,9 @@ use super::interface::FactNotesServicePort;
 use super::types::{DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::node::service::NodeService;
+use crate::fixtures as syntax_files;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::syntax_files;
-use ryo_language::ByteSlice;
+use ryo_language::author::types::ByteSlice;
 
 type Input = &'static str;
 type Value = usize;
@@ -32,7 +31,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(source: Input) -> usize {
     let mut count = 0_usize;
     syntax_files::with_file(source, &mut |syntax| {
-        let note = super::factory::new(NodeService, QuietKit).noted_walk(
+        let note = super::factory::new(crate::fixtures::contracts::nodes(), QuietKit).noted_walk(
             syntax,
             syntax.table,
             ByteSlice::from(source.as_bytes()),
@@ -72,6 +71,9 @@ fn check(service: &impl FactNotesServicePort) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(NodeService, QuietKit));
+    check(&super::factory::new(
+        crate::fixtures::contracts::nodes(),
+        QuietKit,
+    ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

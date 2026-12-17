@@ -1,8 +1,10 @@
 //! Read one terminal outcome for every visible function definition.
 use super::constants::INCOMPLETE;
-use crate::domain::terminal_facts::interface::TerminalFacts;
-use crate::types::IndexedFile;
-use ryo_language::{FillItem, FunctionTerminal, Instruments};
+use crate::domain::model_view::types::PythonFile;
+use crate::domain::terminal_facts::interface::{
+    TerminalFactsServicePort, TerminalRowsServicePort as _,
+};
+use ryo_language::FunctionTerminal;
 
 /// Reads one terminal outcome for each visible function.
 pub(super) struct FunctionTerminalItem<I, Voc> {
@@ -12,7 +14,7 @@ pub(super) struct FunctionTerminalItem<I, Voc> {
     instruments: I,
 }
 
-impl<Voc: TerminalFacts + Send + Sync + 'static, I> FunctionTerminalItem<I, Voc> {
+impl<Voc: TerminalFactsServicePort + Send + Sync + 'static, I> FunctionTerminalItem<I, Voc> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(facts: Voc, instruments: I) -> Self {
         Self { facts, instruments }
@@ -20,25 +22,12 @@ impl<Voc: TerminalFacts + Send + Sync + 'static, I> FunctionTerminalItem<I, Voc>
 }
 
 // The engine fills `function-terminal` from the walked file: every row of the file, once.
-impl<Voc: TerminalFacts + Send + Sync + 'static, I: Instruments> FillItem
-    for FunctionTerminalItem<I, Voc>
-{
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = FunctionTerminal;
-
-    ryo_language::fills! {
-        method FunctionTerminalItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-        ) {
-            if file.syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
+ryo_language::fills! {
+    FunctionTerminalItem<I, Voc: TerminalFactsServicePort> => FunctionTerminal, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            if file.syntax.completeness.syntax == ryo_language::author::types::SyntaxCompleteness::Incomplete {
                 rows.partial(ryo_language::ReportText::from(INCOMPLETE), ryo_language::Missing::Any);
             }
             let memo = &mut file.model.words.get_mut().fixed;
-            self.facts.rows(&file.syntax,words,memo,rows);
+            Voc::Output::from((&owner.facts,rows)).rows(&file.syntax,words,memo);
         }
-    }
 }

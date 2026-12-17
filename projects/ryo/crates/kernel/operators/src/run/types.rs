@@ -49,16 +49,6 @@ pub struct TestFrame<'a, D, S: WorkerTablesServicePort> {
     pub(crate) buffers: &'a mut FileBuffers<S>,
 }
 
-/// State of the selected word slot. A vacant slot permits exactly one publication.
-#[must_use = "publish the map when the word slot is vacant"]
-#[derive(Debug)]
-pub enum WordBindingSlot<Write> {
-    /// The original map must be reused.
-    Bound,
-    /// Finish the first binding before using the frame again.
-    Vacant(Write),
-}
-
 /// Worker counters across operator evaluations.
 #[derive(Clone, Copy, Debug)]
 pub struct RunCounts {

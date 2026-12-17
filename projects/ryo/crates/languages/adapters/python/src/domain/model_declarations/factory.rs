@@ -1,13 +1,16 @@
-//! Bind declarations to the provider's selected model readers.
+//! Bind the worker's declarations pass.
+use super::interface::ModelDeclarationsServicePort;
 use super::service::ModelDeclarationsService;
-use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use ryo_language::Instruments;
 
-/// Retain the selected readers and recorder for the worker's lifetime.
-pub(crate) const fn new<I, L>(lexical: L, instruments: I) -> ModelDeclarationsService<I, L>
+/// Keep the selected operations and recorder across files.
+pub(crate) fn new<I>(
+    lexical: impl ModelLexicalServicePort + Clone + Send + Sync + 'static,
+    instruments: I,
+) -> impl ModelDeclarationsServicePort + Clone + Send + Sync + 'static
 where
     I: Instruments,
-    L: ModelLexical,
 {
     ModelDeclarationsService::new(lexical, instruments)
 }

@@ -4,7 +4,10 @@ use crate::domain::model_frames::types::FrameState;
 use crate::domain::model_lexical::types::NamespaceKey;
 use crate::domain::model_names::types::{KeyHasher, NameCode};
 use crate::domain::model_reaching::types::{FlowReadState, ReachModel};
-use ryo_language::{BindingResolutionRow, Count, Integer, Position};
+use ryo_language::BindingResolutionRow;
+use ryo_language::Count;
+use ryo_language::Integer;
+use ryo_language::Position;
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 

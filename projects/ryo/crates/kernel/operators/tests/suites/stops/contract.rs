@@ -55,7 +55,11 @@ fn an_external_policy_can_delegate_to_the_selected_decision() {
         crate::builder::prefix(Off, &work.input.tree),
         &Off,
     ));
-    let mut frame = ryo_operators::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut frame = ryo_operators::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        ryo_operators::write_policy::factory::new,
+    );
     let shape = PreparedNode::from((&work.plan, work.node)).shape;
     frame.seed(work.node, TestTable::from_rows(shape, &[]));
     let mut check =
@@ -138,7 +142,11 @@ fn unfilled_base(sets: impl SetsBindingServicePort + Clone) -> StopAnswer {
         crate::builder::prefix(Off, &work.input.tree),
         &Off,
     );
-    let mut buffers = ryo_operators::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut buffers = ryo_operators::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        ryo_operators::write_policy::factory::new,
+    );
     work.input.fail_next_fill = true;
     let answer =
         crate::file_loans::stop_file(&policy, buffers.lend(), &work.input, &mut work.context)
@@ -214,7 +222,11 @@ fn external_decision_applies_only_to_the_caller_selected_node() {
         crate::builder::prefix(Off, &work.input.tree),
         &Off,
     );
-    let mut buffers = ryo_operators::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut buffers = ryo_operators::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        ryo_operators::write_policy::factory::new,
+    );
     work.input.fail_next_fill = true;
     let mut file =
         crate::file_loans::stop_file(&policy, buffers.lend(), &work.input, &mut work.context);

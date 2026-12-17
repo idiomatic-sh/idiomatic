@@ -4,7 +4,9 @@ use super::types::Field;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{FieldCode, FieldNames, NameText};
+use ryo_language::FieldCode;
+use ryo_language::NameText;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use strum::IntoEnumIterator as _;
 
 /// What a row asks of the vocabulary.

@@ -22,7 +22,8 @@ use std::sync::Arc;
 fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
     let tree = test_worker::empty_tree();
     let driver = worker_tests::prefix_driver(test_worker::prefix(Off, &tree), Off);
-    let frame = crate::frame_owner::factory::new(Store::default(), Off);
+    let frame =
+        crate::frame_owner::factory::new(Store::default(), Off, crate::write_policy::factory::new);
     check(&mut super::super::super::factory::new(driver, frame));
 }
 

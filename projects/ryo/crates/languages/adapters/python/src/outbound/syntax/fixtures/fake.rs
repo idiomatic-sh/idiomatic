@@ -1,18 +1,27 @@
 //! Independent syntax reader for module and comment fixtures.
 use crate::domain::language::types::PythonSourceKind;
+use crate::domain::model::types::TextBuffer;
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
-use crate::domain::model_view::interface::ParsedModuleServicePort;
 use crate::domain::model_view::types::{Built, ParsedModule, PythonScratch};
 use crate::domain::node::types::{WalkedAst, Wholeness};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{
-    Count, FieldCode, Instruments, Offset, Position, SyntaxCompleteness, TreeRead, WalkError,
-    WalkRequest,
-};
+use crate::outbound::syntax::interface::ParsedModuleServicePort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::settings::Settings;
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::Instruments;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 
 /// Test double writing a module root and optional single token.
 pub(crate) struct SyntaxFake;
@@ -24,8 +33,11 @@ impl SyntaxFake {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake {
     type Scratch = PythonScratch;
+    fn scratch(&self) -> Self::Scratch {
+        PythonScratch::default()
+    }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
@@ -53,7 +65,7 @@ impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut PythonScratch)>
     }
 }
 
-impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
+impl<Tree: TreeRead> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         if self.ast.is_some() {
             return Err(WalkError::Library);
@@ -96,7 +108,7 @@ impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
                     );
                 }
             }
-            text
+            TextBuffer(text)
         });
         let status = if recovered.is_some() {
             SyntaxCompleteness::Incomplete
@@ -132,13 +144,15 @@ impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
     }
 }
 
-impl<I: Instruments> ParsedModuleServicePort<I> for SyntaxFake {
-    fn parsed<'r, Tree>(
-        reader: &'r mut Self::Reader<'_, Tree>,
-    ) -> Result<ParsedModule<'r>, WalkError>
-    where
-        Tree: TreeRead,
-    {
+impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
+    fn settings(&self) -> Settings {
+        Settings::default()
+    }
+    type Session<'a, T: TreeRead> = <Self as SyntaxReadServicePort<I>>::Reader<'a, T>;
+}
+impl<T: TreeRead> ParsedModuleServicePort for SyntaxFakeReader<'_, T> {
+    fn parsed(&mut self) -> Result<ParsedModule<'_>, WalkError> {
+        let reader = self;
         let ast = reader.ast.as_ref().ok_or(WalkError::Library)?;
         Ok(ParsedModule {
             table: TreeRead::finished(reader.builder.take().ok_or(WalkError::Library)?).as_ref(),

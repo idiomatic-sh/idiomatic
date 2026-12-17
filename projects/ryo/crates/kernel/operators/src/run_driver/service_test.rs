@@ -47,7 +47,7 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
                 &Off,
             ),
             crate::builder::evaluator(Off),
-            crate::fact_selection::factory::new(facts.clone()),
+            crate::fact_selection::factory::new(facts.clone(), crate::write_policy::factory::new),
             kit.clone(),
         ),
         &mut work,
@@ -96,7 +96,11 @@ where
     Words: InternServicePort,
     W: RunServicePort<Store>,
 {
-    let mut frame = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut frame = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     files::project(
         &mut D::Demand::from((driver, frame.lend(), &mut work.input, &mut work.context)),
         &work.plan,
@@ -155,7 +159,11 @@ where
     D: RunDriverServicePort<Store>,
 {
     let mut baseline = files::matcher()?;
-    let mut control = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut control = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     D::Demand::from((
         driver,
         control.lend(),
@@ -173,7 +181,11 @@ where
     assert_eq!(pairs, [[0, 0], [1, 1], [2, 2]]);
 
     let mut work = files::matcher()?;
-    let mut frame = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut frame = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     files::seed_match(frame.lend().0, MatcherEvalStatus::HitsOwn);
     files::check(
         &mut D::Demand::from((driver, frame.lend(), &mut work.input, &mut work.context)),
@@ -192,7 +204,11 @@ where
     D: RunDriverServicePort<Store>,
 {
     let mut work = files::matcher()?;
-    let mut frame = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut frame = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     files::seed_match(frame.lend().0, MatcherEvalStatus::EmptyOwn);
     assert_eq!(driver.prefix().has_matchers(&work.plan), Presence::Present);
     {

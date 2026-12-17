@@ -1,7 +1,9 @@
 //! One explicit project lookup boundary, preserving Disk versus Given semantics.
 use crate::domain::module_context::types::ModuleContexts;
 use crate::domain::project_namespace::types::EntryPresence;
-use ryo_language::{FilePath, ProjectError, ProjectRequest};
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::errors::ProjectError;
 
 /// Establish package context from the request's permitted repository input.
 pub(crate) trait ModuleContextOutboundPort: Send + Sync {

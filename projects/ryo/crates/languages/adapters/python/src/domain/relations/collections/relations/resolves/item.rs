@@ -1,8 +1,10 @@
 //! The `resolves` relation of the language: lexical resolution of references to definitions.
-use crate::domain::keyed_rows::interface::KeyedRowsServicePort;
-use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
-use crate::types::IndexedFile;
-use ryo_language::{FillItem, Instruments, KeyedFillItem, Resolves};
+use crate::domain::keyed_rows::interface::{KeyedProjectionServicePort as _, KeyedRowsServicePort};
+use crate::domain::lexical_facts::interface::{
+    LexicalFactsServicePort, LexicalProjectionServicePort as _,
+};
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::Resolves;
 use std::sync::Arc;
 
 /// Reads the `resolves` rows of one Python file from its syntax tree.
@@ -26,33 +28,11 @@ impl<I, W, K> ResolvesItem<I, W, K> {
     }
 }
 
-impl<I: Instruments, W: LexicalFactsServicePort, K: KeyedRowsServicePort> FillItem
-    for ResolvesItem<I, W, K>
-{
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = Resolves;
-
-    ryo_language::fills! {
-        method ResolvesItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-        ) {
-            self.lexical.resolves_rows(file, words, rows);
+ryo_language::fills! {
+    ResolvesItem<I, W: LexicalFactsServicePort, K: KeyedRowsServicePort> => Resolves, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            W::Projection::from((owner.lexical.as_ref(),file,rows)).resolves_rows(words);
         }
-    }
-}
-
-impl<I: Instruments, W: LexicalFactsServicePort, K: KeyedRowsServicePort> KeyedFillItem
-    for ResolvesItem<I, W, K>
-{
-    ryo_language::fills! {
-        method ResolvesItem, self, kit = &self.instruments;
-        keys(Resolves);
-        key(ryo_language::Column::Resolves(ryo_language::ResolvesColumn::Occurrence)) |file, words, key, rows| {
-            self.keyed.resolves_rows_of(file, words, key, rows);
+        key(ryo_language::Column::Resolves(ryo_language::ResolvesColumn::Occurrence)) |file, words, key, rows, owner| {
+            K::Projection::from((owner.keyed.as_ref(),file,rows)).resolves_rows_of(words, key);
         }
-    }
 }

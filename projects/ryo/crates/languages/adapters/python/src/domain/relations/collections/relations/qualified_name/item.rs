@@ -1,7 +1,9 @@
 //! The `qualified_name` relation of the language: statically resolved dotted names.
-use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
-use crate::types::IndexedFile;
-use ryo_language::{FillItem, Instruments, QualifiedName};
+use crate::domain::lexical_facts::interface::{
+    LexicalFactsServicePort, LexicalProjectionServicePort as _,
+};
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::QualifiedName;
 use std::sync::Arc;
 
 /// Reads the `qualified_name` rows of one Python file from its syntax tree.
@@ -22,19 +24,8 @@ impl<I, W> QualifiedNameItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: LexicalFactsServicePort> FillItem for QualifiedNameItem<I, W> {
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = QualifiedName;
-
-    ryo_language::fills! {
-        method QualifiedNameItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-        ) {
-            self.lexical.qualified_name_rows(file, words, rows);
+ryo_language::fills! {
+    QualifiedNameItem<I, W: LexicalFactsServicePort> => QualifiedName, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            W::Projection::from((owner.lexical.as_ref(),file,rows)).qualified_name_rows(words);
         }
-    }
 }

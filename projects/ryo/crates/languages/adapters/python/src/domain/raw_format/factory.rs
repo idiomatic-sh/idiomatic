@@ -3,7 +3,8 @@ use super::interface::RawFormatServicePort;
 use super::service::RawFormatService;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::interface::NodeServicePort;
-use ryo_language::{Instruments, TreeLookup};
+use ryo_language::Instruments;
+use ryo_language::TreeLookupServicePort as TreeLookup;
 
 /// Bind syntax access and recording once per worker.
 pub(crate) fn new<N>(

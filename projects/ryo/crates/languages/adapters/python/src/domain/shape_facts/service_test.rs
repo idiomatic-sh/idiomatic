@@ -1,18 +1,19 @@
 //! The `shape_facts` service's cases: which expression statements of a source are written with one structure.
-use super::interface::ShapeFacts as _;
-use super::service::ShapeFactsService;
+use super::interface::ShapeFactsServicePort;
 use super::types::ShapeBuild;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::{KeyTable, KeyTableState, TextBuffer};
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
+use crate::fixtures as syntax_files;
+use crate::fixtures::contract::KeyObservation;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::key_storage::KeyObservation;
-use crate::fixtures::syntax_files;
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{Count, Dictionaries, FileTrees, FrozenDictionary, PointName};
+use ryo_language::Count;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::PointName;
+use ryo_language::TreesServicePort as FileTrees;
 
 /// A source.
 #[derive(Clone, Copy)]
@@ -59,7 +60,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(input: Input) -> Result<Value, Failure> {
+fn subject(service: &impl ShapeFactsServicePort, input: Input) -> Result<Value, Failure> {
     let Input::Source(source) = input else {
         return Err(preflight());
     };
@@ -67,17 +68,11 @@ fn subject(input: Input) -> Result<Value, Failure> {
     syntax_files::with_file(source, &mut |file| {
         let mut index = KeyTable::default();
         let mut words = Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &ryo_provider_fixtures::dictionaries(QuietKit),
             &FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
-        ShapeFactsService::new(
-            FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
-            crate::fixtures::contracts::spelling(),
-            NodeService,
-            QuietKit,
-        )
-        .shapes(
+        service.shapes(
             file,
             &mut ShapeBuild {
                 index: &mut index,
@@ -85,18 +80,23 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 text: &mut text,
             },
         );
-        for numbered in NodeService.typed_nodes(file) {
+        for numbered in crate::fixtures::contracts::nodes().typed_nodes(file) {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node {
-                let class = NodeService.id_of(&*statement.value).and_then(|id| {
-                    index
-                        .classes
-                        .get(usize::try_from(u32::from(id)).unwrap_or(usize::MAX))
-                        .copied()
-                        .flatten()
-                });
+                let class = crate::fixtures::contracts::nodes()
+                    .id_of(&*statement.value)
+                    .and_then(|id| {
+                        index
+                            .classes
+                            .get(usize::try_from(u32::from(id)).unwrap_or(usize::MAX))
+                            .copied()
+                            .flatten()
+                    });
                 shown.push(class.map_or_else(
                     || "-".to_owned(),
-                    |found| <&str>::from(NodeService.written(file, found)).to_owned(),
+                    |found| {
+                        <&str>::from(crate::fixtures::contracts::nodes().written(file, found))
+                            .to_owned()
+                    },
                 ));
             }
         }
@@ -104,13 +104,32 @@ fn subject(input: Input) -> Result<Value, Failure> {
     Ok(Box::leak(shown.join("|").into_boxed_str()))
 }
 
+fn check(service: impl ShapeFactsServicePort) -> impl Fn(Input) -> Result<Value, Failure> {
+    move |input| subject(&service, input)
+}
 #[test]
 fn succeeds() {
+    let subject = check(crate::domain::shape_facts::factory::new(
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
+        crate::fixtures::contracts::spelling(),
+        crate::fixtures::contracts::nodes(),
+        ryo_language::author::concepts::keys::factory::new(QuietKit),
+        crate::domain::model::factory::new(QuietKit),
+        QuietKit,
+    ));
     cases::run(CASES, Word::Succeeds, subject);
 }
 
 #[test]
 fn refuses() {
+    let subject = check(crate::domain::shape_facts::factory::new(
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
+        crate::fixtures::contracts::spelling(),
+        crate::fixtures::contracts::nodes(),
+        ryo_language::author::concepts::keys::factory::new(QuietKit),
+        crate::domain::model::factory::new(QuietKit),
+        QuietKit,
+    ));
     cases::run(CASES, Word::Refuses, subject);
 }
 
@@ -123,18 +142,16 @@ fn preflight() -> Failure {
     ));
     syntax_files::with_file("1\n2\n", &mut |file| {
         let mut words = Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &ryo_provider_fixtures::dictionaries(QuietKit),
             &FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
-        ShapeFactsService::new(
-            FileTrees::lookup(&ryo_language::testing::trees::factory::new(probe.clone())).clone(),
-            crate::domain::model_names::factory::new(
-                ModelNamesService,
-                ryo_language::testing::dictionaries::factory::new(probe.clone()),
-                probe.clone(),
-            ),
-            NodeService,
+        crate::domain::shape_facts::factory::new(
+            FileTrees::lookup(&ryo_provider_fixtures::trees(probe.clone())).clone(),
+            crate::fixtures::contracts::names(probe.clone()),
+            crate::fixtures::contracts::nodes(),
+            ryo_language::author::concepts::keys::factory::new(probe.clone()),
+            crate::domain::model::factory::new(probe.clone()),
             probe.clone(),
         )
         .shapes(
@@ -149,6 +166,9 @@ fn preflight() -> Failure {
     probe.check();
     assert_eq!(index.classes.len(), 0);
     assert_eq!(index.pending.len(), 0);
-    assert_eq!(index.index, ryo_language::RetainedKeyIndex::default());
+    assert_eq!(
+        index.index,
+        ryo_language::author::concepts::keys::types::RetainedKeyIndex::default()
+    );
     index.state
 }

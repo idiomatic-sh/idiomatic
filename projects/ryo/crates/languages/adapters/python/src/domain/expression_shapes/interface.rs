@@ -1,7 +1,11 @@
 //! The `expression_shapes` concept's interface.
 use super::types::ShapeMember;
 use crate::domain::node::types::SyntaxFile;
-use ryo_language::{CellWord, ExpressionShapeRow, Position, Rows};
+use ryo_language::CellWord;
+use ryo_language::ExpressionShapeRow;
+use ryo_language::Instruments;
+use ryo_language::Position;
+use ryo_language::RowsServicePort as Rows;
 
 /// Stream the requested facts in syntax order.
 pub(crate) trait ExpressionShapesServicePort {
@@ -16,11 +20,21 @@ pub(crate) trait ExpressionShapesServicePort {
         classes: &[Option<Position>],
     ) -> Option<ExpressionShapeRow>;
 
+    /// Recorder shared across requests.
+    type Recorder: Instruments;
+    /// Retain the selected kit on the projection.
+    fn instruments(&self) -> &Self::Recorder;
+    /// Bind the chosen row destination for one projection.
+    type Projection<'a, Out>: From<(&'a Self, &'a mut Out)>
+        + ExpressionShapesProjectionServicePort<Out>
+    where
+        Self: 'a,
+        Out: 'a;
+}
+/// Write directly to the bound destination.
+pub(crate) trait ExpressionShapesProjectionServicePort<Out> {
     /// Emit the complete result of one file request.
-    fn expression_shape_rows(
-        &self,
-        syntax: &SyntaxFile<'_>,
-        classes: &[Option<Position>],
-        rows: &mut impl Rows<ExpressionShapeRow>,
-    );
+    fn expression_shape_rows(&mut self, syntax: &SyntaxFile<'_>, classes: &[Option<Position>])
+    where
+        Out: Rows<ExpressionShapeRow>;
 }

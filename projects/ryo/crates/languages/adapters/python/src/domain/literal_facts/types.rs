@@ -1,6 +1,8 @@
 //! The types of the `literal_facts` concept: what a string holds, and the literal pieces of an f-string.
 
-use ryo_language::{Flag, NameText, Position};
+use ryo_language::Flag;
+use ryo_language::NameText;
+use ryo_language::Position;
 
 /// What a string, an f-string or a t-string holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,4 +33,13 @@ pub(crate) struct Properties {
     pub empty: Flag,
     /// Whether the parsed boolean is `True`.
     pub boolean: Flag,
+}
+
+/// Vocabulary and syntax access retained by one literal reader.
+#[derive(Clone)]
+pub(super) struct LiteralInputs<G, Voc> {
+    /// Grammar node access.
+    pub(super) syntax: G,
+    /// Dictionary word handling.
+    pub(super) vocabulary: Voc,
 }

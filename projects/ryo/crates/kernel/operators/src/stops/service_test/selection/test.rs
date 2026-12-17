@@ -124,7 +124,11 @@ fn check(
     let mut work =
         crate::test_operations::workload(OperatorName::Project, 3, Off).expect("project");
     assert_eq!(service.prefix().has_matchers(&work.plan), Presence::Absent);
-    let mut buffers = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut buffers = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     work.input.fail_next_fill = true;
     for (file, closed, expected) in [
         (17, false, first),

@@ -6,12 +6,15 @@ use crate::domain::packages::types::{MetadataDemand, Phase};
 use crate::fixtures::contract;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::fixtures::shown;
-use crate::outbound::manifest_reading::fixtures::shown::Files;
+use crate::outbound::manifest_reading::fixtures;
+use crate::outbound::manifest_reading::fixtures::Files;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestRead;
 use pyproject_toml::PyProjectToml;
-use ryo_language::{FilePath, ManifestFile, ManifestText, NameText};
+use ryo_language::NameText;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 use serde::Deserialize as _;
 use toml::de::{DeTable, Deserializer};
 
@@ -89,7 +92,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Result<Value, Failure> {
-    shown::declared_by(
+    fixtures::declared_by(
         |_| factory::new(contract::requirement_ports(), QuietKit),
         files,
     )

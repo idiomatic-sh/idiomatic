@@ -2,7 +2,8 @@
 use super::interface::DependenciesServicePort;
 use super::service::DependenciesService;
 use crate::domain::packages::interface::PackagesServicePort;
-use ryo_language::{Instruments, Symbol};
+use ryo_language::Instruments;
+use ryo_language::Symbol;
 
 /// Bind the provider's selected inputs for the lifetime of the project.
 pub(crate) fn new(

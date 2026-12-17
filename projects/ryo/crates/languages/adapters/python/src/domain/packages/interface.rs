@@ -4,7 +4,9 @@ use super::types::{
     Specifier, Wired, WorkspaceMembership, Written,
 };
 use crate::domain::patterns::types::{Directory, PackageMembership, PatternPart};
-use ryo_language::{DependencyOrigin, FileId, FilePath};
+use ryo_language::DependencyOrigin;
+use ryo_language::FileId;
+use ryo_language::author::types::FilePath;
 
 /// The `packages` concept interface.
 pub(crate) trait PackagesServicePort {

@@ -3,7 +3,8 @@
 use super::super::errors::NotesError;
 use super::super::interface::NotesOutboundPort;
 use crate::domain::fact_notes::types::Note;
-use ryo_language::{ByteSlice, Bytes};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 
 /// What the language's tests stand in for `notes` with: it writes one byte for anything and reads nothing back.
 #[derive(Clone, Copy, Debug, Default)]

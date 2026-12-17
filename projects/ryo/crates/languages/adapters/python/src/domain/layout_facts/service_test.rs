@@ -1,21 +1,27 @@
 //! The `layout_facts` service's cases: the links between the tokens of a source, its indentation regions and its lines.
 use super::interface::LayoutFactsServicePort;
+use super::interface::LayoutScanServicePort as _;
 use super::types::{FileLines, IndentationRegion, LinePlace, LinkIndex};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
 use crate::domain::token_links::interface::TokenLinksServicePort;
+use crate::domain::token_links::interface::TokenScanServicePort;
 use crate::domain::token_links::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
 use crate::domain::tokens::types::Token;
+use crate::fixtures as syntax_files;
+use crate::fixtures::SyntaxFixture;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::syntax_files;
-use crate::fixtures::syntax_files::SyntaxFixture;
 use ruff_python_ast::PySourceType;
 use ruff_python_parser::ParseOptions;
-use ryo_language::{
-    ByteSpan, Count, FileTrees, Integer, NameText, Offset, Position, SyntaxCompleteness,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::SyntaxCompleteness;
 use std::cell::Cell;
 
 /// A source.
@@ -52,22 +58,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(source: Input) -> &'static str {
-    let links = crate::domain::token_links::factory::new(QuietKit);
-    let layout = super::factory::new(NodeService, links.clone(), QuietKit);
+fn subject<A>(layout: &A, links: &impl TokenLinksServicePort, source: Input) -> &'static str
+where
+    A: LayoutFactsServicePort,
+{
     let mut shown: Vec<String> = Vec::new();
     syntax_files::with_file(source, &mut |file| {
         let mut stack = Vec::new();
-        let pairing = layout.token_links(file, &mut stack, &mut |link| {
+        let pairing = A::Scan::from((layout, &mut |link: TokenLink| {
             let (from, to) = (
-                <&str>::from(NodeService.written(file, link.source)),
-                <&str>::from(NodeService.written(file, link.target)),
+                <&str>::from(crate::fixtures::contracts::nodes().written(file, link.source)),
+                <&str>::from(crate::fixtures::contracts::nodes().written(file, link.target)),
             );
             shown.push(format!(
                 "{} {from:?}>{to:?}",
                 <&str>::from(links.link_kind(link.kind))
             ));
-        });
+        }))
+        .token_links(file, &mut stack);
         if pairing == Pairing::Lost {
             shown.push("pairing lost".to_owned());
         }
@@ -99,58 +107,80 @@ fn subject(source: Input) -> &'static str {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(
-        crate::domain::node::factory::new(),
-        crate::domain::token_links::factory::new(QuietKit),
-        QuietKit,
-    ));
+    let links = crate::domain::token_links::factory::new(QuietKit);
+    let layout = super::factory::new(crate::fixtures::contracts::nodes(), links.clone(), QuietKit);
+    check(&layout);
     let scans = Cell::new(0);
     check(&super::factory::new(
-        crate::domain::node::factory::new(),
+        crate::fixtures::contracts::nodes(),
         ObservedScanner {
             inner: crate::domain::token_links::factory::new(QuietKit),
             scans: &scans,
+            output: (),
         },
         QuietKit,
     ));
     assert_eq!(scans.get(), 2);
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    cases::run(CASES, Word::Succeeds, |input| {
+        Ok(subject(&layout, &links, input))
+    });
 }
 
 /// Observe whole-file and indexed scans without changing their output.
-struct ObservedScanner<'a, S> {
+struct ObservedScanner<'a, S, Out = ()> {
+    output: Out,
     inner: S,
     scans: &'a Cell<usize>,
 }
 
 impl<S: TokenLinksServicePort> TokenLinksServicePort for ObservedScanner<'_, S> {
+    type Recorder = S::Recorder;
+    fn instruments(&self) -> &Self::Recorder {
+        self.inner.instruments()
+    }
     fn link_kind(&self, kind: LinkKind) -> NameText<'static> {
         self.inner.link_kind(kind)
     }
 
-    fn scan<F>(
-        &self,
-        tokens: impl Iterator<Item = TokenAt>,
-        stack: &mut Vec<Opener>,
-        each: &mut F,
-    ) -> Pairing
+    type Scan<'a, Out: FnMut(TokenLink) + 'a>
+        = ObservedScanner<'a, &'a S, &'a mut Out>
     where
-        F: FnMut(TokenLink),
-    {
+        Self: 'a;
+}
+impl<'a, 'b, S, Out> From<(&'a ObservedScanner<'b, S>, &'a mut Out)>
+    for ObservedScanner<'a, &'a S, &'a mut Out>
+{
+    fn from((service, output): (&'a ObservedScanner<'b, S>, &'a mut Out)) -> Self {
+        Self {
+            output,
+            inner: &service.inner,
+            scans: service.scans,
+        }
+    }
+}
+impl<S, Out> TokenScanServicePort for ObservedScanner<'_, &S, &mut Out>
+where
+    S: TokenLinksServicePort,
+    Out: FnMut(TokenLink),
+{
+    fn scan(&mut self, tokens: impl Iterator<Item = TokenAt>, stack: &mut Vec<Opener>) -> Pairing {
         self.scans.set(self.scans.get().saturating_add(1));
-        self.inner.scan(tokens, stack, each)
+        S::Scan::from((self.inner, &mut *self.output)).scan(tokens, stack)
     }
 }
 
 /// The two tokens after the module and pass statement share a single next edge.
-fn check(service: &impl LayoutFactsServicePort) {
+fn check<A>(service: &A)
+where
+    A: LayoutFactsServicePort,
+{
     let source = "pass\n";
     let parsed =
         ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
     let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
     );
     let file = fixture.file();
     let first = Position::from(2);
@@ -174,7 +204,7 @@ fn check(service: &impl LayoutFactsServicePort) {
         kind: LinkKind::Next,
     };
     assert_eq!(
-        service.token_links(&file, &mut stack, &mut |link| links.push(link)),
+        A::Scan::from((service, &mut |link| links.push(link))).token_links(&file, &mut stack),
         Pairing::Whole
     );
     assert_eq!(links, [edge]);

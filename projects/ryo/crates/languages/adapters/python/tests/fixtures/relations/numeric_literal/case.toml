@@ -50,3 +50,9 @@ operation = "fill.numeric_literal"
 point = "symbols.intern"
 calls = 5
 counts = {}
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "relations.cells.encode-row"
+calls = 5
+counts = {}

@@ -9,7 +9,6 @@ use crate::run::concepts::node_publication::factory;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::service_test as worker_tests;
-use crate::run::types::WordBindingSlot;
 use crate::run::types::{
     ColoringFingerprint, FileBuffers, FrameColoring, FrameSlot, NodeRows, NodeTable, Publication,
     RunCounts, SlotColoring,
@@ -18,6 +17,7 @@ use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::worker_frame::interface::WorkerFrameServicePort;
 use crate::worker_write::interface::WorkerWriteServicePort;
+use crate::worker_write::types::WordBindingSlot;
 use instrumentation::Off;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -57,6 +57,33 @@ fn check_isolation(loan: &impl WorkerFrameServicePort<Store>) {
     assert_eq!(loan.counts().step_runs, 2_u64.into());
 }
 
+fn check_second_map(
+    service: &mut impl WorkerFrameServicePort<Store>,
+    other: &<Store as Tables>::Validated,
+) {
+    let tables = crate::kernel_fixture::tables(Off);
+    // Equal raw columns may belong to distinct dictionaries. Binding one must
+    // neither seal the other slot nor change the first map on a later write.
+    let mut writes = service.writes();
+    assert_eq!(writes.raw(other).rows(), 2.into());
+    assert!(matches!(
+        writes.reborrow().word_slot(other),
+        WordBindingSlot::Vacant(_)
+    ));
+    let WordBindingSlot::Vacant(bind_other) = writes.reborrow().word_slot(other) else {
+        panic!("the second dictionary must still accept its own map");
+    };
+    bind_other(tables.word_map(
+        WordRenumbering(&[13.into(), 29.into()]),
+        tables.reserved_words(CellWord::from(99)),
+    ));
+    assert!(matches!(
+        writes.reborrow().word_slot(other),
+        WordBindingSlot::Bound
+    ));
+    assert_eq!(writes.bound(other).rows_as_words(), [[29], [13]]);
+}
+
 fn check<W>(
     service: &mut W,
     frame: impl Fn(&mut W) -> &mut FileBuffers<Store>,
@@ -84,15 +111,7 @@ fn check<W>(
         WordRenumbering(&[23.into(), 41.into()]),
         tables.reserved_words(CellWord::from(99)),
     ));
-    // Equal raw columns may belong to distinct dictionaries. Binding one must
-    // neither seal the other slot nor change the first map on a later write.
-    let WordBindingSlot::Vacant(bind_other) = service.word_slot(&other) else {
-        panic!("the second dictionary must still accept its own map");
-    };
-    bind_other(tables.word_map(
-        WordRenumbering(&[13.into(), 29.into()]),
-        tables.reserved_words(CellWord::from(99)),
-    ));
+    check_second_map(service, &other);
     assert!(matches!(service.word_slot(&other), WordBindingSlot::Bound));
     assert_eq!(
         frame(service).store.bound(&other).rows_as_words(),
@@ -178,9 +197,16 @@ fn check_retention(service: &mut impl WorkerFrameServicePort<Store>) -> TestTabl
 
 #[test]
 fn nested_projections_use_the_injected_owners_seed_policy() {
-    check_seed_policy(crate::frame_owner::factory::new(Store::default(), Off), 29);
     check_seed_policy(
-        FirstSeed(crate::frame_owner::factory::new(Store::default(), Off)),
+        crate::frame_owner::factory::new(Store::default(), Off, crate::write_policy::factory::new),
+        29,
+    );
+    check_seed_policy(
+        FirstSeed(crate::frame_owner::factory::new(
+            Store::default(),
+            Off,
+            crate::write_policy::factory::new,
+        )),
         13,
     );
 }

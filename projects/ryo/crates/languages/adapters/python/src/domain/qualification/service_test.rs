@@ -3,6 +3,7 @@ use super::interface::QualificationServicePort;
 use super::types::{Builtin, Version};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::qualification::types::{PythonMajor, PythonMinor};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::NameText;
 
@@ -65,8 +66,8 @@ fn check(service: &impl QualificationServicePort) {
     service.builtin_rows(&mut builtins);
     for (name, minor) in [("exec", 0_i64), ("breakpoint", 7), ("aiter", 10)] {
         let version = Version {
-            major: ryo_language::integer_from_le_bytes(3_i64.to_le_bytes()),
-            minor: ryo_language::integer_from_le_bytes(minor.to_le_bytes()),
+            major: PythonMajor(3),
+            minor: PythonMinor(minor),
         };
         assert_eq!(
             builtins

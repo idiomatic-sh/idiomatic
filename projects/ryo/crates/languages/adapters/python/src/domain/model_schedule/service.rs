@@ -1,6 +1,6 @@
 //! The `schedule` service of the model: bound to the provider's semantic operations. One walk of the parser's nodes in
 //! the language's evaluation order writes the steps.
-use super::interface::ModelSchedule;
+use super::interface::ModelScheduleServicePort;
 use super::types::ScheduleSource;
 use crate::domain::model::types::{
     BindingAction, BindingAnnotationTiming, BindingPhase, BindingPhaseKind, BindingSchedule,
@@ -8,10 +8,14 @@ use crate::domain::model::types::{
 };
 use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
 use crate::domain::model_lexical::constants::MODULE;
-use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::{AnnotationMark, NameUse, NodeClass, SyntaxForm};
 use ruff_python_ast::{AnyNodeRef, Comprehension, Expr, Stmt};
-use ryo_language::{Count, Flag, Instruments, PointName, Position};
+use ryo_language::Count;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// Writes one step.
 fn push(model: &mut BindingSchedule, at: Position, phase: Position, action: BindingAction) {
@@ -29,7 +33,7 @@ fn first_child(at: Position) -> Position {
 
 /// Bound schedule pass for a whole file.
 #[derive(Clone, Debug)]
-pub(crate) struct ModelScheduleService<I, L, D> {
+pub(super) struct ModelScheduleService<I, L, D> {
     /// Lexical operations.
     lexical: L,
     /// Definition lookup.
@@ -37,12 +41,12 @@ pub(crate) struct ModelScheduleService<I, L, D> {
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I: Instruments, L: ModelLexical, D: ModelDefinitionsServicePort>
+impl<I: Instruments, L: ModelLexicalServicePort, D: ModelDefinitionsServicePort>
     ModelScheduleService<I, L, D>
 {
     /// Bind the provider's semantic operations and measuring kit.
     #[must_use = "returns the bound schedule pass"]
-    pub(crate) const fn new(lexical: L, definitions: D, instruments: I) -> Self {
+    pub(super) const fn new(lexical: L, definitions: D, instruments: I) -> Self {
         Self {
             lexical,
             definitions,
@@ -567,8 +571,8 @@ impl<I: Instruments, L: ModelLexical, D: ModelDefinitionsServicePort>
         }
     }
 }
-impl<I: Instruments, L: ModelLexical, D: ModelDefinitionsServicePort> ModelSchedule
-    for ModelScheduleService<I, L, D>
+impl<I: Instruments, L: ModelLexicalServicePort, D: ModelDefinitionsServicePort>
+    ModelScheduleServicePort for ModelScheduleService<I, L, D>
 {
     fn build(&self, model: &mut BindingSchedule, source: ScheduleSource<'_, '_, '_>) {
         let mark = self.instruments.enter(PointName::from(concat!(

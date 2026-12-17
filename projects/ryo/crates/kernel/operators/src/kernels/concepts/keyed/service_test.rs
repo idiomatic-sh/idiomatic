@@ -186,10 +186,14 @@ fn open_probed_work(
                     &Off,
                 ),
                 crate::builder::evaluator(Off),
-                crate::fact_selection::factory::new(Off),
+                crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
                 Off,
             ),
-            crate::frame_owner::factory::new(Store::<false>::default(), Off),
+            crate::frame_owner::factory::new(
+                Store::<false>::default(),
+                Off,
+                crate::write_policy::factory::new,
+            ),
         ),
         plan,
         input: Inputs {

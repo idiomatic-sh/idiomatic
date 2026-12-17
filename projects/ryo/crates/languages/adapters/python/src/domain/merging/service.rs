@@ -2,7 +2,9 @@
 use super::interface::MergingServicePort;
 use crate::domain::packages::types::{Declared, Naming, Package};
 use crate::domain::patterns::types::Directory;
-use ryo_language::{DependencyKind, Instruments, PointName};
+use ryo_language::DependencyKind;
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
 /// The one package the manifests of a directory declare together, `group` being in the order of their paths; none for a group with no
 /// manifest.

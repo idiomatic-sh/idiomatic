@@ -1,21 +1,30 @@
 //! Linear links over the completed native token prefix, never a second lexer.
 use super::constants;
 use super::interface::TokenLinksServicePort;
+use super::interface::TokenScanServicePort;
 use super::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
 use crate::domain::tokens::types::Token;
-use ryo_language::{Instruments, NameText, PointName, Position};
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// The `token_links` concept's implementation.
 #[derive(Clone, Debug)]
-pub(super) struct TokenLinksService<I> {
+pub(super) struct TokenLinksService<I, Out = ()> {
     /// Recorder shared by all scans on the worker.
     instruments: I,
+    /// Destination borrowed by a bound projection.
+    output: Out,
 }
 
 impl<I: Instruments> TokenLinksService<I> {
     /// Bind the recorder once.
     pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+        Self {
+            instruments,
+            output: (),
+        }
     }
 }
 
@@ -41,15 +50,30 @@ impl<I: Instruments> TokenLinksServicePort for TokenLinksService<I> {
         }
     }
 
-    fn scan<F>(
-        &self,
-        tokens: impl Iterator<Item = TokenAt>,
-        stack: &mut Vec<Opener>,
-        each: &mut F,
-    ) -> Pairing
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    type Scan<'a, Out: FnMut(TokenLink) + 'a>
+        = TokenLinksService<&'a I, &'a mut Out>
     where
-        F: FnMut(TokenLink),
-    {
+        Self: 'a;
+}
+impl<'a, I: Instruments, Worker: TokenLinksServicePort<Recorder = I>, Out>
+    From<(&'a Worker, &'a mut Out)> for TokenLinksService<&'a I, &'a mut Out>
+{
+    fn from((worker, output): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            instruments: worker.instruments(),
+            output,
+        }
+    }
+}
+
+impl<I: Instruments, Out: FnMut(TokenLink)> TokenScanServicePort
+    for TokenLinksService<&I, &mut Out>
+{
+    fn scan(&mut self, tokens: impl Iterator<Item = TokenAt>, stack: &mut Vec<Opener>) -> Pairing {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -85,21 +109,21 @@ impl<I: Instruments> TokenLinksServicePort for TokenLinksService<I> {
                 // Any other token opens and closes nothing.
             }
             if let Some(source) = previous.replace(id) {
-                each(TokenLink {
+                (self.output)(TokenLink {
                     source,
                     target: id,
                     kind: LinkKind::Next,
                 });
             }
             if let Some(source) = paired {
-                each(TokenLink {
+                (self.output)(TokenLink {
                     source,
                     target: id,
                     kind: LinkKind::Matching,
                 });
             }
             if let Some(target) = enclosing {
-                each(TokenLink {
+                (self.output)(TokenLink {
                     source: id,
                     target,
                     kind: LinkKind::Enclosing,

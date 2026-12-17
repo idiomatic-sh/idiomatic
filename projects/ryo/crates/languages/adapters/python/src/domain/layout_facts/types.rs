@@ -1,6 +1,9 @@
 //! The types of the `layout_facts` concept: the line starts of a file and what each of its tokens is linked to.
 use crate::domain::token_links::types::Pairing;
-use ryo_language::{ByteSpan, Integer, Offset, Position};
+use ryo_language::ByteSpan;
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::Position;
 
 /// Where each line of a file starts, in order: the first line starts at zero, every other after a line feed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -58,4 +61,13 @@ pub(crate) struct IndentationRegion {
     pub span: ByteSpan,
     /// End of the raw indentation prefix at the start of the interval.
     pub indentation_end: Offset,
+}
+
+/// Selected layout facts collaborators retained by the worker.
+#[derive(Debug)]
+pub(super) struct LayoutFactsInputs<G, L> {
+    /// Syntax node access selected by the provider.
+    pub(super) nodes: G,
+    /// Worker-bound token scanner.
+    pub(super) links: L,
 }

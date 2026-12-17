@@ -1,6 +1,8 @@
 //! The `node` service: implementation of `NodeServicePort` over a walked file.
-use super::interface::{NodeIndexServicePort, NodeServicePort, WriteNode};
-use super::types::{IdentifierWriter, NodeCollector, Numbered, SyntaxFile, TypedIndex, WalkedAst};
+use super::interface::{
+    InterpolationServicePort, NodeIndexServicePort, NodeServicePort, WriteNodeServicePort,
+};
+use super::types::{NodeCollector, Numbered, SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::extras::types::Extra as TypedExtra;
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
@@ -16,11 +18,28 @@ use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal
 use ruff_python_ast::{
     AnyNodeRef, HasNodeIndex as _, InterpolatedStringElement, Mod, ModExpression,
 };
-use ryo_language::{
-    ByteSpan, CellWord, Cells as _, CellsService, Count, Dictionary, Element, FieldCode, FileId,
-    FileSummary, Identifier, IdentifierRow, Instruments, Missing, NameText, NodeId, Offset,
-    PointName, Position, RelationsItem, ReportText, Rows, SyntaxCompleteness,
-};
+use ryo_language::ByteSpan;
+use ryo_language::CellWord;
+use ryo_language::CellsServicePort;
+use ryo_language::Count;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Identifier;
+use ryo_language::IdentifierRow;
+use ryo_language::Instruments;
+use ryo_language::Missing;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::RelationsItem;
+use ryo_language::ReportText;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::author::types::SyntaxCompleteness;
 
 /// `field` for a token that is an operator of an expression, none for a bracket, a comma and trivia.
 const fn operator_field(named: Token, field: Field) -> Field {
@@ -47,9 +66,29 @@ const fn operator_field(named: Token, field: Field) -> Field {
 
 /// The `node` concept's implementation.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct NodeService;
+pub(super) struct NodeService<C, I, V = (), O = ()> {
+    /// Worker recorder for identifier projection.
+    instruments: I,
+    /// Bound spelling policy for the current identifier pass.
+    spelling: V,
+    /// Current visitor or row destination.
+    output: O,
+    /// Cell policy selected by the same worker that writes the rows.
+    cells: C,
+}
+impl<C, I: Instruments> NodeService<C, I> {
+    /// Retain the selected cell policy for keyed lookups and emitted ids.
+    pub(super) const fn new(cells: C, instruments: I) -> Self {
+        Self {
+            cells,
+            instruments,
+            spelling: (),
+            output: (),
+        }
+    }
+}
 
-impl NodeIndexServicePort for NodeService {
+impl<C: CellsServicePort, I: Instruments> NodeIndexServicePort for NodeService<C, I> {
     fn index_of(&self, position: Position) -> Count {
         Count::from(usize::try_from(u32::from(position)).unwrap_or(usize::MAX))
     }
@@ -59,7 +98,11 @@ impl NodeIndexServicePort for NodeService {
     }
 }
 
-impl NodeServicePort for NodeService {
+impl<C: CellsServicePort + Clone, I: Instruments> NodeServicePort for NodeService<C, I> {
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
     fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position> {
         node.into().node_index().load().as_u32().map(Position::from)
     }
@@ -94,8 +137,8 @@ impl NodeServicePort for NodeService {
     }
 
     fn keyed_id(&self, file: FileId, key: CellWord) -> Option<Position> {
-        let id = CellsService.node_position(NodeId::from(u64::from(key)));
-        (u64::from(CellsService.node_id(file, id)) == u64::from(key)).then_some(id)
+        let id = self.cells.node_position(NodeId::from(u64::from(key)));
+        (u64::from(self.cells.node_id(file, id)) == u64::from(key)).then_some(id)
     }
 
     fn keyed_place(
@@ -133,7 +176,7 @@ impl NodeServicePort for NodeService {
     fn typed_nodes<'f>(
         &self,
         file: &SyntaxFile<'f>,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f> {
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, C, I> {
         file.nodes.iter().enumerate().map(|(index, node)| Numbered {
             id: Position::from(u32::try_from(index).unwrap_or(u32::MAX)),
             node: *node,
@@ -144,9 +187,9 @@ impl NodeServicePort for NodeService {
         &self,
         file: &SyntaxFile<'f>,
         kind: Kind,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f> {
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, C, I> {
         let nodes = file.nodes;
-        let reader = *self;
+        let reader = self.clone();
         file.table[syntax_types::kind_bits(kind)]
             .iter()
             .filter_map(move |id| {
@@ -171,9 +214,9 @@ impl NodeServicePort for NodeService {
         &self,
         file: &SyntaxFile<'f>,
         kind: Kind,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f> {
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, C, I> {
         let syntax = *file;
-        let reader = *self;
+        let reader = self.clone();
         syntax.table[syntax_types::kind_bits(kind)]
             .iter()
             .filter_map(move |&id| {
@@ -192,7 +235,7 @@ impl NodeServicePort for NodeService {
     }
 
     fn node_cell(&self, file: &SyntaxFile<'_>, id: Position) -> NodeId {
-        CellsService.node_id(file.file, id)
+        self.cells.node_id(file.file, id)
     }
 
     fn text_between<'f>(&self, file: &SyntaxFile<'f>, start: Offset, end: Offset) -> NameText<'f> {
@@ -256,20 +299,27 @@ impl NodeServicePort for NodeService {
             })
     }
 
-    fn visit_element<'a, V>(&self, visitor: &mut V, element: &'a InterpolatedStringElement)
+    type Traversal<'a, 't, V: SourceOrderVisitor<'t> + 'a>
+        = NodeService<&'a Self, &'a I, (), &'a mut V>
     where
-        V: SourceOrderVisitor<'a>,
-    {
-        visit_element_inner(visitor, element);
-    }
-
+        Self: 'a;
+    type Writer<'a, V: NameBatchServicePort + 'a, O: Rows<IdentifierRow> + 'a>
+        = NodeService<&'a Self, &'a I, &'a V, &'a mut O>
+    where
+        Self: 'a;
     fn collect_mod_nodes<'t>(&self, module: &'t Mod, nodes: &mut Vec<AnyNodeRef<'t>>) {
-        let mut collector = NodeCollector { nodes };
+        let mut collector = NodeCollector {
+            policy: self,
+            nodes,
+        };
         collector.visit_mod(module);
     }
 
     fn collect_expr_nodes<'t>(&self, exprs: &'t [ModExpression], nodes: &mut Vec<AnyNodeRef<'t>>) {
-        let mut collector = NodeCollector { nodes };
+        let mut collector = NodeCollector {
+            policy: self,
+            nodes,
+        };
         for expr in exprs {
             collector.visit_expr(&expr.body);
         }
@@ -277,7 +327,10 @@ impl NodeServicePort for NodeService {
 
     fn index_ast<'t>(&self, ast: &'t WalkedAst) -> TypedIndex<'t> {
         let mut nodes = Vec::with_capacity(usize::from(ast.node_count));
-        let mut collector = NodeCollector { nodes: &mut nodes };
+        let mut collector = NodeCollector {
+            policy: self,
+            nodes: &mut nodes,
+        };
         if let Some(module) = &ast.module {
             collector.visit_mod(module);
         }
@@ -293,12 +346,12 @@ impl NodeServicePort for NodeService {
     }
 }
 
-impl<'t> SourceOrderVisitor<'t> for NodeCollector<'t, '_> {
+impl<'t, P: NodeServicePort> SourceOrderVisitor<'t> for NodeCollector<'t, '_, P> {
     fn visit_interpolated_string_element(
         &mut self,
         interpolated_string_element: &'t InterpolatedStringElement,
     ) {
-        visit_element_inner(self, interpolated_string_element);
+        P::Traversal::from((self.policy, self)).visit_element(interpolated_string_element);
     }
 
     fn enter_node(&mut self, node: AnyNodeRef<'t>) -> TraversalSignal {
@@ -307,41 +360,59 @@ impl<'t> SourceOrderVisitor<'t> for NodeCollector<'t, '_> {
     }
 }
 
-/// Visits an element of an f-string or a t-string as the library does, with an interpolation's
-/// format spec entered as the `JoinedStr` node it represents.
-fn visit_element_inner<'a, V>(visitor: &mut V, element: &'a InterpolatedStringElement)
-where
-    V: SourceOrderVisitor<'a>,
+impl<'a, W: NodeServicePort<Recorder = I>, I, V> From<(&'a W, &'a mut V)>
+    for NodeService<&'a W, &'a I, (), &'a mut V>
 {
-    let InterpolatedStringElement::Interpolation(interpolation) = element else {
-        source_order::walk_interpolated_string_element(visitor, element);
-        return;
-    };
-    let node = AnyNodeRef::from(element);
-    if visitor.enter_node(node).is_traverse() {
-        visitor.visit_expr(&interpolation.expression);
-        if let Some(spec) = &interpolation.format_spec {
-            let spec_node = AnyNodeRef::from(spec.as_ref());
-            if visitor.enter_node(spec_node).is_traverse() {
-                for part in &spec.elements {
-                    visitor.visit_interpolated_string_element(part);
-                }
-            }
-            visitor.leave_node(spec_node);
+    fn from((worker, visitor): (&'a W, &'a mut V)) -> Self {
+        Self {
+            cells: worker,
+            instruments: worker.instruments(),
+            spelling: (),
+            output: visitor,
         }
     }
-    visitor.leave_node(node);
 }
-
-impl<I: Instruments, N: NodeServicePort, Voc: NameBatchServicePort> WriteNode
-    for IdentifierWriter<I, N, Voc>
+impl<'a, W: NodeServicePort<Recorder = I>, I, V, O> From<(&'a W, &'a V, &'a mut O)>
+    for NodeService<&'a W, &'a I, &'a V, &'a mut O>
 {
-    fn identifier_rows(
-        &self,
-        syntax: &SyntaxFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<IdentifierRow>,
-    ) {
+    fn from((worker, spelling, output): (&'a W, &'a V, &'a mut O)) -> Self {
+        Self {
+            cells: worker,
+            instruments: worker.instruments(),
+            spelling,
+            output,
+        }
+    }
+}
+impl<'t, N, I, V: SourceOrderVisitor<'t>> InterpolationServicePort<'t>
+    for NodeService<&N, &I, (), &mut V>
+{
+    fn visit_element(&mut self, element: &'t InterpolatedStringElement) {
+        let visitor = &mut *self.output;
+        let InterpolatedStringElement::Interpolation(interpolation) = element else {
+            source_order::walk_interpolated_string_element(visitor, element);
+            return;
+        };
+        let node = AnyNodeRef::from(element);
+        if visitor.enter_node(node).is_traverse() {
+            visitor.visit_expr(&interpolation.expression);
+            if let Some(spec) = &interpolation.format_spec {
+                let spec_node = AnyNodeRef::from(spec.as_ref());
+                if visitor.enter_node(spec_node).is_traverse() {
+                    for part in &spec.elements {
+                        visitor.visit_interpolated_string_element(part);
+                    }
+                }
+                visitor.leave_node(spec_node);
+            }
+        }
+        visitor.leave_node(node);
+    }
+}
+impl<I: Instruments, N: NodeServicePort, Voc: NameBatchServicePort, O: Rows<IdentifierRow>>
+    WriteNodeServicePort for NodeService<&N, &I, &Voc, &mut O>
+{
+    fn identifier_rows(&mut self, syntax: &SyntaxFile<'_>, words: &mut Dictionary) {
         /// One row of the relation.
         type Row = <Identifier as RelationsItem>::Row;
         let mark = self.instruments.enter(PointName::from(concat!(
@@ -350,13 +421,14 @@ impl<I: Instruments, N: NodeServicePort, Voc: NameBatchServicePort> WriteNode
             stringify!(IdentifierWriter.identifier_rows)
         )));
         if syntax.completeness.syntax == SyntaxCompleteness::Incomplete {
-            rows.partial(ReportText::from(IDENTIFIERS_INCOMPLETE), Missing::Any);
+            self.output
+                .partial(ReportText::from(IDENTIFIERS_INCOMPLETE), Missing::Any);
         } else {
             for kind in [
                 Kind::Node(TypedNode::Name),
                 Kind::Extra(TypedExtra::Identifier),
             ] {
-                for Numbered { id, node } in self.nodes.nodes_of_kind(syntax, kind) {
+                for Numbered { id, node } in self.cells.nodes_of_kind(syntax, kind) {
                     // An identifier with no name is the parser's stand-in for a missing one, and `*` is no name.
                     let name = if let AnyNodeRef::ExprName(name) = node {
                         name.id.as_str()
@@ -368,11 +440,11 @@ impl<I: Instruments, N: NodeServicePort, Voc: NameBatchServicePort> WriteNode
                     if name.is_empty() || name == EVERYTHING {
                         continue;
                     }
-                    rows.write(Row {
-                        id: self.nodes.node_cell(syntax, id),
+                    self.output.write(Row {
+                        id: self.cells.node_cell(syntax, id),
                         name: self.spelling.word(words, NameText::from(name)),
                         file: syntax.file,
-                        span: self.nodes.span_at(syntax, id),
+                        span: self.cells.span_at(syntax, id),
                     });
                 }
             }
@@ -380,7 +452,7 @@ impl<I: Instruments, N: NodeServicePort, Voc: NameBatchServicePort> WriteNode
             // table's list by kind does not hold: each by its place after the file's own nodes.
             let tree = syntax.tree;
             let first = tree.segments.first().map_or(tree.nodes.len(), |segment| {
-                usize::from(self.nodes.index_of(segment.first))
+                usize::from(self.cells.index_of(segment.first))
             });
             for (place, node) in tree.nodes.iter().enumerate().skip(first) {
                 let name = if let AnyNodeRef::ExprName(name) = node {
@@ -393,15 +465,15 @@ impl<I: Instruments, N: NodeServicePort, Voc: NameBatchServicePort> WriteNode
                 if name.is_empty() || name == EVERYTHING {
                     continue;
                 }
-                let id = self.nodes.table_id(
+                let id = self.cells.table_id(
                     tree.segments,
                     Position::from(u32::try_from(place).unwrap_or(u32::MAX)),
                 );
-                rows.write(Row {
-                    id: self.nodes.node_cell(syntax, id),
+                self.output.write(Row {
+                    id: self.cells.node_cell(syntax, id),
                     name: self.spelling.word(words, NameText::from(name)),
                     file: syntax.file,
-                    span: self.nodes.span_at(syntax, id),
+                    span: self.cells.span_at(syntax, id),
                 });
             }
         }

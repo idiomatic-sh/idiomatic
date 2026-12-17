@@ -1,6 +1,7 @@
 //! The `name_facts` service: free functions over the names the parser's nodes write. The dotted name of an expression, what an import binds and names, what a decorator and a class base name, the name an argument hands on, and
 //! how a parameter takes its argument.
-use super::interface::{NameFacts, WriteNameFacts};
+use super::interface::{CallArgumentServicePort, NameFactsServicePort, NameSyntaxServicePort};
+use super::types::NameFactsInputs;
 use super::types::{Decoration, ImportedName};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::interface::NameBatchServicePort;
@@ -17,10 +18,20 @@ use crate::domain::unresolved_names::constants::DOT;
 use crate::domain::unresolved_names::types::{Dottedness, Unresolved};
 use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, Expr, Parameter};
 use ruff_text_size::Ranged as _;
-use ryo_language::{
-    CallArgument, CallArgumentRow, Dictionary, Element, Instruments, Integer, NameText, Offset,
-    ParameterKind, PointName, Position, RelationsItem, Rows, Symbol,
-};
+use ryo_language::CallArgument;
+use ryo_language::CallArgumentRow;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::ParameterKind;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::Symbol;
 
 /// The place of a parameter that takes its argument one way.
 const fn place(
@@ -37,17 +48,13 @@ const fn place(
     }
 }
 
-/// The `name_facts` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct NameFactsService;
-
-impl NameFacts for NameFactsService {
+impl<I, Source, O> NameSyntaxServicePort for NameFactsService<I, Source, O> {
     fn dotted(&self, expression: &Expr, dotted_name: &mut TextBuffer) -> Dottedness {
         if let Expr::Name(name) = expression {
             dotted_name.0.push_str(name.id.as_str());
             Dottedness::Dotted
         } else if let Expr::Attribute(attribute) = expression {
-            if NameFactsService.dotted(&attribute.value, dotted_name) == Dottedness::Other {
+            if self.dotted(&attribute.value, dotted_name) == Dottedness::Other {
                 return Dottedness::Other;
             }
             dotted_name.0.push_str(DOT);
@@ -66,10 +73,10 @@ impl NameFacts for NameFactsService {
             if matches!(&*subscript.slice, Expr::NumberLiteral(_)) {
                 Dottedness::Other
             } else {
-                NameFactsService.dotted(&subscript.value, dotted_name)
+                self.dotted(&subscript.value, dotted_name)
             }
         } else {
-            NameFactsService.dotted(expression, dotted_name)
+            self.dotted(expression, dotted_name)
         };
         match named {
             Dottedness::Dotted => None,
@@ -95,28 +102,28 @@ impl NameFacts for NameFactsService {
 
 /// Projects name facts with the worker's node reader and instruments.
 #[derive(Debug)]
-pub(crate) struct CallArgumentWriter<I, G, Voc> {
-    /// Worker-selected spelling operations.
-    spelling: Voc,
-    /// Worker-selected node access.
-    nodes: G,
+pub(super) struct NameFactsService<I, Source, O = ()> {
+    /// Selected inputs or a borrow of the worker owning them.
+    arguments: Source,
     /// Worker-selected recorder.
     instruments: I,
+    /// Bound row destination for the requested projection.
+    rows: O,
 }
 
-impl<Voc: NameBatchServicePort, I, G> CallArgumentWriter<I, G, Voc> {
+impl<Voc: NameBatchServicePort, I: Instruments, G> NameFactsService<I, NameFactsInputs<G, Voc>> {
     /// Bind the projection at worker construction.
-    pub(crate) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
+    pub(super) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
         Self {
-            spelling,
-            nodes,
+            arguments: NameFactsInputs { spelling, nodes },
             instruments,
+            rows: (),
         }
     }
 }
 
-impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteNameFacts
-    for CallArgumentWriter<I, G, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> NameFactsServicePort
+    for NameFactsService<I, NameFactsInputs<G, Voc>>
 {
     fn imported<'b>(
         &self,
@@ -124,10 +131,11 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteNameFac
         id: Position,
         names: &'b mut TextBuffer,
     ) -> Option<ImportedName<'b>> {
-        let AnyNodeRef::Alias(alias) = self.nodes.node_at(file, id)? else {
+        let AnyNodeRef::Alias(alias) = self.arguments.nodes.node_at(file, id)? else {
             return None;
         };
         let from = match self
+            .arguments
             .nodes
             .node_at(file, Element::from((file.table, id)).parent)
         {
@@ -175,7 +183,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteNameFac
         id: Position,
         names: &'b mut TextBuffer,
     ) -> Option<Decoration<'b>> {
-        let AnyNodeRef::Decorator(decorator) = self.nodes.node_at(file, id)? else {
+        let AnyNodeRef::Decorator(decorator) = self.arguments.nodes.node_at(file, id)? else {
             return None;
         };
         names.0.clear();
@@ -185,7 +193,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteNameFac
             None
         };
         let target = called.map_or(&decorator.expression, |call| call.func.as_ref());
-        let known = NameFactsService.dotted(target, names) == Dottedness::Dotted;
+        let known = self.dotted(target, names) == Dottedness::Dotted;
         if !known {
             names.0.clear();
         }
@@ -195,9 +203,9 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteNameFac
             let open = Offset::from(call.arguments.start().to_u32().saturating_add(1));
             let close = Offset::from(call.arguments.end().to_u32().saturating_sub(1));
             if close >= open {
-                names
-                    .0
-                    .push_str(<&str>::from(self.nodes.text_between(file, open, close)));
+                names.0.push_str(<&str>::from(
+                    self.arguments.nodes.text_between(file, open, close),
+                ));
             }
         }
         let (name, arguments) = names.0.split_at_checked(split)?;
@@ -210,16 +218,16 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteNameFac
     fn parameter_place(&self, file: &SyntaxFile<'_>, id: Position) -> Option<ParameterPlace> {
         let mut holder = Element::from((file.table, id)).parent;
         if matches!(
-            self.nodes.node_at(file, holder),
+            self.arguments.nodes.node_at(file, holder),
             Some(AnyNodeRef::ParameterWithDefault(_))
         ) {
             holder = Element::from((file.table, holder)).parent;
         }
-        let AnyNodeRef::Parameters(parameters) = self.nodes.node_at(file, holder)? else {
+        let AnyNodeRef::Parameters(parameters) = self.arguments.nodes.node_at(file, holder)? else {
             return None;
         };
         let callable = Element::from((file.table, holder)).parent;
-        let is = |parameter: &Parameter| self.nodes.id_of(parameter) == Some(id);
+        let is = |parameter: &Parameter| self.arguments.nodes.id_of(parameter) == Some(id);
         let mut ordinal = 0_i64;
         for each in &parameters.posonlyargs {
             if is(&each.parameter) {
@@ -283,6 +291,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteNameFac
 
     fn decorator_ordinal(&self, file: &SyntaxFile<'_>, id: Position) -> Integer {
         let decorators = match self
+            .arguments
             .nodes
             .node_at(file, Element::from((file.table, id)).parent)
         {
@@ -292,25 +301,47 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteNameFac
         };
         let ordinal = decorators
             .iter()
-            .position(|each| self.nodes.id_of(each) == Some(id))
+            .position(|each| self.arguments.nodes.id_of(each) == Some(id))
             .unwrap_or(0);
         Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX))
     }
 
-    fn call_argument_rows(
-        &self,
-        syntax: &SyntaxFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<CallArgumentRow>,
-    ) {
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    type Arguments<'a, O: Rows<CallArgumentRow> + 'a>
+        = NameFactsService<&'a I, &'a Self, &'a mut O>
+    where
+        Self: 'a;
+}
+impl<'a, I: Instruments, Worker: NameFactsServicePort<Recorder = I>, O>
+    From<(&'a Worker, &'a mut O)> for NameFactsService<&'a I, &'a Worker, &'a mut O>
+{
+    fn from((worker, rows): (&'a Worker, &'a mut O)) -> Self {
+        Self {
+            arguments: worker,
+            instruments: worker.instruments(),
+            rows,
+        }
+    }
+}
+
+impl<I: Instruments, G: NodeServicePort, V: NameBatchServicePort, O: Rows<CallArgumentRow>>
+    CallArgumentServicePort
+    for NameFactsService<&I, &NameFactsService<I, NameFactsInputs<G, V>>, &mut O>
+{
+    fn call_argument_rows(&mut self, syntax: &SyntaxFile<'_>, words: &mut Dictionary) {
         /// One row of the relation.
         type Row = <CallArgument as RelationsItem>::Row;
+        let worker = self.arguments;
+        let inputs = &worker.arguments;
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(CallArgumentWriter.call_argument_rows)
         )));
-        for Numbered { id, node } in self
+        for Numbered { id, node } in inputs
             .nodes
             .semantic_nodes_of_kind(syntax, Kind::Node(Node::Call))
         {
@@ -322,19 +353,19 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteNameFac
                     ArgOrKeyword::Arg(expression) => expression,
                     ArgOrKeyword::Keyword(keyword) => &keyword.value,
                 };
-                let Some(place) = self.nodes.id_of(expression) else {
+                let Some(place) = inputs.nodes.id_of(expression) else {
                     continue;
                 };
-                let at = self.nodes.table_id(syntax.tree.segments, place);
-                rows.write(Row {
-                    call: self.nodes.node_cell(syntax, id),
+                let at = inputs.nodes.table_id(syntax.tree.segments, place);
+                self.rows.write(Row {
+                    call: inputs.nodes.node_cell(syntax, id),
                     position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
-                    expression: self.nodes.node_cell(syntax, at),
-                    passes: NameFactsService
+                    expression: inputs.nodes.node_cell(syntax, at),
+                    passes: self
                         .passed(expression)
-                        .map_or(Symbol::NO_SYMBOL, |name| self.spelling.word(words, name)),
+                        .map_or(Symbol::NO_SYMBOL, |name| inputs.spelling.word(words, name)),
                     file: syntax.file,
-                    span: self.nodes.span_at(syntax, at),
+                    span: inputs.nodes.span_at(syntax, at),
                 });
             }
         }

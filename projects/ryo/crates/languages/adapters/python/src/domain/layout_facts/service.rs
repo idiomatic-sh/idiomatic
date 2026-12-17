@@ -1,5 +1,7 @@
 //! The `layout_facts` service: implementation of `LayoutFactsServicePort` over the tokens of a walked file.
 use super::interface::LayoutFactsServicePort;
+use super::interface::LayoutScanServicePort;
+use super::types::LayoutFactsInputs;
 use super::types::{FileLines, IndentationRegion, LinePlace, LinkIndex};
 use crate::domain::model_lexical::constants::NO_NODE;
 use crate::domain::node::interface::NodeServicePort;
@@ -7,32 +9,41 @@ use crate::domain::node::types::SyntaxFile;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::token_links::interface::TokenLinksServicePort;
+use crate::domain::token_links::interface::TokenScanServicePort as _;
 use crate::domain::token_links::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSpan, Count, Element, FileSummary, Instruments, Integer, Offset, PointName, Position,
-    SyntaxCompleteness,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::author::types::SyntaxCompleteness;
 
 /// Python token layout and indentation services.
 #[derive(Debug)]
-pub(super) struct LayoutFactsService<I, G, L> {
-    /// Syntax node access selected by the provider.
-    nodes: G,
-    /// Worker-bound token scanner.
-    links: L,
+pub(super) struct LayoutFactsService<I, Source, Out = ()> {
+    /// Worker inputs or a borrow of the selected worker.
+    source: Source,
     /// Kit selected by the provider.
     instruments: I,
+    /// Destination borrowed by a bound projection.
+    emit: Out,
 }
 
-impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsService<I, G, L> {
+impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort>
+    LayoutFactsService<I, LayoutFactsInputs<G, L>>
+{
     /// Binds the measuring kit at link time.
     #[must_use = "returns an indentation scanner"]
     pub(super) const fn new(nodes: G, links: L, instruments: I) -> Self {
         Self {
-            nodes,
-            links,
+            source: LayoutFactsInputs { nodes, links },
             instruments,
+            emit: (),
         }
     }
 
@@ -106,14 +117,16 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
     fn linked(&self, index: &LinkIndex, column: &[Position], id: Position) -> Option<Position> {
         let place = u32::from(id).checked_sub(u32::from(index.first))?;
         column
-            .get(usize::from(self.nodes.index_of(Position::from(place))))
+            .get(usize::from(
+                self.source.nodes.index_of(Position::from(place)),
+            ))
             .copied()
             .filter(|found| *found != NO_NODE)
     }
 }
 
 impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsServicePort
-    for LayoutFactsService<I, G, L>
+    for LayoutFactsService<I, LayoutFactsInputs<G, L>>
 {
     fn tokens<'f>(
         &self,
@@ -121,7 +134,7 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
     ) -> impl Iterator<Item = TokenAt> + use<'f, I, G, L> {
         let table = file.table;
         let from = u32::try_from(usize::from(FileSummary::from(table).nodes)).unwrap_or(u32::MAX);
-        let to = u32::from(self.nodes.own_end(file));
+        let to = u32::from(self.source.nodes.own_end(file));
         (from..to).filter_map(move |id| {
             let pos = Position::from(id);
             match syntax_types::kind_of(Element::from((table, pos)).kind) {
@@ -131,23 +144,19 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
         })
     }
 
-    fn token_links<F>(
-        &self,
-        file: &SyntaxFile<'_>,
-        stack: &mut Vec<Opener>,
-        each: &mut F,
-    ) -> Pairing
-    where
-        F: FnMut(TokenLink),
-    {
-        self.links.scan(self.tokens(file), stack, each)
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
     }
-
+    type Scan<'a, Out: FnMut(TokenLink) + 'a>
+        = LayoutFactsService<&'a I, &'a Self, &'a mut Out>
+    where
+        Self: 'a;
     fn link_index(&self, file: &SyntaxFile<'_>, stack: &mut Vec<Opener>, index: &mut LinkIndex) {
         let first =
             u32::try_from(usize::from(FileSummary::from(file.table).nodes)).unwrap_or(u32::MAX);
-        let places = usize::from(self.nodes.index_of(Position::from(
-            u32::from(self.nodes.own_end(file)).saturating_sub(first),
+        let places = usize::from(self.source.nodes.index_of(Position::from(
+            u32::from(self.source.nodes.own_end(file)).saturating_sub(first),
         )));
         index.first = Position::from(first);
         for column in [
@@ -161,7 +170,8 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
         }
         let put = |column: &mut Vec<Position>, at: Position, linked_to: Position| {
             if let Some(slot) = column.get_mut(usize::from(
-                self.nodes
+                self.source
+                    .nodes
                     .index_of(Position::from(u32::from(at).saturating_sub(first))),
             )) {
                 *slot = linked_to;
@@ -173,7 +183,7 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
             &mut index.pair,
             &mut index.around,
         );
-        index.pairing = self.token_links(file, stack, &mut |link| match link.kind {
+        index.pairing = Self::Scan::from((self, &mut |link: TokenLink| match link.kind {
             LinkKind::Next => {
                 put(next, link.source, link.target);
                 put(previous, link.target, link.source);
@@ -183,7 +193,8 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
                 put(pair, link.target, link.source);
             }
             LinkKind::Enclosing => put(around, link.source, link.target),
-        });
+        }))
+        .token_links(file, stack);
     }
 
     fn links_from(&self, index: &LinkIndex, id: Position) -> impl Iterator<Item = TokenLink> {
@@ -323,5 +334,27 @@ impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort> LayoutFactsSe
         let status = self.scan(file, regions, open);
         self.instruments.leave(mark, &[]);
         status
+    }
+}
+
+impl<'a, I: Instruments, Worker: LayoutFactsServicePort<Recorder = I>, Out>
+    From<(&'a Worker, &'a mut Out)> for LayoutFactsService<&'a I, &'a Worker, &'a mut Out>
+{
+    fn from((worker, emit): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            source: worker,
+            instruments: worker.instruments(),
+            emit,
+        }
+    }
+}
+
+impl<I: Instruments, G: NodeServicePort, L: TokenLinksServicePort, Out: FnMut(TokenLink)>
+    LayoutScanServicePort
+    for LayoutFactsService<&I, &LayoutFactsService<I, LayoutFactsInputs<G, L>>, &mut Out>
+{
+    fn token_links(&mut self, file: &SyntaxFile<'_>, stack: &mut Vec<Opener>) -> Pairing {
+        let worker = self.source;
+        L::Scan::from((&worker.source.links, &mut *self.emit)).scan(worker.tokens(file), stack)
     }
 }

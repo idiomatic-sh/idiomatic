@@ -16,7 +16,7 @@ use crate::steps::types::RelationInput;
 ///
 /// A provider cannot borrow the whole frame in place of the writer.
 ///
-/// ```compile_fail,E0277,E0271
+/// ```compile_fail,E0277
 /// use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 /// use ryo_operators::run::types::FileBuffers;
 /// use ryo_symbols::intern::types::Dictionary;
@@ -27,6 +27,24 @@ use crate::steps::types::RelationInput;
 ///     symbols: &mut Dictionary,
 /// ) {
 ///     let _ = P::Fill::from((inputs, frame, symbols));
+/// }
+/// ```
+///
+/// A valid write loan for another store cannot replace this provider’s writer.
+///
+/// ```compile_fail,E0271
+/// use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
+/// use ryo_operators::worker_write::interface::WorkerWriteServicePort;
+/// use ryo_symbols::intern::types::Dictionary;
+/// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+/// fn replace<S, T, P, W>(inputs: &mut P, writes: W, symbols: &mut Dictionary)
+/// where
+///     S: WorkerTablesServicePort,
+///     T: WorkerTablesServicePort,
+///     P: PlanInputsServicePort<S>,
+///     W: WorkerWriteServicePort<Store = T>,
+/// {
+///     let _ = P::Fill::from((inputs, writes, symbols));
 /// }
 /// ```
 pub trait RelationFillServicePort {

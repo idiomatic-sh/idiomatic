@@ -13,7 +13,11 @@ use instrumentation::Off;
 
 #[test]
 fn views_follow_file_shadowing_and_request_cleanup_through_loans() {
-    let mut frame = super::factory::new(Store::<false>::default(), Off);
+    let mut frame = super::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     let node = 0.into();
     let seed = TestTable::from_rows(&test_dispatch::numeric_shape(1), &[&[41], &[23]]);
     let driver = builder::evaluator(Off);

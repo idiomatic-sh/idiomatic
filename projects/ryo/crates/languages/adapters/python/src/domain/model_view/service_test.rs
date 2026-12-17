@@ -1,35 +1,41 @@
 //! The `view` service's cases: which parts of the model one ask builds.
-use super::interface::BuildModel as _;
-use super::types::{Built, ModelBuilder, ModelPart, PartState, SemanticModel};
+use super::interface::{BindingPasses, ModelViewServicePort};
+use super::types::{Built, ModelPart, PartState, SemanticModel};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort as _;
 use crate::domain::model::types::{BindingAction, BindingSchedule, BindingStep};
-use crate::domain::model_declarations::interface::BindingScopes;
-use crate::domain::model_declarations::types::DeclarationsBuilder;
+use crate::domain::model_declarations::interface::BindingScopesServicePort;
+
 use crate::domain::model_definitions::interface::ModelDefinitionsServicePort as _;
-use crate::domain::model_definitions::types::{DefinitionModel, DefinitionsBuilder};
+use crate::domain::model_definitions::types::DefinitionModel;
 use crate::domain::model_flow::types::FlowState;
-use crate::domain::model_lexical::interface::ModelLexical;
-use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::domain::model_lexical::interface::{BuildLexicalServicePort, ModelLexicalServicePort};
 use crate::domain::model_lexical::types::{
-    ImportOrigin, LexicalBuilder, LexicalModel, NodeClass, ScopeForm, SyntaxForm, TypedTree,
+    ImportOrigin, LexicalModel, NodeClass, ScopeForm, SyntaxForm, TypedTree,
 };
-use crate::domain::model_names::interface::{FindName, InternNames};
+use crate::domain::model_names::interface::FindNameServicePort;
 use crate::domain::model_names::types::{NameCode, NameTable};
-use crate::domain::model_resolution::interface::{ModelResolutionServicePort as _, ResolveName};
-use crate::domain::model_resolution::types::ResolutionBuilder;
-use crate::domain::model_schedule::interface::ModelSchedule;
-use crate::domain::model_schedule::types::ScheduleSource;
-use crate::domain::model_view::interface::SemanticsAccess as _;
-use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::fixtures::model_view;
-use crate::outbound::syntax::fixtures::model_view::{IndexedModel, ModelFixture};
-use ruff_python_ast::AnyNodeRef;
-use ryo_language::{
-    ByteSpan, Count, FileId, Instruments, MeasurementCount, NameText, OutcomeName, PointName,
-    Position,
+use crate::domain::model_resolution::interface::{
+    ModelResolutionServicePort as _, ResolveNameServicePort,
 };
+
+use crate::domain::model_schedule::interface::ModelScheduleServicePort;
+use crate::domain::model_schedule::types::ScheduleSource;
+
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::fixtures::library as model_view;
+use crate::outbound::syntax::fixtures::library::{IndexedModel, ModelFixture};
+use ruff_python_ast::AnyNodeRef;
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::NameText;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
 use ryo_replay::PointProbe;
 use std::cell::Cell;
 use std::sync::Arc;
@@ -212,7 +218,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(input: Input) -> Value {
+fn subject(service: &impl ModelViewServicePort, input: Input) -> Value {
     let parts = match input {
         Request::Standard(parts) => parts,
         Request::SelectedLookups => return with_lookups(),
@@ -225,28 +231,44 @@ fn subject(input: Input) -> Value {
     let mut model = SemanticModel::default();
     let mut state = Built::default();
     model_view::viewed(
-        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit)),
         "x = y\n",
         FileId::from(0),
         &mut |view| {
             for part in parts {
-                crate::domain::model_view::factory::new(&crate::factory::model_lookups(
-                    ModelLexicalService,
-                    QuietKit,
-                ))
-                .built(&mut model, &mut state, *part, view.tree);
+                service.built(&mut model, &mut state, *part, view.tree);
             }
         },
     );
     (state, model.schedule.steps.len())
 }
 
+fn check(service: &impl ModelViewServicePort) {
+    assert_eq!(
+        subject(
+            service,
+            Request::Standard(&[ModelPart::Lexical, ModelPart::Nothing, ModelPart::Lexical])
+        ),
+        (
+            Built {
+                lexical: PartState::Ready,
+                ..PENDING
+            },
+            0
+        )
+    );
+}
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service =
+        crate::fixtures::contracts::model_lookups(crate::fixtures::contracts::scopes(), QuietKit)
+            .builder();
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// A linked provider that deliberately omits the file's name actions.
+#[derive(Clone)]
 struct SelectedSchedule<'a> {
     /// Calls for one file across repeated demands.
     calls: &'a Cell<usize>,
@@ -254,7 +276,7 @@ struct SelectedSchedule<'a> {
     action: Option<BindingAction>,
 }
 
-impl ModelSchedule for SelectedSchedule<'_> {
+impl ModelScheduleServicePort for SelectedSchedule<'_> {
     fn build(&self, model: &mut BindingSchedule, source: ScheduleSource<'_, '_, '_>) {
         self.calls.set(self.calls.get().saturating_add(1));
         model.annotations = source.timing;
@@ -324,35 +346,43 @@ fn with_schedule(action: Option<BindingAction>, expected: FlowState) -> Value {
     let mut state = Built::default();
     let calls = Cell::new(0);
     let probe = FlowProbe::default();
-    let bound = crate::domain::model_view::factory::new(&crate::factory::model_lookups(
-        ModelLexicalService,
+    let bound = crate::fixtures::contracts::model_lookups(
+        crate::fixtures::contracts::scopes(),
         probe.clone(),
-    ));
-    let custom = ModelBuilder {
-        lexical: bound.lexical,
-        declarations: bound.declarations,
-        definitions: bound.definitions,
-        resolution: bound.resolution,
-        schedule: SelectedSchedule {
+    );
+    let custom = crate::domain::model_view::factory::new(
+        BindingPasses {
+            lexical: bound.lexical_pass(),
+            declarations: bound
+                .declarations_pass(bound.lexical.clone(), bound.declarations.clone()),
+            definitions: bound.definitions_pass(
+                bound.lexical.clone(),
+                bound.declarations.clone(),
+                bound.names.clone(),
+            ),
+            resolution: bound.resolution_pass(bound.lexical.clone(), bound.resolution.clone()),
+        },
+        SelectedSchedule {
             calls: &calls,
             action,
         },
-        flow: bound.flow,
-        names: bound.names,
-        routing: bound.routing,
-        instruments: probe.clone(),
-    };
+        bound.flow(),
+        bound.names.clone(),
+        bound.definitions.clone(),
+        probe.clone(),
+    );
     model_view::viewed(
-        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit)),
         "x = y\n",
         FileId::from(0),
         &mut |view| {
             let mut standard = SemanticModel::default();
             let mut original = Built::default();
-            crate::domain::model_view::factory::new(&crate::factory::model_lookups(
-                ModelLexicalService,
+            crate::fixtures::contracts::model_lookups(
+                crate::fixtures::contracts::scopes(),
                 QuietKit,
-            ))
+            )
+            .builder()
             .built(&mut standard, &mut original, ModelPart::Flow, view.tree);
             assert_eq!(standard.flow.reads.len(), 1);
             custom.built(&mut model, &mut state, ModelPart::Lexical, view.tree);
@@ -372,9 +402,10 @@ fn with_schedule(action: Option<BindingAction>, expected: FlowState) -> Value {
 }
 
 /// Distinct positions make bypass of any one of the three policies observable.
+#[derive(Clone)]
 struct SelectedPosition(Position);
 
-impl BindingScopes for SelectedPosition {
+impl BindingScopesServicePort for SelectedPosition {
     fn binding_scope(
         &self,
         _model: &LexicalModel,
@@ -385,7 +416,7 @@ impl BindingScopes for SelectedPosition {
         self.0
     }
 }
-impl ResolveName for SelectedPosition {
+impl ResolveNameServicePort for SelectedPosition {
     fn resolve(
         &self,
         _model: &DefinitionModel,
@@ -409,50 +440,55 @@ impl LexicalProbe {
     }
 }
 
-impl ModelLexical for LexicalProbe {
-    type Builder<I: Instruments, N: InternNames> = LexicalBuilder<I, Self, N>;
+impl BuildLexicalServicePort for LexicalProbe {
+    fn build(&self, model: &mut LexicalModel, names: &mut NameTable, tree: TypedTree<'_, '_>) {
+        let _previous = self.0.fetch_add(1, Ordering::SeqCst);
+        crate::fixtures::contracts::scopes().build(model, names, tree);
+    }
+}
 
+impl ModelLexicalServicePort for LexicalProbe {
     fn index_of(&self, at: Position) -> Count {
         let _previous = self.0.fetch_add(1, Ordering::SeqCst);
-        ModelLexicalService.index_of(at)
+        crate::fixtures::contracts::scopes().index_of(at)
     }
     fn id_of<'a>(&self, node: impl Into<AnyNodeRef<'a>>) -> Position {
-        ModelLexicalService.id_of(node)
+        crate::fixtures::contracts::scopes().id_of(node)
     }
     fn parent_of(&self, tree: TypedTree<'_, '_>, at: Position) -> Position {
-        ModelLexicalService.parent_of(tree, at)
+        crate::fixtures::contracts::scopes().parent_of(tree, at)
     }
     fn subtree_end_of(&self, tree: TypedTree<'_, '_>, at: Position) -> Position {
-        ModelLexicalService.subtree_end_of(tree, at)
+        crate::fixtures::contracts::scopes().subtree_end_of(tree, at)
     }
     fn span_of(&self, tree: TypedTree<'_, '_>, at: Position) -> ByteSpan {
-        ModelLexicalService.span_of(tree, at)
+        crate::fixtures::contracts::scopes().span_of(tree, at)
     }
     fn node_at<'a>(&self, tree: TypedTree<'_, 'a>, at: Position) -> Option<AnyNodeRef<'a>> {
         let _previous = self.0.fetch_add(1, Ordering::SeqCst);
-        ModelLexicalService.node_at(tree, at)
+        crate::fixtures::contracts::scopes().node_at(tree, at)
     }
     fn entry<T>(&self, column: &[T], at: Position) -> T
     where
         T: Copy + Default,
     {
         let _previous = self.0.fetch_add(1, Ordering::SeqCst);
-        ModelLexicalService.entry(column, at)
+        crate::fixtures::contracts::scopes().entry(column, at)
     }
     fn put<T>(&self, column: &mut [T], at: Position, value: T) {
-        ModelLexicalService.put(column, at, value);
+        crate::fixtures::contracts::scopes().put(column, at, value);
     }
     fn scope_at(&self, model: &LexicalModel, at: Position) -> Position {
-        ModelLexicalService.scope_at(model, at)
+        crate::fixtures::contracts::scopes().scope_at(model, at)
     }
     fn name_of(&self, model: &LexicalModel, at: Position) -> NameCode {
-        ModelLexicalService.name_of(model, at)
+        crate::fixtures::contracts::scopes().name_of(model, at)
     }
     fn scope_form(&self, class: NodeClass) -> Option<ScopeForm> {
-        ModelLexicalService.scope_form(class)
+        crate::fixtures::contracts::scopes().scope_form(class)
     }
     fn syntax_form(&self, class: NodeClass) -> SyntaxForm {
-        ModelLexicalService.syntax_form(class)
+        crate::fixtures::contracts::scopes().syntax_form(class)
     }
     fn opened(
         &self,
@@ -462,14 +498,15 @@ impl ModelLexical for LexicalProbe {
         name: NameCode,
         origin: Option<ImportOrigin>,
     ) {
-        ModelLexicalService.opened(model, tree, at, name, origin);
+        crate::fixtures::contracts::scopes().opened(model, tree, at, name, origin);
     }
 }
 
 /// Return a distinctive code only when asked for the undotted head of an import.
+#[derive(Clone)]
 struct ImportHead;
 
-impl FindName for ImportHead {
+impl FindNameServicePort for ImportHead {
     fn find(&self, _table: &NameTable, text: NameText<'_>) -> Option<NameCode> {
         (<&str>::from(text) == "package").then_some(NameCode(47))
     }
@@ -479,38 +516,31 @@ fn with_lookups() -> Value {
     let declarations = LexicalProbe::default();
     let definitions = LexicalProbe::default();
     let resolution = LexicalProbe::default();
-    let bound = crate::domain::model_view::factory::new(&crate::factory::model_lookups(
-        ModelLexicalService,
+    let bound =
+        crate::fixtures::contracts::model_lookups(crate::fixtures::contracts::scopes(), QuietKit);
+    let custom = crate::domain::model_view::factory::new(
+        BindingPasses {
+            lexical: bound.lexical_pass(),
+            declarations: bound
+                .declarations_pass(declarations.clone(), SelectedPosition(Position::from(31))),
+            definitions: bound.definitions_pass(
+                definitions.clone(),
+                SelectedPosition(Position::from(32)),
+                ImportHead,
+            ),
+            resolution: bound
+                .resolution_pass(resolution.clone(), SelectedPosition(Position::from(33))),
+        },
+        bound.schedule(),
+        bound.flow(),
+        bound.names.clone(),
+        bound.definitions.clone(),
         QuietKit,
-    ));
-    let custom = ModelBuilder {
-        lexical: bound.lexical,
-        declarations: DeclarationsBuilder {
-            lexical: declarations.clone(),
-            binding_scopes: SelectedPosition(Position::from(31)),
-            instruments: QuietKit,
-        },
-        definitions: DefinitionsBuilder {
-            lexical: definitions.clone(),
-            declarations: SelectedPosition(Position::from(32)),
-            names: ImportHead,
-            instruments: QuietKit,
-        },
-        resolution: ResolutionBuilder {
-            lexical: resolution.clone(),
-            resolution: SelectedPosition(Position::from(33)),
-            instruments: QuietKit,
-        },
-        schedule: bound.schedule,
-        flow: bound.flow,
-        names: bound.names,
-        routing: bound.routing,
-        instruments: QuietKit,
-    };
+    );
     let mut model = SemanticModel::default();
     let mut state = Built::default();
     model_view::viewed(
-        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit)),
         "x = 1\ndel x\nx\nimport package.library\n",
         FileId::from(0),
         &mut |view| {
@@ -550,14 +580,15 @@ fn nested_lookups() -> Value {
 
     let probe = LexicalProbe::default();
     let point = PointProbe::new(POINT);
-    let lookups = crate::factory::model_lookups(probe.clone(), point.worker().at_point(POINT));
-    let builder = crate::domain::model_view::factory::new(&lookups);
-    let facts = crate::factory::lexical_facts(
+    let lookups =
+        crate::fixtures::contracts::model_lookups(probe.clone(), point.worker().at_point(POINT));
+    let builder = lookups.builder();
+    let facts = crate::fixtures::contracts::lexical_facts(
         crate::fixtures::contracts::spelling(),
-        crate::domain::node::factory::new(),
+        crate::fixtures::contracts::nodes(),
         &lookups,
     );
-    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit));
     let parsed = model_view::module(crate::fixtures::contracts::REBIND, fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));
@@ -577,7 +608,7 @@ fn nested_lookups() -> Value {
         Some(target)
     );
     assert_eq!(probe.take_calls(), 1);
-    let name = ModelLexicalService.name_of(&model.lexical, occurrence);
+    let name = crate::fixtures::contracts::scopes().name_of(&model.lexical, occurrence);
     let single = point
         .verify_once(|| {
             lookups.resolution.resolve(

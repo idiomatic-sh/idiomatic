@@ -1,174 +1,87 @@
 //! Unit tests for the public `ryo_python` factory and point vocabulary.
+use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
+use crate::fixtures::contract::{Sample, SelectedFixture};
 use crate::settings::{PythonTargetVersion, Settings};
 use crate::types::PythonPoint;
-use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
-use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{
-    CellsService, DiagnosticRowsService, Dictionaries, FileTrees, FixedNamesError, Function,
-    Instruments, LanguageBuild, LanguageName, LanguageRegistration, MeasurementCount, NumberedWalk,
-    OrdinaryRegistration, OutcomeName, PointName, ProjectDependencies,
-    ProjectInputsServicePort as _, ProjectUse, RegistrationServicePort, SymbolTableService,
-    TextRoles, WalkEngine as _, WalkFactoryServicePort, WalkSelection,
-};
+use ryo_language::Function;
+use ryo_language::PointName;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::types::ProjectUse;
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort as LanguageRegistration;
+use ryo_replay::PointProbe;
+use std::cell::Cell;
 #[cfg(not(bless))]
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// Quiet `Instruments` implementation for root entry tests.
-#[derive(Clone, Copy, Debug, Default)]
-struct QuietInstruments;
+use crate::fixtures::contracts;
+use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
 
-impl Instruments for QuietInstruments {
-    type Start = ();
+#[cfg(test)]
+#[path = "../tests/support/provider/fixtures.rs"]
+pub(crate) mod observe;
 
-    fn enter(&self, _point: PointName) -> Self::Start {}
-
-    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
-
-    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-/// Capturing `LanguageRegistration` for default and custom parser settings.
-struct CapturingRegistrar<T> {
-    /// File storage selected for this provider.
+/// Track selection by a custom registrar across multiple target versions.
+struct CapturingRegistrar<T, S> {
     trees: T,
-    /// Registered language names in call order.
-    names: Vec<LanguageName>,
-    /// Project usage flag observed from each registered walk.
-    project_uses: Vec<ProjectUse>,
+    table: S,
+    selected: Cell<usize>,
 }
-
-/// Inputs held until the provider commits its registration.
-type RegistrationInputs<'a, W, P, T> = (
-    &'a mut CapturingRegistrar<T>,
-    LanguageName,
-    LanguageBuild,
-    W,
-    P,
-);
-
-/// Retain the concrete walk and project together with the test registrar.
-struct PendingRegistration<'a, W, P, T>(RegistrationInputs<'a, W, P, T>);
-
-impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<'a, W, P, T> {
-    fn from(inputs: RegistrationInputs<'a, W, P, T>) -> Self {
-        Self(inputs)
-    }
-}
-
-impl<I: Instruments, T: FileTrees> LanguageRegistration<I> for CapturingRegistrar<T> {
+impl<
+    T: FileTrees,
+    S: TokenWordsServicePort<Table: Send + Sync + 'static> + Clone + Send + Sync + 'static,
+> LanguageRegistration for CapturingRegistrar<T, S>
+{
     type Trees = T;
+    type Table = S;
     fn trees(&self) -> &T {
         &self.trees
     }
-    type Table = SymbolTableService;
-    fn symbol_table(&self) -> Self::Table {
-        SymbolTableService
-    }
-    type Registered = LanguageName;
-    type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
-    where
-        Self: 'a,
-        F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: Dictionaries<Instruments = I>,
-        P: ProjectEngine + 'static;
-}
-
-impl<I: Instruments, F, P, D, T: FileTrees> RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
-where
-    F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: Dictionaries<Instruments = I>,
-    P: ProjectEngine + 'static,
-{
-    type Registered = LanguageName;
-
-    fn register(self) -> Self::Registered {
-        let (registrar, name, _build, walk, _project) = self.0;
-        registrar.names.push(name.clone());
-        registrar.project_uses.push(walk.uses_project());
-        name
+    fn symbol_table(&self) -> S {
+        self.selected.set(self.selected.get() + 1);
+        self.table.clone()
     }
 }
 
-/// Link both registration policies through the caller's selected trees.
-fn register<R>(settings: Settings, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
-where
-    R: LanguageRegistration<QuietInstruments>,
-{
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietInstruments);
-    let words = dictionaries.clone();
-    let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let project = QuietInstruments;
-    let dependencies = ryo_language::factory::new(WalkSelection {
-        instruments: QuietInstruments,
-        project: move || ProjectDependencies {
-            files: ryo_language::factory::new(project).files(),
-            context: ryo_language::factory::new(project).context(),
-        },
-        worker: move |observer| TextRoles {
-            dictionaries: words.clone(),
-            lookup: lookup.clone(),
-            cells: CellsService,
-            source: (),
-            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
-            relations: settings,
-        },
-    })
-    .registration();
-    crate::factory::new(QuietInstruments, dependencies, dictionaries, registrar)
-}
-
-#[test]
-fn ordinary_registration_accepts_default_and_custom_settings() {
-    let default_connection = register(
+fn ordinary_registration_accepts_default_and_custom_settings() -> Result<(), FixedNamesError> {
+    for settings in [
         Settings::default(),
-        &mut OrdinaryRegistration(
-            SymbolTableService,
-            ryo_language::testing::trees::factory::new(QuietInstruments),
-        ),
-    )
-    .expect("default factory::new must succeed");
-    assert_eq!(default_connection.name().as_ref(), "python");
+        Settings::new(PythonTargetVersion::Py312),
+    ] {
+        let language =
+            contracts::linked(QuietKit, QuietKit, settings, &contracts::ordinary(QuietKit))?;
+        assert_eq!(language.as_ref().identity.name.as_ref(), "python");
+    }
 
-    let settings = Settings::new(PythonTargetVersion::Py312);
-    let custom_connection = register(
-        settings,
-        &mut OrdinaryRegistration(
-            SymbolTableService,
-            ryo_language::testing::trees::factory::new(QuietInstruments),
-        ),
-    )
-    .expect("factory::new with Py312 must succeed");
-    assert_eq!(custom_connection.name().as_ref(), "python");
+    Ok(())
 }
 
-#[test]
-fn custom_registrar_receives_project_reads_for_both_settings() {
-    let mut registrar = CapturingRegistrar {
-        trees: ryo_language::testing::trees::factory::new(QuietInstruments),
-        names: Vec::new(),
-        project_uses: Vec::new(),
+fn custom_registrar_receives_project_reads_for_both_settings() -> Result<(), FixedNamesError> {
+    let registrar = CapturingRegistrar {
+        trees: ryo_provider_fixtures::trees(QuietKit),
+        table: ryo_language::author::concepts::token_words::factory::new(
+            contracts::table(QuietKit),
+            QuietKit,
+        ),
+        selected: Cell::new(0),
     };
-    let default_name =
-        register(Settings::default(), &mut registrar).expect("factory::new must succeed");
-    assert_eq!(default_name.as_ref(), "python");
+    for settings in [
+        Settings::default(),
+        Settings::new(PythonTargetVersion::Py310),
+    ] {
+        let before = registrar.selected.get();
+        let language = contracts::linked(QuietKit, QuietKit, settings, &registrar)?;
+        assert_eq!(language.as_ref().identity.name.as_ref(), "python");
+        assert_eq!(language.as_ref().walk.uses_project(), ProjectUse::Reads);
+        assert!(registrar.selected.get() > before);
+    }
 
-    let settings = Settings::new(PythonTargetVersion::Py310);
-    let custom_name =
-        register(settings, &mut registrar).expect("factory::new with Py310 must succeed");
-    assert_eq!(custom_name.as_ref(), "python");
-
-    assert_eq!(registrar.names.len(), 2_usize);
-    assert_eq!(
-        registrar.project_uses,
-        vec![ProjectUse::Reads, ProjectUse::Reads]
-    );
+    Ok(())
 }
 
-#[test]
 fn python_point_maps_every_variant_to_point_name() {
     let names = [
         PointName::from(PythonPoint::WalkSyntax),
@@ -187,7 +100,6 @@ fn python_point_maps_every_variant_to_point_name() {
     }
 }
 
-#[test]
 fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     let bundle = crate::fixtures::expected();
     assert!(
@@ -199,9 +111,7 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
         assert!(u16::from(entry.bits) < u16::MAX);
         assert!(matches!(
             entry.sample,
-            crate::fixtures::contract::Sample::Node(_)
-                | crate::fixtures::contract::Sample::Token(_)
-                | crate::fixtures::contract::Sample::Unread(_)
+            Sample::Node(_) | Sample::Token(_) | Sample::Unread(_)
         ));
     }
     #[cfg(not(bless))]
@@ -245,13 +155,141 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     let text = String::from_utf8_lossy(&raw);
     let slice = crate::fixtures::contract::bytes_of(text.as_ref());
     assert_eq!(<&[u8]>::from(slice).len(), raw.len());
-    assert_ne!(crate::cases::Word::Fails, crate::cases::Word::Rejects);
-    let read = crate::fixtures::contracts::probe(QuietKit, QuietKit)
-        .reading::<Function>("item.py", "def sample():\n    return 1\n");
+    assert_ne!(Word::Fails, Word::Rejects);
+    let point = PointProbe::new("python.walk.syntax");
+    let worker = contracts::probe(point.worker(), point.storage());
+    let read = point
+        .verify_once(|| worker.reading::<Function>("item.py", "def sample():\n    return 1\n"))
+        .expect("one syntax walk on the worker kit");
     assert_eq!(read.rows.len(), 1_usize);
     assert_eq!(read.rows.first().map(Vec::len), Some(4_usize));
     let walked = crate::outbound::syntax::fixtures::library::walk()("x = 1\n");
     assert_ne!(walked.len(), 0_usize);
-    let diffs = crate::outbound::syntax::fixtures::library::oracle()("x = 1\n");
-    assert_eq!(diffs.len(), 0_usize);
+    let dump = include_str!("../tests/fixtures/standard/function.ast");
+    let source = include_str!("../tests/fixtures/relations/function/input.py");
+    let mut functions =
+        contracts::probe(QuietKit, QuietKit).reading::<Function>("function/input.py", source);
+    let oracle = crate::outbound::syntax::fixtures::library::oracle();
+    // The node table groups decorated functions by node kind. Compare the CPython
+    // preorder against source order, preserving duplicates and nested definitions.
+    functions
+        .rows
+        .sort_by(|left, right| left.last().cmp(&right.last()));
+    let diffs = oracle(dump, &functions.rows);
+    functions.rows.reverse();
+    assert_ne!(oracle(dump, &functions.rows).len(), 0_usize);
+    assert!(diffs.is_empty(), "{diffs:?}");
+}
+
+fn malformed_and_unsupported_declarations_fail_without_a_default() {
+    for text in [
+        "# parse_options: not-json\nx = 1\n",
+        "# parse_options: []\nx = 1\n",
+        "# parse_options: {\"target-version\":\"3.13\",\"target-version\":\"3.14\"}\n",
+        "# parse_options: {\"target-version\": null}\n",
+        "# parse_options: {\"target-version\": 313}\n",
+        "# parse_options: {\"target-version\": \"9.9\"}\n",
+        "# parse_options {\"target-version\": \"3.13\"}\n",
+        "# parse_options: {}\n# parse_options: {}\n",
+    ] {
+        let Err(err) = crate::fixtures::select(text, QuietKit) else {
+            panic!("malformed parse_options must be rejected: {text}");
+        };
+        assert!(
+            !err.is_empty(),
+            "rejection must carry a diagnostic for {text}"
+        );
+    }
+    for text in ["x = 1\n", "# parse_options: {}\nx = 1\n"] {
+        assert!(
+            matches!(
+                crate::fixtures::select(text, QuietKit),
+                Ok(SelectedFixture::Inherit)
+            ),
+            "absent target must return Inherit for {text:?}"
+        );
+    }
+}
+
+fn every_pinned_target_has_an_explicit_configuration() {
+    for minor in 7_u8..=15_u8 {
+        let source = format!("# parse_options: {{\"target-version\": \"3.{minor}\"}}\n");
+        match crate::fixtures::select(&source, QuietKit) {
+            Ok(SelectedFixture::Configured(selected)) => {
+                assert_eq!(
+                    <&str>::from(selected.language.as_ref().walk.configuration_identity()),
+                    format!("python-target=3.{minor}")
+                );
+            }
+            Ok(SelectedFixture::Inherit) => {
+                panic!("expected explicit target for 3.{minor}")
+            }
+            Err(error) => panic!("expected valid target for 3.{minor}, got {error}"),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Input {
+    Ordinary,
+    Custom,
+    Names,
+    Fixtures,
+    InvalidSettings,
+    TargetVersions,
+}
+type Value = ();
+type Failure = FixedNamesError;
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("ordinary_registration_accepts_default_and_custom_settings"),
+        word: Word::Succeeds,
+        input: || Input::Ordinary,
+        expect: Expect::Value(()),
+    },
+    Case {
+        name: CaseName("custom_registrar_receives_project_reads_for_both_settings"),
+        word: Word::Succeeds,
+        input: || Input::Custom,
+        expect: Expect::Value(()),
+    },
+    Case {
+        name: CaseName("python_point_maps_every_variant_to_point_name"),
+        word: Word::Succeeds,
+        input: || Input::Names,
+        expect: Expect::Value(()),
+    },
+    Case {
+        name: CaseName("fixtures_bundle_covers_every_kind_and_reads_fixture_bytes"),
+        word: Word::Succeeds,
+        input: || Input::Fixtures,
+        expect: Expect::Value(()),
+    },
+    Case {
+        name: CaseName("malformed_and_unsupported_declarations_fail_without_a_default"),
+        word: Word::Succeeds,
+        input: || Input::InvalidSettings,
+        expect: Expect::Value(()),
+    },
+    Case {
+        name: CaseName("every_pinned_target_has_an_explicit_configuration"),
+        word: Word::Succeeds,
+        input: || Input::TargetVersions,
+        expect: Expect::Value(()),
+    },
+];
+fn subject(input: Input) -> Result<Value, Failure> {
+    match input {
+        Input::Ordinary => ordinary_registration_accepts_default_and_custom_settings()?,
+        Input::Custom => custom_registrar_receives_project_reads_for_both_settings()?,
+        Input::Names => python_point_maps_every_variant_to_point_name(),
+        Input::Fixtures => fixtures_bundle_covers_every_kind_and_reads_fixture_bytes(),
+        Input::InvalidSettings => malformed_and_unsupported_declarations_fail_without_a_default(),
+        Input::TargetVersions => every_pinned_target_has_an_explicit_configuration(),
+    }
+    Ok(())
+}
+#[test]
+fn succeeds() {
+    cases::run(CASES, Word::Succeeds, subject);
 }

@@ -104,3 +104,15 @@ operation = "fill.expression_shape.key"
 point = "symbols.intern"
 calls = 2
 counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape.key"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

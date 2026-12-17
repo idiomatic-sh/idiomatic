@@ -4,7 +4,10 @@ use super::super::fixtures::contract::Source;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::{contracts, relations};
-use ryo_language::{Missing, PartialRows, TokenLink};
+use ryo_language::Missing;
+use ryo_language::TokenLink;
+use ryo_language::connection::types::PartialOrigin;
+use ryo_language::connection::types::PartialRows;
 use ryo_replay::{KeySlot, PointProbe};
 
 type Input = Source;
@@ -33,6 +36,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             Source::Partial(
                 "(",
                 PartialRows {
+                    origin: PartialOrigin::Unspecified,
                     cause: "python-token-link-incomplete".to_owned().into(),
                     missing: Missing::Any,
                 },

@@ -3,17 +3,16 @@ use super::interface::StringAnnotationsServicePort;
 use super::types::FormSource;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_view::types::{Built, FormImports, QualifiedPath, SemanticModel};
 use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
 use crate::domain::node::types::{AnnotationSeed, StringSite};
+use crate::fixtures as syntax_files;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::syntax_files;
-use crate::outbound::syntax::fixtures::model_view;
-use crate::outbound::syntax::fixtures::model_view::{IndexedModel, ModelFixture};
+use crate::outbound::syntax::fixtures::library as model_view;
+use crate::outbound::syntax::fixtures::library::{IndexedModel, ModelFixture};
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{FileId, Position};
+use ryo_language::FileId;
+use ryo_language::Position;
 
 /// A source, and where its strings stand by their syntax alone.
 type Input = (&'static str, AnnotationSeed);
@@ -67,24 +66,27 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(asked: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     syntax_files::with_file(asked.0, &mut |file| {
-        let aliases: Vec<Position> = NodeService
+        let aliases: Vec<Position> = crate::fixtures::contracts::nodes()
             .typed_nodes(file)
             .filter(|each| matches!(each.node, AnyNodeRef::Alias(_)))
             .map(|each| each.id)
             .collect();
         let mut imports = FormImports::default();
-        let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
+        let lookups = crate::fixtures::contracts::model_lookups(
+            crate::fixtures::contracts::scopes(),
+            QuietKit,
+        );
         let annotations = super::factory::new(
-            crate::domain::model_view::factory::new(&lookups),
-            ModelLexicalService,
-            crate::factory::lexical_facts(
+            lookups.builder(),
+            crate::fixtures::contracts::scopes(),
+            crate::fixtures::contracts::lexical_facts(
                 crate::fixtures::contracts::spelling(),
-                NodeService,
+                crate::fixtures::contracts::nodes(),
                 &lookups,
             ),
             crate::domain::semantic_syntax::factory::new(
                 crate::fixtures::contracts::spelling(),
-                NodeService,
+                crate::fixtures::contracts::nodes(),
                 QuietKit,
             ),
             QuietKit,
@@ -99,7 +101,7 @@ fn subject(asked: Input) -> &'static str {
             built: &mut built,
             path: &mut path,
         };
-        let sites = NodeService
+        let sites = crate::fixtures::contracts::nodes()
             .typed_nodes(file)
             .filter(|each| matches!(each.node, AnyNodeRef::ExprStringLiteral(_)))
             .map(|each| StringSite {
@@ -111,7 +113,9 @@ fn subject(asked: Input) -> &'static str {
         let mut hosts = vec![Position::from(0_u32)];
         annotations.type_strings(&mut source, &sites, &mut hosts);
         for host in hosts {
-            shown.push(<&str>::from(NodeService.written(file, host)).to_owned());
+            shown.push(
+                <&str>::from(crate::fixtures::contracts::nodes().written(file, host)).to_owned(),
+            );
         }
         shown.push(format!("model built: {}", built != Built::default()));
     });
@@ -119,7 +123,7 @@ fn subject(asked: Input) -> &'static str {
 }
 
 fn check(service: &impl StringAnnotationsServicePort) {
-    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit));
     let parsed = model_view::module("import typing\nx: 'T'\n", fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let view = indexed.view(&mut fixture, FileId::from(0));
@@ -166,18 +170,19 @@ fn check(service: &impl StringAnnotationsServicePort) {
 
 #[test]
 fn succeeds() {
-    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
+    let lookups =
+        crate::fixtures::contracts::model_lookups(crate::fixtures::contracts::scopes(), QuietKit);
     check(&super::factory::new(
-        crate::domain::model_view::factory::new(&lookups),
-        ModelLexicalService,
-        crate::factory::lexical_facts(
+        lookups.builder(),
+        crate::fixtures::contracts::scopes(),
+        crate::fixtures::contracts::lexical_facts(
             crate::fixtures::contracts::spelling(),
-            NodeService,
+            crate::fixtures::contracts::nodes(),
             &lookups,
         ),
         crate::domain::semantic_syntax::factory::new(
             crate::fixtures::contracts::spelling(),
-            NodeService,
+            crate::fixtures::contracts::nodes(),
             QuietKit,
         ),
         QuietKit,

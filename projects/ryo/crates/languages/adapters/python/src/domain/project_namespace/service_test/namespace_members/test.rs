@@ -1,5 +1,7 @@
 //! Project namespace membership controls independent of successful dependency resolution.
-use super::super::super::interface::ProjectNamespaceServicePort;
+use super::super::super::interface::{
+    NamespaceQueriesServicePort as _, ProjectNamespaceServicePort,
+};
 use super::fixtures;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -11,7 +13,9 @@ use crate::domain::project_namespace::types::{
     NamespaceMemberships,
 };
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{FileId, Offset};
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::author::types::FilePath;
 use std::collections::BTreeSet;
 
 /// Which scenario a row runs.
@@ -196,7 +200,8 @@ fn check(service: &impl ProjectNamespaceServicePort) {
     assert_eq!(service.imported_roots(&[None, Some(note)]), roots);
     let search = [fixtures::path("src")];
     assert_eq!(
-        service.candidates(Some(&search), &roots, |_| Some(EntryPresence::Absent)),
+        fixtures::bound(service, |_: &FilePath, _| Some(EntryPresence::Absent))
+            .candidates(Some(&search), &roots),
         ["src/pkg", "src/pkg.py", "src/pkg.pyi"].map(fixtures::path)
     );
     let expected = NamespaceMemberships {
@@ -210,16 +215,12 @@ fn check(service: &impl ProjectNamespaceServicePort) {
         incomplete_notes: vec![FileId::from(0)],
     };
     assert_eq!(
-        service.memberships(
-            Some(&search),
-            &roots,
-            vec![FileId::from(0)],
-            |path, shape| {
-                Some(EntryPresence::from(
-                    shape == EntryShape::File && path.as_ref() == "src/pkg.pyi",
-                ))
-            }
-        ),
+        fixtures::bound(service, |path: &FilePath, shape: EntryShape| {
+            Some(EntryPresence::from(
+                shape == EntryShape::File && path.as_ref() == "src/pkg.pyi",
+            ))
+        })
+        .memberships(Some(&search), &roots, vec![FileId::from(0)]),
         expected
     );
 }

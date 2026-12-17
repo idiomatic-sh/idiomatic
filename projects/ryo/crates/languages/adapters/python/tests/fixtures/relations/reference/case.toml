@@ -13,7 +13,7 @@ roles = ["expected"]
 sha256 = "26f58602b711b09d9d45455ce4f17820fcaad8e14a45035c59b4568dede1c6b2"
 
 [[files]]
-path = "occurrence.txt"
+path = "key.occurrence.txt"
 roles = ["input"]
 sha256 = "e6c21e8d260fe71882debdb339d2402a2ca7648529bc2303f48649bce0380017"
 
@@ -142,5 +142,17 @@ counts = {}
 [[points]]
 operation = "fill.reference.key"
 point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "relations.cells.encode-row"
+calls = 15
+counts = {}
+
+[[points]]
+operation = "fill.reference.key"
+point = "relations.cells.encode-row"
 calls = 1
 counts = {}

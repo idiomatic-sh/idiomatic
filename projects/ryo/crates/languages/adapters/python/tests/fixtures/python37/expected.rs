@@ -1,6 +1,6 @@
 // PEP 695 type alias statements are unsupported in 3.7. The diagnostic
 // covers only the `type` keyword and leaves the syntax tree intact.
-use super::super::contract::{
+use super::super::reading::{
     Expected, SyntaxErrorExpectedRow, expected_rows, file, name, node, span,
 };
 

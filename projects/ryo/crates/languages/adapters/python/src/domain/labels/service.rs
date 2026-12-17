@@ -1,7 +1,9 @@
 //! Publish Python field names in their stable element-table order.
 use super::interface::LabelsServicePort;
 use super::types::Field;
-use ryo_language::{FieldNames, Instruments, NameText};
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use strum::IntoEnumIterator as _;
 
 /// Worker-local vocabulary measurement.

@@ -4,14 +4,13 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::expression_types::types::{BasicType, Resolution};
 use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
 use crate::domain::nodes::types::Node;
+use crate::fixtures as syntax_files;
+use crate::fixtures::SyntaxFixture;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::syntax_files;
-use crate::fixtures::syntax_files::SyntaxFixture;
 use ruff_python_ast::{AnyNodeRef, PySourceType};
 use ruff_python_parser::ParseOptions;
-use ryo_language::FileTrees;
+use ryo_language::TreesServicePort as FileTrees;
 
 /// A source.
 type Input = &'static str;
@@ -51,10 +50,19 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     syntax_files::with_file(source, &mut |file| {
         let mut types = Vec::new();
-        super::factory::new(NodeService, QuietKit).resolutions(file, &mut types);
-        for numbered in NodeService.typed_nodes(file) {
+        super::factory::new(
+            crate::fixtures::contracts::nodes(),
+            crate::domain::literal_facts::factory::new(
+                crate::fixtures::contracts::spelling(),
+                crate::fixtures::contracts::nodes(),
+                QuietKit,
+            ),
+            QuietKit,
+        )
+        .resolutions(file, &mut types);
+        for numbered in crate::fixtures::contracts::nodes().typed_nodes(file) {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node
-                && let Some(found) = NodeService
+                && let Some(found) = crate::fixtures::contracts::nodes()
                     .id_of(&*statement.value)
                     .and_then(|id| types.get(usize::try_from(u32::from(id)).unwrap_or(usize::MAX)))
             {
@@ -70,7 +78,7 @@ fn check(service: &impl TypeFactsServicePort) {
     let source = "1\n";
     let parsed =
         ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
-    let table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let walked = SyntaxFixture::new(source, parsed.syntax(), table);
     let file = walked.file();
     let integer = Resolution::Atom(BasicType::Integer);
@@ -93,7 +101,12 @@ fn check(service: &impl TypeFactsServicePort) {
 #[test]
 fn succeeds() {
     check(&super::factory::new(
-        crate::domain::node::factory::new(),
+        crate::fixtures::contracts::nodes(),
+        crate::domain::literal_facts::factory::new(
+            crate::fixtures::contracts::spelling(),
+            crate::fixtures::contracts::nodes(),
+            QuietKit,
+        ),
         QuietKit,
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));

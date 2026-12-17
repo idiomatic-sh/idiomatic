@@ -8,10 +8,14 @@ use crate::domain::module_context::types::{ModuleDecision, ModuleIdentity};
 use crate::fixtures::contract as fixtures_contract;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::module_context::interface::ModuleContextOutboundPort as _;
-use ryo_language::{
-    DependencyFingerprint, GivenProjectInventory, ProjectDependencyState, ProjectError,
-    ProjectInventoryCompleteness, Repository, RootPath, ToolMessage,
-};
+use ryo_language::author::types::DependencyFingerprint;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ProjectDependencyState;
+use ryo_language::author::types::ProjectInventoryCompleteness;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::errors::ProjectError;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -117,14 +121,18 @@ fn disk_root_init_py() -> Result<Value, Failure> {
         "consulted present markers must carry non-zero content fingerprints"
     );
     assert_eq!(
-        fixtures_contract::module_context()
-            .directory_presence(&req, &ryo_language::FilePath::from("pkg".to_owned())),
+        fixtures_contract::module_context().directory_presence(
+            &req,
+            &ryo_language::author::types::FilePath::from("pkg".to_owned())
+        ),
         Some(crate::domain::project_namespace::types::EntryPresence::Present),
         "existing directory on disk must report Present"
     );
     assert_eq!(
-        fixtures_contract::module_context()
-            .directory_presence(&req, &ryo_language::FilePath::from("absent_dir".to_owned())),
+        fixtures_contract::module_context().directory_presence(
+            &req,
+            &ryo_language::author::types::FilePath::from("absent_dir".to_owned())
+        ),
         Some(crate::domain::project_namespace::types::EntryPresence::Absent),
         "missing directory on disk must report Absent for REQ-LANGUAGES-8 child probe pruning"
     );

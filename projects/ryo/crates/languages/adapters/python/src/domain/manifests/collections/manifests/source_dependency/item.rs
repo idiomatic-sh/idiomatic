@@ -9,7 +9,7 @@ pub(crate) struct SourceDependencyItem;
 // The files are linked from the imports the parse noted of each and the packages the manifests declared. An import that names a module
 // of the repository no file is makes the relation read in part at its file; an import of a module outside the repository is no row.
 ryo_language::reads! {
-    SourceDependencyItem => ryo_language::SourceDependency, manifests(Linked) |input, symbols|
+    SourceDependencyItem => ryo_language::SourceDependency, manifests(Linked) |input, symbols, _kit, worker|
     model linked: Linked = (Some(input.derived)) {
         each (&linked.unresolved) as unresolved {
             partial_at unresolved.file, format!("`{}` {}", unresolved.written.0, crate::domain::links::constants::UNRESOLVED_CAUSE).as_str() => ryo_language::Missing::Any;
@@ -19,7 +19,7 @@ ryo_language::reads! {
                 source: value(link.source),
                 target: value(link.target),
                 span: value(ryo_language::ByteSpan { start: link.start, end: link.end }),
-                written: value(symbols.intern_manifest(ryo_language::NameText::from(link.written.0.as_ref()))),
+                written: value(worker.intern(symbols, ryo_language::NameText::from(link.written.0.as_ref()))),
             }
         }
     }

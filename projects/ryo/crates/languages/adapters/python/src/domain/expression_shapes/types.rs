@@ -14,3 +14,9 @@ pub(crate) struct ShapeMember {
 /// An operator or name that contributes to the structural expression key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ShapeToken(pub(crate) Token);
+
+/// Operations selected for one worker.
+pub(super) struct ExpressionShapesInputs<N> {
+    /// Selected nodes.
+    pub(super) nodes: N,
+}

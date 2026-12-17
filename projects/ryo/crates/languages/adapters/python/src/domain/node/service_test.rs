@@ -8,13 +8,19 @@ use crate::domain::node::types::Numbered;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::fixtures::SyntaxFixture;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::syntax_files::SyntaxFixture;
-use crate::fixtures::{contracts, syntax_files};
+use crate::fixtures::{self as syntax_files, contracts};
 use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::{AnyNodeRef, Expr, PySourceType, Stmt};
 use ruff_python_parser::ParseOptions;
-use ryo_language::{ByteSpan, CellWord, Count, FileTrees, NameText, Offset, Position};
+use ryo_language::ByteSpan;
+use ryo_language::CellWord;
+use ryo_language::Count;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreesServicePort as FileTrees;
 
 mod coordinates;
 
@@ -109,7 +115,7 @@ fn check(service: &impl NodeServicePort) {
     let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
     );
     let file = fixture.file();
     let [module, assignment, target, value] = file.nodes else {
@@ -226,7 +232,10 @@ fn check_round_trips(service: &impl NodeServicePort) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new());
-    let service = super::factory::new();
+    check(&super::factory::new(
+        ryo_provider_fixtures::cells(QuietKit),
+        QuietKit,
+    ));
+    let service = super::factory::new(ryo_provider_fixtures::cells(QuietKit), QuietKit);
     cases::run(CASES, Word::Succeeds, |input| subject(&service, input));
 }

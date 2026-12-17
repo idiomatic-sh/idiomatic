@@ -8,16 +8,19 @@ use crate::domain::constant_numbers::types::{
     Binary64, ExactInteger, NumberKey, NumericState, RealKey,
 };
 use crate::domain::model::types::{KeyClass, KeyTable, KeyTableState, TextBuffer};
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
+use crate::fixtures as syntax_files;
+use crate::fixtures::SyntaxFixture;
+use crate::fixtures::contract::KeyObservation;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::key_storage::KeyObservation;
-use crate::fixtures::syntax_files;
-use crate::fixtures::syntax_files::SyntaxFixture;
 use ruff_python_ast::{AnyNodeRef, PySourceType};
 use ruff_python_parser::ParseOptions;
-use ryo_language::{Count, Dictionaries, FileTrees, FrozenDictionary, PointName, Position};
+use ryo_language::Count;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::TreesServicePort as FileTrees;
 use std::cell::Cell;
 
 /// A source.
@@ -78,14 +81,16 @@ fn subject(input: Input) -> Result<Value, Failure> {
     syntax_files::with_file(source, &mut |file| {
         let mut index = KeyTable::default();
         let mut words = Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &ryo_provider_fixtures::dictionaries(QuietKit),
             &FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
         let state = super::factory::new(
             crate::fixtures::contracts::spelling(),
-            NodeService,
+            crate::fixtures::contracts::nodes(),
             crate::domain::constant_numbers::factory::new(QuietKit),
+            ryo_language::author::concepts::keys::factory::new(QuietKit),
+            crate::domain::model::factory::new(QuietKit),
             QuietKit,
         )
         .keyed(
@@ -97,19 +102,24 @@ fn subject(input: Input) -> Result<Value, Failure> {
             },
         );
         assert_eq!(state, KeyTableState::Whole);
-        for numbered in NodeService.typed_nodes(file) {
+        for numbered in crate::fixtures::contracts::nodes().typed_nodes(file) {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node {
-                let class = NodeService.id_of(&*statement.value).and_then(|id| {
-                    index
-                        .classes
-                        .get(usize::try_from(u32::from(id)).unwrap_or(usize::MAX))
-                        .copied()
-                        .flatten()
-                });
+                let class = crate::fixtures::contracts::nodes()
+                    .id_of(&*statement.value)
+                    .and_then(|id| {
+                        index
+                            .classes
+                            .get(usize::try_from(u32::from(id)).unwrap_or(usize::MAX))
+                            .copied()
+                            .flatten()
+                    });
                 shown.push(class.map_or_else(
                     || "-".to_owned(),
                     |found| {
-                        <&str>::from(NodeService.written(file, found.representative)).to_owned()
+                        <&str>::from(
+                            crate::fixtures::contracts::nodes().written(file, found.representative),
+                        )
+                        .to_owned()
                     },
                 ));
             }
@@ -127,18 +137,16 @@ fn refused_pending() -> Failure {
     ));
     syntax_files::with_file("1\n2\n3\n", &mut |file| {
         let mut words = Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &ryo_provider_fixtures::dictionaries(QuietKit),
             &FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
         let state = super::factory::new(
-            crate::domain::model_names::factory::new(
-                ModelNamesService,
-                ryo_language::testing::dictionaries::factory::new(probe.clone()),
-                probe.clone(),
-            ),
-            NodeService,
+            crate::fixtures::contracts::names(probe.clone()),
+            crate::fixtures::contracts::nodes(),
             crate::domain::constant_numbers::factory::new(probe.clone()),
+            ryo_language::author::concepts::keys::factory::new(probe.clone()),
+            crate::domain::model::factory::new(probe.clone()),
             probe.clone(),
         )
         .keyed(
@@ -156,14 +164,16 @@ fn refused_pending() -> Failure {
     let mut one = KeyTable::default();
     syntax_files::with_file("x\ny\n3\n", &mut |file| {
         let mut words = Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &ryo_provider_fixtures::dictionaries(QuietKit),
             &FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
         let state = super::factory::new(
             crate::fixtures::contracts::spelling(),
-            NodeService,
+            crate::fixtures::contracts::nodes(),
             crate::domain::constant_numbers::factory::new(QuietKit),
+            ryo_language::author::concepts::keys::factory::new(QuietKit),
+            crate::domain::model::factory::new(QuietKit),
             QuietKit,
         )
         .keyed(
@@ -214,7 +224,7 @@ fn check(service: &impl KeyFactsServicePort) {
     let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
     );
     let file = fixture.file();
     let mut index = KeyTable::default();
@@ -246,18 +256,22 @@ fn check(service: &impl KeyFactsServicePort) {
 fn succeeds() {
     check(&super::factory::new(
         crate::fixtures::contracts::spelling(),
-        crate::domain::node::factory::new(),
+        crate::fixtures::contracts::nodes(),
         crate::domain::constant_numbers::factory::new(QuietKit),
+        ryo_language::author::concepts::keys::factory::new(QuietKit),
+        crate::domain::model::factory::new(QuietKit),
         QuietKit,
     ));
     let calls = Cell::new(0);
     check(&super::factory::new(
         crate::fixtures::contracts::spelling(),
-        crate::domain::node::factory::new(),
+        crate::fixtures::contracts::nodes(),
         ObservedNumbers {
             inner: crate::domain::constant_numbers::factory::new(QuietKit),
             calls: &calls,
         },
+        ryo_language::author::concepts::keys::factory::new(QuietKit),
+        crate::domain::model::factory::new(QuietKit),
         QuietKit,
     ));
     assert_eq!(calls.get(), 1);
@@ -278,18 +292,16 @@ fn preflight() -> Failure {
     ));
     syntax_files::with_file("1\n2\n", &mut |file| {
         let mut words = Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &ryo_provider_fixtures::dictionaries(QuietKit),
             &FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
         let state = super::factory::new(
-            crate::domain::model_names::factory::new(
-                ModelNamesService,
-                ryo_language::testing::dictionaries::factory::new(probe.clone()),
-                probe.clone(),
-            ),
-            NodeService,
+            crate::fixtures::contracts::names(probe.clone()),
+            crate::fixtures::contracts::nodes(),
             crate::domain::constant_numbers::factory::new(probe.clone()),
+            ryo_language::author::concepts::keys::factory::new(probe.clone()),
+            crate::domain::model::factory::new(probe.clone()),
             probe.clone(),
         )
         .keyed(
@@ -305,6 +317,9 @@ fn preflight() -> Failure {
     probe.check();
     assert_eq!(index.classes.len(), 0);
     assert_eq!(index.pending.len(), 0);
-    assert_eq!(index.index, ryo_language::RetainedKeyIndex::default());
+    assert_eq!(
+        index.index,
+        ryo_language::author::concepts::keys::types::RetainedKeyIndex::default()
+    );
     index.state
 }

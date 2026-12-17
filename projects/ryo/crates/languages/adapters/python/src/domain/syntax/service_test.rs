@@ -1,5 +1,5 @@
 //! Unit tests for `domain::syntax`: kind bit round-tripping and unique kind names.
-use super::{service, types};
+use super::types;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::{Category, Node};
@@ -7,11 +7,22 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::types::FixedCatalog;
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{
-    ByteSlice, CellsService, Count, FieldCode, FieldNames, FileId, FileTrees, FixedNames, NameText,
-    NodeId, Offset, Position, TreeRead, TreeWrite as _, WalkKinds, WalkVocabulary,
-};
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::FixedNames;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::connection::concepts::vocabulary::types::WalkKinds;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_replay::PointProbe;
 use std::collections::BTreeSet;
 
@@ -50,7 +61,7 @@ fn subject(_input: Input) -> Value {
             return format!("duplicate kind bits for {kind:?}");
         }
         if matches!(kind, Kind::Token(_) | Kind::Extra(_))
-            && service::category_of(kind) != Category::Other
+            && Category::from(kind) != Category::Other
         {
             return format!("non-node kind {kind:?} had non-Other category");
         }
@@ -72,7 +83,7 @@ const fn fixed() -> FixedCatalog {
 
 /// Check the selected grammar against the independent provider corpus.
 fn check(service: &impl SyntaxServicePort) {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut tree, Count::from(19_usize));
     let field = FieldCode::from(0_u16);
     let start = Offset::from(0_u32);
@@ -99,11 +110,8 @@ fn check(service: &impl SyntaxServicePort) {
     let point = PointProbe::new(name);
     let reader = super::factory::new(
         point.worker().at_point(name),
-        CellsService,
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-            point.worker().at_point(name),
-        ))
-        .clone(),
+        ryo_provider_fixtures::cells(point.worker().at_point(name)),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(point.worker().at_point(name))).clone(),
         crate::domain::labels::factory::new(point.worker().at_point(name)),
         fixed(),
     );
@@ -140,8 +148,8 @@ fn check(service: &impl SyntaxServicePort) {
 fn succeeds() {
     check(&super::factory::new(
         QuietKit,
-        CellsService,
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        ryo_provider_fixtures::cells(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
         crate::domain::labels::factory::new(QuietKit),
         fixed(),
     ));

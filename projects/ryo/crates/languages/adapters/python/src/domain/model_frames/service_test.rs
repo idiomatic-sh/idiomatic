@@ -1,6 +1,5 @@
 //! The `frames` service's cases, on values alone: what a frame holds of a name after bindings, a deletion and a join.
-use super::interface::{FrameLookup as _, ModelFrames as _};
-use super::service::ModelFramesService;
+use super::interface::ModelFramesServicePort;
 use super::types::{FrameModel, NameAbsence};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -56,8 +55,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject((first, second): Input) -> Value {
-    let frames = ModelFramesService::new(QuietKit);
+fn subject(service: &impl ModelFramesServicePort, (first, second): Input) -> Value {
+    let frames = service;
     let key = NamespaceKey {
         scope: Position::from(0),
         name: NameCode(0),
@@ -92,7 +91,39 @@ fn subject((first, second): Input) -> Value {
     })
 }
 
+fn check(service: &impl ModelFramesServicePort) {
+    let mut model = FrameModel::default();
+    let key = NamespaceKey {
+        scope: Position::from(0),
+        name: NameCode(0),
+    };
+    let parent = service.open(&mut model, None);
+    let value = Position::from(8);
+    service.assign(&mut model, parent, key, value, NameAbsence::Present);
+    let child = service.open(&mut model, Some(parent));
+    assert_eq!(
+        service
+            .lookup(&model, child, key)
+            .map(|found| found.absence),
+        Some(NameAbsence::Present)
+    );
+    service.delete(&mut model, child, key);
+    assert_eq!(
+        service
+            .lookup(&model, child, key)
+            .map(|found| found.absence),
+        Some(NameAbsence::Absent)
+    );
+    assert_eq!(
+        service
+            .lookup(&model, parent, key)
+            .map(|found| found.absence),
+        Some(NameAbsence::Present)
+    );
+}
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service = super::factory::new(QuietKit);
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }

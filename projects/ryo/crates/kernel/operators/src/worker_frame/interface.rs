@@ -1,7 +1,8 @@
 //! Worker frame operations that do not expose mutable store access.
-use crate::run::types::{FrameColoring, NodeRows, NodeTable, RunCounts, WordBindingSlot};
+use crate::run::types::{FrameColoring, NodeRows, NodeTable, RunCounts};
 use crate::steps::types::PlanNodeId;
 use crate::worker_write::interface::WorkerWriteServicePort;
+use crate::worker_write::types::WordBindingSlot;
 use ryo_table::table::types::WordMap;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
@@ -15,7 +16,7 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
     /// use ryo_operators::worker_write::interface::WorkerWriteServicePort;
     /// use ryo_table::{worker_tables::interface::WorkerTablesServicePort, table::schema::Shape};
     /// fn prepare<S: WorkerTablesServicePort>(store: S, shape: &Shape) -> S::Prepared {
-    ///     let mut owner = factory::new(store, instrumentation::Off);
+    ///     let mut owner = factory::new(store, instrumentation::Off, ryo_operators::write_policy::factory::new);
     ///     owner.writes().prepare(shape)
     /// }
     /// ```
@@ -25,7 +26,7 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
     /// use ryo_operators::frame_owner::factory;
     /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
     /// fn replace<S: WorkerTablesServicePort>(store: S, other: &mut S) {
-    ///     let mut owner = factory::new(store, instrumentation::Off);
+    ///     let mut owner = factory::new(store, instrumentation::Off, ryo_operators::write_policy::factory::new);
     ///     std::mem::swap(owner.as_mut(), other);
     /// }
     /// ```
@@ -36,7 +37,7 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
     /// use ryo_operators::frame_owner::factory;
     /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
     /// fn replace<S: WorkerTablesServicePort>(store: S, other: &mut S) {
-    ///     let mut owner = factory::new(store, instrumentation::Off);
+    ///     let mut owner = factory::new(store, instrumentation::Off, ryo_operators::write_policy::factory::new);
     ///     std::mem::swap(owner.writes(), other);
     /// }
     /// ```
@@ -48,7 +49,7 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
     /// use ryo_operators::worker_write::interface::WorkerWriteServicePort;
     /// use ryo_table::{worker_tables::interface::WorkerTablesServicePort, table::types::WordMap};
     /// fn rebind<S: WorkerTablesServicePort>(store: S, slot: &S::Validated, map: WordMap) {
-    ///     let mut owner = factory::new(store, instrumentation::Off);
+    ///     let mut owner = factory::new(store, instrumentation::Off, ryo_operators::write_policy::factory::new);
     ///     owner.writes().bind_words(slot, map);
     /// }
     /// ```

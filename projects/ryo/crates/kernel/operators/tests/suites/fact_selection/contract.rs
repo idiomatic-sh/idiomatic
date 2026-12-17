@@ -12,7 +12,10 @@ use std::cell::OnceCell;
 #[test]
 fn retained_fill_ends_with_the_file() {
     let recorder = Recorder::default();
-    check(&factory::new(recorder.clone()));
+    check(&factory::new(
+        recorder.clone(),
+        ryo_operators::write_policy::factory::new,
+    ));
     let snapshot = recorder.snapshot().unwrap();
     let fill = &snapshot.threads[&std::thread::current().id()].points["operators.fill"];
     assert_eq!(fill.calls, 3);
@@ -24,7 +27,11 @@ where
     F: FactSelectionServicePort,
 {
     let mut work = producer::projection(Off, 4, false);
-    let mut frame = frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut frame = frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        ryo_operators::write_policy::factory::new,
+    );
     let shape = work.input.tables[0].shape().clone();
     let source = FactSource {
         program: &work.plan,

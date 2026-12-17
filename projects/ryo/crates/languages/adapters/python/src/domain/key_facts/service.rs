@@ -8,17 +8,21 @@ use crate::domain::constant_numbers::interface::ConstantNumbersServicePort;
 use crate::domain::constant_numbers::types::{
     Binary64, ExactInteger, NumberKey, NumericState, RealKey,
 };
-use crate::domain::model::interface::{Model as _, PrepareKeyTable as _};
-use crate::domain::model::service::ModelService;
+use crate::domain::model::interface::ModelServicePort;
+
 use crate::domain::model::types::{KeyClass, KeyTable, KeyTableState, KeyWord, LiteralKind};
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::{AnyNodeRef, Expr, ExprBinOp, ExprUnaryOp, Number, Operator, UnaryOp};
-use ryo_language::{
-    Count, Instruments, InternedKey, KeyWordPush, Keys as _, KeysService, NameText, PointName,
-    Position,
-};
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::author::concepts::keys::interface::KeysServicePort;
+use ryo_language::author::concepts::keys::types::InternedKey;
+use ryo_language::author::concepts::keys::types::KeyWordPush;
 use std::fmt::{Result as FmtResult, Write as _};
 
 /// A real number with no imaginary part.
@@ -29,47 +33,70 @@ const fn real(value: RealKey) -> NumberKey {
     }
 }
 
-/// Stages one word into the pending key buffer.
-fn push_pending(build: &mut KeyBuild<'_>, word: KeyWord) -> Option<()> {
-    if ModelService.reserve_pending(build.index, Count::from(1_usize)) == KeyTableState::Partial {
-        return None;
-    }
-    build.index.pending.push(word);
-    Some(())
-}
-
-/// Writes the key of a number and answers it.
-fn numbered(build: &mut KeyBuild<'_>, number: NumberKey) -> KeyOutcome {
-    if push_pending(build, KeyWord::Number(number)).is_none() {
-        return KeyOutcome::NotConstant;
-    }
-    KeyOutcome::Numeric(NumericState::Number(number))
-}
-
 /// The `key_facts` concept's implementation.
 #[derive(Debug)]
-pub(super) struct KeyFactsService<I, G, N, Voc> {
+pub(super) struct KeyFactsService<I, G, N, Voc, K, M> {
     /// Worker-selected spelling operations.
     spelling: Voc,
     /// Syntax node access selected by the provider.
     nodes: G,
     /// Python numeric equivalence selected by the worker.
     numbers: N,
+    /// Worker-selected key index operations.
+    keys: K,
+    /// Selected table growth and refusal policy.
+    model: M,
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, N: ConstantNumbersServicePort>
-    KeyFactsService<I, G, N, Voc>
+impl<
+    K: KeysServicePort,
+    M: ModelServicePort,
+    Voc: NameBatchServicePort,
+    I: Instruments,
+    G: NodeServicePort,
+    N: ConstantNumbersServicePort,
+> KeyFactsService<I, G, N, Voc, K, M>
 {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
-    pub(super) const fn new(spelling: Voc, nodes: G, numbers: N, instruments: I) -> Self {
+    pub(super) const fn new(
+        spelling: Voc,
+        nodes: G,
+        numbers: N,
+        keys: K,
+        model: M,
+        instruments: I,
+    ) -> Self {
         Self {
             spelling,
             nodes,
             numbers,
+            keys,
+            model,
             instruments,
         }
+    }
+
+    /// Stages one word into the pending key buffer.
+    fn push_pending(&self, build: &mut KeyBuild<'_>, word: KeyWord) -> Option<()> {
+        if self
+            .model
+            .reserve_pending(build.index, Count::from(1_usize))
+            == KeyTableState::Partial
+        {
+            return None;
+        }
+        build.index.pending.push(word);
+        Some(())
+    }
+
+    /// Writes the key of a number and answers it.
+    fn numbered(&self, build: &mut KeyBuild<'_>, number: NumberKey) -> KeyOutcome {
+        if self.push_pending(build, KeyWord::Number(number)).is_none() {
+            return KeyOutcome::NotConstant;
+        }
+        KeyOutcome::Numeric(NumericState::Number(number))
     }
 
     /// The class of an operand, when it has a key.
@@ -97,7 +124,10 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, N: ConstantN
         value: Option<NameText<'_>>,
     ) -> KeyOutcome {
         let value = value.map(|text| self.spelling.word(build.words, text));
-        if push_pending(build, KeyWord::Literal(kind, value)).is_none() {
+        if self
+            .push_pending(build, KeyWord::Literal(kind, value))
+            .is_none()
+        {
             KeyOutcome::NotConstant
         } else {
             KeyOutcome::Constant
@@ -124,7 +154,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, N: ConstantN
             }
             UnaryOp::Invert | UnaryOp::Not => return KeyOutcome::NotConstant,
         }
-        numbered(build, number)
+        self.numbered(build, number)
     }
 
     /// Writes the key of `real ± imaginary`: a real number and an imaginary literal folded into one complex number.
@@ -162,7 +192,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, N: ConstantN
             return KeyOutcome::NotConstant;
         }
         let imaginary = numbers.to_float(right_number.imaginary);
-        numbered(
+        self.numbered(
             build,
             NumberKey {
                 real: numbers.float_key(numbers.to_float(left.real)),
@@ -171,44 +201,49 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, N: ConstantN
         )
     }
 
+    /// Encode a numeric literal and retain its exact numeric identity when representable.
+    fn literal_number(&self, build: &mut KeyBuild<'_>, literal: &Number) -> KeyOutcome {
+        let numbers = &self.numbers;
+        match literal {
+            Number::Int(integer) => {
+                if let Some(value) = integer.as_u64() {
+                    self.numbered(
+                        build,
+                        real(RealKey::Integer(ExactInteger(i128::from(value)))),
+                    )
+                } else {
+                    build.text.0.clear();
+                    let _written: FmtResult = write!(build.text.0, "{integer}");
+                    let value = self
+                        .spelling
+                        .word(build.words, NameText::from(build.text.0.as_str()));
+                    if self
+                        .push_pending(build, KeyWord::Literal(LiteralKind::Integer, Some(value)))
+                        .is_none()
+                    {
+                        KeyOutcome::NotConstant
+                    } else {
+                        KeyOutcome::Numeric(NumericState::StructuralInteger)
+                    }
+                }
+            }
+            Number::Float(value) => self.numbered(build, real(numbers.float_key(Binary64(*value)))),
+            Number::Complex { real, imag } => self.numbered(
+                build,
+                NumberKey {
+                    real: numbers.float_key(Binary64(*real)),
+                    imaginary: numbers.float_key(Binary64(*imag)),
+                },
+            ),
+        }
+    }
     /// Writes the key of `node` into the key in hand and answers the number it stands for, if any;
     /// `KeyOutcome::NotConstant` for a node that is no constant Python compares by value.
     fn key_words(&self, build: &mut KeyBuild<'_>, node: AnyNodeRef<'_>) -> KeyOutcome {
-        let numbers = &self.numbers;
         if let AnyNodeRef::ExprNumberLiteral(literal_number) = node {
-            match &literal_number.value {
-                Number::Int(integer) => {
-                    if let Some(value) = integer.as_u64() {
-                        numbered(
-                            build,
-                            real(RealKey::Integer(ExactInteger(i128::from(value)))),
-                        )
-                    } else {
-                        build.text.0.clear();
-                        let _written: FmtResult = write!(build.text.0, "{integer}");
-                        let value = self
-                            .spelling
-                            .word(build.words, NameText::from(build.text.0.as_str()));
-                        if push_pending(build, KeyWord::Literal(LiteralKind::Integer, Some(value)))
-                            .is_none()
-                        {
-                            KeyOutcome::NotConstant
-                        } else {
-                            KeyOutcome::Numeric(NumericState::StructuralInteger)
-                        }
-                    }
-                }
-                Number::Float(value) => numbered(build, real(numbers.float_key(Binary64(*value)))),
-                Number::Complex { real, imag } => numbered(
-                    build,
-                    NumberKey {
-                        real: numbers.float_key(Binary64(*real)),
-                        imaginary: numbers.float_key(Binary64(*imag)),
-                    },
-                ),
-            }
+            self.literal_number(build, &literal_number.value)
         } else if let AnyNodeRef::ExprBooleanLiteral(boolean) = node {
-            numbered(
+            self.numbered(
                 build,
                 real(RealKey::Integer(ExactInteger(i128::from(boolean.value)))),
             )
@@ -220,7 +255,10 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, N: ConstantN
             let value = self
                 .spelling
                 .word(build.words, NameText::from(build.text.0.as_str()));
-            if push_pending(build, KeyWord::Literal(LiteralKind::String, Some(value))).is_none() {
+            if self
+                .push_pending(build, KeyWord::Literal(LiteralKind::String, Some(value)))
+                .is_none()
+            {
                 KeyOutcome::NotConstant
             } else {
                 KeyOutcome::Constant
@@ -233,7 +271,10 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, N: ConstantN
             let value = self
                 .spelling
                 .word(build.words, NameText::from(build.text.0.as_str()));
-            if push_pending(build, KeyWord::Literal(LiteralKind::Bytes, Some(value))).is_none() {
+            if self
+                .push_pending(build, KeyWord::Literal(LiteralKind::Bytes, Some(value)))
+                .is_none()
+            {
                 KeyOutcome::NotConstant
             } else {
                 KeyOutcome::Constant
@@ -243,18 +284,21 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, N: ConstantN
         } else if matches!(node, AnyNodeRef::ExprEllipsisLiteral(_)) {
             self.literal(build, LiteralKind::Ellipsis, None)
         } else if let AnyNodeRef::ExprTuple(tuple) = node {
-            if push_pending(build, KeyWord::Tuple).is_none() {
+            if self.push_pending(build, KeyWord::Tuple).is_none() {
                 return KeyOutcome::NotConstant;
             }
             for element in &tuple.elts {
                 let Some(class) = self.class_of(build.index, element) else {
                     return KeyOutcome::NotConstant;
                 };
-                if push_pending(build, KeyWord::Child(class.representative)).is_none() {
+                if self
+                    .push_pending(build, KeyWord::Child(class.representative))
+                    .is_none()
+                {
                     return KeyOutcome::NotConstant;
                 }
             }
-            if push_pending(build, KeyWord::EndTuple).is_none() {
+            if self.push_pending(build, KeyWord::EndTuple).is_none() {
                 KeyOutcome::NotConstant
             } else {
                 KeyOutcome::Constant
@@ -269,8 +313,14 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, N: ConstantN
     }
 }
 
-impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, N: ConstantNumbersServicePort>
-    KeyFactsServicePort for KeyFactsService<I, G, N, Voc>
+impl<
+    K: KeysServicePort,
+    M: ModelServicePort,
+    Voc: NameBatchServicePort,
+    I: Instruments,
+    G: NodeServicePort,
+    N: ConstantNumbersServicePort,
+> KeyFactsServicePort for KeyFactsService<I, G, N, Voc, K, M>
 {
     fn keyed(&self, file: &SyntaxFile<'_>, build: &mut KeyBuild<'_>) -> KeyTableState {
         let mark = self.instruments.enter(PointName::from(concat!(
@@ -278,9 +328,9 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, N: ConstantN
             stringify!(::),
             stringify!(KeyFactsService.keyed)
         )));
-        KeysService.clear_keys(&mut build.index.index);
-        if ModelService
-            .preparer(&self.instruments)
+        self.keys.clear_keys(&mut build.index.index);
+        if self
+            .model
             .prepare_key_table(build.index, Count::from(file.tree.nodes.len()))
             == KeyTableState::Partial
         {
@@ -297,7 +347,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, N: ConstantN
             };
             let mut all_pushed = true;
             for staged in build.index.pending.iter().copied() {
-                if KeysService.push_key_word(&mut build.index.index, staged)
+                if self.keys.push_key_word(&mut build.index.index, staged)
                     == KeyWordPush::IndexPartial
                 {
                     all_pushed = false;
@@ -305,9 +355,9 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, N: ConstantN
             }
             let at = Position::from(u32::try_from(id).unwrap_or(u32::MAX));
             let InternedKey::Representative(representative) =
-                KeysService.intern_key(&mut build.index.index, at)
+                self.keys.intern_key(&mut build.index.index, at)
             else {
-                ModelService.refuse_key_table(build.index);
+                self.model.refuse_key_table(build.index);
                 break;
             };
             if all_pushed && let Some(slot) = build.index.classes.get_mut(id) {

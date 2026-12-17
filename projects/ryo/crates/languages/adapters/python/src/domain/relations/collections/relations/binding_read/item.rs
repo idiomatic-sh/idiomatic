@@ -1,8 +1,10 @@
 //! The `binding_read` relation of the language: every read of a bound name in Python control flow.
-use crate::domain::binding_facts::interface::BindingFactsServicePort;
-use crate::domain::keyed_rows::interface::KeyedRowsServicePort;
-use crate::types::IndexedFile;
-use ryo_language::{BindingRead, FillItem, Instruments, KeyedFillItem};
+use crate::domain::binding_facts::interface::{
+    BindingFactsServicePort, BindingProjectionServicePort as _,
+};
+use crate::domain::keyed_rows::interface::{KeyedProjectionServicePort as _, KeyedRowsServicePort};
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::BindingRead;
 use std::sync::Arc;
 
 /// Reads the `binding_read` rows of one Python file from its syntax tree.
@@ -26,33 +28,11 @@ impl<I, W, K> BindingReadItem<I, W, K> {
     }
 }
 
-impl<I: Instruments, W: BindingFactsServicePort, K: KeyedRowsServicePort> FillItem
-    for BindingReadItem<I, W, K>
-{
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = BindingRead;
-
-    ryo_language::fills! {
-        method BindingReadItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-        ) {
-            self.bindings.binding_read_rows(file, words, rows);
+ryo_language::fills! {
+    BindingReadItem<I, W: BindingFactsServicePort, K: KeyedRowsServicePort> => BindingRead, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            W::Projection::from((owner.bindings.as_ref(),file,rows)).binding_read_rows(words);
         }
-    }
-}
-
-impl<I: Instruments, W: BindingFactsServicePort, K: KeyedRowsServicePort> KeyedFillItem
-    for BindingReadItem<I, W, K>
-{
-    ryo_language::fills! {
-        method BindingReadItem, self, kit = &self.instruments;
-        keys(BindingRead);
-        key(ryo_language::Column::BindingRead(ryo_language::BindingReadColumn::Name)) |file, words, key, rows| {
-            self.keyed.binding_read_rows_of(file, words, key, rows);
+        key(ryo_language::Column::BindingRead(ryo_language::BindingReadColumn::Name)) |file, words, key, rows, owner| {
+            K::Projection::from((owner.keyed.as_ref(),file,rows)).binding_read_rows_of(words, key);
         }
-    }
 }

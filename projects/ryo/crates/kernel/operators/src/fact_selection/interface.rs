@@ -4,6 +4,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::frame_owner::types::FrameLoan;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::types::FileBuffers;
+use crate::write_policy::interface::WritePolicyServicePort;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -11,6 +12,10 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 pub trait FactSelectionServicePort: Sync {
     /// Recorder for the first acquisition of each relation.
     type Kit: Instruments;
+    /// Policy used when the provider is actually needed.
+    type Writes: WritePolicyServicePort<Kit = Self::Kit>;
+    /// Borrow the same write policy across cache misses.
+    fn writes(&self) -> &Self::Writes;
     /// Borrow the recorder chosen alongside the worker.
     fn observer(&self) -> &Self::Kit;
     /// The frame and file are exclusive for the duration of the demand only.

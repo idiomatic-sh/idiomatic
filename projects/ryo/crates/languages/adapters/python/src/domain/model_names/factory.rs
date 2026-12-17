@@ -1,16 +1,18 @@
 //! Bind the vocabulary projection for the worker.
-use super::interface::{ModelNames, NameBatchServicePort};
-use super::service::NameBatchService;
-use ryo_language::{Dictionaries, Instruments};
+use super::interface::ModelNamesServicePort;
+use super::service::ModelNamesService;
+use crate::domain::unresolved_names::interface::UnresolvedNamesServicePort;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
 
 /// Retain the worker's vocabulary and recorder across files.
 pub(crate) fn new<I>(
-    vocabulary: impl ModelNames + Clone + Send + Sync + 'static,
     dictionaries: impl Dictionaries<Instruments = I>,
+    unknowns: impl UnresolvedNamesServicePort + Clone + Send + Sync + 'static,
     instruments: I,
-) -> impl NameBatchServicePort + 'static
+) -> impl ModelNamesServicePort + 'static
 where
     I: Instruments,
 {
-    NameBatchService::new(instruments, vocabulary, dictionaries)
+    ModelNamesService::new(instruments, dictionaries, unknowns)
 }

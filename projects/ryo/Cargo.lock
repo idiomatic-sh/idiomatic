@@ -1554,6 +1554,7 @@ dependencies = [
  "dhat",
  "divan",
  "idiomatic-sh-ryo-language",
+ "idiomatic-sh-ryo-provider-fixtures",
  "idiomatic-sh-ryo-replay",
  "num-bigint 0.4.8",
  "num-traits",

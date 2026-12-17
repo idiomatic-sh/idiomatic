@@ -2,17 +2,37 @@
 
 use super::types::{NameProvenance, ProvenanceWords, ResolutionSource};
 use crate::domain::model_names::types::FactWords;
-use crate::domain::model_view::interface::SemanticsAccess;
+use crate::domain::model_view::types::PythonFile;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::model_view::types::{ModelRead, SemanticModel};
+use ryo_language::Instruments;
 
-use ryo_language::{
-    ByteSpan, DefinesRow, Dictionary, ImplicitSymbolRow, NodeId, Position, QualifiedNameRow,
-    ReferenceRow, ResolvesRow, Rows, ScopeRow,
-};
+use ryo_language::ByteSpan;
+use ryo_language::DefinesRow;
+use ryo_language::Dictionary;
+use ryo_language::ImplicitSymbolRow;
+use ryo_language::NodeId;
+use ryo_language::Position;
+use ryo_language::QualifiedNameRow;
+use ryo_language::ReferenceRow;
+use ryo_language::ResolvesRow;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::ScopeRow;
 
 /// The `lexical_facts` concept interface.
 pub(crate) trait LexicalFactsServicePort {
+    /// Kit selected when binding the worker.
+    type Recorder: Instruments;
+    /// Reuse the worker recorder for a scoped projection.
+    fn instruments(&self) -> &Self::Recorder;
+    /// Bind a mutable file model and its selected relation writer for a single projection.
+    type Projection<'a, 'f, Out>: From<(&'a Self, &'a mut PythonFile<'f>, &'a mut Out)>
+        + LexicalProjectionServicePort<Out>
+    where
+        Self: 'a,
+        'f: 'a,
+        Out: 'a;
+
     /// The bytes of the node `at`.
     fn span_at(&self, read: ModelRead<'_>, at: Position) -> ByteSpan;
 
@@ -57,38 +77,6 @@ pub(crate) trait LexicalFactsServicePort {
         path: &mut QualifiedPath,
     ) -> NameProvenance;
 
-    /// Writes one row per scope.
-    fn scope_rows<V>(&self, file: &mut V, rows: &mut impl Rows<ScopeRow>)
-    where
-        V: SemanticsAccess;
-
-    /// Writes one row per definition, in source order.
-    fn defines_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<DefinesRow>,
-    ) where
-        V: SemanticsAccess;
-
-    /// Writes one row per name or attribute expression that is read or deleted and is not the object of an attribute that is read.
-    fn reference_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<ReferenceRow>,
-    ) where
-        V: SemanticsAccess;
-
-    /// Writes one row per name expression that is read and resolves to a definition of the file.
-    fn resolves_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<ResolvesRow>,
-    ) where
-        V: SemanticsAccess;
-
     /// The row of the name or attribute expression `at`, when it is read: where it comes from, and its qualified name when it has
     /// one.
     fn qualified_name_row(
@@ -99,32 +87,44 @@ pub(crate) trait LexicalFactsServicePort {
         path: &mut QualifiedPath,
         at: Position,
     ) -> Option<QualifiedNameRow>;
-
-    /// Writes one row per name or attribute expression that is read.
-    fn qualified_name_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<QualifiedNameRow>,
-    ) where
-        V: SemanticsAccess;
-
-    /// Writes the catalog of names the language supplies to every module: the same rows for every file, owned by its module.
-    fn implicit_symbol_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<ImplicitSymbolRow>,
-    ) where
-        V: SemanticsAccess;
 }
 
 /// Measured projections for the implicit and qualified name catalogs.
-pub(crate) struct LexicalVocabulary<W, U, Q> {
+pub(crate) struct LexicalVocabulary<W, U, Q, C> {
     /// Provenance labels, in insertion order.
     pub(crate) batch: W,
     /// Unknown path for an unproven origin.
     pub(crate) origins: U,
     /// Versioned builtin entries.
     pub(crate) builtins: Q,
+    /// Encoding for catalog and name cells.
+    pub(crate) cells: C,
+}
+
+/// A single file and its output writer, borrowed from the dispatching reader.
+pub(crate) trait LexicalProjectionServicePort<Out> {
+    /// Writes one row per scope.
+    fn scope_rows(self)
+    where
+        Out: Rows<ScopeRow>;
+    /// Writes one row per definition, in source order.
+    fn defines_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<DefinesRow>;
+    /// Writes one row per name or attribute expression that is read or deleted and is not the object of an attribute that is read.
+    fn reference_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<ReferenceRow>;
+    /// Writes one row per name expression that is read and resolves to a definition of the file.
+    fn resolves_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<ResolvesRow>;
+    /// Writes one row per name or attribute expression that is read.
+    fn qualified_name_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<QualifiedNameRow>;
+    /// Writes the catalog of names the language supplies to every module: the same rows for every file, owned by its module.
+    fn implicit_symbol_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<ImplicitSymbolRow>;
 }

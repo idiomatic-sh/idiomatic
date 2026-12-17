@@ -13,7 +13,11 @@ use std::mem::ManuallyDrop;
 
 #[test]
 fn retirement_returns_owned_tables_and_preserves_other_nodes() {
-    let mut buffers = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut buffers = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     check_storage(&mut buffers);
     assert_eq!(buffers.view().0.store.pooled_tables(), 3);
 }
@@ -105,7 +109,11 @@ where
 
 #[test]
 fn repeated_runs_count_once_and_only_restricted_nodes_are_invalidated() {
-    let mut buffers = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut buffers = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     for id in [0, 1] {
         let _first = buffers.replace_frame(FrameSlot(id), id.into(), NodeTable::Empty);
         let scratch = &mut buffers.lend().0.scratch;
@@ -149,8 +157,16 @@ where
 
 #[test]
 fn identical_node_ids_in_different_workers_keep_separate_frames_and_pools() {
-    let mut left = crate::frame_owner::factory::new(Store::<false>::default(), Off);
-    let mut right = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut left = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
+    let mut right = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     let shape = test_dispatch::numeric_shape(1);
     let node = 0.into();
     for (frame, value) in [(&mut left, 11), (&mut right, 19)] {
@@ -185,7 +201,11 @@ fn identical_node_ids_in_different_workers_keep_separate_frames_and_pools() {
 
 #[test]
 fn abandoned_root_restrictions_release_saved_tables_at_each_boundary() {
-    let mut worker = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut worker = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     let shape = test_dispatch::numeric_shape(1);
     for boundary in 0..4 {
         let saved = TestTable::from_rows(&shape, &[&[17]]);
@@ -213,7 +233,11 @@ fn abandoned_root_restrictions_release_saved_tables_at_each_boundary() {
 
 #[test]
 fn clearing_a_live_restriction_preserves_its_callers_owned_table() {
-    let mut worker = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut worker = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     let shape = test_dispatch::numeric_shape(1);
     let saved = TestTable::from_rows(&shape, &[&[23]]);
     assert!(matches!(

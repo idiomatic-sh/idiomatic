@@ -1,9 +1,25 @@
 // Typed expectations and decoding shared by relation unit tests and provider conformance.
-use ryo_language::{
-    ByteSpan, CellKind, CellWord, Cells as _, CellsService, Dictionary, Element, FileColumns,
-    FileId, FileSummary, Flag, Integer, Offset, Position, Relation, Symbol, Terms as _,
-    TermsService, TextBytes, TextId, UnknownName, Value,
-};
+use ryo_language::ByteSpan;
+use ryo_language::CellKind;
+use ryo_language::CellWord;
+use ryo_language::CellsServicePort as _;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Flag;
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::Symbol;
+use ryo_language::TermsServicePort as _;
+use ryo_language::TextBytes;
+use ryo_language::TextId;
+use ryo_language::UnknownName;
+use ryo_language::Value;
+use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName};
 use std::collections::BTreeMap;
 
 /// One-based line and column coordinate matching build-139 `expected.rs` spans.
@@ -319,14 +335,14 @@ fn decode_symbol(symbol: Symbol, lookup: &Dictionary, unknowns: &[UnknownName]) 
     if symbol == Symbol::NO_SYMBOL {
         return Cell::Name(String::new());
     }
-    if let Some(term) = TermsService
+    if let Some(term) = ryo_provider_fixtures::terms(DecodingKit)
         .declared_terms()
         .find(|each| each.symbol == symbol)
     {
         return Cell::Name(<&str>::from(term.text).to_owned());
     }
     for unknown_item in unknowns {
-        if TermsService.unknown_symbol(unknown_item.reason) == symbol {
+        if ryo_provider_fixtures::terms(DecodingKit).unknown_symbol(unknown_item.reason) == symbol {
             return Cell::Unknown(<&str>::from(unknown_item.text).to_owned());
         }
     }
@@ -343,8 +359,10 @@ fn decode_word(
     shown: &str,
     unknowns: &[UnknownName],
 ) -> Cell {
-    match CellsService.decode(kind, word) {
-        Value::Node(node_id) => Cell::Node(u32::from(CellsService.node_position(node_id))),
+    match ryo_provider_fixtures::cells(DecodingKit).decode(kind, word) {
+        Value::Node(node_id) => Cell::Node(u32::from(
+            ryo_provider_fixtures::cells(DecodingKit).node_position(node_id),
+        )),
         Value::Symbol(symbol) => decode_symbol(symbol, lookup, unknowns),
         // File-local columns decode names as symbols. Global names have no local text.
         Value::Name(_) => Cell::Name(String::new()),
@@ -514,4 +532,18 @@ pub(crate) fn normalize_rows(relation: Relation, rows: &mut [Vec<Cell>]) {
     if matches!(relation, Relation::ExpressionShape | Relation::ConstantKey) {
         canonicalize_representative_column(rows, 1_usize);
     }
+}
+
+/// Quiet `Instruments` implementation for unit tests.
+#[derive(Clone, Copy, Debug, Default)]
+struct DecodingKit;
+
+impl Instruments for DecodingKit {
+    type Start = ();
+
+    fn enter(&self, _point: PointName) -> Self::Start {}
+
+    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
+
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }

@@ -5,7 +5,7 @@ use super::super::super::{
     types::{Markers, ModuleDecision},
 };
 use crate::fixtures::contract::QuietKit;
-use ryo_language::ProjectInventoryCompleteness;
+use ryo_language::author::types::ProjectInventoryCompleteness;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},

@@ -12,6 +12,11 @@ pub(crate) fn check(adapter: &impl FormatSyntaxOutboundPort) {
     };
     assert_eq!(parsed.fields.len(), 1);
     assert_eq!(parsed.summary.positional_consumption.0, 3);
+    let FormatParseResult::Parsed(escaped) = adapter.parse(FormatInput("100%%"), dialect) else {
+        panic!("escaped percent must be literal");
+    };
+    assert_eq!(escaped.fields.len(), 0_usize);
+    assert_eq!(escaped.summary.positional_consumption.0, 0);
     let FormatParseResult::Malformed(error) = adapter.parse(FormatInput("é%"), dialect) else {
         panic!("an incomplete conversion must be diagnosed");
     };

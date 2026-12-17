@@ -6,8 +6,8 @@ use crate::cases::{Case, CaseName, Expect, Selection, Word};
 use crate::fixtures::contract;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::fixtures::shown;
-use crate::outbound::manifest_reading::fixtures::shown::Files;
+use crate::outbound::manifest_reading::fixtures;
+use crate::outbound::manifest_reading::fixtures::Files;
 
 /// The manifests of a case: the first is read.
 type Input = Files;
@@ -181,7 +181,7 @@ fn names_the_poetry_shape(failure: &Failure) -> Selection {
 }
 
 fn subject(files: Input) -> Result<Value, Failure> {
-    shown::declared_by(
+    fixtures::declared_by(
         |_| factory::new(contract::requirement_ports(), QuietKit),
         files,
     )

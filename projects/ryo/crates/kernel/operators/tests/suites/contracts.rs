@@ -31,3 +31,5 @@ mod snapshot;
 mod stops;
 #[path = "worker/contracts_suite.rs"]
 mod worker;
+#[path = "write_policy/contracts_suite.rs"]
+mod write_policy;

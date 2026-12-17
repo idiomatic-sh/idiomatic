@@ -1,8 +1,10 @@
 //! The names of the `language` concept: the file names the language reads, text that came from disk.
-use ryo_language::{
-    ManifestName, ParseConfigurationIdentity, ReasonName, SkippedDirectory, UnknownName,
-    UnknownReason,
-};
+use ryo_language::ReasonName;
+use ryo_language::UnknownName;
+use ryo_language::UnknownReason;
+use ryo_language::author::types::ManifestName;
+use ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
+use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
 
 /// The extension of a Python source module.
 pub(crate) const EXTENSION: &str = ".py";
@@ -102,8 +104,6 @@ pub(crate) const COUNT_CONSULTED: &str = "consulted";
 pub(crate) const COUNT_ELEMENTS: &str = "elements";
 /// Measurement count name for string annotations examined.
 pub(crate) const COUNT_STRINGS: &str = "strings";
-/// Standard-library probe module name used to verify target-version catalog coverage.
-pub(crate) const STDLIB_PROBE_MODULE: &str = "os";
 
 /// Configuration identity for Python 3.7.
 pub(crate) const IDENTITY_PY37: ParseConfigurationIdentity<'static> =
@@ -132,3 +132,6 @@ pub(crate) const IDENTITY_PY314: ParseConfigurationIdentity<'static> =
 /// Configuration identity for Python 3.15.
 pub(crate) const IDENTITY_PY315: ParseConfigurationIdentity<'static> =
     ParseConfigurationIdentity::literal(b"python-target=3.15");
+
+/// End of a single Python file visit.
+pub(crate) const POINT_WORKER_RESET: &str = "python.worker.reset";

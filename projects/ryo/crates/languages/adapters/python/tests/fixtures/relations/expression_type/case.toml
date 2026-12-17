@@ -80,3 +80,15 @@ operation = "fill.expression_type"
 point = "ryo_python::domain::expression_types::service::ExpressionTypeWriter.expression_type_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.expression_type"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.expression_type.key"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

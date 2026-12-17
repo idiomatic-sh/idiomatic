@@ -31,12 +31,16 @@ fn worker_and_driver_recorders_stay_separate() -> Result<(), OperatorFault> {
             &Off,
         ),
         test_worker::evaluator(Off),
-        crate::fact_selection::factory::new(nested.clone()),
+        crate::fact_selection::factory::new(nested.clone(), crate::write_policy::factory::new),
         nested.clone(),
     );
     let mut worker = crate::run::factory::new(
         driver,
-        crate::frame_owner::factory::new(Store::<false>::default(), outer.clone()),
+        crate::frame_owner::factory::new(
+            Store::<false>::default(),
+            outer.clone(),
+            crate::write_policy::factory::new,
+        ),
     );
     // A failed file session must release the frame without replacing either recorder.
     assert_eq!(

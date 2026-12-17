@@ -1,6 +1,7 @@
 //! Bind caller-selected dependencies behind the component contract.
 use super::interface::FrameOwnerServicePort;
 use super::service::FrameOwnerService;
+use crate::write_policy::interface::WritePolicyServicePort;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
@@ -11,7 +12,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// use ryo_operators::{run::types::FileBuffers, frame_owner::factory};
 /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// fn change<S: WorkerTablesServicePort>(store: S) {
-///     let mut worker = factory::new(store, instrumentation::Off);
+///     let mut worker = factory::new(store, instrumentation::Off, ryo_operators::write_policy::factory::new);
 ///     let _ = std::borrow::BorrowMut::<FileBuffers<S>>::borrow_mut(&mut worker);
 /// }
 /// ```
@@ -22,7 +23,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// use ryo_operators::frame_owner::{factory, interface::FrameOwnerServicePort as _};
 /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// fn overlap<S: WorkerTablesServicePort>(store: S) {
-///     let mut owner = factory::new(store, instrumentation::Off);
+///     let mut owner = factory::new(store, instrumentation::Off, ryo_operators::write_policy::factory::new);
 ///     let first = owner.lend();
 ///     let second = owner.lend();
 ///     drop((first, second));
@@ -35,7 +36,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// use ryo_operators::{run::types::FileBuffers, frame_owner::factory};
 /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// fn rewrap<S: WorkerTablesServicePort>(frame: &mut FileBuffers<S>) {
-///     let _ = factory::new(frame, instrumentation::Off);
+///     let _ = factory::new(frame, instrumentation::Off, ryo_operators::write_policy::factory::new);
 /// }
 /// ```
 ///
@@ -48,10 +49,15 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 ///     let _: FrameLoan<&mut FileBuffers<S>> = frame.into();
 /// }
 /// ```
-pub fn new<S, I>(store: S, instruments: I) -> impl FrameOwnerServicePort<Store = S, Kit = I>
+pub fn new<S, I, W>(
+    store: S,
+    instruments: I,
+    select: impl FnOnce(I) -> W,
+) -> impl FrameOwnerServicePort<Store = S, Kit = I>
 where
     S: WorkerTablesServicePort,
     I: Instruments,
+    W: WritePolicyServicePort<Kit = I>,
 {
-    FrameOwnerService::new(store, instruments)
+    FrameOwnerService::new(store, instruments, select)
 }

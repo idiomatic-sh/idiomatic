@@ -10,22 +10,22 @@ sha256 = "23eadc23712d5b7ffdb65b8faae3da8dd95a9e46eedaa4c22916cea8324d29a7"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "624e3b8507699b1bcf2b6f67226f3e1f5fb636ce7a8f1e3164496546056bed5e"
+sha256 = "30700f3da1b700da0c130a4148efc521b3a91ca3f7fc79c78ecff8a4e831a9cb"
 
 [components]
-"ruff.module_options" = "src/outbound/syntax/adapters/ruff_python_parser/options/service.rs"
+"ruff.module_options" = "src/outbound/syntax/adapters/ruff_python_parser/passes/options.rs"
 
 [operations]
 "ruff.module_options" = 1
 
 [entry_clocks]
-"ruff.module_options" = "ryo_python::outbound::syntax::adapters::ruff_python_parser::options::service::RuffPasses.module_options"
+"ruff.module_options" = "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::options::RuffPasses.module_options"
 
 [expected_outputs]
 "ruff.module_options" = ["decoded-rows"]
 
 [[points]]
 operation = "ruff.module_options"
-point = "ryo_python::outbound::syntax::adapters::ruff_python_parser::options::service::RuffPasses.module_options"
+point = "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::options::RuffPasses.module_options"
 calls = 1
 counts = {}

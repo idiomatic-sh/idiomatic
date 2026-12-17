@@ -11,7 +11,6 @@ use crate::prepare::types::{PreparedProgram, StepScope};
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::Publication;
-use crate::run::types::WordBindingSlot;
 use crate::run::types::{
     ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
 };
@@ -22,6 +21,7 @@ use crate::test_streams::all_selected;
 use crate::test_tables::Store;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::worker_write::interface::WorkerWriteServicePort as _;
+use crate::worker_write::types::WordBindingSlot;
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
     operator_catalog::types::ProjectArguments, operator_catalog::types::UnionArguments,
@@ -492,7 +492,7 @@ fn packed_reader_exposes_the_packers_rewritten_cells() {
     assert_eq!(original.cell(1.into(), 0.into()), 5.into());
 }
 
-fn worker_shape(fields: &[(&str, CellKind)]) -> Shape {
+pub(crate) fn worker_shape(fields: &[(&str, CellKind)]) -> Shape {
     Shape::from(
         fields
             .iter()
@@ -829,7 +829,7 @@ fn prefix_driver(
         kernels,
         stops,
         builder::evaluator(instruments.clone()),
-        crate::fact_selection::factory::new(instruments.clone()),
+        crate::fact_selection::factory::new(instruments.clone(), crate::write_policy::factory::new),
         instruments,
     )
 }
@@ -841,7 +841,11 @@ fn prefix_worker(
 ) -> impl RunServicePort<Store> {
     super::factory::new(
         prefix_driver(prefix, instruments.clone()),
-        crate::frame_owner::factory::new(Store::<false>::default(), instruments),
+        crate::frame_owner::factory::new(
+            Store::<false>::default(),
+            instruments,
+            crate::write_policy::factory::new,
+        ),
     )
 }
 
@@ -851,7 +855,11 @@ fn executes_only_the_requested_operation_in_the_requested_frame() {
     let driver = prefix_driver(builder::prefix(Off, &tree), Off);
     check(&mut super::factory::new(
         driver,
-        crate::frame_owner::factory::new(Store::<false>::default(), Off),
+        crate::frame_owner::factory::new(
+            Store::<false>::default(),
+            Off,
+            crate::write_policy::factory::new,
+        ),
     ));
 }
 

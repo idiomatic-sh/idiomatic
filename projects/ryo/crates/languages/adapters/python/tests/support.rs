@@ -1,5 +1,5 @@
 //! Test support owned by this provider, shared cleanly across integration test binaries.
-use self::contract as reading;
+use self::tables_fake as reading;
 use contract::{FixtureLanguage, QuietKit};
 
 pub(crate) mod allocation;
@@ -13,7 +13,7 @@ pub(crate) mod points;
 pub(crate) mod relations;
 pub(crate) mod replay;
 pub(crate) mod routes;
-pub(crate) mod table_fill;
+pub(crate) mod tables_fake;
 
 /// Root of this provider's captured fixtures.
 #[derive(Clone, Copy, Debug)]
@@ -52,3 +52,8 @@ pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
         _ => Err(format!("unknown provider check {check}")),
     }
 }
+#[path = "support/provider/builder.rs"]
+mod wiring;
+
+#[path = "support/provider/fixtures.rs"]
+pub(crate) mod observe;

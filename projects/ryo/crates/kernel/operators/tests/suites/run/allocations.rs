@@ -380,10 +380,17 @@ fn build_declared_work<'plan>(
                         ryo_operators::run::concepts::writers::factory::new(Off),
                     ),
                 ),
-                ryo_operators::fact_selection::factory::new(Off),
+                ryo_operators::fact_selection::factory::new(
+                    Off,
+                    ryo_operators::write_policy::factory::new,
+                ),
                 Off,
             ),
-            ryo_operators::frame_owner::factory::new(Store::<false>::default(), Off),
+            ryo_operators::frame_owner::factory::new(
+                Store::<false>::default(),
+                Off,
+                ryo_operators::write_policy::factory::new,
+            ),
         ),
         plan,
         input: Inputs {

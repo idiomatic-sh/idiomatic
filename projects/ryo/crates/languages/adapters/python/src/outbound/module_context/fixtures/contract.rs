@@ -2,11 +2,18 @@
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::outbound::module_context::interface::ModuleContextOutboundPort;
 use crate::{cases, selects};
-use ryo_language::{
-    DependencyFingerprint, FilePath, GivenProjectInventory, ObservedEntries,
-    ProjectDependencyState, ProjectError, ProjectInventoryCompleteness, ProjectRequest,
-    ProjectSearchScope, Relation, Repository, RootPath,
-};
+use ryo_language::Relation;
+use ryo_language::author::types::DependencyFingerprint;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ProjectDependencyState;
+use ryo_language::author::types::ProjectInventoryCompleteness;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::errors::ProjectError;
 
 /// A root no disk lookup can use: a Given request must never touch it.
 const UNUSABLE_ROOT: &str = "invalid\0disk-root";

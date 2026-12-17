@@ -3,7 +3,10 @@ use super::interface::NodeCategoriesServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::{Category, Node};
 use crate::domain::syntax::types::{Kind, kind_of};
-use ryo_language::{Element, Instruments, PointName, Position};
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// Classifies module, statement, and expression `Node` kinds.
 const fn primary_category(node: Node) -> Option<Category> {

@@ -12,7 +12,8 @@ use crate::domain::format_syntax::types::{
     FormatFlag, FormatFlags, FormatInput, FormatMappingKey, FormatParseError, FormatProperty,
     FormatQuantityMode, FormatScalarIndex, FormatSummary, ParsedFormat,
 };
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
 /// Begin reading one decoded input.
 fn cursor(input: FormatInput<'_>) -> Cursor<'_> {

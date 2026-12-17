@@ -74,3 +74,9 @@ operation = "fill.bytes_literal"
 point = "symbols.intern"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.bytes_literal"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

@@ -4,7 +4,10 @@ use super::super::interface::ManifestReadingOutboundPort;
 use super::super::types::Claim;
 use crate::domain::packages::types::{Declared, MetadataDemand, Naming, PackageName};
 use crate::outbound::manifest_reading::types::ManifestRead;
-use ryo_language::{FilePath, ManifestFile, ManifestName, ToolMessage};
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ManifestName;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 
 const FAKE_MANIFESTS: &[ManifestName] = &[ManifestName::literal(b"pyproject.toml")];
 

@@ -17,7 +17,11 @@ use instrumentation::recording::Recorder;
 
 #[test]
 fn file_empty_shadows_a_nonempty_constant_until_ended() {
-    let mut worker = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut worker = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     let kit = Recorder::default();
     let driver = crate::builder::evaluator(kit.clone());
     let node = 4.into();

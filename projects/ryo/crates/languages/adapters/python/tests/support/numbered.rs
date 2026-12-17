@@ -1,10 +1,22 @@
 //! The numbered row of the language contract: the linked provider hands out a numbered visit, and
 //! a Python file read through it is lent as a numbered tree.
-use ryo_language::{
-    ByteSlice, FieldRequest, FileId, FileSummary, Instruments, LanguageNaming, MeasurementCount,
-    NoteRequest, OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest,
-    WordRequest,
-};
+use crate::support::observe::Observe as _;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
 
 /// Silent `Instruments` kit for integration tests that do not inspect telemetry.
 #[derive(Clone, Copy, Debug, Default)]
@@ -31,7 +43,7 @@ pub(crate) fn run() {
     let Ok(language) = language else {
         return;
     };
-    let mut reader = language.walk().open();
+    let mut reader = language.as_ref().walk.as_ref().open();
 
     let mut symbols = Symbols::default();
     let mut lent = 0_usize;
@@ -64,7 +76,7 @@ pub(crate) fn run() {
     );
     assert_eq!(
         observed_syntax,
-        Some(ryo_language::SyntaxCompleteness::Complete),
+        Some(ryo_language::author::types::SyntaxCompleteness::Complete),
         "clean Python file should have Complete syntax completeness"
     );
 }

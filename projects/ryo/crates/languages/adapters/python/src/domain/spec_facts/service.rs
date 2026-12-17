@@ -9,7 +9,10 @@ use crate::domain::nodes::types::Node;
 use crate::domain::spec_facts::types::{OwnedField, SpecOrdinal};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Element, Instruments, PointName, Position};
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// The `spec_facts` concept's implementation.
 #[derive(Debug)]

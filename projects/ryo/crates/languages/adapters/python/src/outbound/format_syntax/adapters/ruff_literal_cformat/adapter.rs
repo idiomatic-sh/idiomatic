@@ -3,7 +3,8 @@ use crate::domain::format_syntax::types::{FormatDialect, FormatInput, FormatPars
 use crate::domain::percent_grammar::interface::PercentGrammarServicePort;
 use crate::domain::percent_grammar::types::Failure;
 use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
 /// The parser used by the Python language composition.
 #[derive(Debug)]

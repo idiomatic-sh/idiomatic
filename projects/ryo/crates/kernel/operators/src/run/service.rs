@@ -2,7 +2,7 @@
 use super::interface::RunServicePort;
 use super::schema::SuspendedFrame;
 use super::types::FrameSnapshot;
-use super::types::{OperatorsPoint, WordBindingSlot};
+use super::types::OperatorsPoint;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::types::FileLoan;
 use crate::frame_owner::interface::FrameOwnerServicePort;
@@ -25,55 +25,13 @@ use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
 use crate::worker_frame::interface::WorkerFrameServicePort;
 use crate::worker_write::interface::WorkerWriteServicePort;
+use crate::worker_write::types::WordBindingSlot;
 use instrumentation::Instruments;
-use ryo_table::table::errors::TableError;
-use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellWord, PackedColumn, RowCount, WordMap};
-use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_table::table::types::WordMap;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::borrow::Borrow;
 use std::marker::PhantomData;
 use std::ops::DerefMut;
-
-impl<'loan, S: Tables> WorkerWriteServicePort for &'loan mut S {
-    type Store = S;
-    fn prepare(&mut self, shape: &Shape) -> S::Prepared {
-        S::prepare(self, shape)
-    }
-    fn write(&mut self, shape: &S::Prepared, room: RowCount) -> S::Writer {
-        S::write(self, shape, room)
-    }
-    fn write_filled(&mut self, shape: &S::Prepared) -> S::Filler {
-        S::write_filled(self, shape)
-    }
-    fn write_answers(&mut self, shape: &S::Prepared, room: RowCount) -> S::AnswerWriter {
-        S::write_answers(self, shape, room)
-    }
-    fn release(&mut self, table: S::Table) {
-        S::release(self, table);
-    }
-    fn population(
-        &mut self,
-        shape: &S::Prepared,
-        packed: &[&S::Packed],
-    ) -> Result<S::Table, TableError> {
-        S::population(self, shape, packed)
-    }
-    fn columns<'t>(&self, table: &'t S::Table) -> impl TableColumns + Copy + 't + use<'loan, 't, S>
-    where
-        S: 't,
-    {
-        S::columns(self, table)
-    }
-    fn pack(
-        &mut self,
-        table: &S::Table,
-        origin: CellWord,
-        columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
-    ) -> Result<S::Packed, TableError> {
-        S::pack(self, table, origin, columns)
-    }
-}
 
 impl<F: FrameOwnerServicePort> FrameAccessServicePort for F {
     type Store = F::Store;

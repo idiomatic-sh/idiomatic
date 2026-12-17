@@ -70,7 +70,11 @@ fn recursive_proofs_for_a_stored_empty_producer_expire_after_replacement() {
         crate::stops::concepts::sets::factory::new(Off),
         Off,
     );
-    let mut projection = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut projection = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     for (node, table, first, second, combined) in [
         (0, empty.clone(), Empty, Proceed, Proceed),
         (1, empty.clone(), Empty, Empty, Empty),

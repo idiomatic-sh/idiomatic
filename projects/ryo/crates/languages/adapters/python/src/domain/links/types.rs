@@ -6,7 +6,9 @@ use crate::domain::packages::types::{
 };
 use crate::domain::patterns::types::Directory;
 use crate::domain::project_namespace::types::NamespaceMemberships;
-use ryo_language::{FileId, FilePath, Offset};
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::author::types::FilePath;
 use std::collections::BTreeSet;
 
 /// An import written in one file that names a module another file is, by the files' numbers.

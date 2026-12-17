@@ -1,8 +1,10 @@
 //! Source coordinates for every element in the walked Python file.
 use crate::domain::layout_facts::interface::LayoutFactsServicePort;
+use crate::domain::model_view::types::PythonFile;
 use crate::domain::node::interface::NodeServicePort;
-use crate::types::IndexedFile;
-use ryo_language::{FillItem, Instruments, Integer, Position, SourceLocation};
+use ryo_language::Integer;
+use ryo_language::Position;
+use ryo_language::SourceLocation;
 
 /// Reads the `source-location` rows of one Python file from its syntax tree.
 pub(super) struct SourceLocationItem<I, G, A> {
@@ -25,33 +27,22 @@ impl<I, G, A> SourceLocationItem<I, G, A> {
     }
 }
 
-impl<I: Instruments, G: NodeServicePort, A: LayoutFactsServicePort> FillItem
-    for SourceLocationItem<I, G, A>
-{
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = SourceLocation;
-    ryo_language::fills! {
-        method SourceLocationItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            _words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<ryo_language::SourceLocationRow>,
-        ) {
+ryo_language::fills! {
+    SourceLocationItem<I, G: NodeServicePort, A: LayoutFactsServicePort> => SourceLocation, file<'f>(PythonFile<'f>) |file, _words, rows, _kit, owner| {
             /// One row of the relation.
             type Row = <SourceLocation as ryo_language::RelationsItem>::Row;
             let lines = &mut file.buffers.lines;
-            self.layout.line_starts(&file.syntax, lines);
+            owner.layout.line_starts(&file.syntax, lines);
             let count = u32::try_from(usize::from(ryo_language::FileSummary::from(file.syntax.table).elements)).unwrap_or(u32::MAX);
             // Elements come in tree order, so each starts at or after the line the last one did.
             let mut near = 1;
             for id in (0..count).map(Position::from) {
-                let span = self.nodes.span_at(&file.syntax, id);
-                let start = self.layout.line_place_near(lines, span.start, ryo_language::Count::from(near));
+                let span = owner.nodes.span_at(&file.syntax, id);
+                let start = owner.layout.line_place_near(lines, span.start, ryo_language::Count::from(near));
                 near = usize::try_from(i64::from(start.line)).unwrap_or(1);
-                let end = self.layout.line_place_near(lines, span.end, ryo_language::Count::from(near));
+                let end = owner.layout.line_place_near(lines, span.end, ryo_language::Count::from(near));
                 rows.write(Row {
-                    id: self.nodes.node_cell(&file.syntax, id),
+                    id: owner.nodes.node_cell(&file.syntax, id),
                     file: file.syntax.file,
                     span,
                     start_line: start.line,
@@ -63,5 +54,4 @@ impl<I: Instruments, G: NodeServicePort, A: LayoutFactsServicePort> FillItem
                 });
             }
         }
-    }
 }

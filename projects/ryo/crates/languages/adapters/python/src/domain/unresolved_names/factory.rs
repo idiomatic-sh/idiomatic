@@ -1,12 +1,13 @@
 //! Bind the vocabulary projection for the worker.
-use super::interface::{OriginSymbolsServicePort, UnresolvedNames};
-use super::service::OriginSymbolsService;
+use super::interface::UnresolvedNamesServicePort;
+use super::service::UnresolvedNamesService;
 use ryo_language::Instruments;
+use ryo_language::TermsServicePort;
 
 /// Retain the worker's vocabulary and recorder across files.
 pub(crate) fn new(
-    vocabulary: impl UnresolvedNames + Send + Sync + 'static,
+    vocabulary: impl TermsServicePort + Clone + Send + Sync + 'static,
     instruments: impl Instruments,
-) -> impl OriginSymbolsServicePort + Send + Sync + 'static {
-    OriginSymbolsService::new(instruments, vocabulary)
+) -> impl UnresolvedNamesServicePort + Clone + Send + Sync + 'static {
+    UnresolvedNamesService::new(instruments, vocabulary)
 }

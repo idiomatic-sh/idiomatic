@@ -2,10 +2,17 @@
 //! opened (pre-order, from zero), which the walk also keeps in the parser's own node index, so a typed child answers its id; the
 //! typed node of each id is kept beside the engine's node table.
 use crate::domain::labels::types::Field;
+use crate::domain::model::types::TextBuffer;
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
 use ruff_python_ast::{AnyNodeRef, Mod, ModExpression};
-use ryo_language::{Count, FileColumns, FileId, NameText, Offset, Position, SyntaxCompleteness};
+use ryo_language::Count;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::author::types::SyntaxCompleteness;
 
 /// Whether the parser read the whole file, and whether its lexer did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,7 +153,7 @@ pub(crate) struct WalkedAst {
     /// What a declaration without a value does to its name: binds it in a stub.
     pub(crate) declarations: AnnotatedDeclarations,
     /// Byte-preserving replacement text only for malformed UTF-8. Valid input stays borrowed from the request.
-    pub(crate) recovered: Option<String>,
+    pub(crate) recovered: Option<TextBuffer>,
     /// Whether the file was read whole.
     pub(crate) completeness: Wholeness,
 }
@@ -160,18 +167,19 @@ pub(crate) struct TypedIndex<'t> {
 
 /// Pre-order visitor state appending typed nodes into a caller-provided vector.
 #[derive(Debug)]
-pub(super) struct NodeCollector<'t, 'v> {
+pub(super) struct NodeCollector<'t, 'v, P> {
+    /// Worker-selected element traversal.
+    pub policy: &'v P,
     /// Destination vector of pre-order typed nodes.
     pub nodes: &'v mut Vec<AnyNodeRef<'t>>,
 }
 
-/// Writes one batch with the worker's instruments.
-#[derive(Debug)]
-pub(crate) struct IdentifierWriter<I, N, Voc> {
-    /// Dictionary for worker names.
+/// Operations selected for one worker.
+pub(crate) struct TokenInputs<N, Voc, Q> {
+    /// Selected lookup.
+    pub(crate) lookup: Q,
+    /// Selected spelling.
     pub(crate) spelling: Voc,
-    /// Reader that opened this batch.
+    /// Selected nodes.
     pub(crate) nodes: N,
-    /// Kit selected when linking the provider.
-    pub(crate) instruments: I,
 }

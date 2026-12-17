@@ -1,55 +1,63 @@
 //! Typed relation operations and the readers selected by the composition root.
 
-use crate::types::IndexedFile;
-use ryo_language::{
-    Coverage, Demand, Dictionary, Fill, Instruments, Relation, RelationsItem, Rows,
-};
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::Relation;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
+use ryo_language::connection::concepts::keyed_fill_binding::interface::KeyedFillBindingServicePort;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::Fill;
+use ryo_language::walk::interface::WalkServicePort;
 
 /// Declare each supported reader once for construction, dispatch and forwarding.
 macro_rules! each_reader {
     ($emit:ident $(, $view:ty)?) => {
         $emit! {
             $($view;)?
-            annotates: Annotates => FillItem;
-            annotation_evaluation: AnnotationEvaluation => FillItem;
-            assigns: Assigns => FillItem;
-            binding_event: BindingEvent => FillItem;
-            binding_read: BindingRead => KeyedFillItem;
-            binding_resolution: BindingResolution => FillItem;
-            binding_shadow: BindingShadow => KeyedFillItem;
-            binding_use: BindingUse => FillItem;
-            bytes_literal: BytesLiteral => FillItem;
-            call_argument: CallArgument => FillItem;
-            comment: Comment => FillItem;
-            compiler_feature: CompilerFeature => FillItem;
-            constant_key: ConstantKey => KeyedFillItem;
-            decorates: Decorates => FillItem;
-            defines: Defines => FillItem;
-            embedded_expression: EmbeddedExpression => FillItem;
-            expression_shape: ExpressionShape => KeyedFillItem;
-            expression_type: ExpressionType => KeyedFillItem;
-            function: Function => KeyedFillItem;
-            function_terminal: FunctionTerminal => FillItem;
-            identifier: Identifier => FillItem;
-            implicit_symbol: ImplicitSymbol => FillItem;
-            inherits: Inherits => KeyedFillItem;
-            interpolated_string_literal: InterpolatedStringLiteral => FillItem;
-            language_target: LanguageTarget => FillItem;
-            literal_properties: LiteralProperties => FillItem;
-            lookup_scope: LookupScope => KeyedFillItem;
-            numeric_literal: NumericLiteral => FillItem;
-            parameter: Parameter => FillItem;
-            qualified_name: QualifiedName => FillItem;
-            reference: Reference => KeyedFillItem;
-            resolves: Resolves => KeyedFillItem;
-            scope: Scope => KeyedFillItem;
-            source_location: SourceLocation => FillItem;
-            standard_library_import: StandardLibraryImport => FillItem;
-            static_call: StaticCall => FillItem;
-            static_import: StaticImport => FillItem;
-            string_literal: StringLiteral => FillItem;
-            syntax_error: SyntaxError => FillItem;
-            token_link: TokenLink => KeyedFillItem;
+            annotates: Annotates => FillBindingServicePort;
+            annotation_evaluation: AnnotationEvaluation => FillBindingServicePort;
+            assigns: Assigns => FillBindingServicePort;
+            binding_event: BindingEvent => FillBindingServicePort;
+            binding_read: BindingRead => KeyedFillBindingServicePort;
+            binding_resolution: BindingResolution => FillBindingServicePort;
+            binding_shadow: BindingShadow => KeyedFillBindingServicePort;
+            binding_use: BindingUse => FillBindingServicePort;
+            bytes_literal: BytesLiteral => FillBindingServicePort;
+            call_argument: CallArgument => FillBindingServicePort;
+            comment: Comment => FillBindingServicePort;
+            compiler_feature: CompilerFeature => FillBindingServicePort;
+            constant_key: ConstantKey => KeyedFillBindingServicePort;
+            decorates: Decorates => FillBindingServicePort;
+            defines: Defines => FillBindingServicePort;
+            embedded_expression: EmbeddedExpression => FillBindingServicePort;
+            expression_shape: ExpressionShape => KeyedFillBindingServicePort;
+            expression_type: ExpressionType => KeyedFillBindingServicePort;
+            function: Function => KeyedFillBindingServicePort;
+            function_terminal: FunctionTerminal => FillBindingServicePort;
+            identifier: Identifier => FillBindingServicePort;
+            implicit_symbol: ImplicitSymbol => FillBindingServicePort;
+            inherits: Inherits => KeyedFillBindingServicePort;
+            interpolated_string_literal: InterpolatedStringLiteral => FillBindingServicePort;
+            language_target: LanguageTarget => FillBindingServicePort;
+            literal_properties: LiteralProperties => FillBindingServicePort;
+            lookup_scope: LookupScope => KeyedFillBindingServicePort;
+            numeric_literal: NumericLiteral => FillBindingServicePort;
+            parameter: Parameter => FillBindingServicePort;
+            qualified_name: QualifiedName => FillBindingServicePort;
+            reference: Reference => KeyedFillBindingServicePort;
+            resolves: Resolves => KeyedFillBindingServicePort;
+            scope: Scope => KeyedFillBindingServicePort;
+            source_location: SourceLocation => FillBindingServicePort;
+            standard_library_import: StandardLibraryImport => FillBindingServicePort;
+            static_call: StaticCall => FillBindingServicePort;
+            static_import: StaticImport => FillBindingServicePort;
+            string_literal: StringLiteral => FillBindingServicePort;
+            syntax_error: SyntaxError => FillBindingServicePort;
+            token_link: TokenLink => KeyedFillBindingServicePort;
         }
     };
 }
@@ -59,10 +67,10 @@ macro_rules! declare_reader {
     ($( $method:ident: $relation:ident => $contract:ident; )*) => {
         $(
             /// The caller's implementation of this catalog relation.
-            type $relation: for<'f> ryo_language::$contract<
+            type $relation: for<'f> $contract<
                 Instruments = I,
                 Relation = ryo_language::$relation,
-                File<'f> = IndexedFile<'f, I>,
+                File<'f> = PythonFile<'f>,
             > + Send + Sync + 'static;
             /// Borrow the reader bound to this worker.
             fn $method(&self) -> &Self::$relation;
@@ -71,7 +79,7 @@ macro_rules! declare_reader {
 }
 
 /// Borrow the caller's typed readers without rebuilding them for a file.
-pub(crate) trait RelationReadersServicePort<I>: Send + Sync + 'static
+pub(crate) trait ReaderCatalogServicePort<I>: Send + Sync + 'static
 where
     I: Instruments,
 {
@@ -82,21 +90,21 @@ where
 macro_rules! bundle {
     ($( $method:ident: $relation:ident => $contract:ident; )*) => {
         /// The readers selected at the provider edge.
-        pub(crate) struct Readers<$($relation),*> {
+        pub(crate) struct ReaderCatalog<$($relation),*> {
             $(
                 /// A reader bound to the worker's recorder.
                 pub(crate) $method: $relation,
             )*
         }
 
-        impl<I, $($relation),*> RelationReadersServicePort<I> for Readers<$($relation),*>
+        impl<I, $($relation),*> ReaderCatalogServicePort<I> for ReaderCatalog<$($relation),*>
         where
             I: Instruments,
             $(
-                $relation: for<'f> ryo_language::$contract<
+                $relation: for<'f> $contract<
                     Instruments = I,
                     Relation = ryo_language::$relation,
-                    File<'f> = IndexedFile<'f, I>,
+                    File<'f> = PythonFile<'f>,
                 > + Send + Sync + 'static,
             )*
         {
@@ -106,6 +114,34 @@ macro_rules! bundle {
                     &self.$method
                 }
             )*
+        }
+/// Policies selected together for each worker. The catalog is transferred
+/// once. Its full concrete type stays out of every dispatcher's debug name.
+pub(crate) struct Readers<F, S> {
+    /// Transfer ownership of the already selected relation providers.
+    pub(crate) assemble: F,
+    /// Host's keyed reader selection policy.
+    pub(crate) selector: S,
+}
+
+        impl<I:Instruments,F,S,$($relation),*> RelationReadersServicePort<I> for Readers<F,S>
+        where
+            F: FnOnce()-> ReaderCatalog<$($relation),*> + Send + Sync + 'static,
+            S: WalkServicePort + Send + Sync + 'static,
+            $(
+                $relation: for<'f> $contract<
+                    Instruments = I,
+                    Relation = ryo_language::$relation,
+                    File<'f> = PythonFile<'f>,
+                > + Send + Sync + 'static,
+            )*
+
+        {
+            type Bundle = ReaderCatalog<$($relation),*>;
+            type Selector = S;
+            fn assemble(self)->SelectedReaders<Self::Bundle,S> {
+                SelectedReaders { readers:(self.assemble)(), selector:self.selector }
+            }
         }
     };
 }
@@ -125,7 +161,7 @@ macro_rules! declare_fill {
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill
             where
-                V: std::ops::DerefMut<Target = IndexedFile<'f, I>>;
+                V: std::ops::DerefMut<Target = PythonFile<'f>>;
         )*
     };
 }
@@ -139,4 +175,22 @@ where
     fn coverage(&self, relation: Relation) -> Coverage;
 
     each_reader!(declare_fill);
+}
+
+/// Admit one statically typed relation bundle for the worker.
+pub(crate) trait RelationReadersServicePort<I: Instruments>: Send + Sync + 'static {
+    /// Associated catalog keeps the provider graph out of repeated type parameters.
+    type Bundle: ReaderCatalogServicePort<I>;
+    /// The policy used only by readers that advertise keys.
+    type Selector: WalkServicePort + Send + Sync + 'static;
+    /// Move the catalog and policy into the dispatch service once.
+    fn assemble(self) -> SelectedReaders<Self::Bundle, Self::Selector>;
+}
+
+/// Reader implementations and their common key policy.
+pub(crate) struct SelectedReaders<B, S> {
+    /// Relation workers prepared by the caller.
+    pub(crate) readers: B,
+    /// Policy used only for keyed calls.
+    pub(crate) selector: S,
 }

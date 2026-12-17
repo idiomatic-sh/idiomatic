@@ -4,13 +4,13 @@
 use super::interface::TypeFactsServicePort;
 use crate::domain::expression_types::constants as expression_types_constants;
 use crate::domain::expression_types::types::{BasicType, Resolution, TypeInclusion};
-use crate::domain::literal_facts::interface::LiteralFacts as _;
-use crate::domain::literal_facts::service::LiteralFactsService;
+use crate::domain::literal_facts::interface::LiteralFactsServicePort;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
 use ruff_python_ast::{AnyNodeRef, Expr, Operator, UnaryOp};
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
 /// Check whether the left type is included in the right type.
 fn subtype(left: BasicType, right: BasicType) -> TypeInclusion {
@@ -75,21 +75,29 @@ fn unary(written: UnaryOp, operand: &Resolution) -> Resolution {
 
 /// The `type_facts` concept's implementation.
 #[derive(Debug)]
-pub(super) struct TypeFactsService<I, G> {
+pub(super) struct TypeFactsService<I, G, Lit> {
     /// Syntax node access selected by the provider.
     nodes: G,
+    /// Selected literal classification.
+    literals: Lit,
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I: Instruments, G: NodeServicePort> TypeFactsService<I, G> {
+impl<I: Instruments, G: NodeServicePort, Lit: LiteralFactsServicePort> TypeFactsService<I, G, Lit> {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
-    pub(super) const fn new(nodes: G, instruments: I) -> Self {
-        Self { nodes, instruments }
+    pub(super) const fn new(nodes: G, literals: Lit, instruments: I) -> Self {
+        Self {
+            nodes,
+            literals,
+            instruments,
+        }
     }
 }
 
-impl<I: Instruments, G: NodeServicePort> TypeFactsServicePort for TypeFactsService<I, G> {
+impl<I: Instruments, G: NodeServicePort, Lit: LiteralFactsServicePort> TypeFactsServicePort
+    for TypeFactsService<I, G, Lit>
+{
     /// Combine branch results while preserving known subtype relationships.
     fn union(&self, left: Resolution, right: Resolution) -> Resolution {
         match (left, right) {
@@ -270,7 +278,7 @@ impl<I: Instruments, G: NodeServicePort> TypeFactsServicePort for TypeFactsServi
                 &of(&operation.right),
             )
         } else {
-            LiteralFactsService
+            self.literals
                 .properties(node)
                 .map_or(Resolution::Unknown, |literal| {
                     Resolution::Atom(expression_types_constants::literal_type(literal.kind))

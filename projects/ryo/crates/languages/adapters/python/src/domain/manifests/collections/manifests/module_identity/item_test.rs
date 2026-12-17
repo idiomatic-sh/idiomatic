@@ -3,9 +3,10 @@
 use super::item::ModuleIdentityItem;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::fixtures::projects;
-use crate::fixtures::projects::{IMPORTS, MONOREPO, Reading, Show, Shown};
-use ryo_language::{ModuleIdentityRow, Relation};
+use crate::fixtures::project;
+use crate::fixtures::project::{IMPORTS, MONOREPO, Reading, Show, Shown};
+use ryo_language::ModuleIdentityRow;
+use ryo_language::Relation;
 
 /// The manifests and files of a repository: each file with its path and its text.
 type Input = &'static [(&'static str, &'static str)];
@@ -57,11 +58,16 @@ impl Show for ModuleIdentityRow {
 }
 
 fn subject(files: Input) -> Value {
-    projects::reading::<ModuleIdentityItem>(files)
+    project::reading::<ModuleIdentityItem, _>(&crate::fixtures::manifest::worker(), files)
 }
 
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    crate::fixtures::manifest::check(&ModuleIdentityItem, Relation::ModuleIdentity, CASES);
+    crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
+        &ModuleIdentityItem,
+        Relation::ModuleIdentity,
+        CASES,
+    );
 }

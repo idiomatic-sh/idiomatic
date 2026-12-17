@@ -12,7 +12,11 @@ use crate::domain::fact_notes::types::{ImportForm, ImportNote, Note};
 use crate::domain::language::types::PythonFileKind;
 use crate::domain::packages::types::{PackageLocation, PackageSet};
 use crate::domain::patterns::types::Directory;
-use ryo_language::{FileId, FilePath, Instruments, PointName, SourcePath};
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::SourcePath;
 use std::collections::BTreeSet;
 
 /// The path `part`, its parts separated by `/`, under `directory`: `part` alone under the root.

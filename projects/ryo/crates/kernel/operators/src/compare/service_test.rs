@@ -6,10 +6,12 @@ use crate::compare::concepts::evaluation_binding::interface::{
 };
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
+use crate::frame_owner::factory as frames;
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::kernels::types::SelectionPolicies;
 use crate::operator_catalog::concepts::operator_bindings;
 use crate::scalar_selection::service_test::Remap;
+use crate::write_policy::factory as writes;
 
 use super::constants::{DYNAMIC_PATTERN_CACHE_CAP, SOFT_CAP_DYNAMIC_LOCAL};
 use super::schema::MembershipHit;
@@ -653,7 +655,7 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
         dict: fixture_words.layer(&frozen),
         path: b"crates/kernel/lib.rs".to_vec(),
     };
-    let mut frame = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut frame = frames::new(Store::<false>::default(), Off, writes::new);
     let base_glob_cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(base_glob)).into());
     let file_zero = ScalarCell(CellKind::File, CellWord::from(0_u64));
 
@@ -908,7 +910,7 @@ fn a_changed_dictionary_cannot_leave_an_oversized_empty_pattern_cache_after_file
         crate::builder::native_evaluation(&Off),
         Off,
     ));
-    let mut frame = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut frame = frames::new(Store::<false>::default(), Off, writes::new);
     let bank = &mut frame.lend().0.scratch.answers;
     let file = ScalarCell(CellKind::File, 0_u64.into());
     for i in 0..256_usize {

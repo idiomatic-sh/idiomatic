@@ -2,8 +2,10 @@
 //! language works out of a file once, before its readers run.
 use crate::domain::constant_numbers::types::{NumberKey, NumericState};
 #[cfg(test)]
-use crate::fixtures::key_storage::KeyReservations;
-use ryo_language::{Position, RetainedKeyIndex, Symbol};
+use crate::fixtures::contract::KeyReservations;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::author::concepts::keys::types::RetainedKeyIndex;
 
 /// One language operation or structured-control delimiter in a static evaluation schedule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,10 +180,3 @@ pub(crate) struct KeyClass {
 /// A text a filler builds for one row and reuses for the next.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TextBuffer(pub String);
-
-/// Preflight for a single demand with the worker's instruments.
-#[derive(Debug)]
-pub(crate) struct KeyTablePreparer<'i, I> {
-    /// Provider kit for the current demand.
-    pub(crate) instruments: &'i I,
-}

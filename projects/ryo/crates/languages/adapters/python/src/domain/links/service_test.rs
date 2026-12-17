@@ -11,7 +11,9 @@ use crate::domain::packages::types::{
     Declared, ManifestPath, Naming, Package, PackageName, PackageSet,
 };
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{FileId, FilePath, Offset};
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::author::types::FilePath;
 
 /// The files of the repository the cases import in, in the order of their paths, and the directories of its packages.
 const FILES: &[&str] = &[
@@ -44,98 +46,93 @@ fn package(path: &str, name: &str) -> Package {
 
 /// An import written in a file: the file, the form, the dots and the path.
 type Input = (&'static str, ImportForm, u32, &'static str);
-type Value = ImportOutcome;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinkOutcome {
+    /// Index of the linked file in the supplied list.
+    File(u32),
+    /// Namespace package.
+    Namespace,
+    /// External path.
+    Outside,
+    /// Missing project path.
+    Unresolved,
+}
 type Failure = ();
 
 /// The rows of this part's cases.
+type Value = LinkOutcome;
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_package_is_its_init"),
         word: Word::Succeeds,
         input: || ("x.py", ImportForm::Module, 0, "a"),
-        expect: Expect::Value(ImportOutcome::File(ryo_language::file_id_from_le_bytes(
-            (0_u32).to_le_bytes(),
-        ))),
+        expect: Expect::Value(Value::File(0_u32)),
     },
     Case {
         name: CaseName("a_module_is_its_file"),
         word: Word::Succeeds,
         input: || ("x.py", ImportForm::Module, 0, "a.b"),
-        expect: Expect::Value(ImportOutcome::File(ryo_language::file_id_from_le_bytes(
-            (1_u32).to_le_bytes(),
-        ))),
+        expect: Expect::Value(Value::File(1_u32)),
     },
     Case {
         name: CaseName("a_module_with_a_stub_alone_is_its_stub"),
         word: Word::Succeeds,
         input: || ("x.py", ImportForm::Module, 0, "a.c"),
-        expect: Expect::Value(ImportOutcome::File(ryo_language::file_id_from_le_bytes(
-            (2_u32).to_le_bytes(),
-        ))),
+        expect: Expect::Value(Value::File(2_u32)),
     },
     Case {
         name: CaseName("a_name_a_package_defines_is_its_init"),
         word: Word::Succeeds,
         input: || ("x.py", ImportForm::Name, 0, "a.thing"),
-        expect: Expect::Value(ImportOutcome::File(ryo_language::file_id_from_le_bytes(
-            (0_u32).to_le_bytes(),
-        ))),
+        expect: Expect::Value(Value::File(0_u32)),
     },
     Case {
         name: CaseName("a_package_in_the_src_layout_of_another_package_is_found"),
         word: Word::Succeeds,
         input: || ("x.py", ImportForm::Name, 0, "m.n"),
-        expect: Expect::Value(ImportOutcome::File(ryo_language::file_id_from_le_bytes(
-            (5_u32).to_le_bytes(),
-        ))),
+        expect: Expect::Value(Value::File(5_u32)),
     },
     Case {
         name: CaseName("the_importing_packages_src_precedes_another_packages_root"),
         word: Word::Succeeds,
         input: || ("lib/src/m/n.py", ImportForm::Module, 0, "x"),
-        expect: Expect::Value(ImportOutcome::File(ryo_language::file_id_from_le_bytes(
-            (6_u32).to_le_bytes(),
-        ))),
+        expect: Expect::Value(Value::File(6_u32)),
     },
     Case {
         name: CaseName("a_relative_import_starts_from_the_file_s_package"),
         word: Word::Succeeds,
         input: || ("lib/src/m/n.py", ImportForm::Name, 1, "thing"),
-        expect: Expect::Value(ImportOutcome::File(ryo_language::file_id_from_le_bytes(
-            (4_u32).to_le_bytes(),
-        ))),
+        expect: Expect::Value(Value::File(4_u32)),
     },
     Case {
         name: CaseName("a_relative_import_above_the_root_is_unresolved"),
         word: Word::Succeeds,
         input: || ("x.py", ImportForm::Name, 3, "thing"),
-        expect: Expect::Value(ImportOutcome::Unresolved),
+        expect: Expect::Value(Value::Unresolved),
     },
     Case {
         name: CaseName("a_namespace_package_is_no_file"),
         word: Word::Succeeds,
         input: || ("x.py", ImportForm::Module, 0, "ns"),
-        expect: Expect::Value(ImportOutcome::Namespace),
+        expect: Expect::Value(Value::Namespace),
     },
     Case {
         name: CaseName("a_module_of_a_namespace_package_is_its_file"),
         word: Word::Succeeds,
         input: || ("x.py", ImportForm::Everything, 0, "ns.p"),
-        expect: Expect::Value(ImportOutcome::File(ryo_language::file_id_from_le_bytes(
-            (7_u32).to_le_bytes(),
-        ))),
+        expect: Expect::Value(Value::File(7_u32)),
     },
     Case {
         name: CaseName("a_missing_module_of_a_package_of_the_repository_is_unresolved"),
         word: Word::Succeeds,
         input: || ("x.py", ImportForm::Module, 0, "a.missing"),
-        expect: Expect::Value(ImportOutcome::Unresolved),
+        expect: Expect::Value(Value::Unresolved),
     },
     Case {
         name: CaseName("a_module_no_package_of_the_repository_names_is_outside_it"),
         word: Word::Succeeds,
         input: || ("x.py", ImportForm::Module, 0, "requests.adapters"),
-        expect: Expect::Value(ImportOutcome::Outside),
+        expect: Expect::Value(Value::Outside),
     },
 ];
 
@@ -170,7 +167,12 @@ fn subject((path, form, level, dotted): Input) -> Value {
     let [decision] = linked.outcomes.as_slice() else {
         panic!("expected one decision for the single import");
     };
-    *decision
+    match *decision {
+        ImportOutcome::File(id) => Value::File(u32::from(id)),
+        ImportOutcome::Namespace => Value::Namespace,
+        ImportOutcome::Outside => Value::Outside,
+        ImportOutcome::Unresolved => Value::Unresolved,
+    }
 }
 
 #[test]

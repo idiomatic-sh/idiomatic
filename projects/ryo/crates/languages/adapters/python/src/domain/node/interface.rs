@@ -2,15 +2,25 @@
 use super::types::{Numbered, SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
+use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::visitor::source_order::SourceOrderVisitor;
 use ruff_python_ast::{AnyNodeRef, InterpolatedStringElement, Mod, ModExpression};
-use ryo_language::{
-    ByteSpan, CellWord, Count, Dictionary, FieldCode, FileId, IdentifierRow, NameText, NodeId,
-    Offset, Position, Rows,
-};
+use ryo_language::ByteSpan;
+use ryo_language::CellWord;
+use ryo_language::Count;
+use ryo_language::Dictionary;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::IdentifierRow;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::RowsServicePort as Rows;
 
 /// Convert syntax positions and field names to the coordinates used by the file tree.
 pub(crate) trait NodeIndexServicePort {
@@ -25,6 +35,10 @@ pub(crate) trait NodeIndexServicePort {
 
 /// Read a walked syntax tree and its typed nodes.
 pub(crate) trait NodeServicePort: NodeIndexServicePort {
+    /// Worker recorder shared by syntax and identifier projections.
+    type Recorder: Instruments;
+    /// Access the worker recorder without cloning it for individual rows.
+    fn instruments(&self) -> &Self::Recorder;
     /// The id the walk gave a typed node; none for a node the walk did not open.
     #[must_use = "returns a value that should be used by the caller"]
     fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position>;
@@ -112,12 +126,16 @@ pub(crate) trait NodeServicePort: NodeIndexServicePort {
     /// the model holds none.
     fn scope_id(&self, file: &SyntaxFile<'_>, scope_of: &[Position], id: Position) -> Position;
 
-    /// Visits an element of an f-string or a t-string as the library does, with an interpolation's
-    /// format spec entered as the `JoinedStr` node it represents.
-    fn visit_element<'a, V>(&self, visitor: &mut V, element: &'a InterpolatedStringElement)
+    /// Bind one source-order visitor before descending through an interpolation.
+    type Traversal<'a, 't, V: SourceOrderVisitor<'t> + 'a>: From<(&'a Self, &'a mut V)>
+        + InterpolationServicePort<'t>
     where
-        V: SourceOrderVisitor<'a>;
-
+        Self: 'a;
+    /// Bind one spelling policy and destination for an identifier query.
+    type Writer<'a, V: NameBatchServicePort + 'a, O: Rows<IdentifierRow> + 'a>: From<(&'a Self, &'a V, &'a mut O)>
+        + WriteNodeServicePort
+    where
+        Self: 'a;
     /// Appends every pre-order typed node of `module` to `nodes` using the same traversal as `Walker`.
     fn collect_mod_nodes<'t>(&self, module: &'t Mod, nodes: &mut Vec<AnyNodeRef<'t>>);
 
@@ -129,13 +147,13 @@ pub(crate) trait NodeServicePort: NodeIndexServicePort {
     fn index_ast<'t>(&self, ast: &'t WalkedAst) -> TypedIndex<'t>;
 }
 
+/// Visit a replacement field and its nested format specification in source order.
+pub(crate) trait InterpolationServicePort<'t> {
+    /// A format specification enters the tree as a joined string.
+    fn visit_element(&mut self, element: &'t InterpolatedStringElement);
+}
 /// Stream the requested facts in syntax order.
-pub(crate) trait WriteNode {
+pub(crate) trait WriteNodeServicePort {
     /// Emit the complete result of one file request.
-    fn identifier_rows(
-        &self,
-        syntax: &SyntaxFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<IdentifierRow>,
-    );
+    fn identifier_rows(&mut self, syntax: &SyntaxFile<'_>, words: &mut Dictionary);
 }

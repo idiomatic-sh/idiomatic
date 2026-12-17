@@ -86,3 +86,15 @@ operation = "fill.constant_key.key"
 point = "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.constant_key"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.constant_key.key"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

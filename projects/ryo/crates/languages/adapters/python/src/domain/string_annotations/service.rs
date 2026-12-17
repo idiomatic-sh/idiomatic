@@ -8,17 +8,20 @@ use super::interface::StringAnnotationsServicePort;
 use super::types::{FormNaming, FormSource, FormUse};
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
 use crate::domain::lexical_facts::types::NameProvenance;
-use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::model_view::interface::BuildModel;
+use crate::domain::model_view::interface::ModelViewServicePort;
 use crate::domain::model_view::types::{FormImports, ModelPart};
 use crate::domain::node::types::{AnnotationSeed, StringSite};
-use crate::domain::nodes::types::Category;
 use crate::domain::semantic_syntax::constants::{BOUND, DEFAULT, NEW_TYPE_KEYWORD, TYPE_KEYWORD};
 use crate::domain::semantic_syntax::interface::SemanticSyntaxServicePort;
+use crate::domain::semantic_syntax::types::Operand;
 use crate::domain::semantic_syntax::types::{TypeContext, TypingForm};
 use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, Arguments, Expr, ExprSubscript, Identifier};
-use ryo_language::{Instruments, NameText, PointName, Position};
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
 use std::sync::Arc;
 
 /// Worker-bound string annotations.
@@ -37,8 +40,8 @@ pub(super) struct StringAnnotationsService<I, M, L, P, S> {
 
 impl<
     I: Instruments,
-    M: BuildModel,
-    L: ModelLexical,
+    M: ModelViewServicePort,
+    L: ModelLexicalServicePort,
     P: LexicalFactsServicePort,
     S: SemanticSyntaxServicePort,
 > StringAnnotationsService<I, M, L, P, S>
@@ -188,16 +191,11 @@ impl<
             };
         }
         let operands = arguments.iter_source_order().map(|each| match each {
-            ArgOrKeyword::Arg(expression) => self.lexical.id_of(expression),
-            ArgOrKeyword::Keyword(keyword) => self.lexical.id_of(keyword),
+            ArgOrKeyword::Arg(expression) => Operand::Expression(self.lexical.id_of(expression)),
+            ArgOrKeyword::Keyword(keyword) => Operand::Keyword(self.lexical.id_of(keyword)),
         });
-        self.syntax.operand_place(operands, argument, form, |at| {
-            if matches!(self.lexical.node_at(tree, at), Some(AnyNodeRef::Keyword(_))) {
-                Category::Part
-            } else {
-                Category::Expression
-            }
-        })
+        self.syntax
+            .operand_place(operands, Operand::Expression(argument), form)
     }
 
     /// The callee the arguments at `arguments` are handed to: a call's function; for the arguments of a class definition, its
@@ -247,8 +245,8 @@ impl<
 
 impl<
     I: Instruments,
-    M: BuildModel,
-    L: ModelLexical,
+    M: ModelViewServicePort,
+    L: ModelLexicalServicePort,
     P: LexicalFactsServicePort,
     S: SemanticSyntaxServicePort,
 > StringAnnotationsServicePort for StringAnnotationsService<I, M, L, P, S>

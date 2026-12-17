@@ -1,17 +1,23 @@
 //! The services of the `rendering` concept: the text of an expression in a syntax role. Only the forms whose embedding the
 //! syntax tree proves are rendered; every other valid form is no text, which the caller answers as unsupported rather than
 //! silently losing a row.
-use super::constants::{LIST_SEPARATOR, UNRENDERED};
+use super::constants::LIST_SEPARATOR;
 use super::interface::RenderingServicePort;
 use super::types::{RenderRead, RenderRole, RenderedText};
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::{ExprContext, ExprList, ExprRef, ExprTuple};
 use ruff_text_size::Ranged as _;
-use ryo_language::{
-    Dictionary, Flag, Instruments, NameText, PointName, RenderOutcome, RenderReason, RenderRequest,
-    TextId,
-};
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::RenderOutcome;
+use ryo_language::RenderReason;
+use ryo_language::RenderRequest;
+use ryo_language::TextId;
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 
 /// The source text an expression spans.
 fn source_slice<'a>(expr: ExprRef<'_>, source: NameText<'a>) -> Option<NameText<'a>> {
@@ -85,11 +91,11 @@ impl<Voc: NameBatchServicePort, I: Instruments> RenderingServicePort for Renderi
         words: &mut Dictionary,
     ) -> RenderOutcome {
         let RenderRead::Role(role) = RenderRead::from(request.context) else {
-            return RenderOutcome::Unsupported(RenderReason::from(UNRENDERED));
+            return RenderOutcome::Unsupported(RenderReason::from(NoSyntaxRenderer));
         };
         let place = usize::try_from(u32::from(request.node)).unwrap_or(usize::MAX);
         let Some(expr) = syntax.nodes.get(place).and_then(|node| node.as_expr_ref()) else {
-            return RenderOutcome::Unsupported(RenderReason::from(UNRENDERED));
+            return RenderOutcome::Unsupported(RenderReason::from(NoSyntaxRenderer));
         };
         if role == RenderRole::AssignmentTarget && self.target(expr) == Flag::Lowered {
             return RenderOutcome::NotApplicable;
@@ -98,7 +104,7 @@ impl<Voc: NameBatchServicePort, I: Instruments> RenderingServicePort for Renderi
             Some(text) => RenderOutcome::Rendered(TextId::from(u32::from(
                 self.spelling.word(words, NameText::from(text.0.as_str())),
             ))),
-            None => RenderOutcome::Unsupported(RenderReason::from(UNRENDERED)),
+            None => RenderOutcome::Unsupported(RenderReason::from(NoSyntaxRenderer)),
         }
     }
 

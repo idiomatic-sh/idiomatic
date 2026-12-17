@@ -5,17 +5,28 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::service::NodeService;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
-use crate::fixtures::syntax_files::{self, SyntaxFixture};
+use crate::fixtures::{self as syntax_files, SyntaxFixture};
 use ruff_python_ast::PySourceType;
 use ruff_python_parser::ParseOptions;
-use ryo_language::{
-    ByteSpan, Decoded, DecodedText, Dictionaries, Elements, FileId, FileTrees, Flag, FloatBits,
-    FloatBuffer, FrozenDictionary, NameText, NumericLiteralRow, Offset, Position,
-    ProjectInputsServicePort as _, PropertyId, Symbol,
-};
+use ryo_language::ByteSpan;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::NumericLiteralRow;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::PropertyId;
+use ryo_language::Symbol;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
+use ryo_language::author::concepts::decoded::types::DecodedText;
+use ryo_language::author::concepts::decoded::types::FloatBits;
+use ryo_language::author::concepts::decoded::types::FloatBuffer;
+use ryo_language::author::concepts::element_reads::types::Elements;
 use ryo_replay::PointProbe;
 
 type Input = &'static str;
@@ -42,8 +53,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(source: Input) -> Value {
     let service = super::factory::new(
         contracts::spelling(),
-        NodeService,
-        ryo_language::factory::new(QuietKit).decoded(),
+        contracts::nodes(),
+        ryo_language::author::concepts::decoded::factory::new(QuietKit),
         QuietKit,
     );
     let mut out = TextBuffer::default();
@@ -69,7 +80,7 @@ fn check(service: &impl NumericLiteralsServicePort) {
     let syntax = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
     );
     let file = syntax.file();
     let mut buffer = TextBuffer::default();
@@ -85,7 +96,7 @@ fn check(service: &impl NumericLiteralsServicePort) {
     assert_eq!(service.number(&file, Position::from(4), &mut buffer), None);
     let mut memo = FixedWords::default();
     let mut words = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let expected = vec![NumericLiteralRow {
@@ -111,8 +122,8 @@ fn check(service: &impl NumericLiteralsServicePort) {
 fn succeeds() {
     check(&super::factory::new(
         contracts::spelling(),
-        NodeService,
-        ryo_language::factory::new(QuietKit).decoded(),
+        contracts::nodes(),
+        ryo_language::author::concepts::decoded::factory::new(QuietKit),
         QuietKit,
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
@@ -127,15 +138,15 @@ fn stopping_after_one_number_leaves_the_next_payload_unformatted() {
     );
     let service = super::factory::new(
         contracts::spelling(),
-        NodeService,
-        ryo_language::factory::new(point.worker()).decoded(),
+        contracts::nodes(),
+        ryo_language::author::concepts::decoded::factory::new(point.worker()),
         point.worker(),
     );
     syntax_files::with_file("1j\n0x10\n1.5\n", &mut |file| {
         let mut memo = FixedWords::default();
         let mut buffer = TextBuffer::default();
         let mut words = Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &ryo_provider_fixtures::dictionaries(QuietKit),
             &FrozenDictionary::default(),
         );
         let row = point
@@ -184,7 +195,7 @@ impl Decoded for AlternativeDecoder {
 fn selected_decoder_controls_both_numeric_fields() {
     let service = super::factory::new(
         contracts::spelling(),
-        NodeService,
+        contracts::nodes(),
         AlternativeDecoder,
         QuietKit,
     );

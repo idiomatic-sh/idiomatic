@@ -323,9 +323,16 @@ where
                     crate::run::concepts::writers::factory::new(kit.clone()),
                 ),
             ),
-            crate::fact_selection::factory::new(kit.clone()),
+            crate::fact_selection::factory::new(
+                kit.clone(),
+                ryo_operators::write_policy::factory::new,
+            ),
             kit.clone(),
         ),
-        crate::frame_owner::factory::new(Store::<true>::default(), kit),
+        crate::frame_owner::factory::new(
+            Store::<true>::default(),
+            kit,
+            ryo_operators::write_policy::factory::new,
+        ),
     )
 }

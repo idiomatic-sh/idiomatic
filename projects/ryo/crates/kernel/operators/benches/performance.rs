@@ -7,6 +7,7 @@ use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::run::concepts::{native_tables, row_groups, writers};
 use ryo_operators::scalar_selection;
 use ryo_operators::worker::interface::WorkerServicePort as _;
+use ryo_operators::write_policy::factory as writes;
 use ryo_operators::{
     operator_catalog::types::OperatorName, snapshot::interface::SnapshotServicePort,
 };
@@ -21,9 +22,7 @@ use suites::compare::CompareReplay;
 use suites::file_run::{
     KindBucketReplay, KindReplay, NativeAxisReplay, ProjectReplay, RowGroupsReplay,
 };
-use suites::frame_owner::{
-    self, OutputReplay, WorkerFrameReplay, WorkerWordsReplay, WorkerWriteReplay,
-};
+use suites::frame_owner::{self, OutputReplay, WorkerFrameReplay, WorkerWriteReplay};
 use suites::kernel_prepare::{self, ReplacementReplay};
 use suites::kernels::{
     AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, FirstRows, Install,
@@ -48,6 +47,7 @@ use suites::snapshot::{HistoricalWorkerReplay, PlacesReplay, SnapshotReplay};
 use suites::stops::FileGateReplay;
 use suites::stops::{StopBindingReplay, StopsReplay};
 use suites::worker::{GatherPolicy, RenderPolicy, WorkerReplay};
+use suites::write_policy::WorkerWordsReplay;
 use suites::{compare, fact_selection, kernels, operator_catalog, prepare, run, stops};
 use tables::Store;
 #[path = "../tests/support/run/builder.rs"]
@@ -99,7 +99,8 @@ fn stop_replay<const POLICY: bool>(suite: &mut Suite, run_dir: &Path) -> Result<
             ),
             builder::prefix(recorder.clone(), &tree),
         );
-        let frame = ryo_operators::frame_owner::factory::new(Store::default(), kit.clone());
+        let frame =
+            ryo_operators::frame_owner::factory::new(Store::default(), kit.clone(), writes::new);
         let policy = move || {
             ryo_operators::stops::factory::new::<_, Store, _, _>(selected.0, selected.1, &recorder)
         };
@@ -116,7 +117,8 @@ fn stop_replay<const POLICY: bool>(suite: &mut Suite, run_dir: &Path) -> Result<
 /// Project the captured kind index with the worker's physical table policy.
 fn bucket_replay(suite: &mut Suite, manifest: &Path) -> Result<(), ReplayError> {
     suite.run_with::<KindBucketReplay, _>(manifest, |kit| {
-        let frame = ryo_operators::frame_owner::factory::new(Store::default(), kit.clone());
+        let frame =
+            ryo_operators::frame_owner::factory::new(Store::default(), kit.clone(), writes::new);
         let tables = native_tables::factory::new(Off, writers::factory::new(Off));
         let words = fixtures::bind_words(kit);
         fixtures::bind_scan(builder::empty_tree(), words, (tables, frame))

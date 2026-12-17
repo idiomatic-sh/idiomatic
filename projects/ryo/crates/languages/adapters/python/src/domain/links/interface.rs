@@ -3,7 +3,7 @@
 use super::types::Linked;
 use crate::domain::fact_notes::types::Note;
 use crate::domain::packages::types::PackageSet;
-use ryo_language::FilePath;
+use ryo_language::author::types::FilePath;
 
 /// One whole-project operation over notes and manifest data.
 pub(crate) trait LinksServicePort {

@@ -19,6 +19,8 @@ use crate::run::types::{FileBuffers, OperatorsPoint, SourceSpelling, WorkerStora
 use crate::run::types::{FrameSlot, FrameSlotEntry, KnownStop, SlotDirty, StopEpoch};
 use crate::run::types::{NodeTable, TableHandle};
 use crate::steps::types::PlanNodeId;
+use crate::worker_write::types::WordBindingSlot;
+use crate::write_policy::interface::WritePolicyServicePort;
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::pack_tables::interface::PackTablesServicePort;
@@ -36,11 +38,10 @@ use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::schema::SuspendedFrame;
 use crate::run::types::{
     EmptyRelationMask, FrameColoring, FrameProtection, NodeRows, OverflowEpoch, RunCounts,
-    WordBindingSlot,
 };
 use crate::worker_frame::interface::WorkerFrameServicePort;
 use crate::worker_write::interface::WorkerWriteServicePort;
-use ryo_table::table::types::{Count, WordBinding};
+use ryo_table::table::types::Count;
 
 use std::borrow::{Borrow, BorrowMut};
 use std::marker::PhantomData;
@@ -93,9 +94,14 @@ pub(super) struct FrameOwnerService<
     /// The store and recorder selected before the first restriction.
     binding: PhantomData<OperatorFrameState<S, I>>,
 }
-impl<S: Tables, I: Instruments> FrameOwnerService<S, I> {
+impl<S: Tables, I: WritePolicyServicePort> FrameOwnerService<S, I> {
     /// Retain the selected store for this worker's lifetime.
-    pub(super) fn new(store: S, instruments: I) -> Self {
+    pub(super) fn new<K>(store: S, instruments: K, select: impl FnOnce(K) -> I) -> Self
+    where
+        K: Instruments,
+        I: WritePolicyServicePort<Kit = K>,
+    {
+        let instruments = select(instruments);
         let scratch = WorkerStorage {
             frame: Vec::new(),
             frame_dirty: Vec::new(),
@@ -145,16 +151,24 @@ impl<S: Tables, I: Instruments> FrameOwnerService<S, I> {
     }
 }
 
-impl<S: Tables, I: Instruments, Storage: BorrowMut<OperatorFrameState<S, I>>, const ROOT: bool>
-    ObservationServicePort for FrameOwnerService<S, I, Storage, ROOT>
+impl<
+    S: Tables,
+    I: WritePolicyServicePort,
+    Storage: BorrowMut<OperatorFrameState<S, I>>,
+    const ROOT: bool,
+> ObservationServicePort for FrameOwnerService<S, I, Storage, ROOT>
 {
-    type Kit = I;
-    fn operation_observer(&self) -> &I {
-        &self.storage.borrow().instruments
+    type Kit = I::Kit;
+    fn operation_observer(&self) -> &I::Kit {
+        self.storage.borrow().instruments.observer()
     }
 }
-impl<S: Tables, I: Instruments, Storage: BorrowMut<OperatorFrameState<S, I>>, const ROOT: bool>
-    FrameOwnerServicePort for FrameOwnerService<S, I, Storage, ROOT>
+impl<
+    S: Tables,
+    I: WritePolicyServicePort,
+    Storage: BorrowMut<OperatorFrameState<S, I>>,
+    const ROOT: bool,
+> FrameOwnerServicePort for FrameOwnerService<S, I, Storage, ROOT>
 {
     fn restricted_frame<'a>(
         &'a mut self,
@@ -351,14 +365,19 @@ fn expire(epoch: &mut StopEpoch, known: &mut [KnownStop]) {
     }
 }
 
-impl<S: Tables, I: Instruments, Storage: BorrowMut<OperatorFrameState<S, I>>, const ROOT: bool>
-    WorkerFrameServicePort<S> for FrameOwnerService<S, I, Storage, ROOT>
+impl<
+    S: Tables,
+    I: WritePolicyServicePort,
+    Storage: BorrowMut<OperatorFrameState<S, I>>,
+    const ROOT: bool,
+> WorkerFrameServicePort<S> for FrameOwnerService<S, I, Storage, ROOT>
 {
     fn writes<'loan>(&'loan mut self) -> impl WorkerWriteServicePort<Store = S> + 'loan
     where
         S: 'loan,
     {
-        &mut self.storage.borrow_mut().frame.store
+        let OperatorFrameState { frame, instruments } = self.storage.borrow_mut();
+        I::Writer::from((&*instruments, &mut frame.store))
     }
     fn counts(&self) -> RunCounts {
         let frame = &self.storage.borrow().frame;
@@ -380,16 +399,20 @@ impl<S: Tables, I: Instruments, Storage: BorrowMut<OperatorFrameState<S, I>>, co
             name: ROWS_IN.into(),
             value: u64::try_from(usize::from(rows)).unwrap_or(u64::MAX).into(),
         };
-        instruments.measure_with_counts(OperatorsPoint::WorkerFrame.into(), &[input], || {
-            let state = &mut frame.scratch;
-            expire(&mut state.known_epoch, &mut state.known);
-            let previous = state
-                .constants
-                .insert(node, NodeTable::Materialized(TableHandle::Owned(value)));
-            if let Some(NodeTable::Materialized(TableHandle::Owned(old))) = previous {
-                frame.store.release(old);
-            }
-        });
+        instruments.observer().measure_with_counts(
+            OperatorsPoint::WorkerFrame.into(),
+            &[input],
+            || {
+                let state = &mut frame.scratch;
+                expire(&mut state.known_epoch, &mut state.known);
+                let previous = state
+                    .constants
+                    .insert(node, NodeTable::Materialized(TableHandle::Owned(value)));
+                if let Some(NodeTable::Materialized(TableHandle::Owned(old))) = previous {
+                    frame.store.release(old);
+                }
+            },
+        );
     }
     fn set_coloring(&mut self, coloring: FrameColoring) {
         let frame = &mut self.storage.borrow_mut().frame;
@@ -553,28 +576,7 @@ impl<S: Tables, I: Instruments, Storage: BorrowMut<OperatorFrameState<S, I>>, co
     where
         S: 'a,
     {
-        let OperatorFrameState { frame, instruments } = self.storage.borrow_mut();
-        match frame.store.words_bound(slot) {
-            WordBinding::Bound => WordBindingSlot::Bound,
-            WordBinding::Unbound => {
-                // Only the vacant slot can publish. Dropping the loan leaves the slot unbound.
-                let store = &mut frame.store;
-                WordBindingSlot::Vacant(move |map| {
-                    let rows = store.raw(slot).rows();
-                    let input = MeasurementCount {
-                        name: ROWS_IN.into(),
-                        value: u64::try_from(usize::from(rows)).unwrap_or(u64::MAX).into(),
-                    };
-                    instruments.measure_with_counts(
-                        OperatorsPoint::WorkerWords.into(),
-                        &[input],
-                        || {
-                            store.bind_words(slot, map);
-                        },
-                    );
-                })
-            }
-        }
+        self.writes().word_slot(slot)
     }
 }
 
@@ -737,7 +739,7 @@ impl GraphScratch {
 
 // Only the frame owner's tests can take initialized storage out of its worker.
 #[cfg(test)]
-impl<S: Tables, I: Instruments> From<FrameOwnerService<S, I>> for FileBuffers<S> {
+impl<S: Tables, I: WritePolicyServicePort> From<FrameOwnerService<S, I>> for FileBuffers<S> {
     fn from(owner: FrameOwnerService<S, I>) -> Self {
         owner.storage.frame
     }

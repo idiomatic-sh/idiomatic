@@ -1,23 +1,19 @@
 //! The `flow` service's cases: the state of each read of a parsed source, in evaluation order.
-use super::interface::BuildFlow as _;
-use super::service::ModelFlowService;
+use super::interface::BuildFlowServicePort;
 use super::types::FlowModel;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::model_frames::interface::FrameLookup;
-use crate::domain::model_frames::service::ModelFramesService;
+use crate::domain::model_frames::interface::FrameLookupServicePort;
 use crate::domain::model_frames::types::{FrameCode, FrameModel, Reaching};
-use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_lexical::types::NamespaceKey;
-use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_reaching::service::ModelReachingService;
 use crate::domain::model_reaching::types::{FlowReadState, FlowSource};
-use crate::domain::model_view::interface::SemanticsAccess as _;
+
 use crate::domain::model_view::types::ModelPart;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::fixtures::model_view;
-use crate::outbound::syntax::fixtures::model_view::ModelFixture;
-use ryo_language::{FileId, Position};
+use crate::outbound::syntax::fixtures::library as model_view;
+use crate::outbound::syntax::fixtures::library::ModelFixture;
+use ryo_language::FileId;
+use ryo_language::Position;
 
 /// The source.
 type Input = (&'static str, Visibility);
@@ -118,9 +114,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// A lookup double without any visible bindings.
+#[derive(Clone)]
 struct EmptyFrames;
 
-impl FrameLookup for EmptyFrames {
+impl FrameLookupServicePort for EmptyFrames {
     fn lookup(
         &self,
         _model: &FrameModel,
@@ -139,11 +136,10 @@ impl FrameLookup for EmptyFrames {
     }
 }
 
-fn subject((source, visibility): Input) -> Value {
-    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
+fn subject(service: &impl BuildFlowServicePort, (source, visibility): Input) -> Value {
     let mut flow = FlowModel::default();
     model_view::viewed(
-        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit)),
         source,
         FileId::from(0),
         &mut |view| {
@@ -157,23 +153,26 @@ fn subject((source, visibility): Input) -> Value {
                 tree,
             };
             match visibility {
-                Visibility::Linked => crate::domain::model_view::factory::new(&lookups)
-                    .flow
-                    .build(&mut flow, input),
+                Visibility::Linked => service.build(&mut flow, input),
                 Visibility::Empty => {
-                    let lexical = ModelLexicalService;
+                    let lookups = crate::fixtures::contracts::model_lookups(
+                        crate::fixtures::contracts::scopes(),
+                        QuietKit,
+                    );
+
+                    let lexical = crate::fixtures::contracts::scopes();
                     let definitions = lookups.definitions.clone();
                     let declarations = lookups.declarations.clone();
-                    let frames = ModelFramesService::new(QuietKit);
-                    let reaching = ModelReachingService::new(
-                        lexical,
+                    let frames = crate::domain::model_frames::factory::new(QuietKit);
+                    let reaching = crate::domain::model_reaching::factory::new(
+                        lexical.clone(),
                         definitions.clone(),
                         declarations.clone(),
                         EmptyFrames,
-                        ModelNamesService,
+                        crate::fixtures::contracts::spelling(),
                         QuietKit,
                     );
-                    ModelFlowService::new(
+                    crate::domain::model_flow::factory::new(
                         lexical,
                         definitions,
                         declarations,
@@ -189,7 +188,21 @@ fn subject((source, visibility): Input) -> Value {
     Box::leak(flow.reads.iter().map(|read| read.state).collect())
 }
 
+fn check(service: &impl BuildFlowServicePort) {
+    assert_eq!(
+        subject(service, ("x = 0\nx\ndel x\nx\n", Visibility::Linked)),
+        &[
+            FlowReadState::Unique,
+            FlowReadState::Unique,
+            FlowReadState::Unbound
+        ]
+    );
+}
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service =
+        crate::fixtures::contracts::model_lookups(crate::fixtures::contracts::scopes(), QuietKit)
+            .flow();
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }

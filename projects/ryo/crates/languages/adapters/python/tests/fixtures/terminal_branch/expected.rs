@@ -1,5 +1,5 @@
 // One arm returns and the other falls through.
-use super::super::contract::{
+use super::super::reading::{
     Expected, FunctionTerminalExpectedRow, expected_rows, file, name, node, span,
 };
 

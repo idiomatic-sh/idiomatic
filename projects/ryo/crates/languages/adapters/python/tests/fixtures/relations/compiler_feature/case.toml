@@ -52,3 +52,15 @@ operation = "fill.compiler_feature.py"
 point = "tree.text.property"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.disabled.py"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.py"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

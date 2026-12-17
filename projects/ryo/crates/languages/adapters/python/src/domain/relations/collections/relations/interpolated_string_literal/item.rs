@@ -1,7 +1,8 @@
 //! Read decoded literal elements from f-strings.
-use crate::domain::literal_facts::interface::WriteLiteralFacts;
-use crate::types::IndexedFile;
-use ryo_language::{FillItem, Instruments, InterpolatedStringLiteral};
+use crate::domain::literal_facts::interface::LiteralFactsServicePort;
+use crate::domain::literal_facts::interface::LiteralProjectionServicePort as _;
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::InterpolatedStringLiteral;
 
 /// The optional decoded f-string literal reader.
 pub(super) struct InterpolatedStringLiteralItem<I, W> {
@@ -21,18 +22,8 @@ impl<I, W> InterpolatedStringLiteralItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: WriteLiteralFacts> FillItem for InterpolatedStringLiteralItem<I, W> {
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = InterpolatedStringLiteral;
-    ryo_language::fills! {
-        method InterpolatedStringLiteralItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<ryo_language::InterpolatedStringLiteralRow>,
-        ) {
-            self.writer.interpolated_string_literal_rows(&file.syntax, words, rows);
+ryo_language::fills! {
+    InterpolatedStringLiteralItem<I, W: LiteralFactsServicePort> => InterpolatedStringLiteral, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            W::Projection::from((&owner.writer,rows)).interpolated_string_literal_rows(&file.syntax, words);
         }
-    }
 }

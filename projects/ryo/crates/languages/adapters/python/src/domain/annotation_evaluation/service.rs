@@ -5,7 +5,8 @@
 //! generator's element or later clauses, or a string annotation's embedded expression has its own evaluation and no row.
 //! The language reference's rules (§7.2.2 annotated assignment statements, PEP 563, PEP 649 / 749), written from the file tree.
 use super::constants::CLASSES;
-use super::interface::AnnotationEvaluationServicePort;
+use super::interface::{AnnotationEvaluationServicePort, AnnotationTraversalServicePort};
+
 use super::types::{
     AnnotationScratch, EvalBits, EvaluationRoot, EvaluationRow, PostponeFuture, Target,
     TargetTiming,
@@ -16,9 +17,15 @@ use crate::domain::nodes::types::Node;
 use crate::domain::standard_library::types::TargetVersion;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{
-    Count, Element, FieldCode, FileColumns, FileSummary, Flag, Instruments, PointName, Position,
-};
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::FieldCode;
+use ryo_language::FileColumns;
+use ryo_language::FileSummary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// Sentinel position indicating no enclosing annotation root.
 const NO_ROOT: Position = Position(u32::MAX);
@@ -42,7 +49,9 @@ fn parent_of(tree: &FileColumns, pos: Position) -> Option<Position> {
 
 /// The `annotation_evaluation` concept's implementation.
 #[derive(Debug)]
-pub(super) struct AnnotationEvaluationService<I, G> {
+pub(super) struct AnnotationEvaluationService<I, G, S = ()> {
+    /// Working buffers borrowed only while traversing a file.
+    storage: S,
     /// Syntax node access selected by the provider.
     nodes: G,
     /// Kit selected by the provider.
@@ -52,9 +61,16 @@ impl<I: Instruments, G: NodeIndexServicePort> AnnotationEvaluationService<I, G> 
     /// Bind one writer to the linked provider.
     #[must_use = "returns the bound writer"]
     pub(super) const fn new(nodes: G, instruments: I) -> Self {
-        Self { nodes, instruments }
+        Self {
+            nodes,
+            instruments,
+            storage: (),
+        }
     }
-
+}
+impl<I: Instruments, G: NodeIndexServicePort>
+    AnnotationEvaluationService<&I, &G, &mut AnnotationScratch>
+{
     /// Returns whether `pos` is strictly below `count`.
     #[inline]
     fn within(&self, pos: Position, count: Count) -> Flag {
@@ -65,85 +81,14 @@ impl<I: Instruments, G: NodeIndexServicePort> AnnotationEvaluationService<I, G> 
         }
     }
 
-    /// Marks annotation roots and excluded subtrees in `scratch`.
-    fn mark_roots_and_bodies(
-        &self,
-        tree: &FileColumns,
-        target: Target,
-        count: Count,
-        scratch: &mut AnnotationScratch,
-    ) {
-        let AnnotationScratch {
-            class,
-            bodies,
-            clauses,
-            ..
-        } = scratch;
-        let total = usize::from(count);
-        class.clear();
-        class.resize(total, None);
-        bodies.clear();
-
-        let body_field = self.nodes.field_code(Field::Body);
-        let elt_field = self.nodes.field_code(Field::Elt);
-        let gens_field = self.nodes.field_code(Field::Generators);
-        let iter_field = self.nodes.field_code(Field::Iter);
-
-        let limit = u32::try_from(total).unwrap_or(u32::MAX);
-        for raw in 0..limit {
-            let pos = Position::from(raw);
-            let element = Element::from((tree, pos));
-            let kind = syntax_types::kind_of(element.kind);
-            if kind == Kind::Node(Node::Arg) || is_function(kind) == Flag::Raised {
-                self.mark_signature_annotations(tree, target, pos, kind, count, class);
-            } else if kind == Kind::Node(Node::AnnAssign) {
-                self.mark_ann_assign(tree, target, pos, count, class);
-            } else if kind == Kind::Node(Node::Lambda) {
-                bodies.extend(element.children.iter().copied().filter(|&child| {
-                    self.within(child, count) == Flag::Raised
-                        && Element::from((tree, child)).field == body_field
-                }));
-            } else if kind == Kind::Node(Node::GeneratorExp) {
-                bodies.extend(element.children.iter().copied().filter(|&child| {
-                    self.within(child, count) == Flag::Raised
-                        && Element::from((tree, child)).field == elt_field
-                }));
-                clauses.clear();
-                clauses.extend(element.children.iter().copied().filter(|&child| {
-                    self.within(child, count) == Flag::Raised
-                        && Element::from((tree, child)).field == gens_field
-                }));
-                let first = clauses
-                    .iter()
-                    .map(|&clause| Element::from((tree, clause)).span.start)
-                    .min();
-                for &clause in clauses.iter() {
-                    let clause_element = Element::from((tree, clause));
-                    let clause_start = clause_element.span.start;
-                    for &sub in clause_element.children {
-                        if self.within(sub, count) == Flag::Raised
-                            && !(Some(clause_start) == first
-                                && Element::from((tree, sub)).field == iter_field)
-                        {
-                            bodies.push(sub);
-                        }
-                    }
-                }
-            } else {
-                // Other nodes neither root annotations nor create excluded evaluation subtrees.
-            }
-        }
-    }
-
     /// Marks parameter and return annotations on `arg` / `function-def` nodes.
     fn mark_signature_annotations(
-        &self,
+        &mut self,
         tree: &FileColumns,
         target: Target,
         pos: Position,
         kind: Kind,
         count: Count,
-        class: &mut [Option<EvalBits>],
     ) {
         let ann_field = self.nodes.field_code(Field::Annotation);
         let ret_field = self.nodes.field_code(Field::Returns);
@@ -183,7 +128,11 @@ impl<I: Instruments, G: NodeIndexServicePort> AnnotationEvaluationService<I, G> 
                 {
                     bits |= 4_u8;
                 }
-                if let Some(slot) = class.get_mut(usize::from(self.nodes.index_of(child))) {
+                if let Some(slot) = self
+                    .storage
+                    .class
+                    .get_mut(usize::from(self.nodes.index_of(child)))
+                {
                     let prev = slot.unwrap_or(EvalBits(0_u8));
                     *slot = Some(EvalBits(prev.0 | bits));
                 }
@@ -192,14 +141,7 @@ impl<I: Instruments, G: NodeIndexServicePort> AnnotationEvaluationService<I, G> 
     }
 
     /// Marks variable annotations on `ann-assign` statements.
-    fn mark_ann_assign(
-        &self,
-        tree: &FileColumns,
-        target: Target,
-        pos: Position,
-        count: Count,
-        class: &mut [Option<EvalBits>],
-    ) {
+    fn mark_ann_assign(&mut self, tree: &FileColumns, target: Target, pos: Position, count: Count) {
         let target_field = self.nodes.field_code(Field::Target);
         let ann_field = self.nodes.field_code(Field::Annotation);
         let mut scope = parent_of(tree, pos);
@@ -265,27 +207,92 @@ impl<I: Instruments, G: NodeIndexServicePort> AnnotationEvaluationService<I, G> 
                     bits |= 16_u8;
                 }
             }
-            if let Some(slot) = class.get_mut(usize::from(self.nodes.index_of(child))) {
+            if let Some(slot) = self
+                .storage
+                .class
+                .get_mut(usize::from(self.nodes.index_of(child)))
+            {
                 let prev = slot.unwrap_or(EvalBits(0_u8));
                 *slot = Some(EvalBits(prev.0 | bits));
             }
         }
     }
+    /// Marks annotation roots and excluded subtrees in `scratch`.
+    fn mark_roots_and_bodies(&mut self, tree: &FileColumns, target: Target, count: Count) {
+        let nodes = self.nodes;
+        let total = usize::from(count);
+        self.storage.class.clear();
+        self.storage.class.resize(total, None);
+        self.storage.bodies.clear();
+
+        let body_field = self.nodes.field_code(Field::Body);
+        let elt_field = self.nodes.field_code(Field::Elt);
+        let gens_field = self.nodes.field_code(Field::Generators);
+        let iter_field = self.nodes.field_code(Field::Iter);
+
+        let limit = u32::try_from(total).unwrap_or(u32::MAX);
+        for raw in 0..limit {
+            let pos = Position::from(raw);
+            let element = Element::from((tree, pos));
+            let kind = syntax_types::kind_of(element.kind);
+            if kind == Kind::Node(Node::Arg) || is_function(kind) == Flag::Raised {
+                self.mark_signature_annotations(tree, target, pos, kind, count);
+            } else if kind == Kind::Node(Node::AnnAssign) {
+                self.mark_ann_assign(tree, target, pos, count);
+            } else if kind == Kind::Node(Node::Lambda) {
+                self.storage
+                    .bodies
+                    .extend(element.children.iter().copied().filter(|&child| {
+                        usize::from(nodes.index_of(child)) < total
+                            && Element::from((tree, child)).field == body_field
+                    }));
+            } else if kind == Kind::Node(Node::GeneratorExp) {
+                self.storage
+                    .bodies
+                    .extend(element.children.iter().copied().filter(|&child| {
+                        usize::from(nodes.index_of(child)) < total
+                            && Element::from((tree, child)).field == elt_field
+                    }));
+                self.storage.clauses.clear();
+                self.storage
+                    .clauses
+                    .extend(element.children.iter().copied().filter(|&child| {
+                        usize::from(nodes.index_of(child)) < total
+                            && Element::from((tree, child)).field == gens_field
+                    }));
+                let first = self
+                    .storage
+                    .clauses
+                    .iter()
+                    .map(|&clause| Element::from((tree, clause)).span.start)
+                    .min();
+                for &clause in &self.storage.clauses {
+                    let clause_element = Element::from((tree, clause));
+                    let clause_start = clause_element.span.start;
+                    for &sub in clause_element.children {
+                        if usize::from(nodes.index_of(sub)) < total
+                            && !(Some(clause_start) == first
+                                && Element::from((tree, sub)).field == iter_field)
+                        {
+                            self.storage.bodies.push(sub);
+                        }
+                    }
+                }
+            } else {
+                // Other nodes neither root annotations nor create excluded evaluation subtrees.
+            }
+        }
+    }
 
     /// Finds and caches the nearest enclosing annotation root for `element` using `scratch`.
-    fn resolve_nearest_root(
-        &self,
-        tree: &FileColumns,
-        element: Position,
-        scratch: &mut AnnotationScratch,
-    ) -> Position {
+    fn resolve_nearest_root(&mut self, tree: &FileColumns, element: Position) -> Position {
         let AnnotationScratch {
             class,
             nearest,
             done,
             chain,
             ..
-        } = scratch;
+        } = &mut *self.storage;
         chain.clear();
         let mut cursor = parent_of(tree, element);
         let found = match cursor {
@@ -344,18 +351,18 @@ impl<I: Instruments, G: NodeIndexServicePort> AnnotationEvaluationService<I, G> 
 
     /// Prepare the traversal and return its exclusive upper bound.
     fn prepare(
-        &self,
+        &mut self,
         tree: &FileColumns,
         target: Target,
         embedded: impl IntoIterator<Item = Position>,
-        scratch: &mut AnnotationScratch,
     ) -> Count {
         if target.future == PostponeFuture::Unknown {
             return Count::from(0_usize);
         }
         let count = FileSummary::from(tree).elements;
         let total = usize::from(count);
-        self.mark_roots_and_bodies(tree, target, count, scratch);
+        self.mark_roots_and_bodies(tree, target, count);
+        let scratch = &mut *self.storage;
         scratch.bodies.extend(embedded);
         if scratch.class.iter().flatten().all(|bits| bits.0 == 0_u8) {
             return Count::from(0_usize);
@@ -414,26 +421,58 @@ impl<I: Instruments, G: NodeIndexServicePort> AnnotationEvaluationServicePort
         }
     }
 
+    type Recorder = I;
+    type Index = G;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    fn nodes(&self) -> &G {
+        &self.nodes
+    }
+    type Traversal<'a>
+        = AnnotationEvaluationService<&'a I, &'a G, &'a mut AnnotationScratch>
+    where
+        Self: 'a;
+}
+impl<
+    'a,
+    I: Instruments,
+    G: NodeIndexServicePort,
+    M: AnnotationEvaluationServicePort<Recorder = I, Index = G>,
+> From<(&'a M, &'a mut AnnotationScratch)>
+    for AnnotationEvaluationService<&'a I, &'a G, &'a mut AnnotationScratch>
+{
+    fn from((worker, storage): (&'a M, &'a mut AnnotationScratch)) -> Self {
+        Self {
+            nodes: worker.nodes(),
+            instruments: worker.instruments(),
+            storage,
+        }
+    }
+}
+impl<I: Instruments, G: NodeIndexServicePort> AnnotationTraversalServicePort
+    for AnnotationEvaluationService<&I, &G, &mut AnnotationScratch>
+{
     fn rows(
-        &self,
+        mut self,
         tree: &FileColumns,
         target: Target,
         embedded: impl IntoIterator<Item = Position>,
-        scratch: &mut AnnotationScratch,
     ) -> impl Iterator<Item = EvaluationRow> {
         let mark = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(AnnotationEvaluationService.rows)
         )));
-        let count = self.prepare(tree, target, embedded, scratch);
+        let count = self.prepare(tree, target, embedded);
         let limit = u32::try_from(usize::from(count)).unwrap_or(u32::MAX);
         (0..limit).flat_map(move |raw| {
             // Keep the span open until the consumer releases the iterator.
             let _span = &mark;
             let element = Position::from(raw);
             let element_idx = usize::from(self.nodes.index_of(element));
-            let found = self.resolve_nearest_root(tree, element, scratch);
+            let found = self.resolve_nearest_root(tree, element);
+            let scratch = &mut *self.storage;
             if parent_of(tree, element).is_some_and(|above| {
                 scratch
                     .excluded

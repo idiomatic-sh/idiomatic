@@ -4,39 +4,56 @@
 //! its name is looked up in and, for `binding-resolution`, the event in effect in each of those namespaces when the file's
 //! schedule runs in order.
 use super::interface::BindingFactsServicePort;
+use super::interface::BindingProjectionServicePort;
+use super::types::BindingFactsInputs;
+
 use crate::domain::binding_facts::constants as vocabulary;
 use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
-use crate::domain::lookup_path::interface::LookupPathServicePort;
+use crate::domain::lookup_path::interface::{
+    LookupPathServicePort, ScopeProjectionServicePort as _, ScopeStepsServicePort as _,
+};
 use crate::domain::model_flow::types::{
     FlowContext, FlowEvent, FlowEventKind, FlowModel, FlowRead, FlowShadow, FlowState, FlowUse,
     LazyRead, OrderedResolutionRow, ScheduleOrder, ShadowForm, UseForm,
 };
 use crate::domain::model_lexical::constants::MODULE;
-use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::{NamespaceKey, NodeClass};
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FactWords;
 use crate::domain::model_reaching::types::FlowReadState;
-use crate::domain::model_view::interface::SemanticsAccess;
+use crate::domain::model_view::interface::ModelViewServicePort;
+use crate::domain::model_view::types::PythonFile;
 use crate::domain::model_view::types::{ModelPart, ModelRead};
 use crate::domain::qualification::constants::NOT_APPLICABLE;
-use ryo_language::{
-    BindingEventRow, BindingReadRow, BindingResolutionRow, BindingShadowRow, BindingUseRow, Count,
-    Dictionary, Flag, Instruments, Integer, LookupScopeRow, Missing, NameText, PointName, Position,
-    ReportText, Rows, SyntaxCompleteness,
-};
+use ryo_language::BindingEventRow;
+use ryo_language::BindingReadRow;
+use ryo_language::BindingResolutionRow;
+use ryo_language::BindingShadowRow;
+use ryo_language::BindingUseRow;
+use ryo_language::Count;
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::LookupScopeRow;
+use ryo_language::Missing;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::ReportText;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::author::types::SyntaxCompleteness;
 use std::sync::Arc;
 
 /// Worker-bound binding facts.
-pub(super) struct BindingFactsService<I, L, P, T, Voc> {
-    /// Worker-selected spelling operations.
-    spelling: Voc,
-    /// Read syntax positions and lexical scopes.
-    lexical: L,
-    /// Project lexical rows and source positions.
-    facts: Arc<P>,
-    /// Traverse the namespaces visible to each read.
-    lookup: Arc<T>,
+pub(super) struct BindingFactsService<I, Source, File = (), Out = ()> {
+    /// Selected worker policies or the worker borrowed for a single read.
+    bindings: Source,
+    /// File selected by the current request.
+    file: File,
+    /// Output of the projected relation.
+    rows: Out,
     /// Recorder selected by the provider.
     instruments: I,
 }
@@ -44,13 +61,15 @@ pub(super) struct BindingFactsService<I, L, P, T, Voc> {
 impl<
     Voc: NameBatchServicePort,
     I: Instruments,
-    L: ModelLexical,
+    M: ModelViewServicePort,
+    L: ModelLexicalServicePort,
     P: LexicalFactsServicePort,
     T: LookupPathServicePort,
-> BindingFactsService<I, L, P, T, Voc>
+> BindingFactsService<I, BindingFactsInputs<M, L, P, T, Voc>>
 {
     /// Bind the selected collaborators and recorder for this worker.
     pub(super) const fn new(
+        view: Arc<M>,
         spelling: Voc,
         lexical: L,
         facts: Arc<P>,
@@ -58,11 +77,16 @@ impl<
         instruments: I,
     ) -> Self {
         Self {
-            spelling,
-            lexical,
-            facts,
-            lookup,
             instruments,
+            bindings: BindingFactsInputs {
+                view,
+                spelling,
+                lexical,
+                facts,
+                lookup,
+            },
+            file: (),
+            rows: (),
         }
     }
 
@@ -75,19 +99,24 @@ impl<
         event: &FlowEvent,
     ) -> BindingEventRow {
         BindingEventRow {
-            occurrence: self.facts.node(read, event.at),
-            name: self
-                .spelling
-                .name_word(&read.model.names, words, &mut known.names, event.name),
-            scope: self.facts.node(read, event.scope),
-            phase: self.facts.node(read, event.phase),
-            kind: self
-                .spelling
-                .fixed_word(words, &mut known.fixed, self.event_word(event.kind)),
+            occurrence: self.bindings.facts.node(read, event.at),
+            name: self.bindings.spelling.name_word(
+                &read.model.names,
+                words,
+                &mut known.names,
+                event.name,
+            ),
+            scope: self.bindings.facts.node(read, event.scope),
+            phase: self.bindings.facts.node(read, event.phase),
+            kind: self.bindings.spelling.fixed_word(
+                words,
+                &mut known.fixed,
+                self.event_word(event.kind),
+            ),
             ordinal: event.ordinal,
             file: read.file,
-            span: self.facts.span_at(read, event.at),
-            lexical: self.facts.node(read, event.lexical),
+            span: self.bindings.facts.span_at(read, event.at),
+            lexical: self.bindings.facts.node(read, event.lexical),
         }
     }
 
@@ -104,27 +133,29 @@ impl<
             UseForm::Alternative => vocabulary::ALTERNATIVE,
         };
         BindingUseRow {
-            reference: self.facts.node(read, each.at),
-            binding: self.facts.node(read, each.binding),
-            scope: self.facts.node(read, each.scope),
-            phase: self.facts.node(read, each.phase),
-            context: self.spelling.fixed_word(
+            reference: self.bindings.facts.node(read, each.at),
+            binding: self.bindings.facts.node(read, each.binding),
+            scope: self.bindings.facts.node(read, each.scope),
+            phase: self.bindings.facts.node(read, each.phase),
+            context: self.bindings.spelling.fixed_word(
                 words,
                 &mut known.fixed,
-                self.lookup.context_word(each.context),
+                self.bindings.lookup.context_word(each.context),
             ),
-            certainty: self
-                .spelling
-                .fixed_word(words, &mut known.fixed, NameText::from(certainty)),
+            certainty: self.bindings.spelling.fixed_word(
+                words,
+                &mut known.fixed,
+                NameText::from(certainty),
+            ),
             file: read.file,
-            span: self.facts.span_at(read, each.at),
+            span: self.bindings.facts.span_at(read, each.at),
         }
     }
 
     /// Whether a node is a type parameter.
     fn type_parameter(&self, read: ModelRead<'_>, at: Position) -> Flag {
         if matches!(
-            self.lexical.entry(&read.model.lexical.class, at),
+            self.bindings.lexical.entry(&read.model.lexical.class, at),
             NodeClass::TypeVar | NodeClass::TypeVarTuple | NodeClass::ParamSpec
         ) {
             Flag::Raised
@@ -137,7 +168,7 @@ impl<
     fn lazy_read(&self, read: ModelRead<'_>, at: Position) -> Flag {
         let mut child = at;
         while child != MODULE {
-            let above = self.lexical.parent_of(read.tree, child);
+            let above = self.bindings.lexical.parent_of(read.tree, child);
             if above == child {
                 return Flag::Lowered;
             }
@@ -160,19 +191,19 @@ impl<
         ordinal: Integer,
         each: &FlowRead,
     ) {
-        let reference = self.facts.node(read, each.at);
-        let context = self.spelling.fixed_word(
+        let reference = self.bindings.facts.node(read, each.at);
+        let context = self.bindings.spelling.fixed_word(
             words,
             &mut known.fixed,
-            self.lookup.context_word(each.context),
+            self.bindings.lookup.context_word(each.context),
         );
-        let span = self.facts.span_at(read, each.at);
+        let span = self.bindings.facts.span_at(read, each.at);
         let events = &read.model.flow.events;
         let ScheduleOrder { latest, rows, .. } = order;
-        self.lookup.stepped(read, each, &mut |scope, depth| {
+        T::Steps::from((self.bindings.lookup.as_ref(), |scope, depth| {
             if self.type_parameter(read, scope) == Flag::Raised {
-                let id = self.facts.node(read, scope);
-                let kind = self.spelling.fixed_word(
+                let id = self.bindings.facts.node(read, scope);
+                let kind = self.bindings.spelling.fixed_word(
                     words,
                     &mut known.fixed,
                     self.event_word(FlowEventKind::Bind),
@@ -186,7 +217,7 @@ impl<
                         scope: id,
                         lexical: id,
                         depth,
-                        ordinal: ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
+                        ordinal: Integer::from(0_i64),
                         context,
                         file: read.file,
                         span,
@@ -199,17 +230,19 @@ impl<
                 })
                 .and_then(|at| events.get(usize::from(*at)))
             {
-                let kind =
-                    self.spelling
-                        .fixed_word(words, &mut known.fixed, self.event_word(found.kind));
+                let kind = self.bindings.spelling.fixed_word(
+                    words,
+                    &mut known.fixed,
+                    self.event_word(found.kind),
+                );
                 rows.push(OrderedResolutionRow {
                     ordinal,
                     row: BindingResolutionRow {
                         reference,
-                        event: self.facts.node(read, found.at),
+                        event: self.bindings.facts.node(read, found.at),
                         kind,
-                        scope: self.facts.node(read, scope),
-                        lexical: self.facts.node(read, found.lexical),
+                        scope: self.bindings.facts.node(read, scope),
+                        lexical: self.bindings.facts.node(read, found.lexical),
                         depth,
                         ordinal: found.ordinal,
                         context,
@@ -220,7 +253,8 @@ impl<
             } else {
                 // The namespace holds no event of the name so far: no row.
             }
-        });
+        }))
+        .stepped(read, each);
     }
 
     /// Seeds `order.latest` with the earliest `global` / `nonlocal` declaration per lexical namespace.
@@ -241,12 +275,7 @@ impl<
     }
 
     /// Preserve evaluation order while substituting the reaching bindings of deferred reads.
-    fn write_resolutions(
-        &self,
-        read: ModelRead<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<BindingResolutionRow>,
-    ) {
+    fn order_resolutions(&self, read: ModelRead<'_>, words: &mut Dictionary) {
         let mut known = read.model.words.borrow_mut();
         let mut order = read.model.schedule_order.borrow_mut();
         order.latest.clear();
@@ -278,7 +307,10 @@ impl<
                     let each = FlowRead {
                         at: event.at,
                         name: event.name,
-                        scope: self.lexical.scope_at(&read.model.lexical, event.at),
+                        scope: self
+                            .bindings
+                            .lexical
+                            .scope_at(&read.model.lexical, event.at),
                         phase: event.phase,
                         context: found.map_or(fallback, |it| it.context),
                         state: found.map_or(FlowReadState::Uncertain, |it| it.state),
@@ -325,10 +357,10 @@ impl<
         if !order.lazy.is_empty() {
             let lazy = std::mem::take(&mut order.lazy);
             for item in &lazy {
-                let ordinal = flow.events.get(usize::from(item.ordinal)).map_or(
-                    ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
-                    |event| event.ordinal,
-                );
+                let ordinal = flow
+                    .events
+                    .get(usize::from(item.ordinal))
+                    .map_or(Integer::from(0_i64), |event| event.ordinal);
                 self.resolution_rows_of(read, words, &mut known, &mut order, ordinal, &item.read);
             }
             order.lazy = lazy;
@@ -336,20 +368,29 @@ impl<
                 .rows
                 .sort_by_key(|entry| (i64::from(entry.ordinal), i64::from(entry.row.depth)));
         }
-        for entry in &order.rows {
-            rows.write(entry.row);
-        }
     }
 }
 
 impl<
     Voc: NameBatchServicePort,
     I: Instruments,
-    L: ModelLexical,
+    M: ModelViewServicePort,
+    L: ModelLexicalServicePort,
     P: LexicalFactsServicePort,
     T: LookupPathServicePort,
-> BindingFactsServicePort for BindingFactsService<I, L, P, T, Voc>
+> BindingFactsServicePort for BindingFactsService<I, BindingFactsInputs<M, L, P, T, Voc>>
 {
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    type Projection<'a, 'f, Out>
+        = BindingFactsService<&'a I, &'a Self, &'a mut PythonFile<'f>, &'a mut Out>
+    where
+        Self: 'a,
+        'f: 'a,
+        Out: 'a;
+
     fn event_word(&self, kind: FlowEventKind) -> NameText<'static> {
         NameText::from(match kind {
             FlowEventKind::Wildcard => vocabulary::WILDCARD,
@@ -375,23 +416,13 @@ impl<
         })
     }
 
-    fn flow_read<'v, V, Row>(
-        &self,
-        file: &'v mut V,
-        part: ModelPart,
-        rows: &mut impl Rows<Row>,
-    ) -> Option<ModelRead<'v>>
-    where
-        V: SemanticsAccess,
-    {
-        let read = file.semantics(part);
+    fn flow_read<'v>(&self, read: ModelRead<'v>) -> Result<ModelRead<'v>, ReportText<'static>> {
         if read.model.flow.state == FlowState::Incomplete
             || read.syntax == SyntaxCompleteness::Incomplete
         {
-            rows.partial(ReportText::from(vocabulary::INCOMPLETE), Missing::Any);
-            return None;
+            return Err(ReportText::from(vocabulary::INCOMPLETE));
         }
-        Some(read)
+        Ok(read)
     }
 
     fn read_row(
@@ -410,24 +441,29 @@ impl<
             | FlowReadState::Uncertain => NOT_APPLICABLE,
         };
         BindingReadRow {
-            reference: self.facts.node(read, each.at),
-            name: self
-                .spelling
-                .name_word(&read.model.names, words, &mut known.names, each.name),
-            scope: self.facts.node(read, each.scope),
-            phase: self.facts.node(read, each.phase),
-            context: self.spelling.fixed_word(
+            reference: self.bindings.facts.node(read, each.at),
+            name: self.bindings.spelling.name_word(
+                &read.model.names,
+                words,
+                &mut known.names,
+                each.name,
+            ),
+            scope: self.bindings.facts.node(read, each.scope),
+            phase: self.bindings.facts.node(read, each.phase),
+            context: self.bindings.spelling.fixed_word(
                 words,
                 &mut known.fixed,
-                self.lookup.context_word(each.context),
+                self.bindings.lookup.context_word(each.context),
             ),
-            state: self
-                .spelling
-                .fixed_word(words, &mut known.fixed, self.state_word(each.state)),
-            since_major: since.major,
-            since_minor: since.minor,
+            state: self.bindings.spelling.fixed_word(
+                words,
+                &mut known.fixed,
+                self.state_word(each.state),
+            ),
+            since_major: Integer::from(since.major.0),
+            since_minor: Integer::from(since.minor.0),
             file: read.file,
-            span: self.facts.span_at(read, each.at),
+            span: self.bindings.facts.span_at(read, each.at),
         }
     }
 
@@ -443,12 +479,12 @@ impl<
             ShadowForm::Replacement => vocabulary::REPLACEMENT,
         };
         BindingShadowRow {
-            binding: self.facts.node(read, each.binding),
-            previous: self.facts.node(read, each.previous),
-            scope: self.facts.node(read, each.scope),
-            previous_scope: self.facts.node(read, each.previous_scope),
-            phase: self.facts.node(read, each.phase),
-            relationship: self.spelling.fixed_word(
+            binding: self.bindings.facts.node(read, each.binding),
+            previous: self.bindings.facts.node(read, each.previous),
+            scope: self.bindings.facts.node(read, each.scope),
+            previous_scope: self.bindings.facts.node(read, each.previous_scope),
+            phase: self.bindings.facts.node(read, each.phase),
+            relationship: self.bindings.spelling.fixed_word(
                 words,
                 &mut known.fixed,
                 NameText::from(relationship),
@@ -456,124 +492,189 @@ impl<
             file: read.file,
         }
     }
-    fn binding_event_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<BindingEventRow>,
-    ) where
-        V: SemanticsAccess,
+}
+
+impl<
+    Out,
+    Voc: NameBatchServicePort,
+    I: Instruments,
+    M: ModelViewServicePort,
+    L: ModelLexicalServicePort,
+    P: LexicalFactsServicePort,
+    T: LookupPathServicePort,
+> BindingProjectionServicePort<Out>
+    for BindingFactsService<
+        &I,
+        &BindingFactsService<I, BindingFactsInputs<M, L, P, T, Voc>>,
+        &mut PythonFile<'_>,
+        &mut Out,
+    >
+{
+    fn binding_event_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<BindingEventRow>,
     {
-        let mark = self.instruments.enter(PointName::from(concat!(
+        let Self {
+            bindings: service,
+            file,
+            rows,
+            instruments,
+        } = self;
+        let mark = instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(BindingWriter.binding_event_rows)
         )));
-        if let Some(read) = self.flow_read(file, ModelPart::Flow, rows) {
+        if let Ok(read) = service
+            .flow_read(service.bindings.view.read(file, ModelPart::Flow))
+            .map_err(|report| rows.partial(report, Missing::Any))
+        {
             let mut known = read.model.words.borrow_mut();
             for event in &read.model.flow.events {
-                rows.write(self.event_row(read, words, &mut known, event));
+                rows.write(service.event_row(read, words, &mut known, event));
             }
         }
-        self.instruments.leave(mark, &[]);
+        instruments.leave(mark, &[]);
     }
-    fn binding_read_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<BindingReadRow>,
-    ) where
-        V: SemanticsAccess,
+    fn binding_read_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<BindingReadRow>,
     {
-        let mark = self.instruments.enter(PointName::from(concat!(
+        let Self {
+            bindings: service,
+            file,
+            rows,
+            instruments,
+        } = self;
+        let mark = instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(BindingWriter.binding_read_rows)
         )));
-        if let Some(read) = self.flow_read(file, ModelPart::Flow, rows) {
+        if let Ok(read) = service
+            .flow_read(service.bindings.view.read(file, ModelPart::Flow))
+            .map_err(|report| rows.partial(report, Missing::Any))
+        {
             let mut known = read.model.words.borrow_mut();
             for each in &read.model.flow.reads {
-                rows.write(self.read_row(read, words, &mut known, each));
+                rows.write(service.read_row(read, words, &mut known, each));
             }
         }
-        self.instruments.leave(mark, &[]);
+        instruments.leave(mark, &[]);
     }
-    fn binding_use_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<BindingUseRow>,
-    ) where
-        V: SemanticsAccess,
+    fn binding_use_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<BindingUseRow>,
     {
-        let mark = self.instruments.enter(PointName::from(concat!(
+        let Self {
+            bindings: service,
+            file,
+            rows,
+            instruments,
+        } = self;
+        let mark = instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(BindingWriter.binding_use_rows)
         )));
-        if let Some(read) = self.flow_read(file, ModelPart::Flow, rows) {
+        if let Ok(read) = service
+            .flow_read(service.bindings.view.read(file, ModelPart::Flow))
+            .map_err(|report| rows.partial(report, Missing::Any))
+        {
             let mut known = read.model.words.borrow_mut();
             for each in &read.model.flow.uses {
-                rows.write(self.use_row(read, words, &mut known, each));
+                rows.write(service.use_row(read, words, &mut known, each));
             }
         }
-        self.instruments.leave(mark, &[]);
+        instruments.leave(mark, &[]);
     }
-    fn binding_shadow_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<BindingShadowRow>,
-    ) where
-        V: SemanticsAccess,
+    fn binding_shadow_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<BindingShadowRow>,
     {
-        let mark = self.instruments.enter(PointName::from(concat!(
+        let Self {
+            bindings: service,
+            file,
+            rows,
+            instruments,
+        } = self;
+        let mark = instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(BindingWriter.binding_shadow_rows)
         )));
-        if let Some(read) = self.flow_read(file, ModelPart::Flow, rows) {
+        if let Ok(read) = service
+            .flow_read(service.bindings.view.read(file, ModelPart::Flow))
+            .map_err(|report| rows.partial(report, Missing::Any))
+        {
             let mut known = read.model.words.borrow_mut();
             for each in &read.model.flow.shadows {
-                rows.write(self.shadow_row(read, words, &mut known, each));
+                rows.write(service.shadow_row(read, words, &mut known, each));
             }
         }
-        self.instruments.leave(mark, &[]);
+        instruments.leave(mark, &[]);
     }
-    fn lookup_scope_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<LookupScopeRow>,
-    ) where
-        V: SemanticsAccess,
+    fn lookup_scope_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<LookupScopeRow>,
     {
-        let mark = self.instruments.enter(PointName::from(concat!(
+        let Self {
+            bindings: service,
+            file,
+            rows,
+            instruments,
+        } = self;
+        let mark = instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(BindingWriter.lookup_scope_rows)
         )));
-        if let Some(read) = self.flow_read(file, ModelPart::Flow, rows) {
-            self.lookup.paths(read, words, rows);
+        if let Ok(read) = service
+            .flow_read(service.bindings.view.read(file, ModelPart::Flow))
+            .map_err(|report| rows.partial(report, Missing::Any))
+        {
+            T::Projection::from((service.bindings.lookup.as_ref(), rows)).paths(read, words);
         }
-        self.instruments.leave(mark, &[]);
+        instruments.leave(mark, &[]);
     }
-    fn binding_resolution_rows<V>(
-        &self,
-        file: &mut V,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<BindingResolutionRow>,
-    ) where
-        V: SemanticsAccess,
+    fn binding_resolution_rows(self, words: &mut Dictionary)
+    where
+        Out: Rows<BindingResolutionRow>,
     {
-        let mark = self.instruments.enter(PointName::from(concat!(
+        let Self {
+            bindings: service,
+            file,
+            rows,
+            instruments,
+        } = self;
+        let mark = instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(BindingWriter.binding_resolution_rows)
         )));
-        if let Some(read) = self.flow_read(file, ModelPart::Flow, rows) {
-            self.write_resolutions(read, words, rows);
+        if let Ok(read) = service
+            .flow_read(service.bindings.view.read(file, ModelPart::Flow))
+            .map_err(|report| rows.partial(report, Missing::Any))
+        {
+            service.order_resolutions(read, words);
+            for entry in &read.model.schedule_order.borrow().rows {
+                rows.write(entry.row);
+            }
         }
-        self.instruments.leave(mark, &[]);
+        instruments.leave(mark, &[]);
+    }
+}
+
+impl<'a, I: Instruments, S: BindingFactsServicePort<Recorder = I>, V, O>
+    From<(&'a S, &'a mut V, &'a mut O)>
+    for BindingFactsService<&'a I, &'a S, &'a mut V, &'a mut O>
+{
+    fn from((bindings, file, rows): (&'a S, &'a mut V, &'a mut O)) -> Self {
+        Self {
+            instruments: bindings.instruments(),
+            bindings,
+            file,
+            rows,
+        }
     }
 }

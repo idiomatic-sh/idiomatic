@@ -359,10 +359,14 @@ fn swapped_kernel_answers_its_operator() {
                 &Off,
             ),
             crate::builder::evaluator(Off),
-            crate::fact_selection::factory::new(Off),
+            crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
             Off,
         ),
-        crate::frame_owner::factory::new(Store::<false>::default(), Off),
+        crate::frame_owner::factory::new(
+            Store::<false>::default(),
+            Off,
+            crate::write_policy::factory::new,
+        ),
     );
     assert_eq!(
         file_run::new(&mut driver, &mut work.input, &mut work.context).run(&plan, independent[0]),
@@ -409,10 +413,14 @@ fn refused_kernel_returns_only_its_owned_output_to_the_pool() {
                     &Off,
                 ),
                 crate::builder::evaluator(Off),
-                crate::fact_selection::factory::new(Off),
+                crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
                 Off,
             ),
-            crate::frame_owner::factory::new(Store::<false>::default(), Off),
+            crate::frame_owner::factory::new(
+                Store::<false>::default(),
+                Off,
+                crate::write_policy::factory::new,
+            ),
         );
         assert_eq!(
             file_run::new(&mut driver, &mut work.input, &mut work.context)
@@ -462,10 +470,14 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
                 &Off,
             ),
             crate::builder::evaluator(Off),
-            crate::fact_selection::factory::new(Off),
+            crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
             Off,
         ),
-        crate::frame_owner::factory::new(Store::<false>::default(), Off),
+        crate::frame_owner::factory::new(
+            Store::<false>::default(),
+            Off,
+            crate::write_policy::factory::new,
+        ),
     );
     file_run::new(&mut driver, &mut work.input, &mut work.context)
         .run(&work.plan, work.node)

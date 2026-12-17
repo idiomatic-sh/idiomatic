@@ -150,3 +150,15 @@ operation = "fill.resolves.key"
 point = "symbols.intern"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.resolves"
+point = "relations.cells.encode-row"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "fill.resolves.key"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

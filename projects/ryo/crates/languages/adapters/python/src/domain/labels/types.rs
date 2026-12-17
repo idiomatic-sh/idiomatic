@@ -1,7 +1,8 @@
 //! The types of the `labels` concept: the roles of the children of a Python tree, by the field names of `CPython`'s `ast` (its ASDL,
 //! pinned in `tests/fixtures/standard/Python.asdl`), in kebab case: `decorator_list` is `decorator-list`. A child is in the field of the
 //! nearest node of the standard above it that holds it; an edge the standard gives no field has none.
-use ryo_language::{FieldCode, NameText};
+use ryo_language::FieldCode;
+use ryo_language::NameText;
 
 /// The role of an element under its parent.
 #[derive(

@@ -14,11 +14,19 @@ use crate::domain::module_context::types::{
 };
 use crate::domain::project_namespace::types::EntryPresence;
 use crate::outbound::module_context::interface::ModuleContextOutboundPort;
-use ryo_language::{
-    ByteSlice, DependencyFingerprint, FileId, FilePath, Instruments, PointName, ProjectDependency,
-    ProjectDependencyState, ProjectError, ProjectInventoryCompleteness, ProjectRequest, Repository,
-    ToolMessage,
-};
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::DependencyFingerprint;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ProjectDependency;
+use ryo_language::author::types::ProjectDependencyState;
+use ryo_language::author::types::ProjectInventoryCompleteness;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::errors::ProjectError;
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -305,18 +313,29 @@ where
         request: &ProjectRequest<'_>,
         path: &FilePath,
     ) -> Option<EntryPresence> {
-        if request.repository != Repository::Disk || request.root.as_ref().is_empty() {
-            return None;
-        }
-        let root = Path::new(request.root.as_ref());
-        if !root.is_dir() {
-            return None;
-        }
-        match std::fs::metadata(root.join(path.as_ref())) {
-            Ok(metadata) if metadata.is_dir() => Some(EntryPresence::Present),
-            Ok(_) => Some(EntryPresence::Absent),
-            Err(error) if error.kind() == ErrorKind::NotFound => Some(EntryPresence::Absent),
-            Err(_) => None,
-        }
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ModuleContextFilesystemAdapter.directory_presence)
+            )),
+            || {
+                if request.repository != Repository::Disk || request.root.as_ref().is_empty() {
+                    return None;
+                }
+                let root = Path::new(request.root.as_ref());
+                if !root.is_dir() {
+                    return None;
+                }
+                match std::fs::metadata(root.join(path.as_ref())) {
+                    Ok(metadata) if metadata.is_dir() => Some(EntryPresence::Present),
+                    Ok(_) => Some(EntryPresence::Absent),
+                    Err(error) if error.kind() == ErrorKind::NotFound => {
+                        Some(EntryPresence::Absent)
+                    }
+                    Err(_) => None,
+                }
+            },
+        )
     }
 }

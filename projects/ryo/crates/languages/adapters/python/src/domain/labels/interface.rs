@@ -1,5 +1,5 @@
 //! Publish the field names that correspond to the element table's role codes.
-use ryo_language::FieldNames;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 
 /// Field vocabulary of the selected Python grammar.
 pub(crate) trait LabelsServicePort {

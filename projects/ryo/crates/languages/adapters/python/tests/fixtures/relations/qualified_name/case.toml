@@ -106,3 +106,9 @@ operation = "fill.qualified_name"
 point = "symbols.intern"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.qualified_name"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}

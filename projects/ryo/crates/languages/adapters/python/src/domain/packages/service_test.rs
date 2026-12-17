@@ -10,7 +10,10 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::dependencies::interface::DependenciesServicePort as _;
 use crate::domain::patterns::types::{Directory, PackageMembership, Pattern, PatternPart};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{DependencyOrigin, FileId, FilePath, Flag};
+use ryo_language::DependencyOrigin;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::author::types::FilePath;
 
 /// What a row asks: which of the service's questions, and its text.
 type Input = (Question, &'static str);

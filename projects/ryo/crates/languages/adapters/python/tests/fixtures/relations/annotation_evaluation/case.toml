@@ -50,3 +50,9 @@ operation = "fill.annotation_evaluation"
 point = "tree.text.property"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.annotation_evaluation"
+point = "relations.cells.encode-row"
+calls = 16
+counts = {}

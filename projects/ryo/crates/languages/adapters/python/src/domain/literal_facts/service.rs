@@ -1,6 +1,7 @@
 //! The `literal_facts` service: value readers and batch writers over the literals of the parser's tree. Every answer comes from the parser's own
 //! decoded payload except when inspecting a token envelope or comparing a float with its written digits.
-use super::interface::{LiteralFacts, WriteLiteralFacts};
+use super::interface::{LiteralFactsServicePort, LiteralProjectionServicePort};
+use super::types::LiteralInputs;
 use super::types::{LiteralPiece, StringValue};
 use crate::domain::fact_notes::constants::LOADERS;
 use crate::domain::literal_facts::constants::{NULL, STRING};
@@ -18,18 +19,24 @@ use crate::domain::syntax::constants::{
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Interpolation, Kind};
 use crate::domain::tokens::types::Token;
-use crate::domain::unresolved_names::interface::UnresolvedNames as _;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use crate::domain::unresolved_names::types::Unresolved;
 use ruff_python_ast::{
     AnyNodeRef, ArgOrKeyword, FStringPartRef, InterpolatedStringElement,
     InterpolatedStringElements, Number,
 };
-use ryo_language::{
-    BytesLiteralRow, Dictionary, Element, Flag, FloatBits, Instruments,
-    InterpolatedStringLiteralRow, LiteralPropertiesRow, NameText, PointName, Position, Rows,
-    StringLiteralRow,
-};
+use ryo_language::BytesLiteralRow;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::InterpolatedStringLiteralRow;
+use ryo_language::LiteralPropertiesRow;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::StringLiteralRow;
+use ryo_language::author::concepts::decoded::types::FloatBits;
 use std::fmt::Write as _;
 
 /// The properties of a primitive literal of the kind named.
@@ -70,11 +77,43 @@ fn joined(elements: &InterpolatedStringElements, joined: &mut TextBuffer) -> Int
     Interpolation::Static
 }
 
-/// The `literal_facts` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LiteralFactsService;
-
-impl LiteralFacts for LiteralFactsService {
+/// Decode AST payloads and project them into the caller's selected row destination.
+#[derive(Clone)]
+pub(super) struct LiteralFactsService<I, Source, Out = ()> {
+    /// Observer selected for the walk.
+    instruments: I,
+    /// Literal inputs or a borrow of the owning reader for a single projection.
+    worker: Source,
+    /// Destination bound before a projection begins.
+    rows: Out,
+}
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort>
+    LiteralFactsService<I, LiteralInputs<G, Voc>>
+{
+    /// Bind one literal reader at worker admission.
+    pub(super) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
+        Self {
+            instruments,
+            worker: LiteralInputs {
+                syntax: nodes,
+                vocabulary: spelling,
+            },
+            rows: (),
+        }
+    }
+}
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> LiteralFactsServicePort
+    for LiteralFactsService<I, LiteralInputs<G, Voc>>
+{
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    type Projection<'a, Out>
+        = LiteralFactsService<&'a I, &'a Self, &'a mut Out>
+    where
+        Self: 'a,
+        Out: 'a;
     fn properties(&self, node: AnyNodeRef<'_>) -> Option<Properties> {
         let (no, yes) = (Flag::Lowered, Flag::Raised);
         if let AnyNodeRef::ExprStringLiteral(literal) = node {
@@ -211,33 +250,6 @@ impl LiteralFacts for LiteralFactsService {
         }
         Some(())
     }
-}
-
-/// Projects literal facts with the worker's node reader and instruments.
-#[derive(Clone, Debug)]
-pub(crate) struct LiteralWriter<I, G, Voc> {
-    /// Worker-selected spelling operations.
-    spelling: Voc,
-    /// Worker-selected node access.
-    nodes: G,
-    /// Worker-selected recorder.
-    instruments: I,
-}
-
-impl<Voc: NameBatchServicePort, I, G> LiteralWriter<I, G, Voc> {
-    /// Bind the projection at worker construction.
-    pub(crate) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
-        Self {
-            spelling,
-            nodes,
-            instruments,
-        }
-    }
-}
-
-impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteLiteralFacts
-    for LiteralWriter<I, G, Voc>
-{
     fn raw_body<'a>(&self, RawFormatToken(token): RawFormatToken<'a>) -> Option<RawFormatBody<'a>> {
         let bytes = token.as_bytes();
         let prefix = usize::from(matches!(bytes.first(), Some(b'r' | b'R' | b'u' | b'U')));
@@ -279,124 +291,160 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteLiteral
             return;
         };
         for part in &literal.value {
-            let Some(part_id) = self.nodes.id_of(part) else {
+            let Some(part_id) = self.worker.syntax.id_of(part) else {
                 continue;
             };
             tokens.extend(
-                Element::from((file.table, self.nodes.table_id(file.tree.segments, part_id)))
-                    .children
-                    .iter()
-                    .copied()
-                    .filter(|token| {
-                        syntax_types::kind_of(Element::from((file.table, *token)).kind)
-                            == Kind::Token(Token::String)
-                    }),
+                Element::from((
+                    file.table,
+                    self.worker.syntax.table_id(file.tree.segments, part_id),
+                ))
+                .children
+                .iter()
+                .copied()
+                .filter(|token| {
+                    syntax_types::kind_of(Element::from((file.table, *token)).kind)
+                        == Kind::Token(Token::String)
+                }),
             );
         }
     }
 
     fn specifier(&self, file: &SyntaxFile<'_>, id: Position) -> Flag {
         let arguments = Element::from((file.table, id)).parent;
-        let Some(AnyNodeRef::Arguments(typed)) = self.nodes.semantic_node(file, arguments) else {
+        let Some(AnyNodeRef::Arguments(typed)) = self.worker.syntax.semantic_node(file, arguments)
+        else {
             return Flag::Lowered;
         };
         let call = Element::from((file.table, arguments)).parent;
-        let Some(AnyNodeRef::ExprCall(calling)) = self.nodes.semantic_node(file, call) else {
+        let Some(AnyNodeRef::ExprCall(calling)) = self.worker.syntax.semantic_node(file, call)
+        else {
             return Flag::Lowered;
         };
         let first = typed
             .iter_source_order()
             .next()
             .and_then(|argument| match argument {
-                ArgOrKeyword::Arg(expression) => self.nodes.id_of(expression),
-                ArgOrKeyword::Keyword(keyword) => self.nodes.id_of(keyword),
+                ArgOrKeyword::Arg(expression) => self.worker.syntax.id_of(expression),
+                ArgOrKeyword::Keyword(keyword) => self.worker.syntax.id_of(keyword),
             });
         let loads = self
-            .nodes
+            .worker
+            .syntax
             .id_of(calling.func.as_ref())
             .is_some_and(|callee| {
-                LOADERS.contains(&<&str>::from(
-                    self.nodes
-                        .written(file, self.nodes.table_id(file.tree.segments, callee)),
-                ))
+                LOADERS.contains(&<&str>::from(self.worker.syntax.written(
+                    file,
+                    self.worker.syntax.table_id(file.tree.segments, callee),
+                )))
             });
-        if first.map(|place| self.nodes.table_id(file.tree.segments, place)) == Some(id) && loads {
+        if first.map(|place| self.worker.syntax.table_id(file.tree.segments, place)) == Some(id)
+            && loads
+        {
             Flag::Raised
         } else {
             Flag::Lowered
         }
     }
 
-    fn fragments<'n>(&self, node: AnyNodeRef<'n>, mut on_piece: impl FnMut(LiteralPiece<'n>)) {
-        let AnyNodeRef::ExprFString(string) = node else {
-            return;
+    fn fragments<'n>(&self, node: AnyNodeRef<'n>) -> impl Iterator<Item = LiteralPiece<'n>> {
+        let parts = if let AnyNodeRef::ExprFString(string) = node {
+            Some(&string.value)
+        } else {
+            None
         };
-        for part in &string.value {
-            match part {
-                FStringPartRef::Literal(literal) => {
-                    if let Some(id) = self.nodes.id_of(literal) {
-                        on_piece(LiteralPiece {
-                            id,
+        parts.into_iter().flatten().flat_map(move |part| {
+            let (plain, formatted) = match part {
+                FStringPartRef::Literal(literal) => (Some(literal), None),
+                FStringPartRef::FString(formatted) => (None, Some(formatted)),
+            };
+            let plain = plain.into_iter().filter_map(move |literal| {
+                Some(LiteralPiece {
+                    id: self.worker.syntax.id_of(literal)?,
+                    value: NameText::from(literal.value.as_ref()),
+                })
+            });
+            plain.chain(
+                formatted
+                    .into_iter()
+                    .flat_map(|value| &value.elements)
+                    .filter_map(move |element| {
+                        let InterpolatedStringElement::Literal(literal) = element else {
+                            return None;
+                        };
+                        Some(LiteralPiece {
+                            id: self.worker.syntax.id_of(literal)?,
                             value: NameText::from(literal.value.as_ref()),
-                        });
-                    }
-                }
-                FStringPartRef::FString(formatted) => {
-                    for element in &formatted.elements {
-                        if let InterpolatedStringElement::Literal(literal) = element
-                            && let Some(id) = self.nodes.id_of(literal)
-                        {
-                            on_piece(LiteralPiece {
-                                id,
-                                value: NameText::from(literal.value.as_ref()),
-                            });
-                        }
-                    }
-                }
-            }
+                        })
+                    }),
+            )
+        })
+    }
+}
+impl<'a, Out, I: Instruments, Worker: LiteralFactsServicePort<Recorder = I>>
+    From<(&'a Worker, &'a mut Out)> for LiteralFactsService<&'a I, &'a Worker, &'a mut Out>
+{
+    fn from((worker, rows): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            instruments: worker.instruments(),
+            worker,
+            rows,
         }
     }
-
+}
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, Out>
+    LiteralProjectionServicePort<Out>
+    for LiteralFactsService<&I, &LiteralFactsService<I, LiteralInputs<G, Voc>>, &mut Out>
+{
     fn bytes_literal_rows(
-        &self,
+        &mut self,
         syntax: &SyntaxFile<'_>,
         owned: &[Position],
         hex: &mut TextBuffer,
         words: &mut Dictionary,
-        rows: &mut impl Rows<BytesLiteralRow>,
-    ) {
+    ) where
+        Out: Rows<BytesLiteralRow>,
+    {
+        let inputs = &self.worker.worker;
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(LiteralWriter.bytes_literal_rows)
         )));
-        for Numbered { id, node } in self.nodes.nodes_of_kind(syntax, Kind::Node(Node::Constant)) {
-            if LiteralFactsService.bytes_hex(node, hex).is_some() {
-                rows.write(BytesLiteralRow {
-                    occurrence: self.nodes.node_cell(syntax, id),
-                    owner: self.nodes.node_cell(
+        for Numbered { id, node } in inputs
+            .syntax
+            .nodes_of_kind(syntax, Kind::Node(Node::Constant))
+        {
+            if self.worker.bytes_hex(node, hex).is_some() {
+                self.rows.write(BytesLiteralRow {
+                    occurrence: inputs.syntax.node_cell(syntax, id),
+                    owner: inputs.syntax.node_cell(
                         syntax,
-                        match owned.get(usize::from(self.nodes.index_of(id))) {
+                        match owned.get(usize::from(inputs.syntax.index_of(id))) {
                             Some(scope) => *scope,
                             None => crate::domain::model_lexical::constants::MODULE,
                         },
                     ),
-                    hex_value: self.spelling.word(words, NameText::from(hex.0.as_ref())),
+                    hex_value: inputs
+                        .vocabulary
+                        .word(words, NameText::from(hex.0.as_ref())),
                     file: syntax.file,
-                    span: self.nodes.span_at(syntax, id),
+                    span: inputs.syntax.span_at(syntax, id),
                 });
             }
         }
         self.instruments.leave(start, &[]);
     }
     fn string_literal_rows(
-        &self,
+        &mut self,
         syntax: &SyntaxFile<'_>,
         owned: &[Position],
         joined: &mut TextBuffer,
         words: &mut Dictionary,
-        rows: &mut impl Rows<StringLiteralRow>,
-    ) {
+    ) where
+        Out: Rows<StringLiteralRow>,
+    {
+        let inputs = &self.worker.worker;
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -404,69 +452,73 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteLiteral
         )));
         let tree = syntax.tree;
         for kind in [Node::Constant, Node::JoinedStr, Node::TemplateStr] {
-            for Numbered { id, node } in self.nodes.semantic_nodes_of_kind(syntax, Kind::Node(kind))
+            for Numbered { id, node } in inputs
+                .syntax
+                .semantic_nodes_of_kind(syntax, Kind::Node(kind))
             {
-                let value = match LiteralFactsService.string_value(node, joined) {
-                    Some(StringValue::Known(text)) => self.spelling.word(words, text),
+                let value = match self.worker.string_value(node, joined) {
+                    Some(StringValue::Known(text)) => inputs.vocabulary.word(words, text),
                     Some(StringValue::Interpolated) => {
-                        UnresolvedNamesService.unknown(Unresolved::InterpolatedString)
+                        inputs.vocabulary.unknown(Unresolved::InterpolatedString)
                     }
                     None => continue,
                 };
-                rows.write(StringLiteralRow {
-                    occurrence: self.nodes.node_cell(syntax, id),
-                    owner: self.nodes.node_cell(
+                self.rows.write(StringLiteralRow {
+                    occurrence: inputs.syntax.node_cell(syntax, id),
+                    owner: inputs.syntax.node_cell(
                         syntax,
-                        self.nodes
+                        inputs
+                            .syntax
                             .place_of_id(tree, id)
-                            .and_then(|place| owned.get(usize::from(self.nodes.index_of(place))))
+                            .and_then(|place| owned.get(usize::from(inputs.syntax.index_of(place))))
                             .map_or(crate::domain::model_lexical::constants::MODULE, |&scope| {
-                                self.nodes.table_id(tree.segments, scope)
+                                inputs.syntax.table_id(tree.segments, scope)
                             }),
                     ),
                     value,
                     file: syntax.file,
-                    span: self.nodes.span_at(syntax, id),
-                    import: self.specifier(syntax, id),
+                    span: inputs.syntax.span_at(syntax, id),
+                    import: self.worker.specifier(syntax, id),
                 });
             }
         }
         self.instruments.leave(start, &[]);
     }
-    fn interpolated_string_literal_rows(
-        &self,
-        syntax: &SyntaxFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<InterpolatedStringLiteralRow>,
-    ) {
+    fn interpolated_string_literal_rows(&mut self, syntax: &SyntaxFile<'_>, words: &mut Dictionary)
+    where
+        Out: Rows<InterpolatedStringLiteralRow>,
+    {
+        let inputs = &self.worker.worker;
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(LiteralWriter.interpolated_string_literal_rows)
         )));
-        for Numbered { id, node } in self
-            .nodes
+        for Numbered { id, node } in inputs
+            .syntax
             .nodes_of_kind(syntax, Kind::Node(Node::JoinedStr))
         {
-            self.fragments(node, |piece| {
-                rows.write(InterpolatedStringLiteralRow {
-                    id: self.nodes.node_cell(syntax, piece.id),
-                    owner: self.nodes.node_cell(syntax, id),
-                    value: self.spelling.word(words, piece.value),
+            for piece in self.worker.fragments(node) {
+                self.rows.write(InterpolatedStringLiteralRow {
+                    id: inputs.syntax.node_cell(syntax, piece.id),
+                    owner: inputs.syntax.node_cell(syntax, id),
+                    value: inputs.vocabulary.word(words, piece.value),
                     file: syntax.file,
-                    span: self.nodes.span_at(syntax, piece.id),
+                    span: inputs.syntax.span_at(syntax, piece.id),
                 });
-            });
+            }
         }
         self.instruments.leave(start, &[]);
     }
     fn literal_properties_rows(
-        &self,
+        &mut self,
         syntax: &SyntaxFile<'_>,
         memo: &mut FixedWords,
         words: &mut Dictionary,
-        rows: &mut impl Rows<LiteralPropertiesRow>,
-    ) {
+    ) where
+        Out: Rows<LiteralPropertiesRow>,
+    {
+        let inputs = &self.worker.worker;
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -475,20 +527,20 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> WriteLiteral
         let tree = syntax.tree;
         let kind = syntax_types::kind_bits(Kind::Node(Node::Constant));
         for &id in &(syntax.table)[kind] {
-            let Some(place) = self.nodes.place_of_id(tree, id) else {
+            let Some(place) = inputs.syntax.place_of_id(tree, id) else {
                 continue;
             };
-            if let Some(node) = tree.nodes.get(usize::from(self.nodes.index_of(place)))
-                && let Some(found) = LiteralFactsService.properties(*node)
+            if let Some(node) = tree.nodes.get(usize::from(inputs.syntax.index_of(place)))
+                && let Some(found) = self.worker.properties(*node)
             {
-                rows.write(LiteralPropertiesRow {
-                    id: self.nodes.node_cell(syntax, id),
-                    kind: self.spelling.fixed_word(words, memo, found.kind),
+                self.rows.write(LiteralPropertiesRow {
+                    id: inputs.syntax.node_cell(syntax, id),
+                    kind: inputs.vocabulary.fixed_word(words, memo, found.kind),
                     zero: found.zero,
                     empty: found.empty,
                     boolean: found.boolean,
                     file: syntax.file,
-                    span: self.nodes.span_at(syntax, id),
+                    span: inputs.syntax.span_at(syntax, id),
                 });
             }
         }

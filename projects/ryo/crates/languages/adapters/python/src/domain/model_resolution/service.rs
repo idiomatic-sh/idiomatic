@@ -6,41 +6,41 @@
 //! the set of definitions that can reach the read: `if c: import a as m / else: import b as m / m.f()` answers the second
 //! import alone. The reaching definitions are the flow part's (`binding-read`, `binding-use`). The two relations keep this
 //! meaning; whether they become the reaching set, with the selection in the rule pack, is the product owner's open decision.
-use super::interface::{BuildResolution, ModelResolutionServicePort, ResolveName};
-use super::types::{Bound, OriginProof, ResolutionBuilder, ResolutionModel};
+use super::interface::{
+    BuildResolutionServicePort, ModelResolutionServicePort, ResolveNameServicePort,
+};
+use super::types::{Bound, OriginProof, ResolutionInputs, ResolutionModel};
 use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
 use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
 use crate::domain::model_definitions::types::DefinitionModel;
 use crate::domain::model_lexical::constants::{MODULE, NO_NODE};
-use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::{LexicalModel, NameUse, NodeClass, ScopeForm, TypedTree};
 use crate::domain::model_names::constants::NO_NAME;
-use crate::domain::model_names::interface::ModelNames;
+use crate::domain::model_names::interface::ModelNamesServicePort;
 use crate::domain::model_names::types::{NameCode, NameTable};
-use ryo_language::{Instruments, PointName, Position};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// Worker-bound resolution operations.
 #[derive(Clone, Debug)]
-pub(crate) struct ModelResolutionService<I, L, C, D, N> {
+pub(super) struct ModelResolutionService<I, L, P> {
     /// Read syntax positions and lexical scopes.
     lexical: L,
-    /// Follow global and nonlocal declarations.
-    declarations: C,
-    /// Look up the definitions indexed for a namespace.
-    definitions: D,
-    /// Recognize builtin names.
-    names: N,
+    /// Namespace operations or the resolver selected for a whole-file pass.
+    policy: P,
     /// Recorder selected by the provider.
     instruments: I,
 }
 
 impl<
     I: Instruments,
-    L: ModelLexical,
+    L: ModelLexicalServicePort,
     C: ModelDeclarationsServicePort,
     D: ModelDefinitionsServicePort,
-    N: ModelNames,
-> ModelResolutionService<I, L, C, D, N>
+    N: ModelNamesServicePort,
+> ModelResolutionService<I, L, ResolutionInputs<C, D, N>>
 {
     /// Bind the worker's model readers once.
     pub(super) const fn new(
@@ -52,9 +52,11 @@ impl<
     ) -> Self {
         Self {
             lexical,
-            declarations,
-            definitions,
-            names,
+            policy: ResolutionInputs {
+                declarations,
+                definitions,
+                names,
+            },
             instruments,
         }
     }
@@ -102,13 +104,17 @@ impl<
 
 impl<
     I: Instruments,
-    L: ModelLexical,
+    L: ModelLexicalServicePort,
     C: ModelDeclarationsServicePort,
     D: ModelDefinitionsServicePort,
-    N: ModelNames,
-> ModelResolutionServicePort for ModelResolutionService<I, L, C, D, N>
+    N: ModelNamesServicePort,
+> ModelResolutionServicePort for ModelResolutionService<I, L, ResolutionInputs<C, D, N>>
 {
-    type Builder<K: Instruments, X: ModelLexical, T: ResolveName> = ResolutionBuilder<K, X, T>;
+    type Pass<
+        Lex: ModelLexicalServicePort + Clone + Send + Sync,
+        B: ResolveNameServicePort + Clone + Send + Sync,
+        Kit: Instruments,
+    > = ModelResolutionService<Kit, Lex, B>;
 
     fn resolved_at(&self, model: &ResolutionModel, at: Position) -> Option<Position> {
         model
@@ -131,11 +137,12 @@ impl<
             return OriginProof::Proven;
         }
         let owner = binding.and_then(|found| {
-            self.definitions
+            self.policy
+                .definitions
                 .definition_of(model, found)
                 .map(|definition| definition.owner)
         });
-        let builtin = self.names.builtin_of(names, name).is_some();
+        let builtin = self.policy.names.builtin_of(names, name).is_some();
         let initial = self.lexical.scope_at(lexical, at);
         let mut scope = initial;
         let mut deferred = false;
@@ -172,8 +179,8 @@ impl<
     }
 }
 
-impl<I: Instruments, L: ModelLexical, R: ResolveName> BuildResolution
-    for ResolutionBuilder<I, L, R>
+impl<I: Instruments, L: ModelLexicalServicePort, B: ResolveNameServicePort>
+    BuildResolutionServicePort for ModelResolutionService<I, L, B>
 {
     fn build(
         &self,
@@ -195,7 +202,7 @@ impl<I: Instruments, L: ModelLexical, R: ResolveName> BuildResolution
             if self.lexical.entry(&lexical.class, at) == NodeClass::Name
                 && self.lexical.entry(&lexical.usage, at) == NameUse::Load
             {
-                let found = self.resolution.resolve(
+                let found = self.policy.resolve(
                     definitions,
                     lexical,
                     tree,
@@ -216,11 +223,11 @@ impl<I: Instruments, L: ModelLexical, R: ResolveName> BuildResolution
 
 impl<
     I: Instruments,
-    L: ModelLexical,
+    L: ModelLexicalServicePort,
     C: ModelDeclarationsServicePort,
     D: ModelDefinitionsServicePort,
-    N: ModelNames,
-> ResolveName for ModelResolutionService<I, L, C, D, N>
+    N: ModelNamesServicePort,
+> ResolveNameServicePort for ModelResolutionService<I, L, ResolutionInputs<C, D, N>>
 {
     fn resolve(
         &self,
@@ -241,7 +248,7 @@ impl<
                 let mut scope = initial;
                 let mut delayed = false;
                 loop {
-                    let lookup = self.declarations.redirected(lexical, scope, name);
+                    let lookup = self.policy.declarations.redirected(lexical, scope, name);
                     let scope_runs_later = matches!(
                         self.lexical
                             .scope_form(self.lexical.entry(&lexical.class, scope)),
@@ -252,7 +259,7 @@ impl<
                         .lexical
                         .scope_form(self.lexical.entry(&lexical.class, lookup));
                     if form != Some(ScopeForm::Class) || scope == initial {
-                        let range = self.definitions.definitions_of(model, lookup, name);
+                        let range = self.policy.definitions.definitions_of(model, lookup, name);
                         let local = matches!(
                             form,
                             Some(
@@ -266,7 +273,7 @@ impl<
                             range.len()
                         } else {
                             range.partition_point(|code| {
-                                self.definitions.place_of(model, *code) < at
+                                self.policy.definitions.place_of(model, *code) < at
                             })
                         };
                         let found =
@@ -281,15 +288,15 @@ impl<
                                         || self.bound(
                                             lexical,
                                             tree,
-                                            self.definitions.place_of(model, **code),
+                                            self.policy.definitions.place_of(model, **code),
                                             at,
                                         ) == Bound::Yes
                                 });
                         if let Some(code) = found {
-                            return Some(self.definitions.place_of(model, *code));
+                            return Some(self.policy.definitions.place_of(model, *code));
                         }
                         if local && let Some(first) = range.first() {
-                            return Some(self.definitions.place_of(model, *first));
+                            return Some(self.policy.definitions.place_of(model, *first));
                         }
                     }
                     delayed |= scope_runs_later;
@@ -300,5 +307,14 @@ impl<
                 }
             },
         )
+    }
+}
+impl<I, L, B> From<(L, B, I)> for ModelResolutionService<I, L, B> {
+    fn from((lexical, policy, instruments): (L, B, I)) -> Self {
+        Self {
+            lexical,
+            policy,
+            instruments,
+        }
     }
 }

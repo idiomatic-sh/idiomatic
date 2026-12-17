@@ -1,16 +1,23 @@
 # idiomatic-sh-ryo-python
 
-Ryo’s Python provider reads source files and type stubs so queries can trace names to definitions and inspect imports and calls.
+Ryo’s Python provider reads source files and type stubs so queries can trace names to definitions and inspect imports and calls. The example uses the development crate `ryo_provider_fixtures` to supply the host services used in tests.
 
 ## Usage example
 
 ```rust
-use ryo_language::ProjectInputsServicePort as _;
-use ryo_language::{
-    FixedNamesError, Instruments, MeasurementCount, OutcomeName, PointName, Recognition,
+use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName, TreesServicePort};
+use ryo_language::author::concepts::{
+    diagnostics, files, project_context, symbol_table, token_words,
 };
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::{ProjectDependencies, SourcePath};
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::Recognition;
+use ryo_language::project::types::{ReaderRoles, TextRoles};
+use ryo_language::walk::concepts::registrar;
+use ryo_provider_fixtures as provider;
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Quiet;
 
 impl Instruments for Quiet {
@@ -22,38 +29,41 @@ impl Instruments for Quiet {
 
 fn main() -> Result<(), FixedNamesError> {
     let kit = Quiet;
-    let settings = ryo_python::settings::Settings::default();
-    // The testing feature exposes production dictionary wiring for standalone examples.
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
-    let trees = ryo_language::testing::trees::factory::new(kit.clone());
+    let project = || ProjectDependencies {
+        files: files::factory::new(kit),
+        context: project_context::factory::new(kit),
+    };
+    let dictionaries = provider::dictionaries(kit);
+    let trees = provider::trees(kit);
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
-    let project = kit.clone();
-    let dependencies = ryo_language::factory::new(ryo_language::WalkSelection {
-        instruments: kit.clone(),
-        project: move || ryo_language::ProjectDependencies {
-            files: ryo_language::factory::new(project.clone()).files(),
-            context: ryo_language::factory::new(project.clone()).context(),
-        },
-        worker: move |observer| ryo_language::TextRoles {
+    let lookup = trees.lookup().clone();
+    let table = |kit| symbol_table::factory::new(provider::terms(kit), kit);
+    let selected = ryo_language::factory::new(kit, project, move |observer: Quiet| {
+        TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
-            source: (),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
-            relations: settings,
-        },
-    })
-    .registration();
-    let provider = ryo_python::factory::new(
-        kit,
-        dependencies,
+            cells: provider::cells(observer),
+            source: ReaderRoles {
+                terms: provider::terms(observer),
+                selector: ryo_language::walk::factory::new(observer),
+            },
+            diagnostics: diagnostics::factory::new(observer, words.clone(), provider::cells(observer)),
+            relations: ryo_python::settings::Settings::default(),
+        }
+    });
+    let registrar = registrar::factory::new(token_words::factory::new(table(kit), kit), trees, kit);
+    let python = ryo_python::factory::new(
+        selected,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
+        provider::cells(kit),
+        provider::catalog(kit),
+        provider::description(kit),
+        &registrar,
     )?;
-    let path = "api/client.pyi".into();
-    assert_eq!(provider.walk().recognizes(path), Recognition::Reads);
+    let walk = &python.as_ref().walk;
+    assert_eq!(walk.recognizes(SourcePath::from("api/client.pyi")), Recognition::Reads);
+    assert_eq!(walk.recognizes(SourcePath::from("api/client.py")), Recognition::Reads);
+    assert_eq!(walk.recognizes(SourcePath::from("api/client.txt")), Recognition::Declines);
     Ok(())
 }
-
 ```

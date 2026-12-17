@@ -3,7 +3,12 @@
 use super::types::{RenderRole, RenderedText};
 use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::ExprRef;
-use ryo_language::{Dictionary, Flag, Instruments, NameText, RenderOutcome, RenderRequest};
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::RenderOutcome;
+use ryo_language::RenderRequest;
 
 /// The `rendering` concept interface.
 pub(crate) trait RenderingServicePort {

@@ -1,24 +1,23 @@
 //! Read Python grammar kinds and publish the worker's selected vocabulary.
 use super::types;
-use super::types::Kind;
 use crate::domain::labels::interface::LabelsServicePort;
-use crate::domain::nodes::types::Category;
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{
-    ByteSlice, Cells, Element, ElementForm, FileColumns, FileId, FixedNames, Instruments, NameText,
-    NodeId, Position, TreeLookup, WalkVocabulary,
-};
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::Element;
+use ryo_language::ElementForm;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Position;
+use ryo_language::TreeLookupServicePort as TreeLookup;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::FixedNames;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 
 ryo_language::kinds!(@names pub, types);
 
-/// The standard's category of a kind; `Other` for a token or an extra.
-#[must_use = "returns a value that should be used by the caller"]
-pub(crate) fn category_of(kind: Kind) -> Category {
-    match kind {
-        Kind::Node(each) => Category::from(each),
-        Kind::Token(_) | Kind::Extra(_) => Category::Other,
-    }
-}
 /// Builds the ordered names under the registering worker's instruments.
 #[derive(Clone)]
 pub(super) struct SyntaxService<I, C, Q, L, W> {

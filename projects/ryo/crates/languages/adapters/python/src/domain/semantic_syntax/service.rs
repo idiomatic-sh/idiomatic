@@ -14,17 +14,25 @@ use super::constants::{
     TYPING_EXTENSIONS, UNION, UNPACK, VALUES_VIEW, WEAKREF_WEAK_KEY_DICTIONARY, WEAKREF_WEAK_SET,
     WEAKREF_WEAK_VALUE_DICTIONARY,
 };
-use super::interface::SemanticSyntaxServicePort;
+use super::interface::{SemanticSyntaxProjectionServicePort, SemanticSyntaxServicePort};
+use super::types::Operand;
+use super::types::SemanticSyntaxInputs;
 use super::types::{TypeContext, TypingForm};
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
-use crate::domain::nodes::types::Category;
-use ryo_language::{
-    ByteSpan, Cells, CellsService, Dictionary, Element, EmbeddedExpression, EmbeddedExpressionRow,
-    EmbeddedMapping, Instruments, NameText, PointName, Position, RelationsItem, Rows,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::EmbeddedExpression;
+use ryo_language::EmbeddedExpressionRow;
+use ryo_language::EmbeddedMapping;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort as Rows;
 
 /// Whether a `typing` / `typing_extensions` member name takes type subscription operands.
 fn typing_subscription_operands(name: NameText<'_>) -> TypeContext {
@@ -164,30 +172,30 @@ fn generic_subscription_operands(path: NameText<'_>) -> TypeContext {
 }
 
 /// Write rows with the syntax reader and recorder selected for this worker.
-pub(super) struct SemanticSyntaxService<I, N, Voc> {
-    /// Worker-selected spelling operations.
-    spelling: Voc,
-    /// Worker recorder.
+pub(super) struct SemanticSyntaxService<I, Source, Out = ()> {
+    /// Provider recorder.
     instruments: I,
-    /// Syntax reader selected at composition.
-    nodes: N,
+    /// Dependencies of the worker or a reference to that worker for one request.
+    syntax: Source,
+    /// Row destination for one request.
+    rows: Out,
 }
 
 impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort>
-    SemanticSyntaxService<I, N, Voc>
+    SemanticSyntaxService<I, SemanticSyntaxInputs<N, Voc>>
 {
     /// Bind the node reader and recorder for this worker.
     pub(super) const fn new(spelling: Voc, nodes: N, instruments: I) -> Self {
         Self {
-            spelling,
             instruments,
-            nodes,
+            syntax: SemanticSyntaxInputs { spelling, nodes },
+            rows: (),
         }
     }
 }
 
 impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort> SemanticSyntaxServicePort
-    for SemanticSyntaxService<I, N, Voc>
+    for SemanticSyntaxService<I, SemanticSyntaxInputs<N, Voc>>
 {
     fn typing_form(&self, path: NameText<'_>) -> TypingForm {
         if generic_subscription_operands(path) == TypeContext::Type {
@@ -209,17 +217,16 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort> SemanticSynt
 
     fn operand_place(
         &self,
-        mut operands: impl Iterator<Item = Position>,
-        argument: Position,
+        mut operands: impl Iterator<Item = Operand>,
+        argument: Operand,
         form: TypingForm,
-        mut category: impl FnMut(Position) -> Category,
     ) -> TypeContext {
         let is_type = match form {
             TypingForm::Cast => operands.next() == Some(argument),
             TypingForm::NewType => operands.nth(1) == Some(argument),
             TypingForm::TypeVar => {
-                category(argument) == Category::Expression
-                    && operands.find(|at| category(*at) == Category::Expression) != Some(argument)
+                matches!(argument, Operand::Expression(_))
+                    && operands.find(|at| matches!(at, Operand::Expression(_))) != Some(argument)
             }
             TypingForm::Literal
             | TypingForm::Annotated
@@ -234,13 +241,39 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort> SemanticSynt
         }
     }
 
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    type Projection<'a, Out>
+        = SemanticSyntaxService<&'a I, &'a Self, &'a mut Out>
+    where
+        Self: 'a,
+        Out: 'a;
+}
+impl<'a, Out, I: Instruments, Worker: SemanticSyntaxServicePort<Recorder = I>>
+    From<(&'a Worker, &'a mut Out)> for SemanticSyntaxService<&'a I, &'a Worker, &'a mut Out>
+{
+    fn from((syntax, rows): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            syntax,
+            rows,
+            instruments: syntax.instruments(),
+        }
+    }
+}
+impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort, Out>
+    SemanticSyntaxProjectionServicePort<Out>
+    for SemanticSyntaxService<&I, &SemanticSyntaxService<I, SemanticSyntaxInputs<N, Voc>>, &mut Out>
+{
     fn embedded_rows(
-        &self,
+        &mut self,
         syntax: &SyntaxFile<'_>,
         memo: &mut FixedWords,
         words: &mut Dictionary,
-        rows: &mut impl Rows<EmbeddedExpressionRow>,
-    ) {
+    ) where
+        Out: Rows<EmbeddedExpressionRow>,
+    {
         /// One row of the relation.
         type Row = <EmbeddedExpression as RelationsItem>::Row;
         let mark = self.instruments.enter(PointName::from(concat!(
@@ -251,17 +284,18 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort> SemanticSynt
         let segments = syntax.tree.segments;
         for segment in segments {
             let span = Element::from((syntax.table, segment.root)).span;
-            rows.write(Row {
-                root: Cells::node_id(&CellsService, syntax.file, segment.root),
-                host: Cells::node_id(
-                    &CellsService,
-                    syntax.file,
-                    self.nodes.table_id(segments, segment.host),
+            self.rows.write(Row {
+                root: self.syntax.syntax.nodes.node_cell(syntax, segment.root),
+                host: self.syntax.syntax.nodes.node_cell(
+                    syntax,
+                    self.syntax.syntax.nodes.table_id(segments, segment.host),
                 ),
-                context: self
-                    .spelling
-                    .fixed_word(words, memo, NameText::from(DEFERRED_CONTEXT)),
-                mapping: self.spelling.fixed_word(
+                context: self.syntax.syntax.spelling.fixed_word(
+                    words,
+                    memo,
+                    NameText::from(DEFERRED_CONTEXT),
+                ),
+                mapping: self.syntax.syntax.spelling.fixed_word(
                     words,
                     memo,
                     NameText::from(match segment.mapping {

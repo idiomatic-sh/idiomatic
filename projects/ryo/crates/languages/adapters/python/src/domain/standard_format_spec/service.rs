@@ -1,53 +1,72 @@
 //! Finite recognition of static standard format specs for Python language facts.
 use super::constants::{DYNAMIC, INVALID_TYPE, OTHER_ERROR, RECOGNIZED};
-use super::interface::StandardFormatSpecServicePort;
+use super::interface::{StandardFormatSpecProjectionServicePort, StandardFormatSpecServicePort};
+use super::types::StandardFormatSpecInputs;
 use super::types::{
     Alignment, DecimalDigit, FStringInput, FormatSpecText, NestedFields, PresentationCharacter,
     StandardFormatTarget, StandardSpecOutcome,
 };
 use crate::domain::format_syntax::types::FormatCharacter;
-use crate::domain::literal_facts::interface::LiteralFacts as _;
-use crate::domain::literal_facts::service::LiteralFactsService;
+use crate::domain::literal_facts::interface::LiteralFactsServicePort;
 use crate::domain::literal_facts::types::StringValue;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::spec_facts::constants::{FSTRING, NO_TEXT};
 use crate::domain::spec_facts::interface::SpecFactsServicePort;
-use crate::domain::unresolved_names::interface::UnresolvedNames as _;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use crate::domain::unresolved_names::types::Unresolved;
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{
-    Dictionary, FormatSpecificationRow, Instruments, Integer, NameText, PointName, Rows, Symbol,
-};
+use ryo_language::Dictionary;
+use ryo_language::FormatSpecificationRow;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::Symbol;
 
 /// Project interpolation rows using the selected field and node readers.
 #[derive(Debug)]
-pub(super) struct StandardFormatSpecService<I, G, F, Voc> {
-    /// Worker-selected spelling operations.
-    spelling: Voc,
-    /// Worker recorder.
+pub(super) struct StandardFormatSpecService<I, Source, Out = ()> {
+    /// Provider recorder.
     instruments: I,
-    /// Read typed nodes and intern words.
-    nodes: G,
-    /// Interpolation ownership and ordering.
-    facts: F,
+    /// Dependencies of the worker or a reference to that worker for one request.
+    specifications: Source,
+    /// Row destination for one request.
+    rows: Out,
 }
 
-impl<Voc: NameBatchServicePort, I: Instruments, G, F> StandardFormatSpecService<I, G, F, Voc> {
+impl<Voc: NameBatchServicePort, I: Instruments, Lit: LiteralFactsServicePort, G, F>
+    StandardFormatSpecService<I, StandardFormatSpecInputs<G, F, Voc, Lit>>
+{
     /// Bind the two readers once per worker.
-    pub(super) const fn new(spelling: Voc, nodes: G, facts: F, instruments: I) -> Self {
+    pub(super) const fn new(
+        spelling: Voc,
+        nodes: G,
+        facts: F,
+        literals: Lit,
+        instruments: I,
+    ) -> Self {
         Self {
-            spelling,
             instruments,
-            nodes,
-            facts,
+            specifications: StandardFormatSpecInputs {
+                spelling,
+                nodes,
+                literals,
+                facts,
+            },
+            rows: (),
         }
     }
 }
 
-impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, F: SpecFactsServicePort>
-    StandardFormatSpecServicePort for StandardFormatSpecService<I, G, F, Voc>
+impl<
+    Voc: NameBatchServicePort,
+    I: Instruments,
+    Lit: LiteralFactsServicePort,
+    G: NodeServicePort,
+    F: SpecFactsServicePort,
+> StandardFormatSpecServicePort
+    for StandardFormatSpecService<I, StandardFormatSpecInputs<G, F, Voc, Lit>>
 {
     fn label(&self, outcome: StandardSpecOutcome) -> NameText<'static> {
         NameText::from(match outcome {
@@ -143,7 +162,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, F: SpecFacts
         conversion: Option<FormatCharacter>,
     ) -> Symbol {
         let mut buffer = [0_u8; 4];
-        self.spelling.word(
+        self.specifications.spelling.word(
             words,
             conversion.map_or(NameText::from(NO_TEXT), |each| {
                 NameText::from(&*each.0.encode_utf8(&mut buffer))
@@ -153,7 +172,7 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, F: SpecFacts
 
     fn invalid_type_word(&self, words: &mut Dictionary, outcome: StandardSpecOutcome) -> Symbol {
         let mut buffer = [0_u8; 4];
-        self.spelling.word(
+        self.specifications.spelling.word(
             words,
             match outcome {
                 StandardSpecOutcome::InvalidType(character) => {
@@ -166,12 +185,45 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, F: SpecFacts
         )
     }
 
-    fn fstring_rows(
-        &self,
-        input: FStringInput<'_, '_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<FormatSpecificationRow>,
-    ) {
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    type Projection<'a, Out>
+        = StandardFormatSpecService<&'a I, &'a Self, &'a mut Out>
+    where
+        Self: 'a,
+        Out: 'a;
+}
+impl<'a, Out, I: Instruments, Worker: StandardFormatSpecServicePort<Recorder = I>>
+    From<(&'a Worker, &'a mut Out)> for StandardFormatSpecService<&'a I, &'a Worker, &'a mut Out>
+{
+    fn from((specifications, rows): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            specifications,
+            rows,
+            instruments: specifications.instruments(),
+        }
+    }
+}
+impl<
+    Voc: NameBatchServicePort,
+    I: Instruments,
+    Lit: LiteralFactsServicePort,
+    G: NodeServicePort,
+    F: SpecFactsServicePort,
+    Out,
+> StandardFormatSpecProjectionServicePort<Out>
+    for StandardFormatSpecService<
+        &I,
+        &StandardFormatSpecService<I, StandardFormatSpecInputs<G, F, Voc, Lit>>,
+        &mut Out,
+    >
+{
+    fn fstring_rows(&mut self, input: FStringInput<'_, '_>, words: &mut Dictionary)
+    where
+        Out: Rows<FormatSpecificationRow>,
+    {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -184,56 +236,66 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, F: SpecFacts
             memo,
             text,
         } = input;
-        self.facts.owned_fields(syntax, owned);
+        let inputs = &self.specifications.specifications;
+        inputs.facts.owned_fields(syntax, owned);
         for group in owned.chunk_by(|left, right| left.owner == right.owner) {
             for (ordinal, each) in group.iter().enumerate() {
                 let Some(AnyNodeRef::InterpolatedElement(interpolation)) =
-                    self.nodes.node_at(syntax, each.field)
+                    inputs.nodes.node_at(syntax, each.field)
                 else {
                     continue;
                 };
                 let Some(spec) = &interpolation.format_spec else {
                     continue;
                 };
-                let Some(origin) = self.nodes.id_of(&**spec) else {
+                let Some(origin) = inputs.nodes.id_of(&**spec) else {
                     continue;
                 };
-                let (value, outcome) = match LiteralFactsService
+                let (value, outcome) = match inputs
+                    .literals
                     .format_spec_value(AnyNodeRef::from(&**spec), text)
                 {
                     Some(StringValue::Known(text)) => (
-                        self.spelling.word(words, text),
-                        self.recognize(FormatSpecText(<&str>::from(text)), false.into(), target),
+                        inputs.spelling.word(words, text),
+                        self.specifications.recognize(
+                            FormatSpecText(<&str>::from(text)),
+                            false.into(),
+                            target,
+                        ),
                     ),
                     Some(StringValue::Interpolated) => (
-                        UnresolvedNamesService.unknown(Unresolved::InterpolatedString),
+                        inputs.spelling.unknown(Unresolved::InterpolatedString),
                         StandardSpecOutcome::Dynamic,
                     ),
                     None => continue,
                 };
-                let parent = self.facts.parent_place(syntax, group, *each);
-                rows.write(FormatSpecificationRow {
-                    id: self.nodes.node_cell(syntax, each.owner),
+                let parent = inputs.facts.parent_place(syntax, group, *each);
+                self.rows.write(FormatSpecificationRow {
+                    id: inputs.nodes.node_cell(syntax, each.owner),
                     ordinal: Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX)),
                     parent_ordinal: Integer::from(
                         parent.map_or(-1, |place| i64::try_from(place.0).unwrap_or(i64::MAX)),
                     ),
-                    origin: self.nodes.node_cell(syntax, origin),
-                    source_kind: self
+                    origin: inputs.nodes.node_cell(syntax, origin),
+                    source_kind: inputs
                         .spelling
                         .fixed_word(words, memo, NameText::from(FSTRING)),
                     value,
-                    outcome: self.spelling.fixed_word(words, memo, self.label(outcome)),
-                    invalid_type: self.invalid_type_word(words, outcome),
-                    selector: self
+                    outcome: inputs.spelling.fixed_word(
+                        words,
+                        memo,
+                        self.specifications.label(outcome),
+                    ),
+                    invalid_type: self.specifications.invalid_type_word(words, outcome),
+                    selector: inputs
                         .spelling
                         .fixed_word(words, memo, NameText::from(NO_TEXT)),
-                    conversion: self.conversion_word(
+                    conversion: self.specifications.conversion_word(
                         words,
                         interpolation.conversion.to_char().map(FormatCharacter),
                     ),
                     file: syntax.file,
-                    span: self.nodes.span_at(syntax, origin),
+                    span: inputs.nodes.span_at(syntax, origin),
                 });
             }
         }

@@ -4,7 +4,9 @@ use crate::domain::packages::types::MetadataDemand;
 
 use super::types::Claim;
 use super::types::ManifestRead;
-use ryo_language::{FilePath, ManifestFile, ManifestName};
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ManifestName;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 
 /// What every `project` adapter implements: one package manager's manifests.
 pub(crate) trait ManifestReadingOutboundPort: Send + Sync {

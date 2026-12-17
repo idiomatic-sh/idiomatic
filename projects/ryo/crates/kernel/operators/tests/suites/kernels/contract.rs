@@ -52,10 +52,17 @@ fn project(
                     ryo_operators::run::concepts::writers::factory::new(Off),
                 ),
             ),
-            ryo_operators::fact_selection::factory::new(Off),
+            ryo_operators::fact_selection::factory::new(
+                Off,
+                ryo_operators::write_policy::factory::new,
+            ),
             Off,
         ),
-        ryo_operators::frame_owner::factory::new(Store::default(), Off),
+        ryo_operators::frame_owner::factory::new(
+            Store::default(),
+            Off,
+            ryo_operators::write_policy::factory::new,
+        ),
     );
     let shape = operations::schema();
     let table = TestTable::from_rows(

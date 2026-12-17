@@ -31,3 +31,5 @@ mod snapshot;
 mod stops;
 #[path = "worker/allocations_suite.rs"]
 mod worker;
+#[path = "write_policy/allocations_suite.rs"]
+mod write_policy;

@@ -1,17 +1,63 @@
 //! Frozen-routes verification for `ryo_python`: compares every catalog relation, `indent-region`,
 //! completeness verdict, node-table projection, token word, language metadata line, and spelled-kind
 //! coverage against the frozen records in `tests/frozen/` and `tests/fixtures/unreachable_kinds.tsv`.
-use super::table_fill::ColumnSink;
-use ryo_language::{
-    ByteSlice, ByteSpan, Catalog as _, CatalogService, CellKind, CellWord, Cells as _,
-    CellsService, ColumnNumber, ColumnSet, Coverage, Demand, Dictionary, Element, Expansions,
-    FactAnswer, FieldNames, FieldRequest, FileColumns, FileId, FileRelation, FileRows, FileSummary,
-    Flag, Instruments, KindBits, LanguageNaming, MeasurementCount, NameRef, NameText, NamedRequest,
-    NoteRequest, NumberedFile, OutcomeName, PointName, Position, Recognition, Relation, SourcePath,
-    Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TableFill, Terms as _,
-    TermsService, TextBytes, TextCarriage, TextId, UnknownName, Value, VisitRequest, WalkEngine,
-    WalkError, WalkRequest, WordRequest,
-};
+use super::tables_fake::ColumnSink;
+use super::wiring;
+use crate::support::observe::Observe as _;
+use crate::support::tables_fake::{self, CheckFile};
+use ryo_language::ByteSpan;
+use ryo_language::CatalogServicePort as _;
+use ryo_language::CellKind;
+use ryo_language::CellWord;
+use ryo_language::CellsServicePort as _;
+use ryo_language::ColumnNumber;
+use ryo_language::ColumnSet;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::Expansions;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::NameRef;
+use ryo_language::NameText;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::Symbol;
+use ryo_language::TermsServicePort as _;
+use ryo_language::TextBytes;
+use ryo_language::TextCarriage;
+use ryo_language::TextId;
+use ryo_language::UnknownName;
+use ryo_language::Value;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::FileRows;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NamedRequest;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::{Result as FmtResult, Write as _};
@@ -140,7 +186,7 @@ fn decode_dict_symbol(
         return Want::Name((*term_text).to_owned());
     }
     for entry in unknowns {
-        if TermsService.unknown_symbol(entry.reason) == symbol {
+        if ryo_provider_fixtures::terms(QuietKit).unknown_symbol(entry.reason) == symbol {
             return Want::Unknown(<&str>::from(entry.text).to_owned());
         }
     }
@@ -159,8 +205,10 @@ fn decode_cell(
     source: &[u8],
     unknowns: &[UnknownName],
 ) -> Want {
-    match CellsService.decode(kind, bits) {
-        Value::Node(node) => Want::Node(u32::from(CellsService.node_position(node))),
+    match ryo_provider_fixtures::cells(QuietKit).decode(kind, bits) {
+        Value::Node(node) => Want::Node(u32::from(
+            ryo_provider_fixtures::cells(QuietKit).node_position(node),
+        )),
         Value::Symbol(symbol) => decode_dict_symbol(symbol, words, terms, unknowns),
         Value::File(file) if file == FileId::NO_FILE => Want::File(String::new()),
         Value::File(_) => Want::File(shown.to_owned()),
@@ -530,7 +578,8 @@ fn tree_and_child_rows(
             .copied()
             .filter(|&sym| sym != Symbol::NO_SYMBOL)
             .and_then(|sym| {
-                match SymbolTableService.text_of(ctx.symbols, ByteSlice::from(ctx.source), sym) {
+                match wiring::table(QuietKit).text_of(ctx.symbols, ByteSlice::from(ctx.source), sym)
+                {
                     SymbolText::Text(text) => Some(<&str>::from(text).to_owned()),
                     SymbolText::NoBytes | SymbolText::NotUtf8 => None,
                 }
@@ -580,7 +629,7 @@ fn tree_and_child_rows(
 /// Extracts node-table projections (`SyntaxTree`, `SyntaxChild`, `SemanticSyntax`, `SemanticChild`)
 /// and spelled token `words` digest matching build-139's `adapter.digests`.
 fn adapter_digests(
-    walk: &dyn WalkEngine,
+    walk: &impl WalkEngineServicePort,
     tree: &FileColumns,
     file_words: &[Symbol],
     fields: &FieldNames,
@@ -609,7 +658,7 @@ fn adapter_digests(
         if let Some(&sym) = file_words.get(at)
             && sym != Symbol::NO_SYMBOL
             && let SymbolText::Text(text) =
-                SymbolTableService.text_of(symbols, ByteSlice::from(source), sym)
+                wiring::table(QuietKit).text_of(symbols, ByteSlice::from(source), sym)
         {
             let pos = u32::try_from(at).unwrap_or(u32::MAX);
             spelled.push(format!("{:?} {:?}", key(pos), Some(<&str>::from(text))));
@@ -659,7 +708,11 @@ fn adapter_digests(
 }
 
 /// Checks spelled-kind coverage against `tests/fixtures/unreachable_kinds.tsv`.
-fn check_spelled_coverage(walk: &dyn WalkEngine, samples: &[Sample], exemptions_path: &Path) {
+fn check_spelled_coverage(
+    walk: &impl WalkEngineServicePort,
+    samples: &[Sample],
+    exemptions_path: &Path,
+) {
     let names = walk.vocabulary().kinds;
     let name_of = |code: u16| -> String {
         names
@@ -761,10 +814,10 @@ fn check_spelled_coverage(walk: &dyn WalkEngine, samples: &[Sample], exemptions_
 
 /// Builds the frozen `metadata.tsv` lines for `walk` and `samples` and verifies exact
 /// `Answers` / `Elsewhere` / `Absent` catalog relation counts.
-fn collect_metadata(walk: &dyn WalkEngine, samples: &[Sample]) -> Vec<String> {
+fn collect_metadata(walk: &impl WalkEngineServicePort, samples: &[Sample]) -> Vec<String> {
     let mut actual_metadata: Vec<String> = Vec::new();
     let (mut answered, mut elsewhere, mut absent) = (0_usize, 0_usize, 0_usize);
-    for &relation in CatalogService.all() {
+    for &relation in ryo_provider_fixtures::catalog(QuietKit).all() {
         actual_metadata.push(format!(
             "relation\t{relation:?}\t{}\t{}",
             absence_text(
@@ -863,6 +916,7 @@ struct SampleRowConfig<'a> {
 
 /// Fills and hashes Python's named `indent-region` relation, distinguishing `Err` from empty rows.
 fn collect_indent_region_row(
+    facts: &mut impl FileFactsServicePort,
     file: &mut NumberedFile<'_>,
     sample: &Sample,
     config: &SampleRowConfig<'_>,
@@ -870,12 +924,12 @@ fn collect_indent_region_row(
 ) -> Option<(String, usize, String)> {
     let decl = config.indent_region_decl?;
     let mut sink = ColumnSink::default();
-    let mut sinks: [&mut dyn TableFill; 1] = [&mut sink];
+    let mut sinks: [&mut ColumnSink; 1] = [&mut sink];
     let req = NamedRequest {
         relations: &[decl],
         words: file.named_words,
     };
-    let results = file.facts.named(req, &mut sinks);
+    let results = tables_fake::named(facts, req, &mut sinks);
     assert_eq!(
         results.len(),
         1_usize,
@@ -922,6 +976,7 @@ fn collect_indent_region_row(
 
 /// Fills every answered catalog relation and `indent-region` for one visited route sample.
 fn collect_sample_rows(
+    facts: &mut impl FileFactsServicePort,
     file: &mut NumberedFile<'_>,
     sample: &Sample,
     config: &SampleRowConfig<'_>,
@@ -938,13 +993,14 @@ fn collect_sample_rows(
         (u32::from(span.start), u32::from(span.end), u16::from(code))
     };
 
-    for &relation in CatalogService.all() {
-        let col_kinds = CatalogService.kinds(relation);
+    for &relation in ryo_provider_fixtures::catalog(QuietKit).all() {
+        let col_kinds = ryo_provider_fixtures::catalog(QuietKit).kinds(relation);
         let all_cols: Box<[ColumnNumber]> = (0..col_kinds.len())
             .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
             .collect();
         let mut sink = ColumnSink::default();
-        let answer = file.facts.fill(
+        let answer = tables_fake::fill(
+            facts,
             relation,
             &Demand::Columns(ColumnSet(all_cols)),
             file.fact_words,
@@ -976,7 +1032,7 @@ fn collect_sample_rows(
         sample_rows.push((format!("{relation:?}"), row_count, hex));
     }
 
-    if let Some(named_row) = collect_indent_region_row(file, sample, config, &key_of) {
+    if let Some(named_row) = collect_indent_region_row(facts, file, sample, config, &key_of) {
         sample_rows.push(named_row);
     }
     sample_rows
@@ -984,7 +1040,7 @@ fn collect_sample_rows(
 
 /// Walks every `sample` and records its row, completeness, and adapter digests.
 fn walk_route_samples(
-    walk: &dyn WalkEngine,
+    walk: &impl WalkEngineServicePort,
     samples: &[Sample],
     terms: &HashMap<Symbol, &'static str>,
 ) -> RouteOutputs {
@@ -1019,27 +1075,22 @@ fn walk_route_samples(
             notes: NoteRequest::Unwanted,
             words: WordRequest::Wanted,
         };
-        let visited = reader.visit(request, &mut symbols, &mut |mut file, visit_symbols| {
-            let comp = file.completeness;
-            sample_completeness =
-                Some((format!("{:?}", comp.syntax), format!("{:?}", comp.lexical)));
-            let row_config = SampleRowConfig {
+        let visited = tables_fake::check_file(
+            &mut reader,
+            request,
+            &mut symbols,
+            RouteFile {
+                walk,
+                sample,
                 terms,
                 unknowns,
                 indent_region_decl,
                 indent_region_kinds: &indent_region_kinds,
-            };
-            sample_rows = collect_sample_rows(&mut file, sample, &row_config);
-            sample_adapter = adapter_digests(
-                walk,
-                file.tree,
-                file.words,
-                file.fields,
-                visit_symbols,
-                &sample.path,
-                &sample.bytes,
-            );
-        });
+                sample_completeness: &mut sample_completeness,
+                sample_rows: &mut sample_rows,
+                sample_adapter: &mut sample_adapter,
+            },
+        );
 
         let (syn, lex) = if visited.is_ok() {
             sample_completeness.unwrap_or_else(|| ("refused".to_owned(), "refused".to_owned()))
@@ -1084,9 +1135,9 @@ pub(crate) fn run() {
     let Ok(language) = language else {
         return;
     };
-    let walk = language.walk();
+    let walk = language.as_ref().walk.as_ref();
     let samples = routes_samples(&fixtures);
-    let terms: HashMap<Symbol, &'static str> = TermsService
+    let terms: HashMap<Symbol, &'static str> = ryo_provider_fixtures::terms(QuietKit)
         .declared_terms()
         .map(|term| (term.symbol, <&str>::from(term.text)))
         .collect();
@@ -1137,4 +1188,64 @@ fn replay_payloads_do_not_change_the_frozen_route_inputs() {
         .map(|sample| sample.path)
         .collect::<Vec<_>>();
     assert_eq!(actual, expected, "reserve input.* for frozen route samples");
+}
+
+/// Verify the selected relation output while the provider lends this file.
+struct RouteFile<'a, S: WalkEngineServicePort> {
+    /// Walk metadata for tree projection.
+    walk: &'a S,
+    /// Frozen source and path.
+    sample: &'a Sample,
+    /// Observed terms.
+    terms: &'a HashMap<Symbol, &'static str>,
+    /// Unknown names from the worker vocabulary.
+    unknowns: &'a [UnknownName],
+    /// Observed indent region decl.
+    indent_region_decl: Option<&'a FileRelation>,
+    /// Observed indent region kinds.
+    indent_region_kinds: &'a [CellKind],
+    /// Observed sample completeness.
+    sample_completeness: &'a mut Option<(String, String)>,
+    /// Observed sample rows.
+    sample_rows: &'a mut Vec<(String, usize, String)>,
+    /// Observed sample adapter.
+    sample_adapter: &'a mut Vec<(String, usize, String)>,
+}
+impl<S: WalkEngineServicePort> CheckFile for RouteFile<'_, S> {
+    fn inspect(
+        self,
+        mut file: NumberedFile<'_>,
+        symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self {
+            walk,
+            sample,
+            terms,
+            unknowns,
+            indent_region_decl,
+            indent_region_kinds,
+            sample_completeness,
+            sample_rows,
+            sample_adapter,
+        } = self;
+        let comp = file.completeness;
+        *sample_completeness = Some((format!("{:?}", comp.syntax), format!("{:?}", comp.lexical)));
+        let row_config = SampleRowConfig {
+            terms,
+            unknowns,
+            indent_region_decl,
+            indent_region_kinds,
+        };
+        *sample_rows = collect_sample_rows(facts, &mut file, sample, &row_config);
+        *sample_adapter = adapter_digests(
+            walk,
+            file.tree,
+            file.words,
+            file.fields,
+            symbols,
+            &sample.path,
+            &sample.bytes,
+        );
+    }
 }

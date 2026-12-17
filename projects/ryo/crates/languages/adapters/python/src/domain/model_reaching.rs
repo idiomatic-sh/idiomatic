@@ -1,7 +1,8 @@
 //! The `reaching` part of the model: which definitions of a name can reach a point of the schedule.
 
+pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod service;
+mod service;
 pub(crate) mod types;
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! Constants of the `poetry` manifest reading adapter.
 
-use ryo_language::ManifestName;
+use ryo_language::author::types::ManifestName;
 
 /// Manifest filenames recognized by the Poetry adapter.
 pub(super) const MANIFESTS: &[ManifestName] = &[ManifestName::literal(b"pyproject.toml")];

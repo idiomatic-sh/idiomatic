@@ -1,8 +1,10 @@
 //! The `lookup_scope` relation of the language: lookup scope of each reference in Python control flow.
-use crate::domain::binding_facts::interface::BindingFactsServicePort;
-use crate::domain::keyed_rows::interface::KeyedRowsServicePort;
-use crate::types::IndexedFile;
-use ryo_language::{FillItem, Instruments, KeyedFillItem, LookupScope};
+use crate::domain::binding_facts::interface::{
+    BindingFactsServicePort, BindingProjectionServicePort as _,
+};
+use crate::domain::keyed_rows::interface::{KeyedProjectionServicePort as _, KeyedRowsServicePort};
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::LookupScope;
 use std::sync::Arc;
 
 /// Reads the `lookup_scope` rows of one Python file from its syntax tree.
@@ -26,33 +28,11 @@ impl<I, W, K> LookupScopeItem<I, W, K> {
     }
 }
 
-impl<I: Instruments, W: BindingFactsServicePort, K: KeyedRowsServicePort> FillItem
-    for LookupScopeItem<I, W, K>
-{
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = LookupScope;
-
-    ryo_language::fills! {
-        method LookupScopeItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-        ) {
-            self.bindings.lookup_scope_rows(file, words, rows);
+ryo_language::fills! {
+    LookupScopeItem<I, W: BindingFactsServicePort, K: KeyedRowsServicePort> => LookupScope, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            W::Projection::from((owner.bindings.as_ref(),file,rows)).lookup_scope_rows(words);
         }
-    }
-}
-
-impl<I: Instruments, W: BindingFactsServicePort, K: KeyedRowsServicePort> KeyedFillItem
-    for LookupScopeItem<I, W, K>
-{
-    ryo_language::fills! {
-        method LookupScopeItem, self, kit = &self.instruments;
-        keys(LookupScope);
-        key(ryo_language::Column::LookupScope(ryo_language::LookupScopeColumn::Reference)) |file, words, key, rows| {
-            self.keyed.lookup_scope_rows_of(file, words, key, rows);
+        key(ryo_language::Column::LookupScope(ryo_language::LookupScopeColumn::Reference)) |file, words, key, rows, owner| {
+            K::Projection::from((owner.keyed.as_ref(),file,rows)).lookup_scope_rows_of(words, key);
         }
-    }
 }

@@ -30,7 +30,11 @@ pub(crate) fn file_equals(path: &str) -> impl FnMut(bool) -> StopAnswer + use<> 
         builder::prefix(Off, &tree),
         &Off,
     );
-    let mut buffers = ryo_operators::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut buffers = ryo_operators::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        ryo_operators::write_policy::factory::new,
+    );
     let predicate = PlanExpression::Compare(RowComparison {
         comparator: Comparator::Equal,
         left: Box::new(PlanExpression::Column(ExpressionColumn {

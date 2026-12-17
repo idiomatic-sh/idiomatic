@@ -13,7 +13,11 @@ use crate::domain::packages::types::{
 };
 use crate::domain::patterns::types::{Directory, PatternPart};
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use ryo_language::{DependencyKind, DependencyOrigin, NameText, Optionality, ToolMessage};
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::NameText;
+use ryo_language::Optionality;
+use ryo_language::author::types::ToolMessage;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use toml::de::Error as DeError;

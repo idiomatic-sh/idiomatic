@@ -5,7 +5,7 @@ use crate::domain::node::types::SyntaxFile;
 use crate::domain::tokens::types::Token;
 
 /// The `shape_facts` concept interface.
-pub(crate) trait ShapeFacts {
+pub(crate) trait ShapeFactsServicePort {
     /// The name or operator that contributes to an expression key, if any.
     fn shape_token(&self, token: Token) -> Option<ShapeToken>;
 

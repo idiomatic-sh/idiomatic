@@ -1,46 +1,77 @@
 //! Bind Python parsing and catalog readers to one semantic model.
+use super::constants::FIXED_CATALOG;
 use super::readers::fills::interface::{FillsServicePort, RelationReadersServicePort};
-use super::use_case;
 use super::use_case::{WalkNotes, WalkPorts, WalkProviderService};
+use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::fact_notes::interface::FactNotesServicePort;
 use crate::domain::format_syntax::interface::FormatSyntaxServicePort;
 use crate::domain::indent_region::interface::IndentRegionServicePort;
 use crate::domain::lexical_facts::interface::{LexicalFactsServicePort, LexicalVocabulary};
 use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
-use crate::domain::model_lexical::interface::ModelLexical;
-use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_names::interface::NameBatchServicePort;
-use crate::domain::model_view::interface::ParsedModuleServicePort;
+use crate::domain::literal_facts::interface::LiteralFactsServicePort;
+use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
+use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
+use crate::domain::model_flow::interface::ModelFlowServicePort;
+use crate::domain::model_frames::interface::ModelFramesServicePort;
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
+use crate::domain::model_names::interface::ModelNamesServicePort;
+use crate::domain::model_reaching::interface::ModelReachingServicePort;
+use crate::domain::model_resolution::interface::ModelResolutionServicePort;
+use crate::domain::model_schedule::interface::ModelScheduleServicePort;
+use crate::domain::model_view::types::{PythonWalkFile, PythonWalkScratch};
+use crate::types::{BoundModel, FileReaders, ReaderViews};
+use ryo_language::PointName;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::interface::WalkServicePort;
+
+use crate::domain::model_view::interface::{BindingPasses, ModelViewServicePort};
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::qualification::types::Builtin;
 use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::domain::rendering::interface::RenderingServicePort;
 use crate::domain::standard_format_spec::interface::StandardFormatSpecServicePort;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
+use crate::domain::unresolved_names::interface::UnresolvedNamesServicePort;
 use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
 use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
 use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::settings::Settings;
-use crate::types::{FixedCatalog, ModelLookups, PythonSemantics, PythonWalk, SemanticProvider};
-use ryo_language::walk::interface::{LanguageServicePort, SyntaxServicePort};
-use ryo_language::{
-    Cells, DiagnosticRows, Dictionaries, Instruments, TextRoles, TreeLookup, WalkParts,
-};
+use crate::types::{FixedCatalog, ModelLookups, PythonWalk};
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::TermsServicePort;
+use ryo_language::TreeLookupServicePort as TreeLookup;
+use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort as DiagnosticRows;
+use ryo_language::project::types::{ReaderRoles, TextRoles};
+use ryo_language::walk::concepts::bound_walk::types::WalkParts;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use std::sync::Arc;
 
 /// Keep the reader and parser graphs on the same worker and dictionary.
 pub(crate) fn new<
+    Policy,
     I,
     Words,
     C,
     Q,
     Diag,
     Scope,
+    Decl,
+    Defs,
+    Resolve,
+    Frames,
+    Schedule,
+    Reach,
+    Flow,
+    Source,
     Constructors,
     Fields,
     Children,
     Origins,
+    Terms,
     Builtins,
     Links,
     Layout,
@@ -65,10 +96,12 @@ pub(crate) fn new<
     T,
     E,
     Readers,
+    BindBuffers,
     ParserFactory,
     LanguageFactory,
     SyntaxFactory,
     FillsFactory,
+    Selector,
     CodecFactory,
     BraceFactory,
     PercentFactory,
@@ -80,12 +113,18 @@ pub(crate) fn new<
     DefineFactory,
     ResolveFactory,
     LookupsFactory,
+    FramesFactory,
+    ScheduleFactory,
+    ReachFactory,
+    FlowFactory,
+    M,
     BuilderFactory,
     BatchFactory,
     OriginsFactory,
     BuiltinsFactory,
     LexicalFactory,
     LiteralsFactory,
+    Lit,
     Render,
     Writer,
     SpecFacts,
@@ -109,37 +148,13 @@ pub(crate) fn new<
 >(
     instruments: I,
     WalkParts {
-        roles:
-            TextRoles {
-                dictionaries,
-                lookup,
-                cells,
-                diagnostics,
-                source: (),
-                relations: settings,
-            },
+        roles,
         constructors,
-    }: WalkParts<TextRoles<Words, Q, C, (), Diag, Settings>, Constructors>,
-) -> WalkProviderService<
-    WalkPorts<
-        impl ParsedModuleServicePort<I>,
-        impl NotesOutboundPort,
-        I,
-        impl BraceFormatOutboundPort,
-        impl FormatSyntaxOutboundPort,
-        impl LiteralExpressionOutboundPort,
-        impl LanguageServicePort + Send + Sync + 'static,
-        impl FactNotesServicePort,
-        impl FillsServicePort<I>,
-        impl FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
-        impl RawFormatServicePort<Nodes = G> + Send + Sync + 'static,
-        impl LiteralExpressionParsingServicePort<Nodes = G> + Send + Sync + 'static,
-        impl IndentRegionServicePort + Send + Sync + 'static,
-        impl NameBatchServicePort,
-        impl SyntaxServicePort + Send + Sync + 'static,
-        impl RenderingServicePort<Instruments = I> + Send + Sync + 'static,
-        impl StandardFormatSpecServicePort + Send + Sync + 'static,
-    >,
+    }: WalkParts<TextRoles<Words, Q, C, Source, Diag, Settings>, Constructors>,
+) -> impl for<'file> WalkProviderServicePort<
+    Instruments = I,
+    Scratch: AsMut<PythonWalkScratch>,
+    File<'file> = PythonWalkFile<'file, WalkNotes<N, E>, B, F, L, G>,
 >
 where
     I: Instruments,
@@ -147,8 +162,9 @@ where
     C: Cells + Clone + Send + Sync + 'static,
     Q: TreeLookup,
     Diag: DiagnosticRows + Send + Sync + 'static,
-    PythonSemantics: SemanticProvider<I, Nodes = G>,
+    Source: Into<ReaderRoles<Terms, Selector>>,
     Constructors: Into<(
+        BindBuffers,
         ParserFactory,
         LanguageFactory,
         SyntaxFactory,
@@ -163,6 +179,10 @@ where
         DefineFactory,
         ResolveFactory,
         LookupsFactory,
+        FramesFactory,
+        ScheduleFactory,
+        ReachFactory,
+        FlowFactory,
         BuilderFactory,
         BatchFactory,
         OriginsFactory,
@@ -187,39 +207,65 @@ where
         PercentsFactory,
         ReadersFactory,
     )>,
+    BindBuffers: FnOnce(I, PointName) -> Policy,
+    Policy: BuffersServicePort,
     ParserFactory: FnOnce(Settings, I, Fields, G, Ann) -> S,
     LanguageFactory: FnOnce(I) -> A,
     SyntaxFactory: FnOnce(I, C, Q, Labels, FixedCatalog) -> Y,
     FillsFactory: FnOnce(I, Readers) -> R,
+    Selector: WalkServicePort + Send + Sync + 'static,
     CodecFactory: FnOnce(I) -> N,
     BraceFactory: FnOnce(Brace, I) -> B,
     PercentFactory: FnOnce(Percent, I) -> F,
     ExpressionFactory: FnOnce(I) -> L,
-    NodesFactory: FnOnce() -> G,
+    NodesFactory: FnOnce(C, I) -> G,
     LabelsFactory: FnOnce(I) -> Labels,
-    Scope: ModelLexical + Copy + Send + Sync + 'static,
-    LookupsFactory: FnOnce(
-        ModelLexicalService,
+    Scope: ModelLexicalServicePort + Clone + Send + Sync + 'static,
+    Decl: ModelDeclarationsServicePort + Clone + Send + Sync + 'static,
+    Defs: ModelDefinitionsServicePort + Clone + Send + Sync + 'static,
+    Resolve: ModelResolutionServicePort + Clone + Send + Sync + 'static,
+    Frames: ModelFramesServicePort + Clone + Send + Sync + 'static,
+    Schedule: ModelScheduleServicePort + Clone + Send + Sync + 'static,
+    Reach: ModelReachingServicePort + Clone + Send + Sync + 'static,
+    Flow: ModelFlowServicePort + Clone + Send + Sync + 'static,
+    M: ModelViewServicePort<Instruments = I> + Clone + Send + Sync + 'static,
+    LookupsFactory: FnOnce(Voc, I) -> Scope,
+    DeclareFactory: FnOnce(Scope, I) -> Decl,
+    DefineFactory: FnOnce(Scope, Decl, Voc, I) -> Defs,
+    ResolveFactory: FnOnce(Scope, Decl, Defs, Voc, I) -> Resolve,
+    FramesFactory: FnOnce(I) -> Frames,
+    ScheduleFactory: FnOnce(Scope, Defs, I) -> Schedule,
+    ReachFactory: FnOnce(Scope, Defs, Decl, Frames, Voc, I) -> Reach,
+    FlowFactory: FnOnce(Scope, Defs, Decl, Frames, Reach, I) -> Flow,
+    BuilderFactory: FnOnce(
+        BindingPasses<
+            Scope,
+            Decl::Pass<Scope, Decl, I>,
+            Defs::Pass<Scope, Decl, Voc, I>,
+            Resolve::Pass<Scope, Resolve, I>,
+        >,
+        Schedule,
+        Flow,
+        Voc,
+        Defs,
         I,
-        DeclareFactory,
-        DefineFactory,
-        ResolveFactory,
-    ) -> ModelLookups<I, Scope>,
-    BuilderFactory:
-        FnOnce(&ModelLookups<I, Scope>) -> <PythonSemantics as SemanticProvider<I>>::Builder,
-    BatchFactory: FnOnce(<PythonSemantics as SemanticProvider<I>>::Names, Words, I) -> Voc,
-    OriginsFactory: FnOnce(UnresolvedNamesService, I) -> Origins,
+    ) -> M,
+    BatchFactory: FnOnce(Words, Origins, I) -> Voc,
+    OriginsFactory: FnOnce(Terms, I) -> Origins,
+    Terms: TermsServicePort + Clone + Send + Sync + 'static,
+    Origins: UnresolvedNamesServicePort + Clone + Send + Sync + 'static,
     BuiltinsFactory: FnOnce(&'static [Builtin], I) -> Builtins,
     LexicalFactory: FnOnce(
+        Arc<M>,
         Scope,
-        <PythonSemantics as SemanticProvider<I>>::Names,
+        Voc,
         G,
-        C,
-        <PythonSemantics as SemanticProvider<I>>::ModelResolution<Scope>,
-        LexicalVocabulary<Voc, Origins, Builtins>,
+        Resolve,
+        LexicalVocabulary<Voc, Origins, Builtins, C>,
         I,
     ) -> Lexical,
-    LiteralsFactory: FnOnce(Voc, G, I) -> <PythonSemantics as SemanticProvider<I>>::Literals<Voc>,
+    Lit: LiteralFactsServicePort + Clone + Send + Sync + 'static,
+    LiteralsFactory: FnOnce(Voc, G, I) -> Lit,
     RendererFactory: FnOnce(Voc, I) -> Render,
     Render: RenderingServicePort<Instruments = I> + Send + Sync + 'static,
     LinksFactory: FnOnce(I) -> Links,
@@ -229,40 +275,34 @@ where
     RawFactory: FnOnce(Q, Voc, G, I) -> P,
     ParseFactory: FnOnce(Q, Voc, G, I) -> T,
     SpecFactsFactory: FnOnce(G, I) -> SpecFacts,
-    FstringsFactory: FnOnce(Voc, G, SpecFacts, I) -> Writer,
+    FstringsFactory: FnOnce(Voc, G, SpecFacts, Lit, I) -> Writer,
     Writer: StandardFormatSpecServicePort + Send + Sync + 'static,
     ChildFactory: FnOnce(I) -> Children,
     FieldsFactory: FnOnce(I, Children) -> Fields,
-    AnnotationsFactory: FnOnce(
-        <PythonSemantics as SemanticProvider<I>>::Builder,
-        Scope,
-        Arc<Lexical>,
-        Semantic,
-        I,
-    ) -> Ann,
+    AnnotationsFactory: FnOnce(M, Scope, Arc<Lexical>, Semantic, I) -> Ann,
     SemanticFactory: FnOnce(Voc, G, I) -> Semantic,
     FactsFactory: FnOnce(G, I) -> E,
     BracesFactory: FnOnce(I) -> Brace,
     PercentsFactory: FnOnce(I) -> Percent,
     ReadersFactory: FnOnce(
+        ReaderViews<Arc<M>, G, Arc<Lexical>>,
         Q,
         Voc,
         Diag,
-        &ModelLookups<I, Scope>,
-        G,
-        <PythonSemantics as SemanticProvider<I>>::Literals<Voc>,
-        Arc<Lexical>,
+        &ModelLookups<I, Scope, Voc, Decl, Defs, Resolve>,
+        Lit,
+        Selector,
     ) -> Readers,
-    S: ParsedModuleServicePort<I>,
+    S: SyntaxOutboundPort<I>,
     A: LanguageServicePort + Send + Sync + 'static,
     Y: SyntaxServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
-    N: NotesOutboundPort,
+    N: NotesOutboundPort + 'static,
     B: BraceFormatOutboundPort,
     F: FormatSyntaxOutboundPort,
     L: LiteralExpressionOutboundPort,
-    G: NodeServicePort + Copy + Send + Sync + 'static,
-    Voc: NameBatchServicePort,
+    G: NodeServicePort + Clone + Send + Sync + 'static,
+    Voc: ModelNamesServicePort,
     Lexical: LexicalFactsServicePort + Send + Sync + 'static,
     U: IndentRegionServicePort + Send + Sync + 'static,
     D: FormatSyntaxServicePort<Nodes = G> + Send + Sync + 'static,
@@ -272,6 +312,7 @@ where
     Readers: RelationReadersServicePort<I>,
 {
     let (
+        buffers,
         parser,
         language,
         syntax,
@@ -286,8 +327,12 @@ where
         define,
         resolve,
         lookups,
+        frames,
+        schedule,
+        reaching,
+        flow,
         builder,
-        names_batch,
+        batch,
         origins,
         builtins,
         lexical,
@@ -311,61 +356,401 @@ where
         readers,
     ) = constructors.into();
     let kit = || instruments.clone();
-    let nodes = nodes();
-    let model = lookups(ModelLexicalService, kit(), declare, define, resolve);
-    let builder = builder(&model);
-    let spelling = names_batch(model.names, dictionaries, kit());
-    let origin = UnresolvedNamesService;
-
-    let vocabulary = LexicalVocabulary {
-        batch: spelling.clone(),
-        origins: origins(origin, kit()),
-        builtins: builtins(crate::domain::qualification::constants::BUILTINS, kit()),
-    };
-    let scope = model.lexical;
-    let names = model.names;
-    let wire = cells.clone();
-    let read = model.resolution.clone();
-    let lexical = Arc::new(lexical(scope, names, nodes, wire, read, vocabulary, kit()));
-    let words = || spelling.clone();
-    let literals = literals(words(), nodes, kit());
-    let tree = lookup.clone();
-    let shared = Arc::clone(&lexical);
-    let fixed = use_case::fixed_names();
-    let grammar = syntax(kit(), cells.clone(), lookup.clone(), labels(kit()), fixed);
-    let layout = layout(nodes, links(kit()), kit());
-    let text = literals.clone();
-    let items = readers(tree, words(), diagnostics, &model, nodes, text, shared);
-    let expressions = semantic(words(), nodes, kit());
-    let annotations = annotations(builder.clone(), model.lexical, lexical, expressions, kit());
+    let settings = roles.relations;
+    let lookup = roles.lookup.clone();
+    let cells = roles.cells.clone();
+    let nodes = nodes(cells.clone(), kit());
+    let models = (
+        declare, define, resolve, lookups, frames, schedule, reaching, flow, builder,
+    );
+    let inputs = (
+        origins,
+        batch,
+        builtins,
+        lexical,
+        literals,
+        readers,
+        semantic,
+        annotations,
+    );
+    let selected = bind_catalog(kit(), roles, nodes.clone(), models, inputs);
+    let words = || selected.spelling.clone();
+    let terms = labels(kit());
+    let table = lookup.clone();
+    let grammar = syntax(kit(), cells.clone(), table, terms, FIXED_CATALOG);
+    let layout = layout(nodes.clone(), links(kit()), kit());
     let direct = PythonWalk {
         renderer: renderer(words(), kit()),
-        nodes,
+        nodes: nodes.clone(),
         vocabulary: grammar,
-        indentation: indent(words(), nodes, layout, cells, kit()),
-        fills: fills(kit(), items),
-        literals,
+        indentation: indent(words(), nodes.clone(), layout, cells, kit()),
+        fills: fills(kit(), selected.items),
+        literals: selected.literals,
         instruments: kit(),
     };
     let projection = fields(kit(), children(kit()));
+    let specs = spec_facts(nodes.clone(), kit());
+    let text = direct.literals.clone();
+    let embedded = selected.annotations;
+    let reset = PointName::from(crate::domain::language::constants::POINT_WORKER_RESET);
+
     WalkProviderService::new(WalkPorts {
-        spelling: spelling.clone(),
-        formats: format(words(), nodes, kit()),
-        raw_fields: raw(lookup.clone(), words(), nodes, kit()),
-        literal_parses: parse(lookup, words(), nodes, kit()),
-        fstrings: fstrings(words(), nodes, spec_facts(nodes, kit()), kit()),
+        buffers: buffers(kit(), reset),
+        spelling: selected.spelling.clone(),
+        formats: format(words(), nodes.clone(), kit()),
+        raw_fields: raw(lookup.clone(), words(), nodes.clone(), kit()),
+        literal_parses: parse(lookup, words(), nodes.clone(), kit()),
+        fstrings: fstrings(words(), nodes.clone(), specs, text, kit()),
         direct,
         language: language(kit()),
-        settings,
-        syntax: parser(settings, kit(), projection, nodes, annotations),
-        builder,
+        syntax: parser(settings, kit(), projection, nodes.clone(), embedded),
         notes: WalkNotes {
-            facts: facts(nodes, kit()),
+            facts: facts(nodes.clone(), kit()),
             codec: codec(kit()),
         },
         brace_format: brace(braces(kit()), kit()),
         format_syntax: percent(percents(kit()), kit()),
-        literal_expression: expression(kit()),
-        instruments,
+        literal_expression: expression(instruments),
     })
+}
+
+/// Bind the model passes once, sharing their workers with the catalog readers.
+fn bind_model<
+    I,
+    Voc,
+    Scope,
+    Decl,
+    Defs,
+    Resolve,
+    Frames,
+    Schedule,
+    Reach,
+    Flow,
+    M,
+    DeclareFactory,
+    DefineFactory,
+    ResolveFactory,
+    LookupsFactory,
+    FramesFactory,
+    ScheduleFactory,
+    ReachFactory,
+    FlowFactory,
+    BuilderFactory,
+    Factories,
+>(
+    instruments: I,
+    spelling: Voc,
+    constructors: Factories,
+) -> BoundModel<M, ModelLookups<I, Scope, Voc, Decl, Defs, Resolve>>
+where
+    Factories: Into<(
+        DeclareFactory,
+        DefineFactory,
+        ResolveFactory,
+        LookupsFactory,
+        FramesFactory,
+        ScheduleFactory,
+        ReachFactory,
+        FlowFactory,
+        BuilderFactory,
+    )>,
+    I: Instruments,
+    Voc: ModelNamesServicePort,
+    Scope: ModelLexicalServicePort + Clone + Send + Sync + 'static,
+    Decl: ModelDeclarationsServicePort + Clone + Send + Sync + 'static,
+    Defs: ModelDefinitionsServicePort + Clone + Send + Sync + 'static,
+    Resolve: ModelResolutionServicePort + Clone + Send + Sync + 'static,
+    Frames: ModelFramesServicePort + Clone + Send + Sync + 'static,
+    Schedule: ModelScheduleServicePort + Clone + Send + Sync + 'static,
+    Reach: ModelReachingServicePort + Clone + Send + Sync + 'static,
+    Flow: ModelFlowServicePort + Clone + Send + Sync + 'static,
+    M: ModelViewServicePort<Instruments = I> + Clone + Send + Sync + 'static,
+    LookupsFactory: FnOnce(Voc, I) -> Scope,
+    DeclareFactory: FnOnce(Scope, I) -> Decl,
+    DefineFactory: FnOnce(Scope, Decl, Voc, I) -> Defs,
+    ResolveFactory: FnOnce(Scope, Decl, Defs, Voc, I) -> Resolve,
+    FramesFactory: FnOnce(I) -> Frames,
+    ScheduleFactory: FnOnce(Scope, Defs, I) -> Schedule,
+    ReachFactory: FnOnce(Scope, Defs, Decl, Frames, Voc, I) -> Reach,
+    FlowFactory: FnOnce(Scope, Defs, Decl, Frames, Reach, I) -> Flow,
+    BuilderFactory: FnOnce(
+        BindingPasses<
+            Scope,
+            Decl::Pass<Scope, Decl, I>,
+            Defs::Pass<Scope, Decl, Voc, I>,
+            Resolve::Pass<Scope, Resolve, I>,
+        >,
+        Schedule,
+        Flow,
+        Voc,
+        Defs,
+        I,
+    ) -> M,
+{
+    let (declare, define, resolve, lookups, frames, schedule, reaching, flow, builder) =
+        constructors.into();
+    let kit = || instruments.clone();
+    let scope = lookups(spelling.clone(), kit());
+    let declarations = declare(scope.clone(), kit());
+    let definitions = define(scope.clone(), declarations.clone(), spelling.clone(), kit());
+    let resolution = resolve(
+        scope.clone(),
+        declarations.clone(),
+        definitions.clone(),
+        spelling.clone(),
+        kit(),
+    );
+    let frames = frames(kit());
+    let schedule = schedule(scope.clone(), definitions.clone(), kit());
+    let reaching = reaching(
+        scope.clone(),
+        definitions.clone(),
+        declarations.clone(),
+        frames.clone(),
+        spelling.clone(),
+        kit(),
+    );
+    let flow = flow(
+        scope.clone(),
+        definitions.clone(),
+        declarations.clone(),
+        frames,
+        reaching,
+        kit(),
+    );
+    let builder = builder(
+        BindingPasses {
+            lexical: scope.clone(),
+            declarations: Decl::Pass::from((scope.clone(), declarations.clone(), kit())),
+            definitions: Defs::Pass::from((
+                scope.clone(),
+                declarations.clone(),
+                spelling.clone(),
+                kit(),
+            )),
+            resolution: Resolve::Pass::from((scope.clone(), resolution.clone(), kit())),
+        },
+        schedule,
+        flow,
+        spelling.clone(),
+        definitions.clone(),
+        kit(),
+    );
+    let model = ModelLookups {
+        lexical: scope.clone(),
+        declarations,
+        definitions,
+        resolution,
+        names: spelling,
+        instruments,
+    };
+    BoundModel { builder, model }
+}
+
+/// Share one model between eager string discovery and lazy file readers.
+fn bind_catalog<
+    I,
+    Words,
+    C,
+    Q,
+    Source,
+    Diag,
+    Selector,
+    Terms,
+    Origins,
+    Builtins,
+    Scope,
+    Decl,
+    Defs,
+    Resolve,
+    Frames,
+    Schedule,
+    Reach,
+    Flow,
+    M,
+    Voc,
+    Lexical,
+    G,
+    Lit,
+    Readers,
+    Semantic,
+    Ann,
+    Models,
+    Projections,
+    DeclareFactory,
+    DefineFactory,
+    ResolveFactory,
+    LookupsFactory,
+    FramesFactory,
+    ScheduleFactory,
+    ReachFactory,
+    FlowFactory,
+    BuilderFactory,
+    OriginsFactory,
+    BatchFactory,
+    BuiltinsFactory,
+    LexicalFactory,
+    LiteralsFactory,
+    ReadersFactory,
+    SemanticFactory,
+    AnnotationsFactory,
+>(
+    instruments: I,
+    roles: TextRoles<Words, Q, C, Source, Diag, Settings>,
+    nodes: G,
+    models: Models,
+    projections: Projections,
+) -> FileReaders<Voc, Lit, Ann, Readers>
+where
+    I: Instruments,
+    Words: Dictionaries<Instruments = I>,
+    C: Cells + Clone + Send + Sync + 'static,
+    Q: TreeLookup,
+    Source: Into<ReaderRoles<Terms, Selector>>,
+    Diag: DiagnosticRows + Send + Sync + 'static,
+    Selector: WalkServicePort + Send + Sync + 'static,
+    Models: Into<(
+        DeclareFactory,
+        DefineFactory,
+        ResolveFactory,
+        LookupsFactory,
+        FramesFactory,
+        ScheduleFactory,
+        ReachFactory,
+        FlowFactory,
+        BuilderFactory,
+    )>,
+    Projections: Into<(
+        OriginsFactory,
+        BatchFactory,
+        BuiltinsFactory,
+        LexicalFactory,
+        LiteralsFactory,
+        ReadersFactory,
+        SemanticFactory,
+        AnnotationsFactory,
+    )>,
+    Scope: ModelLexicalServicePort + Clone + Send + Sync + 'static,
+    Decl: ModelDeclarationsServicePort + Clone + Send + Sync + 'static,
+    Defs: ModelDefinitionsServicePort + Clone + Send + Sync + 'static,
+    Resolve: ModelResolutionServicePort + Clone + Send + Sync + 'static,
+    Frames: ModelFramesServicePort + Clone + Send + Sync + 'static,
+    Schedule: ModelScheduleServicePort + Clone + Send + Sync + 'static,
+    Reach: ModelReachingServicePort + Clone + Send + Sync + 'static,
+    Flow: ModelFlowServicePort + Clone + Send + Sync + 'static,
+    M: ModelViewServicePort<Instruments = I> + Clone + Send + Sync + 'static,
+    LookupsFactory: FnOnce(Voc, I) -> Scope,
+    DeclareFactory: FnOnce(Scope, I) -> Decl,
+    DefineFactory: FnOnce(Scope, Decl, Voc, I) -> Defs,
+    ResolveFactory: FnOnce(Scope, Decl, Defs, Voc, I) -> Resolve,
+    FramesFactory: FnOnce(I) -> Frames,
+    ScheduleFactory: FnOnce(Scope, Defs, I) -> Schedule,
+    ReachFactory: FnOnce(Scope, Defs, Decl, Frames, Voc, I) -> Reach,
+    FlowFactory: FnOnce(Scope, Defs, Decl, Frames, Reach, I) -> Flow,
+    BuilderFactory: FnOnce(
+        BindingPasses<
+            Scope,
+            Decl::Pass<Scope, Decl, I>,
+            Defs::Pass<Scope, Decl, Voc, I>,
+            Resolve::Pass<Scope, Resolve, I>,
+        >,
+        Schedule,
+        Flow,
+        Voc,
+        Defs,
+        I,
+    ) -> M,
+    BatchFactory: FnOnce(Words, Origins, I) -> Voc,
+    OriginsFactory: FnOnce(Terms, I) -> Origins,
+    Terms: TermsServicePort + Clone + Send + Sync + 'static,
+    Origins: UnresolvedNamesServicePort + Clone + Send + Sync + 'static,
+    BuiltinsFactory: FnOnce(&'static [Builtin], I) -> Builtins,
+    LexicalFactory: FnOnce(
+        Arc<M>,
+        Scope,
+        Voc,
+        G,
+        Resolve,
+        LexicalVocabulary<Voc, Origins, Builtins, C>,
+        I,
+    ) -> Lexical,
+    Lit: LiteralFactsServicePort + Clone + Send + Sync + 'static,
+    LiteralsFactory: FnOnce(Voc, G, I) -> Lit,
+    AnnotationsFactory: FnOnce(M, Scope, Arc<Lexical>, Semantic, I) -> Ann,
+    SemanticFactory: FnOnce(Voc, G, I) -> Semantic,
+    ReadersFactory: FnOnce(
+        ReaderViews<Arc<M>, G, Arc<Lexical>>,
+        Q,
+        Voc,
+        Diag,
+        &ModelLookups<I, Scope, Voc, Decl, Defs, Resolve>,
+        Lit,
+        Selector,
+    ) -> Readers,
+    G: NodeServicePort + Clone + Send + Sync + 'static,
+    Voc: ModelNamesServicePort,
+    Lexical: LexicalFactsServicePort + Send + Sync + 'static,
+{
+    let (origins, batch, builtins, lexical, literals, readers, semantic, annotations) =
+        projections.into();
+    let TextRoles {
+        dictionaries,
+        lookup,
+        cells,
+        diagnostics,
+        source,
+        ..
+    } = roles;
+    let kit = || instruments.clone();
+    let ReaderRoles { terms, selector } = source.into();
+    let origin = origins(terms, kit());
+    let spelling = batch(dictionaries, origin.clone(), kit());
+    let BoundModel { model, builder } = bind_model(kit(), spelling.clone(), models.into());
+    let scope = model.lexical.clone();
+    let vocabulary = LexicalVocabulary {
+        cells,
+        batch: spelling.clone(),
+        origins: origin,
+        builtins: builtins(crate::domain::qualification::constants::BUILTINS, kit()),
+    };
+
+    let names = model.names.clone();
+    let read = model.resolution.clone();
+    let view = Arc::new(builder.clone());
+    let lexical = Arc::new(lexical(
+        Arc::clone(&view),
+        scope,
+        names,
+        nodes.clone(),
+        read,
+        vocabulary,
+        kit(),
+    ));
+    let words = || spelling.clone();
+    let literals = literals(words(), nodes.clone(), kit());
+    let tree = lookup;
+    let shared = Arc::clone(&lexical);
+    let text = literals.clone();
+    let items = readers(
+        ReaderViews {
+            view,
+            nodes: nodes.clone(),
+            lexical: shared,
+        },
+        tree,
+        words(),
+        diagnostics,
+        &model,
+        text,
+        selector,
+    );
+    let expressions = semantic(words(), nodes, kit());
+    let annotations = annotations(builder, model.lexical, lexical, expressions, instruments);
+
+    FileReaders {
+        spelling,
+        literals,
+        annotations,
+        items,
+    }
 }
