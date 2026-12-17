@@ -23,7 +23,7 @@ use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, GroupTableCopy, LanguageWalkSnapshot, NamedEntry,
     NamedReadBuffers, NamedReadContext, NamedReadResult,
 };
-use crate::scan::concepts::file_visit::types::{
+use crate::file_visit::types::{
     FileDemand, FrozenScan, GroupKey, GroupWorkerState, ReleaseSchedule, ReleaseTurn, ScanScratch,
     ScanScratchCore,
 };

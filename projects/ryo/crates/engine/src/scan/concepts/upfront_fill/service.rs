@@ -16,7 +16,7 @@ use ryo_programs::bind::types::BoundGateReadsView;
 
 use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::project_tables::types::WitnessAvailability;
-use crate::scan::concepts::demand::service as demand;
+use crate::demand::service as demand;
 use crate::scan::concepts::file_inputs::types::{
     CatalogFillRequest, FillTiming, LentProvider, RelationCoverage, RelationSlot,
 };
@@ -24,7 +24,7 @@ use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, EngineFillRequest, EngineRelationKind, ExtentBounds, GroupTableCopy,
     LanguageWalkSnapshot,
 };
-use crate::scan::concepts::file_visit::types::{
+use crate::file_visit::types::{
     FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, UpfrontIndexState, UpfrontMaskWord,
     UpfrontRelationIndex,
 };

@@ -5,7 +5,7 @@ use super::service;
 use crate::project_tables::interface::{FileTablesServicePort, WitnessServicePort};
 use crate::scan::concepts::catalog_snapshot::types::CatalogView;
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort as _;
-use crate::scan::concepts::file_visit::{
+use crate::file_visit::{
     interface::FilePreparationServicePort as _, types::GroupPreparation,
 };
 use crate::scan::concepts::screening_pass::interface::ScreenedFileServicePort as _;
@@ -38,8 +38,8 @@ use crate::scan::concepts::crossing_origins::types::StageCarry;
 use crate::scan::concepts::fact_access::service_test::RefusingFile as NoFactSource;
 use crate::scan::concepts::file_inputs::types::{RelationSlot, WordSlice};
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, LanguageWalkSnapshot};
-use crate::scan::concepts::file_visit::interface::FileVisitServicePort;
-use crate::scan::concepts::file_visit::types::{
+use crate::file_visit::interface::FileVisitServicePort;
+use crate::file_visit::types::{
     FileDemand, FilePreparation, FrozenScan, GroupKey, PreparedGroup, ReleaseSchedule, ScanScratch,
     UpfrontRelationIndex,
 };
@@ -465,7 +465,7 @@ fn make_group_with_reads(places: &[(BindingPlace, Option<Relation>)]) -> Prepare
 }
 
 fn visit_policy() -> impl FileVisitServicePort<Store> {
-    crate::scan::concepts::file_visit::factory::new(
+    crate::file_visit::factory::new(
         FilePreparation {
             stores: Store::default(),
             bind: EmptyBind,

@@ -23,8 +23,8 @@ use crate::scan::concepts::file_inputs::types::{
 use crate::scan::concepts::file_relations::types::{
     ExtentBounds, LanguageWalkSnapshot, WordTranslationCache,
 };
-use crate::scan::concepts::file_visit::interface::FileVisitServicePort as _;
-use crate::scan::concepts::file_visit::types::{
+use crate::file_visit::interface::FileVisitServicePort as _;
+use crate::file_visit::types::{
     FilePreparation, GroupPreparation, GroupWorkerState, PreparedGroup, ReleaseSchedule,
     ScanScratch, UpfrontRelationIndex,
 };
@@ -452,7 +452,7 @@ fn check<T: ScreeningPassServicePort<Off>>(service: &T) {
         paths: &[],
         hosted: &hosts,
     };
-    let visit = crate::scan::concepts::file_visit::factory::new(
+    let visit = crate::file_visit::factory::new(
         FilePreparation {
             stores: Store::default(),
             bind: StubBind,

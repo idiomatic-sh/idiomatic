@@ -10,7 +10,7 @@ use crate::scan::concepts::file_inputs::types::{
     FileFactCache, FileInputs, LentProvider, RunWordsView,
 };
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, ExtentBounds};
-use crate::scan::concepts::file_visit::types::{GroupKey, PreparedGroup, ScanScratch};
+use crate::file_visit::types::{GroupKey, PreparedGroup, ScanScratch};
 
 use crate::scan::concepts::word_projection::service as word_projection;
 use crate::scan::errors::FileRefusal;

@@ -16,7 +16,7 @@ use crate::scan::concepts::file_inputs::interface::{
 };
 use crate::scan::concepts::file_inputs::types::{FileFactCache, RelationSlot, WordSlice};
 use crate::scan::concepts::file_relations::types::{LanguageWalkSnapshot, WordTranslationCache};
-use crate::scan::concepts::file_visit::types::{
+use crate::file_visit::types::{
     GroupWorkerState, PreparedGroup, ReleaseSchedule, UpfrontRelationIndex,
 };
 use crate::scan::concepts::screening_pass::types::FileLend;

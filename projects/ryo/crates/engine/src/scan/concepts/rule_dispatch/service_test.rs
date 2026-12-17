@@ -3,7 +3,7 @@ use super::interface::RuleDispatchServicePort as _;
 use super::service;
 use crate::answers::interface::AnswersServicePort;
 use crate::completeness::interface::CompletenessServicePort;
-use crate::scan::concepts::file_visit::{
+use crate::file_visit::{
     interface::FilePreparationServicePort as _, types::GroupPreparation,
 };
 use crate::scan::concepts::{
@@ -36,8 +36,8 @@ use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::fact_access::service_test::RefusingFile as NoFactSource;
 use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::file_relations::types::LanguageWalkSnapshot;
-use crate::scan::concepts::file_visit::interface::FileVisitServicePort;
-use crate::scan::concepts::file_visit::types::{
+use crate::file_visit::interface::FileVisitServicePort;
+use crate::file_visit::types::{
     FilePreparation, FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, ReleaseSchedule,
     ScanScratchCore, UpfrontRelationIndex,
 };
@@ -294,7 +294,7 @@ fn dispatch_visit(
         upfront: upfront_fill::factory::new(inputs, Off),
         registrar: crossing_origins::factory::new(Off),
     };
-    crate::scan::concepts::file_visit::factory::new(
+    crate::file_visit::factory::new(
         FilePreparation {
             stores: Store::default(),
             bind: EmptyBind,

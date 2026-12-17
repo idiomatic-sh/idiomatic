@@ -10,7 +10,7 @@ use super::types::{
     LazyFillState, LentProvider, RelationCoverage, RelationSlot, RunWordsView, WordSlice,
 };
 use crate::scan::concepts::catalog_snapshot::types::{CapturedName, CatalogView};
-use crate::scan::concepts::demand::service as demand;
+use crate::demand::service as demand;
 use crate::scan::concepts::file_relations::interface::{
     FileRelationsServicePort, RelationWriteServicePort as _,
 };

@@ -16,7 +16,7 @@ use ryo_programs::load::types::ProgramParts;
 use ryo_symbols::lookup::types::TextCount;
 #[path = "../../tests/support/scan_worker/builder.rs"]
 pub(crate) mod scan_worker;
-use super::concepts::file_lend::service_test::TestReader;
+use crate::file_lend::service_test::TestReader;
 use crate::completeness::types::CompletenessParts;
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
@@ -24,7 +24,7 @@ use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::project_tables::types::FileTablesRequest;
 use crate::project_tables::types::ProjectFileRead;
 use crate::project_tables::types::WitnessAvailability;
-use crate::scan::concepts::file_visit::types::ScanScratch;
+use crate::file_visit::types::ScanScratch;
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::concepts::screening_pass::types::FileLend;
 use crate::scan::concepts::screening_pass::types::ScreenedFile;
@@ -695,7 +695,7 @@ pub(crate) fn prepare_visit<'a, 'p, V, St, H>(
     hosts: &'p [H],
 ) -> V::Preparation<'a, 'p, H>
 where
-    V: crate::scan::concepts::file_visit::interface::FileVisitServicePort<St>,
+    V: crate::file_visit::interface::FileVisitServicePort<St>,
     St: ryo_table::tables::interface::TablesServicePort,
     H: HostTablesServicePort,
 {

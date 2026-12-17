@@ -18,7 +18,7 @@ use crate::scan::concepts::crossing_origins::types::{
     NodeColumnRole, NodeKeyFilter, StageCarry,
 };
 use crate::scan::concepts::file_relations::types::ExtentBounds;
-use crate::scan::concepts::file_visit::types::{FrozenScan, GroupKey, GroupWorkerState};
+use crate::file_visit::types::{FrozenScan, GroupKey, GroupWorkerState};
 use crate::scan::concepts::outcomes::service as outcomes;
 use crate::scan::concepts::outcomes::service::FrontierPublisher;
 use crate::scan::concepts::rule_eval::interface::NodeWorkerServicePort as _;
