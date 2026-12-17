@@ -7,8 +7,9 @@ use super::errors::{
 use super::interface::ParseMemoryServicePort;
 use super::types::ParseMemoryMultiplier;
 use super::types::{
-    BrokenManifestProbe, HeapBytes, HeapReading, ParseMemoryReport, ParseMemorySample,
-    ScratchShrinkReport, ScratchShrinkSample,
+    BrokenManifestProbe, HeapBytes, HeapReading, ObservedWalk, ParseMemoryReport,
+    ParseMemorySample, ProbeDelivery, ProbeState, Reading, ScratchShrinkReport,
+    ScratchShrinkSample,
 };
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::SyntaxCompleteness;
@@ -25,8 +26,8 @@ use crate::connection::constants::UNRENDERED_LANGUAGE_REASON;
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::types::LanguageConnection;
 use crate::connection::types::{
-    FieldRequest, FileCompleteness, FillCompleteness, LanguageNaming, NoteRequest, Recognition,
-    RenderSupport, VisitRequest, WalkRequest, WordRequest,
+    FieldRequest, FillCompleteness, LanguageNaming, NoteRequest, Recognition, RenderSupport,
+    VisitRequest, WalkRequest, WordRequest,
 };
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use core::hint;
@@ -47,47 +48,26 @@ use crate::connection::concepts::typed_reader::interface::{
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use crate::project::concepts::linked::interface::LinkedServicePort;
-/// Checks syntax-only parse budgets on one registration.
-pub(super) struct ParseMemoryService<'a, I, W, P, H> {
-    /// Observer for the parse budget check.
-    instruments: I,
-    /// Registration subject to the check.
-    linked: &'a LanguageConnection<W, P>,
-    /// Worker-local heap counter.
-    heap: H,
-    /// Receipt requested from the next visit.
-    reading: Reading,
-    /// Completeness and element count observed at publication.
-    observed: Option<ObservedWalk>,
-    /// Whether every demanded relation was available.
-    fills: FillCompleteness,
-    /// Heap retained while the model was borrowed.
-    during: HeapBytes,
-    /// Syntax rendering result for the current probe.
-    outcome: Option<Result<RenderOutcome, WalkError>>,
-}
-/// Which receipt to capture during file delivery.
-enum Reading {
-    /// Read heap usage while the model is live.
-    Peak,
-    /// Capture only the model summary.
-    Seen,
-    /// Render syntax for this selected request.
-    Render(RenderContext),
+/// Checks syntax-only parse budgets on one registration and handles its file delivery sessions.
+pub(super) struct ParseMemoryService<S> {
+    /// Probe configuration/accumulators or per-file delivery bindings.
+    state: S,
 }
 
-impl<'a, I: Instruments, W, P, H> ParseMemoryService<'a, I, W, P, H> {
+impl<'a, I: Instruments, W, P, H> ParseMemoryService<ProbeState<'a, I, W, P, H>> {
     /// Keep the registration and heap sampler together throughout a check.
     pub(super) fn new(instruments: I, linked: &'a LanguageConnection<W, P>, heap: H) -> Self {
         Self {
-            instruments,
-            linked,
-            heap,
-            reading: Reading::Seen,
-            observed: None,
-            fills: FillCompleteness::Complete,
-            during: HeapBytes::from(0_usize),
-            outcome: None,
+            state: ProbeState {
+                instruments,
+                linked,
+                heap,
+                reading: Reading::Seen,
+                observed: None,
+                fills: FillCompleteness::Complete,
+                during: HeapBytes::from(0_usize),
+                outcome: None,
+            },
         }
     }
 }
@@ -117,13 +97,13 @@ impl<
     W: WalkEngineServicePort,
     P: LinkedServicePort,
     H: FnMut(HeapReading) -> HeapBytes,
-> ParseMemoryServicePort for ParseMemoryService<'_, I, W, P, H>
+> ParseMemoryServicePort for ParseMemoryService<ProbeState<'_, I, W, P, H>>
 {
     fn check_multiplier(
         &mut self,
         sample: ParseMemorySample<'_>,
     ) -> Result<ParseMemoryReport, ParseMemoryError> {
-        self.instruments.clone().measure_leaf(
+        self.state.instruments.clone().measure_leaf(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
@@ -138,7 +118,7 @@ impl<
                     });
                 }
 
-                let mut reader = self.linked.as_ref().walk.open();
+                let mut reader = self.state.linked.as_ref().walk.open();
                 let mut symbols = Symbols::default();
                 let visit = VisitRequest {
                     request: WalkRequest {
@@ -152,16 +132,16 @@ impl<
                     words: WordRequest::Unwanted,
                 };
 
-                self.reading = Reading::Peak;
-                self.observed = None;
+                self.state.reading = Reading::Peak;
+                self.state.observed = None;
                 <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut *self))
                     .visit(visit, &mut symbols)?;
-                let observed = self.observed.ok_or(ParseMemoryError::EmptyTree)?;
+                let observed = self.state.observed.ok_or(ParseMemoryError::EmptyTree)?;
                 let elements = observed.elements;
                 let syntax = observed.completeness.syntax;
-                let fills = self.fills;
-                let peak_during = self.during;
-                let peak_after = (self.heap)(HeapReading::Peak);
+                let fills = self.state.fills;
+                let peak_during = self.state.during;
+                let peak_after = (self.state.heap)(HeapReading::Peak);
                 let peak = if peak_after > peak_during {
                     peak_after
                 } else {
@@ -202,7 +182,7 @@ impl<
         &mut self,
         sample: ScratchShrinkSample<'_>,
     ) -> Result<ScratchShrinkReport, ScratchShrinkError> {
-        self.instruments.clone().measure_leaf(
+        self.state.instruments.clone().measure_leaf(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
@@ -220,7 +200,7 @@ impl<
                     return Err(ScratchShrinkError::EmptyTinySample);
                 }
 
-                let mut reader = self.linked.as_ref().walk.open();
+                let mut reader = self.state.linked.as_ref().walk.open();
                 let mut run_shrink_visit =
                     |path: SourcePath<'_>,
                      file_id: FileId,
@@ -238,11 +218,12 @@ impl<
                             notes: NoteRequest::Wanted,
                             words: WordRequest::Wanted,
                         };
-                        self.reading = Reading::Seen;
-                        self.observed = None;
+                        self.state.reading = Reading::Seen;
+                        self.state.observed = None;
                         <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut *self))
                             .visit(visit, &mut symbols)?;
                         let elements = self
+                            .state
                             .observed
                             .map_or(Count::from(0_usize), |seen| seen.elements);
                         reader.release_tree();
@@ -252,7 +233,7 @@ impl<
                         drop(symbols);
                         Ok(RetainedVisit {
                             elements,
-                            heap: (self.heap)(HeapReading::Live),
+                            heap: (self.state.heap)(HeapReading::Live),
                         })
                     };
                 let warmup =
@@ -309,22 +290,29 @@ impl<
         unrecognized_path: SourcePath<'_>,
         source: ByteSlice<'_>,
     ) -> Result<(), NamingContractError> {
-        if self.linked.as_ref().walk.recognizes(recognized_path) != Recognition::Reads {
+        if self.state.linked.as_ref().walk.recognizes(recognized_path) != Recognition::Reads {
             return Err(NamingContractError::RecognizedPathDeclined);
         }
-        if self.linked.as_ref().walk.recognizes(unrecognized_path) != Recognition::Declines {
+        if self
+            .state
+            .linked
+            .as_ref()
+            .walk
+            .recognizes(unrecognized_path)
+            != Recognition::Declines
+        {
             return Err(NamingContractError::UnrecognizedPathAccepted);
         }
 
-        let mut reader = self.linked.as_ref().walk.open();
+        let mut reader = self.state.linked.as_ref().walk.open();
         let mut symbols = Symbols::default();
 
         let mut walk_with = |path: SourcePath<'_>,
                              file_id: FileId,
                              naming: LanguageNaming|
          -> Result<ObservedWalk, WalkError> {
-            self.reading = Reading::Seen;
-            self.observed = None;
+            self.state.reading = Reading::Seen;
+            self.state.observed = None;
             let visit = VisitRequest {
                 request: WalkRequest {
                     path,
@@ -338,7 +326,7 @@ impl<
             };
             <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut *self))
                 .visit(visit, &mut symbols)?;
-            self.observed.ok_or(WalkError::Unsupported)
+            self.state.observed.ok_or(WalkError::Unsupported)
         };
 
         let detected = walk_with(
@@ -392,7 +380,7 @@ impl<
         broken_manifest: BrokenManifestProbe<'_>,
         expected_per_file: PerFileSupport,
     ) -> Result<(), ProjectContractError> {
-        let actual = self.linked.as_ref().project.per_file_support();
+        let actual = self.state.linked.as_ref().project.per_file_support();
         if actual != expected_per_file {
             return Err(ProjectContractError::PerFileSupportMismatch {
                 expected: expected_per_file,
@@ -433,7 +421,7 @@ impl<
 
         let mut symbols = Symbols::default();
         let mut file_rows = ProjectFileRows::default();
-        let outcome = self.linked.as_ref().project.file_rows(
+        let outcome = self.state.linked.as_ref().project.file_rows(
             &request,
             FileId::from(0_u32),
             &Bytes::default(),
@@ -462,6 +450,7 @@ impl<
             };
             let mut rows = ProjectFileRows::default();
             let resolved = self
+                .state
                 .linked
                 .as_ref()
                 .project
@@ -492,7 +481,7 @@ impl<
         source: ByteSlice<'_>,
         expected_render: RenderSupport,
     ) -> Result<(), RenderContractError> {
-        let actual = self.linked.as_ref().walk.render_support();
+        let actual = self.state.linked.as_ref().walk.render_support();
         if actual != expected_render {
             return Err(RenderContractError::RenderSupportMismatch {
                 expected: expected_render,
@@ -500,11 +489,11 @@ impl<
             });
         }
 
-        let mut reader = self.linked.as_ref().walk.open();
+        let mut reader = self.state.linked.as_ref().walk.open();
         let mut symbols = Symbols::default();
         let context = RenderContext::from(String::from(RENDER_PROBE_CONTEXT));
-        self.reading = Reading::Render(context);
-        self.outcome = None;
+        self.state.reading = Reading::Render(context);
+        self.state.outcome = None;
         let visit = VisitRequest {
             request: WalkRequest {
                 path: recognized_path,
@@ -518,7 +507,7 @@ impl<
         };
         <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut *self))
             .visit(visit, &mut symbols)?;
-        let Some(result) = self.outcome.take() else {
+        let Some(result) = self.state.outcome.take() else {
             return Err(RenderContractError::NoVisit);
         };
         match expected_render {
@@ -537,15 +526,6 @@ impl<
         }
     }
 }
-/// Summary returned by one naming-routing walk check.
-#[derive(Clone, Copy)]
-struct ObservedWalk {
-    /// Number of projected tree elements.
-    elements: Count,
-    /// Completeness reported by the adapter.
-    completeness: FileCompleteness,
-}
-
 /// Keep a broken worker distinct from an incorrect naming decision.
 fn require_refusal(error: Option<WalkError>) -> Result<(), NamingContractError> {
     match error {
@@ -593,54 +573,44 @@ pub(super) fn refusal(error: Option<WalkError>) -> Result<(), NamingContractErro
 }
 
 impl<I, W, P, H: FnMut(HeapReading) -> HeapBytes> NumberedConsumerServicePort
-    for ParseMemoryService<'_, I, W, P, H>
+    for ParseMemoryService<ProbeState<'_, I, W, P, H>>
 {
     type Session<'a, F>
-        = ProbeReader<'a, Self, F>
+        = ParseMemoryService<ProbeDelivery<'a, Self, F>>
     where
         Self: 'a,
         F: FileFactsServicePort + 'a;
 }
-/// Receiver scoped to the file whose memory is being sampled.
-pub(super) struct ProbeReader<'a, S, F> {
-    /// Retained counters for this probe.
-    probe: &'a mut S,
-    /// Lazy facts for the current file.
-    facts: &'a mut F,
-}
-impl<'a, S, F> ProbeReader<'a, S, F> {
-    /// Borrow the probe and the provider's facts together.
-    pub(super) fn with(probe: &'a mut S, facts: &'a mut F) -> Self {
-        Self { probe, facts }
-    }
-}
-impl<'a, S, F> From<(&'a mut S, &'a mut F)> for ProbeReader<'a, S, F> {
+impl<'a, S, F> From<(&'a mut S, &'a mut F)> for ParseMemoryService<ProbeDelivery<'a, S, F>> {
     fn from((probe, facts): (&'a mut S, &'a mut F)) -> Self {
-        Self::with(probe, facts)
+        Self {
+            state: ProbeDelivery { probe, facts },
+        }
     }
 }
 impl<I, W, P, H: FnMut(HeapReading) -> HeapBytes, F: FileFactsServicePort> ConsumeServicePort
-    for ProbeReader<'_, ParseMemoryService<'_, I, W, P, H>, F>
+    for ParseMemoryService<ProbeDelivery<'_, ParseMemoryService<ProbeState<'_, I, W, P, H>>, F>>
 {
     fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
         let _live = hint::black_box(symbols);
-        let probe = self.probe;
-        probe.observed = Some(ObservedWalk {
+        let ProbeDelivery { probe, facts } = self.state;
+        let state = &mut probe.state;
+        state.observed = Some(ObservedWalk {
             elements: FileSummary::from(file.tree).elements,
             completeness: file.completeness,
         });
-        match &probe.reading {
+        match &state.reading {
             Reading::Peak => {
-                probe.fills = self.facts.fills_are_complete();
+                state.fills = facts.fills_are_complete();
                 let _tree = hint::black_box(file.tree);
-                probe.during = (probe.heap)(HeapReading::Peak);
+                state.during = (state.heap)(HeapReading::Peak);
             }
             Reading::Seen => {
                 let _notes = hint::black_box(file.notes);
                 let _words = hint::black_box(file.words);
             }
             Reading::Render(context) => {
-                probe.outcome = Some(self.facts.render(
+                state.outcome = Some(facts.render(
                     RenderRequest {
                         node: Position::from(0_u32),
                         context,

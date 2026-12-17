@@ -3,10 +3,8 @@ use super::interface::LinkedServicePort as _;
 use super::types::RegisteredManifest;
 use crate::author::types::{EntryObservation, ObservedEntries};
 use crate::author::types::{ManifestName, PrimaryFileRole, SourcePath};
-use crate::connection::concepts::manifest::interface::ManifestServicePort;
-use crate::connection::concepts::manifest::types::{
-    ManifestReader, ProjectRequest, Resolved, Support,
-};
+use crate::connection::concepts::manifest::interface::{ManifestReader, ManifestServicePort};
+use crate::connection::concepts::manifest::types::{ProjectRequest, Resolved, Support};
 use crate::connection::errors::ProjectError;
 use crate::project::concepts::project_entry::interface::ProjectEntrySource;
 use crate::project::concepts::provider::interface::PerFileHandle;

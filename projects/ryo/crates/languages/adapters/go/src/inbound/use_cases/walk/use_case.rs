@@ -533,7 +533,7 @@ where
 
     /// The packages a source imports; a module's `go.mod` imports none, and leaves no note.
     fn notes(&self) -> FileNotes<Self> {
-        FileNotes::FromFile(|file, out| {
+        FileNotes::FromFile(|_, file, out| {
             if file.file.file_kind != GoFileKind::Module {
                 let note = file.notes.facts.noted(&file.file.tree);
                 file.notes.codec.write(&note, out);

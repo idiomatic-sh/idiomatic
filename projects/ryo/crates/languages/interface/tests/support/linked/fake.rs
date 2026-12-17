@@ -11,9 +11,11 @@ use ryo_language::author::types::{
 };
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_language::connection::concepts::languages::types::Languages;
-use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
+use ryo_language::connection::concepts::manifest::interface::{
+    ManifestReader, ManifestServicePort,
+};
 use ryo_language::connection::concepts::manifest::types::{
-    ManifestReader, PerFileSupport, ProjectRequest, Refused, Resolved, Support,
+    PerFileSupport, ProjectRequest, Refused, Resolved, Support,
 };
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::{language_port, languages, project_rows, vocabulary};

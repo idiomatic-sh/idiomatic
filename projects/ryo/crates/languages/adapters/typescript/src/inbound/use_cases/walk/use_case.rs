@@ -709,7 +709,7 @@ where
     }
 
     fn notes(&self) -> FileNotes<Self> {
-        FileNotes::FromFile(|file, out| {
+        FileNotes::FromFile(|_, file, out| {
             let notes = file.notes;
             let note = notes.facts.noted(&TypeScriptFile::from(file));
             notes.codec.write(&note, out);

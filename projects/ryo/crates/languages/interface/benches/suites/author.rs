@@ -66,8 +66,8 @@ pub(crate) fn index_shapes_and_keys(
     keys: &mut RetainedKeyIndex<Position, u32>,
 ) -> (u64, u64) {
     let reads = author_fixture::reads();
-    let shape_svc = crate::fixture_inputs::shapes(Off);
     let key_svc = ryo_language::author::concepts::keys::factory::new(Off);
+    let shape_svc = ryo_language::author::concepts::shapes::factory::new(Off, key_svc.clone());
 
     shape_svc.clear_shapes(shapes);
     let mut classed = 0_u64;
@@ -119,6 +119,8 @@ pub(crate) fn index_shapes_and_keys(
             distinct = distinct.saturating_add(1_u64);
         }
     }
+    let recycled = key_svc.take_shape_keys();
+    key_svc.recycle_shape_keys(recycled);
     (classed, distinct)
 }
 
@@ -553,13 +555,15 @@ impl<const SELECT: bool, const CLEAR: bool> ReplayCase<RecordingKit>
     }
     fn run((elements, index, kit): &mut Self::Prepared) -> Self::Output<'_> {
         let reads = author_fixture::reads();
-        let shapes = crate::fixture_inputs::shapes(kit.clone());
+        let keys = ryo_language::author::concepts::keys::factory::new(kit.clone());
+        let shapes =
+            ryo_language::author::concepts::shapes::factory::new(kit.clone(), keys.clone());
         if CLEAR {
             shapes.clear_shapes(index);
         }
         let classes = ryo_language::author::concepts::shape_classes::factory::new(
             kit.clone(),
-            ryo_language::author::concepts::keys::factory::new(kit.clone()),
+            keys,
             author_fixture::reads(),
             |at, key| {
                 shapes.push_shape_word(key, ShapeWord::Kind(reads.kind_at(elements, at)));

@@ -1,11 +1,11 @@
 //! Every project must declare its source of extra observation paths.
 use core::marker::PhantomData;
-use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
+use ryo_language::connection::concepts::manifest::interface::{ManifestReader, ManifestServicePort};
 use ryo_language::author::types::{
     EntryObservation, ManifestName, ObservedEntries, PrimaryFileRole, SourcePath,
 };
 use ryo_language::connection::concepts::manifest::types::{
-    ManifestReader, ProjectRequest, Resolved, Support,
+    ProjectRequest, Resolved, Support,
 };
 use ryo_language::connection::errors::ProjectError;
 use ryo_language::project::concepts::provider::interface::PerFileHandle;

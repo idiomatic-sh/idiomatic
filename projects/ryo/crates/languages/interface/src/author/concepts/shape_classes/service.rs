@@ -6,7 +6,7 @@ use crate::author::concepts::shapes::types::{ShapeKey, ShapeStep};
 use ryo_table::table::types::Position;
 
 use crate::author::concepts::element_reads::types::Elements;
-use crate::author::concepts::keys::types::{InternedKey, KeyState};
+use crate::author::concepts::keys::types::{InternedKey, KeyState, RetainedKeyIndex, ShapeWord};
 use crate::author::concepts::shapes::types::{
     KeyGrowth, PreparedShapes, ShapeClasses, ShapeExtent, ShapeIndex,
 };
@@ -42,44 +42,9 @@ where
             build,
         }
     }
-    /// Resolve cached and incomplete trees before dispatching a nonempty cold pass.
-    fn pending(
-        &self,
-        index: &ShapeIndex,
-        elements: &Elements,
-        extent: ShapeExtent,
-    ) -> Option<Count> {
-        if index.0.borrow().state != KeyState::Fresh {
-            return None;
-        }
-        if self
-            .reads
-            .diagnostics(elements)
-            .any(|diagnostic| diagnostic.metadata.impact != TreeImpact::Preserved)
-        {
-            index.0.borrow_mut().state = KeyState::IncompleteSyntax;
-            return None;
-        }
-        let end = match extent {
-            ShapeExtent::Table => u32::from(self.reads.end_of(elements)),
-            ShapeExtent::OwnTree => {
-                u32::try_from(self.reads.positions(elements).count()).unwrap_or(u32::MAX)
-            }
-        };
-        let Ok(count) = usize::try_from(end) else {
-            index.0.borrow_mut().state = KeyState::Partial;
-            return None;
-        };
-        if count == 0 {
-            index.0.borrow_mut().state = KeyState::Complete;
-            return None;
-        }
-        Some(Count::from(count))
-    }
 
     /// Borrow the completed index or propagate its retained refusal.
-    fn prepared(index: &ShapeIndex) -> PreparedShapes<'_> {
-        let held = index.0.borrow();
+    fn prepared(held: &RetainedKeyIndex<Position, ShapeWord>) -> PreparedShapes<'_> {
         match held.state {
             KeyState::Complete => PreparedShapes::Ready(ShapeClasses(held)),
             KeyState::IncompleteSyntax => PreparedShapes::IncompleteSyntax,
@@ -100,69 +65,88 @@ where
         elements: &Elements,
         extent: ShapeExtent,
     ) -> PreparedShapes<'a> {
-        if let Some(count) = self.pending(index, elements, extent) {
+        let held = index.0.get_or_init(|| {
+            let mut held = self.keys.take_shape_keys();
+            if self
+                .reads
+                .diagnostics(elements)
+                .any(|diagnostic| diagnostic.metadata.impact != TreeImpact::Preserved)
+            {
+                held.state = KeyState::IncompleteSyntax;
+                return held;
+            }
+            let end = match extent {
+                ShapeExtent::Table => u32::from(self.reads.end_of(elements)),
+                ShapeExtent::OwnTree => {
+                    u32::try_from(self.reads.positions(elements).count()).unwrap_or(u32::MAX)
+                }
+            };
+            let Ok(count) = usize::try_from(end).map(Count::from) else {
+                held.state = KeyState::Partial;
+                return held;
+            };
+            if usize::from(count) == 0 {
+                held.state = KeyState::Complete;
+                return held;
+            }
             let start = self
                 .instruments
                 .enter(PointName::from(LanguagePoint::ShapeIndex));
-            {
-                let mut held = index.0.borrow_mut();
-                let held = &mut *held;
-                (|| {
-                    let count = usize::from(count);
-                    let missing = count.saturating_sub(held.classes.len());
-                    if held.classes.try_reserve(missing).is_err() {
+            (|| {
+                let total = usize::from(count);
+                let missing = total.saturating_sub(held.classes.len());
+                if held.classes.try_reserve(missing).is_err() {
+                    held.state = KeyState::Partial;
+                    return;
+                }
+                held.state = KeyState::Building;
+                held.classes.resize(total, None);
+                let token_bit = u16::from(Flags::TOKEN);
+                for raw in (0_usize..total).rev() {
+                    let Ok(position) = u32::try_from(raw) else {
                         held.state = KeyState::Partial;
-                        return;
+                        continue;
+                    };
+                    let at = Position::from(position);
+                    if u16::from(self.reads.flags_at(elements, at)) & token_bit != 0_u16 {
+                        continue;
                     }
-                    held.state = KeyState::Building;
-                    held.classes.resize(count, None);
-                    let token_bit = u16::from(Flags::TOKEN);
-                    for raw in (0_usize..count).rev() {
-                        let Ok(position) = u32::try_from(raw) else {
+                    held.scratch.clear();
+                    let mut key = ShapeKey {
+                        index: &mut held,
+                        growth: KeyGrowth::Whole,
+                    };
+                    let step = (self.build)(at, &mut key);
+                    let growth = key.growth;
+                    let class = match (step, growth) {
+                        (ShapeStep::Skipped, KeyGrowth::Whole | KeyGrowth::Refused) => continue,
+                        (ShapeStep::Unbuilt, KeyGrowth::Whole | KeyGrowth::Refused)
+                        | (ShapeStep::Built, KeyGrowth::Refused) => {
                             held.state = KeyState::Partial;
                             continue;
-                        };
-                        let at = Position::from(position);
-                        if u16::from(self.reads.flags_at(elements, at)) & token_bit != 0_u16 {
-                            continue;
                         }
-                        held.scratch.clear();
-                        let mut key = ShapeKey {
-                            index: held,
-                            growth: KeyGrowth::Whole,
-                        };
-                        let step = (self.build)(at, &mut key);
-                        let growth = key.growth;
-                        let class = match (step, growth) {
-                            (ShapeStep::Skipped, KeyGrowth::Whole | KeyGrowth::Refused) => continue,
-                            (ShapeStep::Unbuilt, KeyGrowth::Whole | KeyGrowth::Refused)
-                            | (ShapeStep::Built, KeyGrowth::Refused) => {
-                                held.state = KeyState::Partial;
-                                continue;
-                            }
-                            (ShapeStep::SameAs(inner), KeyGrowth::Whole | KeyGrowth::Refused) => {
-                                usize::try_from(u32::from(inner))
-                                    .map_or(None, |slot| held.classes.get(slot).copied().flatten())
-                            }
-                            (ShapeStep::Built, KeyGrowth::Whole) => {
-                                match self.keys.intern_key(held, at) {
-                                    InternedKey::Representative(class) => Some(class),
-                                    InternedKey::Refused => {
-                                        held.state = KeyState::Partial;
-                                        None
-                                    }
+                        (ShapeStep::SameAs(inner), KeyGrowth::Whole | KeyGrowth::Refused) => {
+                            usize::try_from(u32::from(inner))
+                                .map_or(None, |slot| held.classes.get(slot).copied().flatten())
+                        }
+                        (ShapeStep::Built, KeyGrowth::Whole) => {
+                            match self.keys.intern_key(&mut held, at) {
+                                InternedKey::Representative(class) => Some(class),
+                                InternedKey::Refused => {
+                                    held.state = KeyState::Partial;
+                                    None
                                 }
                             }
-                        };
-                        if let Some(slot) = held.classes.get_mut(raw) {
-                            *slot = class;
                         }
+                    };
+                    if let Some(slot) = held.classes.get_mut(raw) {
+                        *slot = class;
                     }
-                    if held.state == KeyState::Building {
-                        held.state = KeyState::Complete;
-                    }
-                })();
-            }
+                }
+                if held.state == KeyState::Building {
+                    held.state = KeyState::Complete;
+                }
+            })();
             self.instruments.leave(
                 start,
                 &[MeasurementCount {
@@ -170,7 +154,8 @@ where
                     value: CountAmount::from(u64::try_from(usize::from(count)).unwrap_or(u64::MAX)),
                 }],
             );
-        }
-        Self::prepared(index)
+            held
+        });
+        Self::prepared(held)
     }
 }

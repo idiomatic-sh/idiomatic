@@ -3,7 +3,7 @@
 use super::interface::KeysServicePort;
 use super::types::{
     InternedKey, KeyBucketLink, KeyDigest, KeyRecord, KeyRecordIndex, KeyState, KeyWordIndex,
-    KeyWordPush, RetainedKeyIndex, WordRange,
+    KeyWordPush, RetainedKeyIndex, ShapeWord, WordRange,
 };
 use rustc_hash::FxHashMap;
 
@@ -11,19 +11,27 @@ use instrumentation::Instruments;
 use rustc_hash::FxHasher;
 use ryo_table::table::types::{Count, Position};
 use std::hash::{Hash, Hasher as _};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Records key operations on the caller's worker.
 #[derive(Clone, Debug)]
 pub(super) struct KeysService<I: Instruments> {
     /// The recorder selected at composition.
     instruments: I,
+    /// Bounded pool of reusable cleared shape-key indexes shared across cloned worker handles.
+    spare: Arc<Mutex<Vec<RetainedKeyIndex<Position, ShapeWord>>>>,
 }
 impl<I: Instruments> KeysService<I> {
     /// Bind the recorder for structural key interning.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) fn new(instruments: I) -> Self {
+        Self {
+            instruments,
+            spare: Arc::new(Mutex::new(Vec::new())),
+        }
     }
 }
+/// Maximum number of cleared shape-key indexes retained in the shared worker pool.
+const SHAPE_SPARE_LIMIT: usize = 16;
 /// Key-index class/record/bucket capacity above which buffers shrink back to `RETAIN_KEYS` (hysteresis).
 const TRIGGER_KEYS: usize = 131_072;
 
@@ -120,6 +128,26 @@ impl<I: Instruments> KeysServicePort for KeysService<I> {
         }
         index.scratch.push(word);
         KeyWordPush::Pushed
+    }
+
+    fn recycle_shape_keys(&self, mut index: RetainedKeyIndex<Position, ShapeWord>) {
+        self.clear_keys(&mut index);
+        let has_capacity = index.classes.capacity() > 0_usize
+            || index.words.capacity() > 0_usize
+            || index.records.capacity() > 0_usize
+            || index.buckets.capacity() > 0_usize
+            || index.scratch.capacity() > 0_usize;
+        if has_capacity {
+            let mut pool = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
+            if pool.len() < SHAPE_SPARE_LIMIT {
+                pool.push(index);
+            }
+        }
+    }
+
+    fn take_shape_keys(&self) -> RetainedKeyIndex<Position, ShapeWord> {
+        let mut pool = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
+        pool.pop().unwrap_or_default()
     }
 }
 

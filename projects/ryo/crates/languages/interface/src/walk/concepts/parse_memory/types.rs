@@ -1,5 +1,9 @@
 //! Value types for the uniform parse-memory multiplier contract.
 use crate::author::types::{ByteSlice, SourcePath};
+use crate::connection::errors::WalkError;
+use crate::connection::types::{FileCompleteness, FillCompleteness, LanguageConnection};
+use ryo_operators::operator_catalog::errors::RenderContext;
+use ryo_operators::render_rows::types::RenderOutcome;
 use ryo_table::table::types::Count;
 
 /// Which allocator reading is required at a sampling boundary.
@@ -111,4 +115,51 @@ pub enum BrokenManifestProbe<'a> {
         /// Malformed manifest contents.
         text: ByteSlice<'a>,
     },
+}
+
+/// Which receipt to capture during file delivery.
+pub(super) enum Reading {
+    /// Read heap usage while the model is live.
+    Peak,
+    /// Capture only the model summary.
+    Seen,
+    /// Render syntax for this selected request.
+    Render(RenderContext),
+}
+
+/// Summary returned by one naming-routing walk check.
+#[derive(Clone, Copy)]
+pub(super) struct ObservedWalk {
+    /// Number of projected tree elements.
+    pub(super) elements: Count,
+    /// Completeness reported by the adapter.
+    pub(super) completeness: FileCompleteness,
+}
+
+/// Active state of a parse-memory budget probe.
+pub(super) struct ProbeState<'a, I, W, P, H> {
+    /// Observer for the parse budget check.
+    pub(super) instruments: I,
+    /// Registration subject to the check.
+    pub(super) linked: &'a LanguageConnection<W, P>,
+    /// Worker-local heap counter.
+    pub(super) heap: H,
+    /// Receipt requested from the next visit.
+    pub(super) reading: Reading,
+    /// Completeness and element count observed at publication.
+    pub(super) observed: Option<ObservedWalk>,
+    /// Whether every demanded relation was available.
+    pub(super) fills: FillCompleteness,
+    /// Heap retained while the model was borrowed.
+    pub(super) during: HeapBytes,
+    /// Syntax rendering result for the current probe.
+    pub(super) outcome: Option<Result<RenderOutcome, WalkError>>,
+}
+
+/// Delivery state pairing a parse-memory probe with the current file's deferred facts.
+pub(super) struct ProbeDelivery<'a, S, F> {
+    /// Retained counters for this probe.
+    pub(super) probe: &'a mut S,
+    /// Deferred per-file facts offered during delivery.
+    pub(super) facts: &'a mut F,
 }

@@ -397,7 +397,11 @@ where
             reports: Vec::new(),
         };
         let mut symbols = Symbols::default();
-        (Item::READER.read)(
+        let ryo_language::connection::concepts::manifest::interface::ManifestReader::Declared {
+            read,
+            ..
+        } = Item::READER;
+        read(
             worker,
             &ManifestInput {
                 request,

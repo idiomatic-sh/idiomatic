@@ -3,7 +3,9 @@ use super::constants::{
     INCOMPLETE_IMPACT, LEXICALLY_COMPLETE_IMPACT, PARSE_PHASE, PRESERVED_IMPACT, VALIDATION_PHASE,
 };
 use super::interface::DiagnosticsServicePort;
+use super::types::DiagnosticBatch;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
+use core::marker::PhantomData;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::catalog::schema::SyntaxErrorRow;
 use ryo_relations::cells::interface::CellsServicePort;
@@ -14,36 +16,11 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{ByteSpan, NameText};
 use ryo_tree::tree_read::types::{ChildOrdinal, Diagnostic, DiagnosticPhase, TreeImpact};
-use std::marker::PhantomData;
-
-/// A lazy batch closes on its final row, early drop or unwind on the opening thread.
-struct DiagnosticBatch<'a, I: Instruments> {
-    /// Recorder selected for the projection.
-    observer: &'a I,
-    /// Filled by the first pull, then consumed on close.
-    start: Option<I::Start>,
-    /// Rows already returned to the consumer.
-    emitted: CountAmount,
-    /// Always close the span on its opening thread.
-    thread_bound: PhantomData<*const ()>,
-}
-
-impl<'a, I: Instruments> DiagnosticBatch<'a, I> {
-    /// Prepare a thread-local measurement without timing an unpolled iterator.
-    pub(super) fn new(observer: &'a I) -> Self {
-        Self {
-            observer,
-            start: None,
-            emitted: CountAmount::from(0),
-            thread_bound: PhantomData,
-        }
-    }
-}
 
 impl<I: Instruments> Drop for DiagnosticBatch<'_, I> {
     fn drop(&mut self) {
         if let Some(mark) = self.start.take() {
-            self.observer.leave(
+            self.instruments.leave(
                 mark,
                 &[MeasurementCount {
                     name: CountName::from(LanguageCount::Rows),
@@ -92,7 +69,7 @@ impl<I: Instruments, D: InternServicePort, C: CellsServicePort> DiagnosticsServi
 
     /// Bind the source worker's kit for this relation request.
     #[must_use = "use the bound service to write diagnostic rows"]
-    pub(super) fn new(instruments: I, dictionaries: D, cells: C) -> Self {
+    pub(super) const fn new(instruments: I, dictionaries: D, cells: C) -> Self {
         Self {
             instruments,
             dictionaries,
@@ -112,7 +89,12 @@ impl<I: Instruments, D: InternServicePort, C: CellsServicePort> DiagnosticsServi
     ) -> impl Iterator<Item = SyntaxErrorRow> + 'a {
         let mut remaining = diagnostics.len();
         let mut rows = self.syntax_error_rows(diagnostics, file, words);
-        let mut batch = Some(DiagnosticBatch::new(&self.instruments));
+        let mut batch = Some(DiagnosticBatch {
+            instruments: &self.instruments,
+            start: None,
+            emitted: CountAmount::from(0),
+            thread_bound: PhantomData,
+        });
         std::iter::from_fn(move || {
             // A size hint can end measurement, but only the source can end the stream.
             let Some(active) = batch.as_mut().filter(|_| remaining > 0) else {
@@ -121,7 +103,7 @@ impl<I: Instruments, D: InternServicePort, C: CellsServicePort> DiagnosticsServi
             if active.start.is_none() {
                 active.start = Some(
                     active
-                        .observer
+                        .instruments
                         .enter(PointName::from(LanguagePoint::DiagnosticRows)),
                 );
             }

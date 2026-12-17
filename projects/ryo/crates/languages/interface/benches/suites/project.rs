@@ -1,7 +1,6 @@
 //! Replay and synthetic growth workloads for `project`.
 use crate::connection_fake::ConnProject;
-use crate::language_capture::FixtureFile;
-use crate::language_capture::{FixtureManifest, LanguageFixture};
+use crate::language_capture::{FixtureFile, FixtureManifest, LanguageFixture};
 use crate::linked_fake::{BenchProject, MANIFEST_NAMES, ProjectRowCounter, WorkspaceMembersReader};
 use crate::project_requests::OwnedRequest;
 use crate::{language_capture, project_requests};
@@ -15,12 +14,14 @@ use ryo_language::author::types::{
 use ryo_language::connection::concepts::language_port::errors::LanguageError;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_language::connection::concepts::language_port::types::{FileNote, ProjectAnswer};
-use ryo_language::connection::concepts::manifest::types::{ManifestInput, ManifestSink, Resolved};
+use ryo_language::connection::concepts::manifest::interface::ManifestReader;
+use ryo_language::connection::concepts::manifest::types::{
+    ManifestInput, ManifestSink, PerFileSupport, Resolved,
+};
 use ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort as _;
-use ryo_language::connection::concepts::project_rows;
 use ryo_language::connection::concepts::project_rows::interface::ProjectRowsServicePort;
-use ryo_language::connection::concepts::project_rows::types::Delivery;
-use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::project_rows::types::{Delivery, ProjectFileRows};
+use ryo_language::connection::concepts::{manifest, project_rows};
 use ryo_language::connection::errors::ProjectError;
 use ryo_language::connection::types::Coverage;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
@@ -105,13 +106,12 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
         };
         let mut rows = ProjectFileRows::default();
         let tokens = token_words::factory::new(crate::author_fixture::table(), Off);
-        (WorkspaceMembersReader::READER.read)(
-            &ryo_language::connection::concepts::manifest::factory::new(
-                Off,
-                tokens.manifest_symbols(),
-            ),
+        let ManifestReader::Declared { read, .. } = WorkspaceMembersReader::READER;
+        let mut symbols = Symbols::default();
+        read(
+            &manifest::factory::new(Off, tokens.manifest_symbols()),
             &input,
-            &mut Symbols::default(),
+            &mut symbols,
             ManifestSink::from(&mut rows),
         );
         let mut counter = ProjectRowCounter::default();
@@ -165,7 +165,7 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
         let mut file_sink = ProjectRowCounter::default();
         assert_eq!(
             state.engine.per_file_support(),
-            ryo_language::connection::concepts::manifest::types::PerFileSupport::Supported,
+            PerFileSupport::Supported,
             "bench project engine declares per-file support"
         );
         assert_eq!(

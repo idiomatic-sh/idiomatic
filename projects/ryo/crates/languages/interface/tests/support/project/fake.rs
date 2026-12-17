@@ -5,8 +5,9 @@ use crate::subject::author::types::{
     ObservedEntryState, PrimaryFileRole, ProjectDependency, ProjectDependencyState, ProjectEntries,
     SourcePath, ToolMessage,
 };
+use crate::subject::connection::concepts::manifest::interface::ManifestReader;
 use crate::subject::connection::concepts::manifest::types::{
-    ManifestReader, ProjectRequest, Refused, Resolved, Support,
+    ProjectRequest, Refused, Resolved, Support,
 };
 use crate::subject::connection::errors::ProjectError;
 use crate::subject::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;

@@ -5,9 +5,9 @@ use crate::author::types::{
     Bytes, EntryObservation, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries,
     SourcePath,
 };
-use crate::connection::concepts::manifest::interface::ManifestServicePort;
+use crate::connection::concepts::manifest::interface::{ManifestReader, ManifestServicePort};
 use crate::connection::concepts::manifest::types::{
-    ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
+    PerFileSupport, ProjectRequest, Resolved, Support,
 };
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;

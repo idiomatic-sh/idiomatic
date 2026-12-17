@@ -275,7 +275,7 @@ impl<
     }
 
     fn notes(&self) -> FileNotes<Self> {
-        FileNotes::FromFile(|_, out| {
+        FileNotes::FromFile(|_, _, out| {
             *out = Bytes::from(b"demo-notes".to_vec());
         })
     }

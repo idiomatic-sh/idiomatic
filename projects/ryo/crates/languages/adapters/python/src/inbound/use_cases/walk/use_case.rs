@@ -759,7 +759,7 @@ where
     }
 
     fn notes(&self) -> FileNotes<Self> {
-        FileNotes::FromSource(|file, tree, bytes, out| {
+        FileNotes::FromSource(|_, file, tree, bytes, out| {
             let notes = file.notes;
             let target = IndexedGuard::from(file);
             let note = notes.facts.noted_walk(&target.syntax, tree, bytes);

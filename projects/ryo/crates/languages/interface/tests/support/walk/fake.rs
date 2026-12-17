@@ -322,7 +322,7 @@ impl<D: Dictionaries, Q: DiagnosticsServicePort + Clone + Send + Sync + 'static>
             if file.mark_partial { FillCompleteness::Incomplete } else { FillCompleteness::Complete }
         }
         fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
-            ryo_language::connection::concepts::fillers::interface::FileNotes::FromFile(|file, out| {
+            ryo_language::connection::concepts::fillers::interface::FileNotes::FromFile(|_, file, out| {
             let mut buf = Vec::from(core::mem::take(out));
             buf.extend_from_slice(b"fixture:");
             buf.extend_from_slice(file.path.as_ref().as_bytes());

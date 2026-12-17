@@ -131,7 +131,6 @@ fn author_components_share_tree_symbols_and_names() {
         matches!(prepared, PreparedShapes::Ready(_)),
         "shapes prepares complete tree"
     );
-    drop(prepared);
     crate::author::types_test::fixture_inputs::shapes(Off).clear_shapes(&mut shapes);
     assert_eq!(shapes, ShapeIndex::default());
 

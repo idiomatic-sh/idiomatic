@@ -115,7 +115,11 @@ fn run_namespace_case(
         request: &request,
         derived: &derived,
     };
-    (ProjectNamespaceMembershipItem::READER.read)(
+    let ryo_language::connection::concepts::manifest::interface::ManifestReader::Declared {
+        read,
+        ..
+    } = ProjectNamespaceMembershipItem::READER;
+    read(
         &crate::fixtures::manifest::worker(),
         &input,
         &mut symbols,

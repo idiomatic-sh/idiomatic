@@ -3,13 +3,11 @@ use core::marker::PhantomData;
 use instrumentation::Off;
 use ryo_relations::terms::collections::vocabularies;
 use ryo_table::table::types::NameText;
-use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
+use ryo_language::connection::concepts::manifest::interface::{ManifestReader, ManifestServicePort};
 use ryo_language::author::types::{
     EntryObservation, ManifestName, ObservedEntries, PrimaryFileRole, SourcePath,
 };
-use ryo_language::connection::concepts::manifest::types::{
-    ManifestReader, ProjectRequest, Resolved, Support,
-};
+use ryo_language::connection::concepts::manifest::types::{ProjectRequest, Resolved, Support};
 use ryo_language::connection::errors::ProjectError;
 use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
 use ryo_language::project::concepts::provider::interface::PerFileHandle;

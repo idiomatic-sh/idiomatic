@@ -345,6 +345,71 @@ fn built_once_until_cleared() {
 }
 
 #[test]
+fn clear_and_reprepare_reuses_retained_key_index_buffers() {
+    let elements = twins();
+    let mut index = ShapeIndex::default();
+    let keys = keys::factory::new(Off);
+    let shapes = shapes::factory::new(Off, keys.clone());
+    let reads = author_fixture::reads();
+
+    let prepare = |idx: &ShapeIndex| {
+        let prepared =
+            super::factory::new(Off, keys.clone(), author_fixture::reads(), |at, key| {
+                shapes.push_shape_word(key, ShapeWord::Kind(reads.kind_at(&elements, at)));
+                for child in reads.children(&elements, at) {
+                    if let ShapeClass::Class(rep) = shapes.child_class(key, child) {
+                        shapes.push_shape_word(
+                            key,
+                            ShapeWord::Child {
+                                field: FieldCode::NO_FIELD,
+                                child: rep,
+                            },
+                        );
+                    }
+                }
+                ShapeStep::Built
+            })
+            .prepare_shapes(idx, &elements, ShapeExtent::Table);
+        assert!(
+            matches!(prepared, PreparedShapes::Ready(_)),
+            "shape indexing should succeed"
+        );
+    };
+
+    prepare(&index);
+    let first = index.0.get().expect("first prepare initializes index");
+    let classes_ptr = first.classes.as_ptr();
+    let words_ptr = first.words.as_ptr();
+    let records_ptr = first.records.as_ptr();
+    let scratch_ptr = first.scratch.as_ptr();
+    let classes_cap = first.classes.capacity();
+    let words_cap = first.words.capacity();
+    let records_cap = first.records.capacity();
+    let buckets_cap = first.buckets.capacity();
+    let scratch_cap = first.scratch.capacity();
+    assert!(classes_cap > 0_usize);
+    assert!(words_cap > 0_usize);
+    assert!(records_cap > 0_usize);
+    assert!(buckets_cap > 0_usize);
+    assert!(scratch_cap > 0_usize);
+
+    shapes.clear_shapes(&mut index);
+    assert!(index.0.get().is_none(), "clear empties ShapeIndex");
+
+    prepare(&index);
+    let second = index.0.get().expect("second prepare initializes index");
+    assert_eq!(second.classes.as_ptr(), classes_ptr);
+    assert_eq!(second.words.as_ptr(), words_ptr);
+    assert_eq!(second.records.as_ptr(), records_ptr);
+    assert_eq!(second.scratch.as_ptr(), scratch_ptr);
+    assert_eq!(second.classes.capacity(), classes_cap);
+    assert_eq!(second.words.capacity(), words_cap);
+    assert_eq!(second.records.capacity(), records_cap);
+    assert_eq!(second.buckets.capacity(), buckets_cap);
+    assert_eq!(second.scratch.capacity(), scratch_cap);
+}
+
+#[test]
 fn own_tree_offers_no_added_element() {
     let elements = adopted();
     let check = |extent: ShapeExtent| {
@@ -478,7 +543,6 @@ fn cold_shape_index_preserves_representatives_and_reuses_the_first_scan() {
     )
     .prepare_shapes(&index, &Elements::default(), ShapeExtent::OwnTree);
     assert!(matches!(empty, PreparedShapes::Ready(_)));
-    drop(empty);
     shapes::factory::new(Off, keys::factory::new(Off)).clear_shapes(&mut index);
     for _ in 0_u8..2 {
         let result = super::factory::new(

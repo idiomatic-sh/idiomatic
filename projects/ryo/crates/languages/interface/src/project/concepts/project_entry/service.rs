@@ -123,8 +123,8 @@ macro_rules! reads {
             Worker: $crate::connection::concepts::manifest::interface::ManifestServicePort,
             Out: $crate::RowsServicePort<<$relation as $crate::RelationsItem>::Row>,
         {
-            const READER: $crate::connection::concepts::manifest::types::ManifestReader<$relation, $derived, Worker, Out> =
-                $crate::connection::concepts::manifest::types::ManifestReader {
+            const READER: $crate::connection::concepts::manifest::interface::ManifestReader<$relation, $derived, Worker, Out> =
+                $crate::connection::concepts::manifest::interface::ManifestReader::Declared {
                     read: |receiver, $input, $symbols, mut out| {
                         let instruments = $crate::connection::concepts::manifest::interface::ManifestServicePort::instruments(receiver);
                         let $kit: &<Worker as $crate::connection::concepts::manifest::interface::ManifestServicePort>::Kit = instruments;
@@ -146,7 +146,7 @@ macro_rules! reads {
         }
 
         impl<Kit: $crate::connection::concepts::manifest::interface::ManifestServicePort> $crate::connection::concepts::manifest_item::interface::ManifestRoute<$relation, $derived, Kit> for $item {
-            const ROUTE: ::core::option::Option<$crate::connection::concepts::manifest::types::ManifestReader<$relation,$derived,Kit>> =
+            const ROUTE: ::core::option::Option<$crate::connection::concepts::manifest::interface::ManifestReader<$relation,$derived,Kit>> =
                 ::core::option::Option::Some(<$item as $crate::connection::concepts::manifest_item::interface::ManifestItemServicePort<Kit>>::READER);
         }
     };

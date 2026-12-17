@@ -24,9 +24,8 @@ use ryo_language::connection as language_connection;
 use ryo_language::connection::concepts::fillers::interface::SyntaxRenderer;
 use ryo_language::connection::concepts::fillers::interface::SyntaxWriter;
 use ryo_language::connection::concepts::languages::types::Languages;
-use ryo_language::connection::concepts::manifest::types::{
-    ManifestReader, ProjectRequest, Resolved, Support,
-};
+use ryo_language::connection::concepts::manifest::interface::ManifestReader;
+use ryo_language::connection::concepts::manifest::types::{ProjectRequest, Resolved, Support};
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::{

@@ -207,7 +207,7 @@ impl<I: Instruments, C: CellsServicePort + Send + Sync + 'static> Fillers for Ba
     }
 
     fn notes(&self) -> FileNotes<Self> {
-        FileNotes::FromFile(|file, out| {
+        FileNotes::FromFile(|_, file, out| {
             let mut owned = core::mem::take(out);
             let mut vec = Vec::from(owned);
             vec.extend_from_slice(file.note_bytes);

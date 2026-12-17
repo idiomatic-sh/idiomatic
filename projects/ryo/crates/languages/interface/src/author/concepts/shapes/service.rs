@@ -42,7 +42,11 @@ impl<I: Instruments, K: KeysServicePort> ShapesServicePort for ShapesService<I, 
                 stringify!(ShapesService.clear_shapes)
             )
             .into(),
-            || self.keys.clear_keys(index.0.get_mut()),
+            || {
+                if let Some(held) = index.0.take() {
+                    self.keys.recycle_shape_keys(held);
+                }
+            },
         );
     }
 

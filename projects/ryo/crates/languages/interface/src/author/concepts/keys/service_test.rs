@@ -209,3 +209,82 @@ fn refused_arena_reservation_cannot_publish_a_fabricated_representative() {
         InternedKey::Representative(at)
     );
 }
+
+#[test]
+fn recycle_shape_keys_parks_cleared_buffers_for_take_shape_keys() {
+    let keys = super::factory::new(Off);
+    let peer = keys.clone();
+    let mut index = keys.take_shape_keys();
+    assert_eq!(index.classes.capacity(), 0_usize);
+
+    index.classes.push(Some(Position::from(0_u32)));
+    assert_eq!(
+        keys.push_key_word(&mut index, ShapeWord::Literal(Symbol::from(7_u32))),
+        KeyWordPush::Pushed
+    );
+    assert_eq!(
+        keys.intern_key(&mut index, Position::from(0_u32)),
+        InternedKey::Representative(Position::from(0_u32))
+    );
+    index.state = KeyState::Complete;
+    let classes_ptr = index.classes.as_ptr();
+    let words_ptr = index.words.as_ptr();
+    let records_ptr = index.records.as_ptr();
+    let scratch_ptr = index.scratch.as_ptr();
+    let buckets_cap = index.buckets.capacity();
+
+    keys.recycle_shape_keys(index);
+
+    let reused = peer.take_shape_keys();
+    assert_eq!(reused.classes.len(), 0_usize);
+    assert_eq!(reused.words.len(), 0_usize);
+    assert_eq!(reused.records.len(), 0_usize);
+    assert_eq!(reused.buckets.len(), 0_usize);
+    assert_eq!(reused.scratch.len(), 0_usize);
+    assert_eq!(reused.state, KeyState::Fresh);
+    assert_eq!(reused.classes.as_ptr(), classes_ptr);
+    assert_eq!(reused.words.as_ptr(), words_ptr);
+    assert_eq!(reused.records.as_ptr(), records_ptr);
+    assert_eq!(reused.scratch.as_ptr(), scratch_ptr);
+    assert_eq!(reused.buckets.capacity(), buckets_cap);
+
+    let empty = peer.take_shape_keys();
+    assert_eq!(empty.classes.capacity(), 0_usize);
+}
+
+#[test]
+fn recycle_shape_keys_retains_multiple_worker_spares_up_to_cap() {
+    let keys = super::factory::new(Off);
+    let peers: Vec<_> = std::iter::repeat_with(|| keys.clone())
+        .take(18_usize)
+        .collect();
+    let mut active: Vec<_> = peers.iter().map(KeysServicePort::take_shape_keys).collect();
+    let mut parked_ptrs = Vec::new();
+    for (slot, index) in active.iter_mut().enumerate() {
+        index.classes.push(Some(Position::from(
+            u32::try_from(slot).unwrap_or(u32::MAX),
+        )));
+        parked_ptrs.push(index.classes.as_ptr());
+    }
+    for (peer, index) in peers.iter().zip(active) {
+        peer.recycle_shape_keys(index);
+    }
+
+    let mut popped_ptrs = Vec::new();
+    for _ in 0_usize..16_usize {
+        let reused = keys.take_shape_keys();
+        assert!(reused.classes.capacity() > 0_usize);
+        popped_ptrs.push(reused.classes.as_ptr());
+    }
+    popped_ptrs.reverse();
+    assert_eq!(
+        popped_ptrs,
+        parked_ptrs[..16_usize],
+        "pool retains the first 16 recycled buffers and drops excess above cap"
+    );
+    assert_eq!(
+        keys.take_shape_keys().classes.capacity(),
+        0_usize,
+        "17th pop falls back to a fresh empty index"
+    );
+}

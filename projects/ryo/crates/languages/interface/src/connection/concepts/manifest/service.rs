@@ -7,8 +7,7 @@ use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::NameText;
 
-use super::interface::ManifestServicePort;
-use super::types::ManifestReader;
+use super::interface::{ManifestReader, ManifestServicePort};
 use super::types::{ManifestEmission, ManifestSink, Support, SupportAnswer};
 use crate::connection::concepts::declared::types::WantedMatch;
 use crate::connection::concepts::manifest_item::interface::ManifestItemServicePort as ManifestItem;
@@ -124,6 +123,16 @@ impl<T> From<AbsenceCause> for Support<T> {
     }
 }
 
+/// Materialize the declared reader for one manifest item.
+fn item_reader<Item, Worker>() -> ManifestReader<Item::Relation, Item::Derived, Worker>
+where
+    Item: ManifestItem<Worker>,
+    CatalogMembership: From<[Item::Relation; 0]>,
+    ProjectFileRows: Rows<<Item::Relation as RelationsItem>::Row>,
+{
+    Item::READER
+}
+
 impl<Item, Worker> From<PhantomData<(Item, Worker)>>
     for Support<ManifestReader<Item::Relation, Item::Derived, Worker>>
 where
@@ -132,7 +141,7 @@ where
     ProjectFileRows: Rows<<Item::Relation as RelationsItem>::Row>,
 {
     fn from(_: PhantomData<(Item, Worker)>) -> Self {
-        Self::reads(Item::READER)
+        Self::reads(item_reader::<Item, Worker>())
     }
 }
 
@@ -150,25 +159,6 @@ impl<D> Debug for ManifestInput<'_, D> {
             .field(stringify!(request), &self.request)
             .finish_non_exhaustive()
     }
-}
-
-impl<R, D, I, Out> Clone for ManifestReader<R, D, I, Out>
-where
-    R: RelationsItem,
-    CatalogMembership: From<[R; 0]>,
-    Out: Rows<R::Row>,
-{
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<R, D, I, Out> Copy for ManifestReader<R, D, I, Out>
-where
-    R: RelationsItem,
-    CatalogMembership: From<[R; 0]>,
-    Out: Rows<R::Row>,
-{
 }
 
 impl<R, D, I, Out> Debug for ManifestReader<R, D, I, Out>

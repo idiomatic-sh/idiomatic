@@ -22,7 +22,7 @@ use ryo_language::author::types::ManifestName;
 use ryo_language::author::types::ObservedEntries;
 use ryo_language::author::types::PrimaryFileRole;
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::concepts::manifest::types::ManifestReader;
+use ryo_language::connection::concepts::manifest::interface::ManifestReader;
 use ryo_language::connection::concepts::manifest::types::ProjectRequest;
 use ryo_language::connection::concepts::manifest::types::Resolved;
 use ryo_language::connection::concepts::manifest::types::Support;

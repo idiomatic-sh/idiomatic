@@ -1,7 +1,6 @@
 //! Unit tests for manifest value types (`ManifestText`, `ManifestInput`, `ManifestReader`, `Support`).
-use super::types::{
-    ManifestInput, ManifestReader, ManifestText, ProjectRequest, Support, SupportAnswer,
-};
+use super::interface::ManifestReader;
+use super::types::{ManifestInput, ManifestText, ProjectRequest, Support, SupportAnswer};
 use crate::author::types::{
     GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
 };
@@ -46,14 +45,13 @@ fn manifest_types_round_trip_and_format() {
         "ManifestInput implements Debug"
     );
 
-    let reader = ManifestReader::<WorkspaceMember, (), Off> {
+    let reader = ManifestReader::<WorkspaceMember, (), Off>::Declared {
         read: |_, _, _, _| {},
         relation: PhantomData,
     };
-    let reader_copy = reader;
     assert!(
-        format!("{reader_copy:?}").contains("ManifestReader"),
-        "ManifestReader implements Copy and Debug"
+        format!("{reader:?}").contains("ManifestReader"),
+        "ManifestReader implements Debug"
     );
 
     let reads = Support::reads(reader);

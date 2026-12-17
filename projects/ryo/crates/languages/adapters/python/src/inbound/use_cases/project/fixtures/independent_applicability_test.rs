@@ -93,7 +93,11 @@ fn metadata_rejection_and_dependency_refusal_have_independent_applicability() ->
                 derived: &both.derived,
             };
             let mut dependencies = ReaderOutcome::default();
-            (PackageDependencyItem::READER.read)(
+            let ryo_language::connection::concepts::manifest::interface::ManifestReader::Declared {
+                read,
+                ..
+            } = PackageDependencyItem::READER;
+            read(
                 &crate::fixtures::manifest::worker(),
                 &input,
                 &mut symbols,
@@ -102,7 +106,11 @@ fn metadata_rejection_and_dependency_refusal_have_independent_applicability() ->
             seen.push(format!("{:?}", dependencies.rows));
             seen.push(format!("{:?}", !dependencies.partial.is_empty()));
             let mut diagnostics = ReaderOutcome::default();
-            (ManifestDiagnosticItem::READER.read)(
+            let ryo_language::connection::concepts::manifest::interface::ManifestReader::Declared {
+                read,
+                ..
+            } = ManifestDiagnosticItem::READER;
+            read(
                 &crate::fixtures::manifest::worker(),
                 &input,
                 &mut symbols,

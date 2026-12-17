@@ -7,9 +7,9 @@ use crate::author::types::{
     ProjectEntries, ProjectSearchScope, Repository, RootPath, SourcePath, ToolMessage,
 };
 use crate::author::types_test::fixture_terms;
-use crate::connection::concepts::manifest::interface::ManifestServicePort;
+use crate::connection::concepts::manifest::interface::{ManifestReader, ManifestServicePort};
 use crate::connection::concepts::manifest::types::{
-    ManifestReader, PerFileSupport, ProjectRequest, Refused, Resolved, Support,
+    PerFileSupport, ProjectRequest, Refused, Resolved, Support,
 };
 use crate::connection::concepts::project_rows::types::Delivery;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;

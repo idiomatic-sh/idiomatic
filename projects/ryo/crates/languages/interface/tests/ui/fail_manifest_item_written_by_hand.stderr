@@ -1,7 +1,7 @@
 error[E0276]: impl has stricter requirements than trait
   --> tests/ui/fail_manifest_item_written_by_hand.rs:11:5
    |
-11 |     const READER: ManifestReader<WorkspaceMember, (), Kit> = ManifestReader {
+11 |     const READER: ManifestReader<WorkspaceMember, (), Kit> = ManifestReader::Declared {
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ impl has extra requirement `ByHand: ryo_language::connection::concepts::manifest_item::interface::Manifest`
 
 error[E0277]: the trait bound `ByHand: ryo_language::connection::concepts::manifest_item::interface::Manifest` is not satisfied

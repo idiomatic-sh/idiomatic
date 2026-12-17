@@ -1,14 +1,15 @@
 //! Unit tests for `ShapeIndex`, `ShapeClasses`, and `ShapeKey` accessors and growth state.
 
 use super::types::{KeyGrowth, ShapeClasses, ShapeIndex, ShapeKey};
-use crate::author::concepts::keys::types::{KeyState, ShapeWord};
+use crate::author::concepts::keys::types::{KeyState, RetainedKeyIndex, ShapeWord};
 use ryo_tree::tree_read::types::KindBits;
+use std::cell::OnceCell;
 
 #[test]
 fn shape_index_exposes_mutable_and_borrowed_views() {
-    let mut index = ShapeIndex::default();
-    index.0.get_mut().state = KeyState::Complete;
-    let classes = ShapeClasses(index.0.borrow());
+    let mut index = ShapeIndex(OnceCell::from(RetainedKeyIndex::default()));
+    index.0.get_mut().expect("initialized").state = KeyState::Complete;
+    let classes = ShapeClasses(index.0.get().expect("initialized"));
     assert_eq!(
         classes.0.state,
         KeyState::Complete,
@@ -18,9 +19,9 @@ fn shape_index_exposes_mutable_and_borrowed_views() {
 
 #[test]
 fn shape_key_tracks_growth_and_mutates_index() {
-    let mut index = ShapeIndex::default();
+    let mut index = ShapeIndex(OnceCell::from(RetainedKeyIndex::default()));
     let mut key = ShapeKey {
-        index: index.0.get_mut(),
+        index: index.0.get_mut().expect("initialized"),
         growth: KeyGrowth::Whole,
     };
     assert_eq!(

@@ -17,10 +17,8 @@ use crate::connection::concepts::fillers::interface::FillersServicePort as Fille
 use crate::connection::concepts::fillers::interface::NamedFills;
 use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
 use crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort as _;
-use crate::connection::concepts::manifest::interface::ManifestServicePort;
-use crate::connection::concepts::manifest::types::{
-    ManifestReader, ProjectRequest, Resolved, Support,
-};
+use crate::connection::concepts::manifest::interface::{ManifestReader, ManifestServicePort};
+use crate::connection::concepts::manifest::types::{ProjectRequest, Resolved, Support};
 use crate::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use crate::connection::concepts::parsed_file_visit::types::ParsedFile;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
@@ -183,7 +181,7 @@ impl<I: Instruments, D: DiagnosticsServicePort + Clone + Send + Sync + 'static> 
         }
         fn fills_are_complete(&self,_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
         fn notes(&self) -> crate::connection::concepts::fillers::interface::FileNotes<Self> {
-            crate::connection::concepts::fillers::interface::FileNotes::FromFile(|_, out| {
+            crate::connection::concepts::fillers::interface::FileNotes::FromFile(|_, _, out| {
             out.as_mut().extend_from_slice(b"note");
         })
         }

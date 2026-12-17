@@ -7,9 +7,9 @@ use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
 use crate::connection::concepts::declared::types::WantedMatch;
-use crate::connection::concepts::manifest::interface::ManifestServicePort;
+use crate::connection::concepts::manifest::interface::{ManifestReader, ManifestServicePort};
 use crate::connection::concepts::manifest::types::{
-    ManifestInput, ManifestReader, PerFileSupport, ProjectRequest, Resolved, SupportAnswer,
+    ManifestInput, PerFileSupport, ProjectRequest, Resolved, SupportAnswer,
 };
 use crate::connection::concepts::manifest_item::interface::ManifestRoute;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
@@ -90,8 +90,8 @@ macro_rules! manifest_readings {
                     let supported=language.project.$module::<M>();
                     if let SupportAnswer::Reads(registered) = <&SupportAnswer<_>>::from(&supported) {
                         let item = <D::$variant as ManifestRoute<ryo_relations::catalog::schema::$variant,P::Derived,M>>::ROUTE;
-                        let selected = item.as_ref().unwrap_or(registered);
-                        (selected.read)(&language.manifests,input,symbols,(&mut *out).into());
+                        let ManifestReader::Declared { read, .. } = item.as_ref().unwrap_or(registered);
+                        read(&language.manifests,input,symbols,(&mut *out).into());
                     }
                 }
             )*

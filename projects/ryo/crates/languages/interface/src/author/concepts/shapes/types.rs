@@ -3,15 +3,15 @@ use crate::author::concepts::keys::types::{RetainedKeyIndex, ShapeWord};
 #[cfg(test)]
 use ryo_table::table::types::Count;
 use ryo_table::table::types::Position;
-use std::cell::{Ref, RefCell};
+use std::cell::OnceCell;
 
 /// Reusable per-file expression-shape index built lazily on first read after clearing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ShapeIndex(pub(crate) RefCell<RetainedKeyIndex<Position, ShapeWord>>);
+pub struct ShapeIndex(pub(crate) OnceCell<RetainedKeyIndex<Position, ShapeWord>>);
 
 /// Shared read-only borrow of a complete expression-shape index.
 #[derive(Debug)]
-pub struct ShapeClasses<'a>(pub(crate) Ref<'a, RetainedKeyIndex<Position, ShapeWord>>);
+pub struct ShapeClasses<'a>(pub(crate) &'a RetainedKeyIndex<Position, ShapeWord>);
 
 /// Outcome of preparing expression-shape classes for one file.
 #[derive(Debug)]

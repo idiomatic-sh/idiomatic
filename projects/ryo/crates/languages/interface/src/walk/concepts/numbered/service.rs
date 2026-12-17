@@ -99,38 +99,22 @@ impl<'a, T> FirstModel<'a, T> {
     }
 }
 
-impl<R, C: NumberedConsumer> NumberedConsumer for VisitReader<'_, R, C> {
+impl<C: NumberedConsumer> NumberedConsumer for VisitReader<'_, Count, C> {
     type Session<'a, F>
-        = PublicationReader<'a, Self, F>
+        = VisitReader<'a, Self, F>
     where
         Self: 'a,
         F: FileFactsServicePort + 'a;
 }
 
-/// One model, its chosen fact source and the publication counter.
-pub(super) struct PublicationReader<'a, S, F>(&'a mut S, &'a mut F);
-
-impl<'a, S, F> PublicationReader<'a, S, F> {
-    /// Borrow both the consumer and its deferred fact source.
-    pub(super) fn with(receiver: &'a mut S, facts: &'a mut F) -> Self {
-        Self(receiver, facts)
-    }
-}
-
-impl<'a, S, F> From<(&'a mut S, &'a mut F)> for PublicationReader<'a, S, F> {
-    fn from((receiver, facts): (&'a mut S, &'a mut F)) -> Self {
-        Self::with(receiver, facts)
-    }
-}
-
-impl<R, C: NumberedConsumer, F: FileFactsServicePort> ConsumeServicePort
-    for PublicationReader<'_, VisitReader<'_, R, C>, F>
+impl<C: NumberedConsumer, F: FileFactsServicePort> ConsumeServicePort
+    for VisitReader<'_, VisitReader<'_, Count, C>, F>
 {
     fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
-        let calls = &mut self.0.publications;
+        let calls = &mut *self.primary.primary;
         *calls = Count::from(usize::from(*calls).saturating_add(1_usize));
         if usize::from(*calls) == 1 {
-            C::Session::from((&mut *self.0.consumer, self.1)).consume(file, symbols);
+            C::Session::from((&mut *self.primary.secondary, self.secondary)).consume(file, symbols);
         }
     }
 }
@@ -202,12 +186,17 @@ where
     }
 }
 
-/// A validated worker owns the scratch storage selected by its provider.
-struct ReaderWorker<W: WalkProviderServicePort> {
-    /// Parser for this reader.
-    walk: W,
-    /// Storage reused across calls to the parser.
-    scratch: W::Scratch,
+/// Validated worker and its provider-selected scratch, or a factory refusal.
+enum WorkerState<W: WalkProviderServicePort> {
+    /// Validated parser worker paired with its reusable scratch storage.
+    Ready {
+        /// Parser for this reader.
+        walk: W,
+        /// Storage reused across calls to the parser.
+        scratch: W::Scratch,
+    },
+    /// Factory produced a worker incompatible with the registered vocabulary.
+    Refused(WalkError),
 }
 
 /// Per-worker reader opened from `NumberedService`, reusing scratch and per-file dictionaries.
@@ -234,8 +223,8 @@ where
     release: TreeLifetime,
     /// Reusable syntax columns, staging buffers and posting indexes.
     tree: Trees::File,
-    /// Per-reader parser or the reason this factory produced an incompatible worker.
-    worker: Result<ReaderWorker<W::Worker>, WalkError>,
+    /// Per-reader parser and its reusable scratch, or the reason this factory produced an incompatible worker.
+    worker: WorkerState<W::Worker>,
     /// Spelling policy and recorder retained across all files on this worker.
     tokens: &'a S,
     /// Reusable token-word buffer populated when `WordRequest::Wanted` is requested.
@@ -262,29 +251,23 @@ where
     }
 }
 
-/// The checked worker and its downstream consumer, borrowed together for the batch.
-pub(super) struct VisitReader<'a, R, C> {
-    /// Reader owning the file buffers.
-    reader: Option<&'a mut R>,
-    /// Every attempted publication, including those withheld from the consumer.
-    publications: Count,
-    /// Consumer selected for the batch.
-    consumer: &'a mut C,
+/// Pairs two mutable references for one batch visit, publication gate, or file delivery.
+pub(super) struct VisitReader<'a, A, B> {
+    /// Primary borrowed participant (`TypedWalkReader`, publication `Count`, or active gate).
+    primary: &'a mut A,
+    /// Secondary borrowed participant (batch consumer `C` or deferred file facts `F`).
+    secondary: &'a mut B,
 }
 
-impl<'a, R, C> VisitReader<'a, R, C> {
-    /// Pair a checked reader with its batch consumer.
-    pub(super) fn with(reader: &'a mut R, consumer: &'a mut C) -> Self {
-        Self {
-            reader: Some(reader),
-            publications: Count::from(0_usize),
-            consumer,
-        }
+impl<'a, A, B> VisitReader<'a, A, B> {
+    /// Pair the primary and secondary participants for this scope.
+    pub(super) fn with(primary: &'a mut A, secondary: &'a mut B) -> Self {
+        Self { primary, secondary }
     }
 }
-impl<'a, R, C> From<(&'a mut R, &'a mut C)> for VisitReader<'a, R, C> {
-    fn from((reader, consumer): (&'a mut R, &'a mut C)) -> Self {
-        Self::with(reader, consumer)
+impl<'a, A, B> From<(&'a mut A, &'a mut B)> for VisitReader<'a, A, B> {
+    fn from((primary, secondary): (&'a mut A, &'a mut B)) -> Self {
+        Self::with(primary, secondary)
     }
 }
 impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E, A, B>
@@ -501,22 +484,26 @@ where
     I: Instruments,
     C: NumberedConsumer,
 {
-    fn visit(&mut self, visit: VisitRequest<'_>, symbols: &mut Symbols) -> Result<(), WalkError> {
-        let current = self.reader.as_ref().ok_or(WalkError::Unsupported)?;
-        let instruments = current.instruments;
-        self.publications = Count::from(0_usize);
+    fn visit(
+        &mut self,
+        VisitRequest {
+            request,
+            naming,
+            notes,
+            words,
+        }: VisitRequest<'_>,
+        symbols: &mut Symbols,
+    ) -> Result<(), WalkError> {
+        let reader = &mut *self.primary;
+        let consumer = &mut *self.secondary;
+        let instruments = reader.instruments;
         let walk_point = PointName::from(LanguagePoint::Walk);
         let walk_start = instruments.enter(walk_point);
-        // Restore the batch borrow before cleanup and propagate any parser or consumer panic.
-        let reader = self.reader.take().ok_or(WalkError::Unsupported)?;
-        let attempt = || {
-            let VisitRequest {
-                request,
-                naming,
-                notes,
-                words,
-            } = visit;
-            let ReaderWorker { walk, scratch } = reader.worker.as_mut().map_err(|error| *error)?;
+        let checked = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let (walk, scratch) = match &mut reader.worker {
+                WorkerState::Ready { walk, scratch } => (walk, scratch),
+                WorkerState::Refused(error) => return Err(*error),
+            };
             // Registration owns routing. Use the same classifier that selected this language.
             if naming == LanguageNaming::Detected
                 && reader.walk.recognizes(request.path) != Recognition::Reads
@@ -533,7 +520,8 @@ where
             let writer = reader.tree.writer(W::Worker::KIND_COUNT);
             instruments.leave(writer_start, &[]);
 
-            let (outcome, elements, visits, publications) = {
+            let mut publications = Count::from(0_usize);
+            let (outcome, elements, visits) = {
                 let mut state = NumberedVisitState {
                     notes_request: notes,
                     words_request: words,
@@ -545,6 +533,10 @@ where
                     elements: CountAmount::from(0_u64),
                 };
                 let mut calls = Count::from(0_usize);
+                let mut gate = VisitReader {
+                    primary: &mut publications,
+                    secondary: &mut *consumer,
+                };
                 let outcome = {
                     let receiver = FirstModel::with(
                         E::Session::from((
@@ -552,7 +544,7 @@ where
                             reader.walk,
                             &reader.vocabulary.fields,
                             &mut state,
-                            &mut *self,
+                            &mut gate,
                             reader.trees.lookup(),
                             reader.tokens,
                         )),
@@ -566,7 +558,7 @@ where
                     ))
                     .walk(request)
                 };
-                (outcome, state.elements, calls, self.publications)
+                (outcome, state.elements, calls)
             };
 
             scratch.reset_after_file();
@@ -580,16 +572,14 @@ where
                 return Err(WalkError::Unsupported);
             }
             Ok(elements)
-        };
-        let checked = std::panic::catch_unwind(AssertUnwindSafe(attempt));
-        let reader = self.reader.insert(reader);
+        }));
         if checked.is_err() || matches!(reader.release, TreeLifetime::File) {
             reader.tree.clear();
         }
         match checked {
             Err(payload) => {
-                if let Ok(worker) = &mut reader.worker {
-                    worker.scratch.reset_after_file();
+                if let WorkerState::Ready { scratch, .. } = &mut reader.worker {
+                    scratch.reset_after_file();
                 }
                 shrink_reader_buffers(&mut reader.words, &mut reader.notes);
                 instruments.leave(walk_start, &[]);
@@ -681,10 +671,13 @@ where
             visits: readers.visits,
             release: TreeLifetime::File,
             tree: readers.trees.empty(),
-            worker: worker.map(|walk| ReaderWorker {
-                scratch: walk.parser_scratch(),
-                walk,
-            }),
+            worker: match worker {
+                Ok(walk) => {
+                    let scratch = walk.parser_scratch();
+                    WorkerState::Ready { walk, scratch }
+                }
+                Err(error) => WorkerState::Refused(error),
+            },
             tokens: readers.tokens,
             fact_words,
             named_words,

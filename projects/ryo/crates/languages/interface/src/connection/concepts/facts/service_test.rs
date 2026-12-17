@@ -476,7 +476,7 @@ impl<I: Instruments, D: Dictionaries> Fillers for MockWalk<I, D> {
         }
         fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
         fn notes(&self) -> crate::connection::concepts::fillers::interface::FileNotes<Self> {
-            crate::connection::concepts::fillers::interface::FileNotes::FromSource(|file, tree, bytes, out| {
+            crate::connection::concepts::fillers::interface::FileNotes::FromSource(|_, file, tree, bytes, out| {
 
                 assert_eq!(file.file, FileId::from(7_u32));
                 assert_eq!(ryo_tree::tree_read::types::FileSummary::from(tree).elements, Count::from(1_usize));

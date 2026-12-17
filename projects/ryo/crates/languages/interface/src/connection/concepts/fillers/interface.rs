@@ -40,11 +40,11 @@ pub enum NamedFills<W: FillersServicePort + ?Sized, Sink: TableFill + ?Sized> {
 }
 
 /// Project notes computed from the parsed file alone.
-pub type ParsedNoteWriter<W> = fn(&mut <W as FillersServicePort>::File<'_>, &mut Bytes);
+pub type ParsedNoteWriter<W> = fn(&W, &mut <W as FillersServicePort>::File<'_>, &mut Bytes);
 
 /// Project notes computed from the file and the original source and tree.
 pub type SourceNoteWriter<W> =
-    fn(&mut <W as FillersServicePort>::File<'_>, &FileColumns, ByteSlice<'_>, &mut Bytes);
+    fn(&W, &mut <W as FillersServicePort>::File<'_>, &FileColumns, ByteSlice<'_>, &mut Bytes);
 
 /// A walk declares the inputs its project note writer consumes.
 #[derive(Debug)]

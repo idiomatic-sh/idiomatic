@@ -277,8 +277,8 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments> Fi
     fn notes(&mut self, tree: &FileColumns, bytes: ByteSlice<'_>, out: &mut Bytes) {
         match self.worker.notes() {
             FileNotes::Absent => {}
-            FileNotes::FromFile(write) => write(self.file, out),
-            FileNotes::FromSource(write) => write(self.file, tree, bytes, out),
+            FileNotes::FromFile(write) => write(self.worker, self.file, out),
+            FileNotes::FromSource(write) => write(self.worker, self.file, tree, bytes, out),
         }
     }
 

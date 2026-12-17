@@ -709,7 +709,7 @@ where
     }
 
     fn notes(&self) -> FileNotes<Self> {
-        FileNotes::FromFile(|file, out| {
+        FileNotes::FromFile(|_, file, out| {
             file.ensure_elements();
             let notes = &file.ports.notes;
             let FileParts { tree, .. } = file.ports.files.split(&mut file.view);

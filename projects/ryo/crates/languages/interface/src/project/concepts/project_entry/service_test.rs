@@ -10,9 +10,10 @@ use crate::author::types::{
 };
 use crate::author::types::{FilePath, ProjectEntries};
 use crate::author::types_test::author_fixture;
-use crate::connection::concepts::manifest::types::ManifestSink;
-use crate::connection::concepts::manifest::types::Support;
-use crate::connection::concepts::manifest::types::{ManifestInput, ProjectRequest, SupportAnswer};
+use crate::connection::concepts::manifest::interface::ManifestReader;
+use crate::connection::concepts::manifest::types::{
+    ManifestInput, ManifestSink, ProjectRequest, Support, SupportAnswer,
+};
 use crate::connection::concepts::manifest_item::interface::ManifestItemServicePort as ManifestItem;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::project::concepts::project_entry::interface::ProjectEntrySource;
@@ -94,7 +95,8 @@ fn reads_macro_filters_rows_and_emits_partials() {
     };
     let mut symbols = Symbols::default();
     let mut actual = ProjectFileRows::default();
-    (reader.read)(
+    let ManifestReader::Declared { read, .. } = reader;
+    read(
         &crate::connection::concepts::manifest::factory::new(Off, author_fixture::table()),
         &input,
         &mut symbols,
@@ -170,8 +172,9 @@ fn reader_delivers_each_write_to_a_borrowed_sink_before_continuing() {
             wanted: &[],
         },
     };
-    let reader = <StreamingMembers as ManifestItem<_, BorrowedSink<'_>>>::READER;
-    (reader.read)(
+    let ManifestReader::Declared { read, .. } =
+        <StreamingMembers as ManifestItem<_, BorrowedSink<'_>>>::READER;
+    read(
         &crate::connection::concepts::manifest::factory::new(Off, author_fixture::table()),
         &input,
         &mut Symbols::default(),
@@ -261,7 +264,8 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
     };
     let mut symbols = Symbols::default();
     let mut actual = ProjectFileRows::default();
-    (reader.read)(
+    let ManifestReader::Declared { read, .. } = reader;
+    read(
         &crate::connection::concepts::manifest::factory::new(Off, author_fixture::table()),
         &input,
         &mut symbols,

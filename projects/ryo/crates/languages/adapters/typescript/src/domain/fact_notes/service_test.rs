@@ -337,7 +337,7 @@ impl<W: FillersServicePort<Instruments = QuietKit>> ParsedVisitServicePort<W> fo
         let FileNotes::FromFile(write) = self.1.notes() else {
             panic!("the TypeScript provider must offer per-file notes")
         };
-        write(file.model, &mut self.0);
+        write(self.1, file.model, &mut self.0);
     }
 }
 

@@ -10,9 +10,8 @@ mod private_language {
     use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
     use ryo_language::connection::concepts::fillers::interface::{FileNotes, NamedFills};
     use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
-    use ryo_language::connection::concepts::manifest::types::{
-        ManifestReader, ProjectRequest, Resolved, Support,
-    };
+    use ryo_language::connection::concepts::manifest::interface::ManifestReader;
+    use ryo_language::connection::concepts::manifest::types::{ProjectRequest, Resolved, Support};
     use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
     use ryo_language::connection::concepts::source_words::types::SourceWords;
     use ryo_language::connection::concepts::vocabulary::types::{

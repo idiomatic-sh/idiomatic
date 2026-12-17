@@ -1,5 +1,5 @@
 //! Static manifest reader contracts specialized to the worker and sink.
-use crate::connection::concepts::manifest::types::ManifestReader;
+use crate::connection::concepts::manifest::interface::ManifestReader;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_relations::catalog::types::CatalogMembership;
 use ryo_relations::cells::interface::RelationsItem;

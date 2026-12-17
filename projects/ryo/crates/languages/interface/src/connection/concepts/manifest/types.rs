@@ -1,18 +1,14 @@
 //! Project request, manifest reader, and support types.
-use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     ByteSlice, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries,
     ProjectDependency, ProjectSearchScope, Repository, RootPath, ToolMessage,
 };
-
-use crate::connection::concepts::project_rows::types::ProjectFileRows;
 
 use core::marker::PhantomData;
 use ryo_relations::catalog::types::{CatalogMembership, Relation};
 use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::{Missing, ReportText};
-use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::AbsenceCause;
 
 /// Owned text of a repository manifest file.
@@ -134,19 +130,6 @@ pub struct ManifestSink<'a, R, Out> {
     pub(super) out: &'a mut Out,
     /// Restricts the available writer to one relation.
     pub(super) relation: PhantomData<fn() -> R>,
-}
-
-/// A registered reader specialized to the caller’s concrete row sink.
-pub struct ManifestReader<R, D, I, Out = ProjectFileRows>
-where
-    R: RelationsItem,
-    CatalogMembership: From<[R; 0]>,
-    Out: Rows<R::Row>,
-{
-    /// Emits rows of relation `R` and interns names into `Symbols`.
-    pub read: fn(&I, &ManifestInput<'_, D>, &mut Symbols, ManifestSink<'_, R, Out>),
-    /// Phantom marker tying this reader to catalog relation `R`.
-    pub relation: PhantomData<fn() -> R>,
 }
 
 /// Internal representation of whether a language supports a manifest reader.

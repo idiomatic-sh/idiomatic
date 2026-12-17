@@ -1,6 +1,6 @@
 //! Contract for clearing, accumulating, and interning structural keys.
 
-use super::types::{InternedKey, KeyWordPush, RetainedKeyIndex};
+use super::types::{InternedKey, KeyWordPush, RetainedKeyIndex, ShapeWord};
 use ryo_table::table::types::Position;
 use std::hash::Hash;
 
@@ -26,4 +26,10 @@ pub trait KeysServicePort {
         index: &mut RetainedKeyIndex<Class, Word>,
         word: Word,
     ) -> KeyWordPush;
+
+    /// Clears `index` and parks it on this service so the next file reuses its retained capacities.
+    fn recycle_shape_keys(&self, index: RetainedKeyIndex<Position, ShapeWord>);
+
+    /// Takes a previously cleared shape-key index from this service, or returns a fresh empty one.
+    fn take_shape_keys(&self) -> RetainedKeyIndex<Position, ShapeWord>;
 }

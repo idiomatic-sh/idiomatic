@@ -334,7 +334,11 @@ where
         rows: Vec::new(),
         causes: Vec::new(),
     };
-    (Item::READER.read)(
+    let ryo_language::connection::concepts::manifest::interface::ManifestReader::Declared {
+        read,
+        ..
+    } = Item::READER;
+    read(
         worker,
         &ManifestInput {
             request: &request,
