@@ -1,7 +1,6 @@
 //! Verify graph traversal kernels execute on worker buffers.
-use super::interface::TraversalServicePort;
+use super::interface::{TraversalServicePort, TraversalSessionServicePort as _};
 use crate::cases;
-use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::SeededWalkServicePort as _;
@@ -10,13 +9,11 @@ use crate::kernels::concepts::graph_read_binding::factory as bindings;
 use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::concepts::storage::schema::{Components, DirectedEdge, Vertex};
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
-use crate::kernels::types::Evaluation;
+use crate::kernels::types_test;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::prepare::types::BoundNode;
-use crate::run::interface::RunServicePort as _;
-use crate::run::types::TestFrame;
-use crate::run::types::{TableHandle, WriterSlot};
-use crate::test_tables::{Store, TestTable, TestWriter};
+use crate::run::service_test::Calls;
+use crate::run::types::TableHandle;
+use crate::test_tables::{TestTable, TestWriter};
 use crate::{
     operator_catalog::types::OperatorName, run::types::NodeTable, test_operations, test_worker,
 };
@@ -101,44 +98,70 @@ fn borrowed_edges_preserve_direction_and_publish_only_cyclic_vertices() {
     assert_eq!(reused.finish().rows_as_words(), Vec::<Vec<u64>>::new());
 }
 
-/// What the caller supplied for this one-shot traversal.
-#[derive(Clone, Copy)]
-enum Binding {
-    /// All physical readers are available.
-    Complete,
-    /// A required physical reader is absent.
-    MissingReader,
-    /// The node belongs to another operation.
-    Unrelated,
-}
-
-fn check(service: impl TraversalServicePort, node: &BoundNode, binding: Binding) {
-    match binding {
-        Binding::Complete => assert_eq!(service.traverse(node), Ok(())),
-        Binding::MissingReader => {
-            assert_eq!(service.traverse(node), Err(OperatorFault::MissingInput));
-        }
-        Binding::Unrelated => assert_eq!(service.traverse(node), Err(OperatorFault::WrongBinding)),
-    }
-}
-
 #[test]
 fn publishes_from_the_bound_physical_readers() {
+    let recorder = Recorder::default();
+    check(&super::factory::new(recorder.clone()));
+    let snapshot = recorder.snapshot().unwrap();
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::traversal::service::ordered_dfs"];
+    assert_eq!(point.calls, 1);
+    assert_eq!(point.outcomes["Succeeded"], 1);
+}
+
+fn check<V>(policy: &V)
+where
+    V: TraversalServicePort<Policy = Recorder>,
+{
+    let ordered = "ryo_operators::kernels::concepts::traversal::service::ordered_dfs";
+    assert_eq!(policy.walk_policy(), &Calls(ordered, 0));
+    let physical = crate::builder::execution(Off, ryo_symbols::factory::new(Off));
+    let mut work = test_operations::workload(OperatorName::OrderedDfs, 4, Off).unwrap();
+    let tables = work.input.tables.clone();
+    let roots = tables[0].reader();
+    let edges = tables[1].reader();
+    let slots = [const { OnceCell::new() }; 2];
+    let mut frame = types_test::prepared_frame(&mut work, &slots);
+    let node = Index::index(frame.program.as_ref(), frame.node);
+    let missing = V::Session::from((policy.walk_policy(), &physical, &mut frame, None, [None; 3]));
+    assert_eq!(missing.traverse(node), Err(OperatorFault::MissingInput));
+    assert!(matches!(frame.output, NodeTable::Absent));
+    assert_eq!(policy.walk_policy(), &Calls(ordered, 0));
+    let walk = V::Session::from((
+        policy.walk_policy(),
+        &physical,
+        &mut frame,
+        Some(&roots),
+        [Some(edges), None, None],
+    ));
+    assert_eq!(walk.traverse(node), Ok(()));
+    let NodeTable::Materialized(TableHandle::Owned(output)) = frame.output else {
+        panic!("ordered traversal did not publish")
+    };
+    assert_eq!(last_words(&output), [0, 1, 0, 1]);
+    assert_eq!(policy.walk_policy(), &Calls(ordered, 1));
+    check_other_kinds(policy);
+    assert_eq!(policy.walk_policy(), &Calls(ordered, 1));
+}
+
+fn last_words(table: &TestTable) -> Vec<u64> {
+    table
+        .rows_as_words()
+        .iter()
+        .map(|row| *row.last().unwrap())
+        .collect()
+}
+
+fn check_other_kinds<V>(policy: &V)
+where
+    V: TraversalServicePort,
+{
+    let physical = crate::builder::execution(Off, ryo_symbols::factory::new(Off));
     for (kind, expected) in [
         (OperatorName::SubtreeClass, vec![0, 0, 0, 0]),
-        (OperatorName::OrderedDfs, vec![0, 1, 0, 1]),
         (OperatorName::Worklist, vec![0, 0, 0, 0]),
         (OperatorName::AsOf, vec![]),
     ] {
         let mut work = test_operations::workload(kind, 4, Off).unwrap();
-        let kernels = crate::kernels::service_test::worker(ryo_symbols::factory::new(Off), Off);
-        let TestFrame { driver, buffers } = work.worker.split_frame();
-        let node = Index::index(work.plan.as_ref(), work.node);
-        let _slot = crate::run::concepts::writers::service_test::prepare(
-            buffers,
-            WriterSlot::Output(work.node),
-            &node.shape,
-        );
         let tables = work.input.tables.clone();
         let primary = tables[0].reader();
         let extras = if kind == OperatorName::Worklist {
@@ -150,50 +173,32 @@ fn publishes_from_the_bound_physical_readers() {
         } else {
             [1, 2, 3].map(|n| tables.get(n).map(|table| table.reader()))
         };
-        let mut frame = Evaluation {
-            driver,
-            program: &work.plan,
-            node: work.node,
-            buffers,
-            inputs: &mut work.input,
-            resources: &mut work.context,
-            excluded: None,
-            frame_slots: &[const { OnceCell::new() }; 2],
-            primary_reader: None,
-            rows_in: 0_u64.into(),
-            output: NodeTable::Absent,
-        };
-        // AsOf is not a traversal. It rejects the binding before reading any inputs.
+        let slots = [const { OnceCell::new() }; 2];
+        let mut frame = types_test::prepared_frame(&mut work, &slots);
+        let node = Index::index(frame.program.as_ref(), frame.node);
         if kind != OperatorName::AsOf {
-            check(
-                super::factory::new(&mut kernels.execution(&mut frame), None, [None, None, None]),
-                node,
-                Binding::MissingReader,
-            );
+            let missing =
+                V::Session::from((policy.walk_policy(), &physical, &mut frame, None, [None; 3]));
+            assert_eq!(missing.traverse(node), Err(OperatorFault::MissingInput));
             assert!(matches!(frame.output, NodeTable::Absent));
         }
-        check(
-            super::factory::new(&mut kernels.execution(&mut frame), Some(&primary), extras),
-            node,
-            if kind == OperatorName::AsOf {
-                Binding::Unrelated
-            } else {
-                Binding::Complete
-            },
-        );
+        let session = V::Session::from((
+            policy.walk_policy(),
+            &physical,
+            &mut frame,
+            Some(&primary),
+            extras,
+        ));
         if kind == OperatorName::AsOf {
+            assert_eq!(session.traverse(node), Err(OperatorFault::WrongBinding));
             assert!(matches!(frame.output, NodeTable::Absent));
             continue;
         }
+        assert_eq!(session.traverse(node), Ok(()));
         let NodeTable::Materialized(TableHandle::Owned(output)) = frame.output else {
             panic!("missing traversal output")
         };
-        let actual = output
-            .rows_as_words()
-            .iter()
-            .map(|row| *row.last().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(actual, expected, "{kind:?}");
+        assert_eq!(last_words(&output), expected, "{kind:?}");
     }
 }
 

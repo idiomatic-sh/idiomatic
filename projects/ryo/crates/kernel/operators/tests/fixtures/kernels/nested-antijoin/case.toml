@@ -63,7 +63,8 @@ counts = {}
 [[points]]
 operation = "policy.nested"
 point = "operators.policy.writers"
-calls = 1
+# Gather the left keys, project the filtered rows and write the antijoin output.
+calls = 3
 counts = {}
 
 [[points]]

@@ -1,20 +1,21 @@
 //! Run the real dispatch boundary with one swapped operation.
-use super::concepts::paired_binding::interface::PairedBindingServicePort;
-use super::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use super::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use super::service::KernelsService;
-use crate::active_kernel::interface::ActiveKernelServicePort;
+use crate::active_kernel::interface::ActiveKernelSessionServicePort;
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
-use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernel_prepare::types::PreparedStep;
+use crate::kernels::concepts::axis::schema::AxisPlan;
+use crate::kernels::concepts::execute::interface::ExecuteSessionServicePort as _;
+use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort as _;
 use crate::kernels::concepts::keyed::schema::{SelectProbe, SelectedKey};
@@ -23,9 +24,9 @@ use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindin
 use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
-use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::concepts::traversal_binding::types::OrderedLoan;
 use crate::kernels::concepts::traversal_binding::types::QueueLoan;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
@@ -82,7 +83,10 @@ pub(crate) fn recipe_worker(
 ) -> (impl RecipeServicePort<OperatorCall>, Dictionary) {
     let dictionaries = ryo_symbols::factory::new(kit.clone());
     let symbols = dictionaries.layer(&FrozenDictionary::default());
-    (worker(dictionaries, kit), symbols)
+    (
+        crate::kernels::concepts::recipe_binding::service_test::worker(dictionaries, kit),
+        symbols,
+    )
 }
 
 /// Assemble a worker for unit checks of its private execution and binding operations.
@@ -91,34 +95,38 @@ pub(crate) fn worker<I, Words>(
     kit: I,
 ) -> impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync>
 + KernelsServicePort<Store<true>>
-+ RecipeServicePort<OperatorCall>
-+ SelectionCompilerServicePort
-+ PairedBindingServicePort
 + OrderedSetsBindingServicePort
-+ ExecutionBindingServicePort
-+ KernelBindingServicePort
-+ BindingWordsServicePort<Words = Words>
-+ SelectionWorkerServicePort<Kit = I>
++ WorkerPoliciesServicePort<
+    Policies: ExecutionPoliciesServicePort<Execution: ExecutionBindingServicePort<Kit = I>>,
+> + SelectionWorkerServicePort<Kit = I>
 where
     I: Instruments,
     Words: InternServicePort,
 {
     KernelsService::new(
-        &crate::operator_catalog::factory::new(
-            operator_bindings::factory::new(kit.clone()),
-            kit.clone(),
-        ),
-        crate::compare::factory::new(
-            crate::builder::evaluation(crate::scalar_selection::factory::new(kit.clone()), &kit),
-            kit.clone(),
-        ),
-        crate::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),
-        SelectionPolicies {
-            planner: crate::operator_catalog::concepts::select_execution::factory::new(kit.clone()),
-            access: crate::kernels::concepts::selection_access::factory::new(kit.clone()),
-        },
-        crate::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
+        crate::kernels::concepts::recipe_binding::factory::new(
+            &crate::operator_catalog::factory::new(
+                operator_bindings::factory::new(kit.clone()),
+                kit.clone(),
+            ),
+            crate::compare::factory::new(
+                crate::builder::evaluation(
+                    crate::scalar_selection::factory::new(kit.clone()),
+                    &kit,
+                ),
+                kit.clone(),
+            ),
+            crate::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
+            kit.clone(),
+            SelectionPolicies {
+                planner: crate::operator_catalog::concepts::select_execution::factory::new(
+                    kit.clone(),
+                ),
+                access: crate::kernels::concepts::selection_access::factory::new(kit.clone()),
+            },
+            crate::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
+        ),
         crate::builder::execution(kit, dictionaries),
     )
 }
@@ -228,7 +236,7 @@ impl<'a, K, D, P, R>
         selected.outcome
     }
 }
-impl ActiveKernelServicePort<'_, Store> for ProjectOutcome {
+impl ActiveKernelSessionServicePort<'_, Store> for ProjectOutcome {
     fn kernel(self, step: &PreparedStep) -> KernelOutcome<TestTable> {
         assert_eq!(step.as_ref().name, OperatorName::Project);
         match self {
@@ -525,22 +533,20 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
                 output: NodeTable::Absent,
             };
             let result = if let OperatorCall::AsOf(args) = &node.call {
-                kernels.execution(&mut run).ordered_sets().as_of(
-                    node,
-                    args,
-                    &left.reader(),
-                    &right.reader(),
-                )
+                crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut run)
+                    .ordered_sets()
+                    .as_of(node, args, &left.reader(), &right.reader())
             } else {
                 let OperatorCall::OrderedDfs(_) = &node.call else {
                     panic!("unexpected paired operation")
                 };
-                crate::kernels::concepts::traversal::factory::new(
-                    &mut kernels.execution(&mut run),
-                    Some(&left.reader()),
-                    [Some(right.reader()), None, None],
-                )
-                .traverse(node)
+                crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut run)
+                    .standard(Some(&left.reader()), [Some(right.reader()), None, None])
+                    .run_standard(
+                        AxisPlan::Empty,
+                        node,
+                        node.binding.as_deref().expect("prepared ordered walk"),
+                    )
             };
             assert_eq!(result, Err(expected));
             assert!(matches!(run.output, NodeTable::Absent));
@@ -593,7 +599,7 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
     let kit = Recorder::default();
     let worker = worker(ryo_symbols::factory::new(Off), kit.clone());
     check(
-        worker.execution(&mut frame),
+        crate::kernels::concepts::kernel_execution::interface_test::open(&worker, &mut frame),
         step,
         &Err(OperatorFault::NotRun),
     );
@@ -603,7 +609,11 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
         WriterSlot::Output(frame.node),
         &shape,
     );
-    check(worker.execution(&mut frame), step, &Ok(()));
+    check(
+        crate::kernels::concepts::kernel_execution::interface_test::open(&worker, &mut frame),
+        step,
+        &Ok(()),
+    );
     let NodeTable::Materialized(TableHandle::Owned(result)) = frame.output else {
         panic!("the projection must own its prepared output")
     };
@@ -668,18 +678,21 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
     let words = ryo_symbols::factory::new(Off);
     let policies = crate::builder::execution(Off, words.clone());
     let owner = KernelsService::new(
-        &crate::builder::operator_catalog(Off),
-        crate::compare::factory::new(
-            crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
-            Off,
-        ),
-        RejectSelect(words),
         Off,
-        SelectionPolicies {
-            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: crate::kernels::concepts::selection_access::factory::new(Off),
-        },
-        crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        crate::kernels::concepts::recipe_binding::factory::new(
+            &crate::builder::operator_catalog(Off),
+            crate::compare::factory::new(
+                crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
+                Off,
+            ),
+            RejectSelect(words),
+            Off,
+            SelectionPolicies {
+                planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: crate::kernels::concepts::selection_access::factory::new(Off),
+            },
+            crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        ),
         policies,
     );
     let mut traced = crate::test_dispatch::traced(&work.worker, Off);
@@ -719,7 +732,8 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
     };
     let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
     let (result, calls) = {
-        let mut execution = super::concepts::kernel_execution::factory::new(&owner, &mut frame);
+        let mut execution =
+            super::concepts::kernel_execution::interface_test::open(&owner, &mut frame);
         let result = execution.finish_restricted_select(probe, &[reader], &[OnceCell::new()]);
         // The failed loan must still belong to the worker selected by the caller.
         assert!(ptr::eq(execution.worker(), &raw const owner));
@@ -800,19 +814,22 @@ fn bind(
     symbols: &mut Dictionary,
 ) -> Result<PreparedProgram, OperatorFault> {
     let words = binder.literals().clone();
-    let kernels = super::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
-        &crate::builder::operator_catalog(Off),
-        crate::compare::factory::new(
-            crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
-            Off,
-        ),
-        binder,
+    let kernels = super::factory::new::<Store, _, _, _>(
         Off,
-        SelectionPolicies {
-            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: crate::kernels::concepts::selection_access::factory::new(Off),
-        },
-        crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        crate::kernels::concepts::recipe_binding::factory::new(
+            &crate::builder::operator_catalog(Off),
+            crate::compare::factory::new(
+                crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
+                Off,
+            ),
+            binder,
+            Off,
+            SelectionPolicies {
+                planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: crate::kernels::concepts::selection_access::factory::new(Off),
+            },
+            crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        ),
         crate::builder::execution(Off, words.clone()),
     );
     crate::builder::planner(

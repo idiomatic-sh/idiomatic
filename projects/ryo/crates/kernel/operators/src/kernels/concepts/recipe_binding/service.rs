@@ -1,27 +1,50 @@
 //! Operator catalog identity lookup, item binding, regex compilation.
 use super::interface::RecipeBindingServicePort;
 use super::schema::ByteMatcher;
-use crate::compare::concepts::binding::interface::BindingServicePort as Resolver;
+use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding::schema::{BoundColumns, SelectBindStep, SelectBinder};
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
+use crate::compare::concepts::evaluation_binding::interface::{
+    EvaluationBindingServicePort, EvaluatorConstructorServicePort,
+};
+use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::schema::WorkerFork;
 use crate::compare::schema::{GlobPatternList, PatternBytes};
 use crate::compare::types::{BoundComparison, BoundPredicate, Function, LiteralText, Scalar};
+use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
+use crate::kernels::concepts::select_uniqueness::{
+    interface::SelectUniquenessServicePort, schema::BoundProjectionFacts, types::RowDelivery,
+};
+use crate::kernels::concepts::selection_access::{
+    interface::SelectionAccessServicePort,
+    types::{AccessPath, PredicateAdmission},
+};
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use crate::kernels::types::KernelRun;
+use crate::kernels::types::SelectionPolicies;
+use crate::operator_catalog::collections::operators::select::types::{
+    Candidates, Multiplicity, Selection,
+};
+use crate::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
+use crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
+use crate::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;
+use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
 use crate::prepare::types::PreparedNode;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::OperatorsPoint;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
 use regex::bytes::Regex;
 use rustc_hash::FxHashSet;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 
@@ -233,46 +256,199 @@ fn store_cached_globs(
     }
 }
 
-/// Borrow the policies shared with execution for one preparation.
-pub(super) struct RecipeBindingService<'a, I, B, C, S, R> {
-    /// Observe binding at its production entry.
-    kit: &'a I,
-    /// Traverse the authored expression.
-    resolver: &'a B,
-    /// Compile literal and glob predicates.
-    comparison: &'a C,
-    /// Choose projection and candidate policy.
-    selection: &'a S,
-    /// Resolve catalog-specific recipes.
-    recipes: &'a R,
+/// Compile immutable recipes using the same catalog and expression policy as execution.
+#[derive(Clone)]
+pub(super) struct RecipeBindingService<C, I, Binder, Select, Uniqueness, Ops> {
+    /// Select an access path and resolve candidate columns.
+    select: Select,
+    /// Select duplicate handling from projection facts.
+    uniqueness: Uniqueness,
+    /// Resolve predicates and provide the row evaluator.
+    compare: C,
+    /// Bind literals using the selected vocabulary.
+    binder: Binder,
+    /// Catalog selected before the worker starts.
+    operators: Ops,
+    /// Record each binding, including failed attempts.
+    kit: I,
 }
 
-impl<'a, I: Instruments, B, C, S, R> RecipeBindingService<'a, I, B, C, S, R> {
-    /// Keep the same borrowed collaborators throughout a resumed select.
-    pub(super) const fn new(
-        kit: &'a I,
-        resolver: &'a B,
-        comparison: &'a C,
-        selection: &'a S,
-        recipes: &'a R,
+impl<C, I: Instruments, Binder, Select, Uniqueness, Ops: Clone>
+    RecipeBindingService<C, I, Binder, Select, Uniqueness, Ops>
+{
+    /// Keep the caller's dependencies for the lifetime of the binder.
+    pub(super) fn new(
+        catalog: &impl OperatorSelectionServicePort<Items = Ops>,
+        compare: C,
+        binder: Binder,
+        kit: I,
+        select: Select,
+        uniqueness: Uniqueness,
     ) -> Self {
         Self {
+            select,
+            uniqueness,
+            compare,
+            binder,
+            operators: catalog.selected_operators().clone(),
             kit,
-            resolver,
-            comparison,
-            selection,
-            recipes,
         }
     }
 }
 
+impl<C, I, Binder, Select, Uniqueness, Ops> OperatorShapeServicePort<Call>
+    for RecipeBindingService<C, I, Binder, Select, Uniqueness, Ops>
+where
+    Ops: OperatorBindingsServicePort,
+{
+    fn shape_of(&self, call: &Call, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
+        self.operators.shape_of(call, inputs)
+    }
+}
+impl<C, I, Binder, Select, Uniqueness, Ops> RecipeServicePort<Call>
+    for RecipeBindingService<C, I, Binder, Select, Uniqueness, Ops>
+where
+    Binder: BindingServicePort,
+    Ops: OperatorBindingsServicePort,
+{
+    fn bind_item(
+        &self,
+        call: &Call,
+        inputs: &[&Shape],
+        symbols: &mut Dictionary,
+    ) -> Result<PreparedStep, OperatorFault> {
+        self.bind_selected(self.operators.bind_item(call, inputs)?, symbols)
+    }
+
+    fn bind_selected(
+        &self,
+        selection: SelectedRecipe,
+        symbols: &mut Dictionary,
+    ) -> Result<PreparedStep, OperatorFault> {
+        match selection {
+            SelectedRecipe::Ready(step) => Ok(step),
+            SelectedRecipe::Rows(shared) => {
+                let arguments = shared.as_ref();
+                let mut rows = Vec::with_capacity(arguments.rows.len());
+                for row in &arguments.rows {
+                    if row.cells.len() != arguments.columns.len() {
+                        return Err(OperatorFault::LiteralRowWidth);
+                    }
+                    rows.push(
+                        row.cells
+                            .iter()
+                            .map(|text| {
+                                self.binder
+                                    .literals()
+                                    .intern(symbols, text.as_ref().as_bytes().into())
+                            })
+                            .collect(),
+                    );
+                }
+
+                Ok(PreparedStep::from((
+                    OperatorName::Rows,
+                    BoundOperation::Rows(rows.into()),
+                )))
+            }
+        }
+    }
+}
+impl<C, I, Binder, Select, Uniqueness, Ops> BindingWordsServicePort
+    for RecipeBindingService<C, I, Binder, Select, Uniqueness, Ops>
+where
+    Binder: BindingServicePort,
+{
+    type Words = Binder::Words;
+    fn literals(&self) -> &Self::Words {
+        self.binder.literals()
+    }
+}
+impl<C: ScalarBindingsServicePort, I, Binder, Select, Uniqueness, Ops> ScalarBindingsServicePort
+    for RecipeBindingService<C, I, Binder, Select, Uniqueness, Ops>
+{
+    type Selection = C::Selection;
+    fn selected_functions(&self) -> &Self::Selection {
+        self.compare.selected_functions()
+    }
+}
+impl<C: EvaluationBindingServicePort, I, Binder, Select, Uniqueness, Ops>
+    EvaluationBindingServicePort for RecipeBindingService<C, I, Binder, Select, Uniqueness, Ops>
+{
+    fn evaluation<'a, W>(&'a self) -> impl EvaluatorConstructorServicePort<'a, W>
+    where
+        W: ScalarWordsServicePort + 'a,
+    {
+        self.compare.evaluation()
+    }
+}
 impl<
+    C,
+    I,
+    Binder,
+    Planner: SelectExecutionServicePort,
+    Select: SelectionAccessServicePort,
+    Uniqueness: SelectUniquenessServicePort,
+    Ops,
+> SelectionCompilerServicePort
+    for RecipeBindingService<C, I, Binder, SelectionPolicies<Planner, Select>, Uniqueness, Ops>
+{
+    fn build_selection(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        shapes: &[&Shape],
+        condition: Scalar,
+        values: Vec<Scalar>,
+        admission: Option<Box<OperatorFault>>,
+    ) -> Selection {
+        let projection = BoundProjectionFacts {
+            program,
+            node,
+            shapes,
+            condition: &condition,
+            values: &values,
+        };
+        let multiplicity = match self.uniqueness.select_multiplicity(projection.into()) {
+            RowDelivery::All => Multiplicity::All,
+            RowDelivery::Distinct => Multiplicity::Distinct,
+        };
+        let SelectionPolicies { planner, access } = &self.select;
+        let candidates = planner.plan_candidates(&condition, shapes.len().into());
+        let state = if admission.is_some() {
+            PredicateAdmission::Deferred
+        } else {
+            PredicateAdmission::Admitted
+        };
+        let candidates = match access.build_selection((&candidates).into(), state) {
+            AccessPath::Scan => Candidates::All,
+            AccessPath::Probe => candidates,
+        };
+        Selection {
+            admission,
+            candidates,
+            values,
+            condition,
+            multiplicity,
+        }
+    }
+}
+
+impl<C, I, Binder, Planner, Select, Uniqueness, Ops> RecipeBindingServicePort
+    for RecipeBindingService<C, I, Binder, SelectionPolicies<Planner, Select>, Uniqueness, Ops>
+where
+    C: CompareServicePort
+        + EvaluationBindingServicePort
+        + ScalarBindingsServicePort
+        + Clone
+        + Send
+        + Sync,
     I: Instruments,
-    B: Resolver,
-    C: CompareServicePort,
-    S: SelectionCompilerServicePort,
-    R: RecipeServicePort<Call>,
-> RecipeBindingServicePort for RecipeBindingService<'_, I, B, C, S, R>
+    Binder: BindingServicePort,
+    Planner: SelectExecutionServicePort,
+    Select: SelectionAccessServicePort,
+    Uniqueness: SelectUniquenessServicePort,
+    Ops: OperatorBindingsServicePort + Clone + Send + Sync,
 {
     fn bind(
         &self,
@@ -299,7 +475,7 @@ impl<
                     &arguments.pattern,
                 )))
             } else if let Call::Select(arguments) = operation {
-                let resolver = self.resolver;
+                let resolver = &self.binder;
                 let mut binder = SelectBinder::from(arguments);
                 let mut compiled = None;
                 loop {
@@ -314,7 +490,7 @@ impl<
                                 BoundColumns::All => all_selected_columns(inputs)?,
                                 BoundColumns::Items(items) => items,
                             };
-                            break Ok(BoundOperation::Select(self.selection.build_selection(
+                            break Ok(BoundOperation::Select(self.build_selection(
                                 program,
                                 node,
                                 inputs,
@@ -328,7 +504,7 @@ impl<
                                 if let Some(cached) = lookup_cached_globs(program, &patterns) {
                                     Ok(cached)
                                 } else {
-                                    let fresh = self.comparison.bind_globs(&patterns);
+                                    let fresh = self.compare.bind_globs(&patterns);
                                     store_cached_globs(program, &patterns, &fresh);
                                     fresh
                                 };
@@ -341,7 +517,7 @@ impl<
                                 cached
                             } else {
                                 let fresh = self
-                                    .comparison
+                                    .compare
                                     .bind(function, pattern.as_ref().as_bytes().into());
                                 store_cached_literal(program, function, &pattern, &fresh);
                                 fresh
@@ -352,7 +528,7 @@ impl<
                     }
                 }
             } else {
-                let step = self.recipes.bind_item(operation, inputs, symbols)?;
+                let step = self.bind_item(operation, inputs, symbols)?;
                 if step.as_ref().name != name {
                     return Err(OperatorFault::WrongBinding);
                 }

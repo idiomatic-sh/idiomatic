@@ -23,7 +23,7 @@ use crate::fixtures::{self, Oracle, PartitionGraph, Services};
 use crate::tables::TestWriter;
 use crate::tables::{Store, TestTable};
 use instrumentation::Instruments;
-use ryo_operators::active_kernel::interface::ActiveKernelServicePort;
+use ryo_operators::active_kernel::interface::ActiveKernelSessionServicePort;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::kernel_prepare::interface::OperatorShapeServicePort;
@@ -209,8 +209,8 @@ where
     }
 }
 
-impl<'a, S: WorkerTablesServicePort + 'a, K: ActiveKernelServicePort<'a, S>, I: Instruments>
-    ActiveKernelServicePort<'a, S> for DirectKernel<K, I>
+impl<'a, S: WorkerTablesServicePort + 'a, K: ActiveKernelSessionServicePort<'a, S>, I: Instruments>
+    ActiveKernelSessionServicePort<'a, S> for DirectKernel<K, I>
 {
     fn kernel(self, step: &PreparedStep) -> KernelOutcome<S::Table> {
         let point = "operators.policy.kernel".into();
@@ -313,8 +313,13 @@ impl<
         let observer = P::observer(kit);
         let services = bind(observer.clone(), &file, dictionaries.clone());
         let file_tree = (file, services);
-        let prepared =
-            fixtures::partition_work(file_tree, dictionaries.clone(), input, P::GRAPH, observer)?;
+        let prepared = super::scalar_selection::partition_work(
+            file_tree,
+            dictionaries.clone(),
+            input,
+            P::GRAPH,
+            observer,
+        )?;
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {

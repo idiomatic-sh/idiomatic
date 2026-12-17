@@ -15,7 +15,10 @@ use std::sync::Arc;
 
 #[test]
 fn a_shared_recipe_survives_worker_local_storage_and_prepares_one_shape() {
-    check_shared(&super::factory::new(Off));
+    check_shared(&super::factory::new(
+        Off,
+        crate::run::concepts::writers::factory::new(Off),
+    ));
 }
 
 fn check_shared<W>(policy: &W)

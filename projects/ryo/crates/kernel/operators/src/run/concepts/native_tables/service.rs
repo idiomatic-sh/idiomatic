@@ -369,7 +369,7 @@ where
         } = projection;
         let NativeWidth(width) = NativeWidth::try_from(projection)?;
         let tree = self.inputs.tree();
-        let mut out = Y::Session::from((self.writers, FrameLoan::from(&mut self.buffers)))
+        let mut out = Y::Session::from((self.writers, FrameLoan(&mut *self.buffers.0)))
             .temporary_writer(writer, shape, positions.len().into())?;
         let mut fields = std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
             .take(width)

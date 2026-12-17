@@ -423,16 +423,19 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
     };
     let kernel_words = ryo_symbols::factory::new(Off);
     let prepare = crate::builder::planner(
-        crate::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
-            &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
-            counting,
-            crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
+        crate::kernels::factory::new::<Store, _, _, _>(
             Off,
-            SelectionPolicies {
-                planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-                access: crate::kernels::concepts::selection_access::factory::new(Off),
-            },
-            crate::kernels::concepts::select_uniqueness::factory::new(Off),
+            crate::kernels::concepts::recipe_binding::factory::new(
+                &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
+                counting,
+                crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
+                Off,
+                SelectionPolicies {
+                    planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+                    access: crate::kernels::concepts::selection_access::factory::new(Off),
+                },
+                crate::kernels::concepts::select_uniqueness::factory::new(Off),
+            ),
             crate::builder::execution(Off, kernel_words),
         ),
         ryo_symbols::factory::new(Off),

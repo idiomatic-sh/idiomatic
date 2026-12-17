@@ -36,12 +36,6 @@ impl<T> AsRef<T> for TableHandle<T> {
     }
 }
 
-impl<S: Tables> AsRef<S> for FileBuffers<S> {
-    fn as_ref(&self) -> &S {
-        &self.store
-    }
-}
-
 impl<T, P> Debug for WorkerStorage<T, P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(WorkerStorage))
