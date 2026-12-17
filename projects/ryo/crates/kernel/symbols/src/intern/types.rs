@@ -1,7 +1,7 @@
 //! Mutable dictionary storage.
 
 use crate::lookup::types::{FrozenDictionary, SymbolSlots, TextCount, TextId};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Worker-owned additions over an immutable base.
 #[derive(Debug)]
@@ -10,11 +10,17 @@ pub struct Dictionary {
     pub(crate) base: FrozenDictionary,
     /// A read-only layer allocates its private suffix on its first write.
     pub(crate) own: Option<Arc<SymbolSlots>>,
+    /// Lazily memoized immutable view of the active suffix, populated on share.
+    pub(crate) published: PublishedView,
     /// Read prefix until clear (includes worker seeds that the public base excludes).
     pub(crate) prefix: ReadPrefix,
     /// Exclusive end of all addressable IDs, including reserved slots.
     pub(crate) next: TextCount,
 }
+
+/// Lazily memoized immutable view of the active suffix. Debug reports initialization without traversing the retained view.
+#[derive(Default)]
+pub(crate) struct PublishedView(pub OnceLock<FrozenDictionary>);
 
 /// Readable shared spelling prefix for a worker.
 #[derive(Debug)]

@@ -1,6 +1,7 @@
 //! Numbering and layer lifetime tests.
 use super::types::{
-    DictionaryBytes, DictionaryRestoreFault, DictionarySnapshot, ReadPrefix, SlotEndOffset,
+    DictionaryBytes, DictionaryRestoreFault, DictionarySnapshot, PublishedView, ReadPrefix,
+    SlotEndOffset,
 };
 use crate::history::types::HistoryPart;
 use crate::intern::interface::InternServicePort;
@@ -784,6 +785,7 @@ fn check(service: &impl InternServicePort) {
         base: FrozenDictionary::default(),
         prefix: ReadPrefix::Base,
         own: None,
+        published: PublishedView::default(),
         next: 0.into(),
     };
     assert_ne!(worker, expected);

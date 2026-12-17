@@ -2,7 +2,7 @@
 
 use hashbrown::HashTable;
 use std::sync::atomic::AtomicU8;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 /// Native storage of an exclusive symbol count.
 type TextCountStorage = u64;
@@ -231,8 +231,6 @@ pub(crate) enum SlotBounds {
 /// One packed buffer, its slot ranges and its ordinary membership index.
 #[derive(Debug, Clone)]
 pub(crate) struct SymbolSlots {
-    /// The writer releases this strong view on resume, clear, freeze or drop.
-    pub(crate) view: PublishedView,
     /// Global ID of the first local spelling, ordinary or reserved.
     pub(crate) first: TextId,
     /// All spellings appended in local ID order.
@@ -411,10 +409,6 @@ pub(crate) struct CollisionId {
     /// Only IDs below this exclusive end may be read through the older link.
     pub older_limit: VisibleSlots,
 }
-
-/// A copied buffer starts unpublished. Debug reports initialization without traversing the retained view.
-#[derive(Default)]
-pub(crate) struct PublishedView(pub OnceLock<Mutex<Option<FrozenDictionary>>>);
 
 /// Borrowed readable range of a frozen or writable dictionary.
 #[derive(Clone, Copy, Debug)]

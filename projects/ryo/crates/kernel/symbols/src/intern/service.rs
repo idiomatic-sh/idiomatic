@@ -2,15 +2,9 @@
 use super::interface::InternServicePort;
 use super::types::{
     Dictionary, DictionaryBytes, DictionaryPoint, DictionaryRestoreFault, DictionarySnapshot,
-    ReadPrefix, SlotEndOffset, SlotOperation,
+    PublishedView, ReadPrefix, SlotEndOffset, SlotOperation,
 };
 use crate::history::types::{HistoryPart, WriterLine};
-use crate::lookup::types::PublishedView;
-use crate::probe::interface::ProbeServicePort;
-use hashbrown::HashTable;
-use instrumentation::PointName;
-use std::sync::Mutex;
-
 use crate::lookup::interface::LookupServicePort;
 use crate::lookup::types::{
     BoundaryCount, CompactEntry, CompactLength, CompactOffset, CompactSlot, DictionaryView,
@@ -19,8 +13,17 @@ use crate::lookup::types::{
     SymbolSlots, SymbolSnapshot, TailPublication, TextBytes, TextCount, TextId, TextLookup,
     VisibleSlots, WideLength,
 };
-use instrumentation::Instruments;
-use std::sync::{Arc, OnceLock, PoisonError};
+use crate::probe::interface::ProbeServicePort;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use hashbrown::HashTable;
+use instrumentation::{Instruments, PointName};
+use std::sync::{Arc, OnceLock};
+
+impl Debug for PublishedView {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Debug::fmt(&self.0.get().is_some(), f)
+    }
+}
 
 impl From<DictionaryPoint> for PointName {
     fn from(value: DictionaryPoint) -> Self {
@@ -51,21 +54,6 @@ impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternService<I, L
     /// Bind the selected instruments and direct inputs.
     pub(super) fn new(kit: I, lookup: L) -> Self {
         Self { kit, lookup }
-    }
-    /// Return the one existing observable snapshot for this suffix.
-    fn published(&self, prefix: &FrozenDictionary, own: &Arc<SymbolSlots>) -> FrozenDictionary {
-        let mut first = None;
-        let cell = own.view.0.get_or_init(|| {
-            let view = self.snapshot(prefix, Arc::clone(own));
-            first = Some(view.clone());
-            Mutex::new(Some(view))
-        });
-        first.unwrap_or_else(|| {
-            cell.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get_or_insert_with(|| self.snapshot(prefix, Arc::clone(own)))
-                .clone()
-        })
     }
 
     /// Keep the newest suffix packed. The first share of a populated worker over one packed seed
@@ -170,6 +158,7 @@ impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternServicePort
             prefix: ReadPrefix::Base,
             next: self.count(base),
             own: None,
+            published: PublishedView::default(),
         }
     }
     fn seeded(&self, words: &FrozenDictionary) -> Dictionary {
@@ -178,6 +167,7 @@ impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternServicePort
             prefix: ReadPrefix::Frozen(words.clone()),
             next: self.count(words),
             own: None,
+            published: PublishedView::default(),
         }
     }
     fn base<'a>(&self, words: &'a Dictionary) -> &'a FrozenDictionary {
@@ -186,7 +176,7 @@ impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternServicePort
     /// Forget worker additions. Unshared buffers below soft caps retain their allocation for the next
     /// file; oversized suffixes from large files are released so Peak RSS does not ratchet across files.
     fn clear(&self, words: &mut Dictionary) {
-        drop(words.own.as_deref().and_then(take_published));
+        drop(words.published.0.take());
         words.prefix = ReadPrefix::Base;
         words.next = self.count(&words.base);
         if let Some(slots) = words.own.as_mut().and_then(Arc::get_mut) {
@@ -204,7 +194,6 @@ impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternServicePort
             if oversized {
                 words.own = None;
             } else if let Ok(first) = u32::try_from(u64::from(words.next)) {
-                drop(slots.view.0.take());
                 slots.first = TextId::from(first);
                 match &mut slots.ordinary {
                     OrdinaryIndex::Compact(index) => index.clear(),
@@ -227,7 +216,11 @@ impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternServicePort
     fn share(&self, words: &Dictionary) -> FrozenDictionary {
         let prefix = DictionaryView::from(words).prefix;
         match &words.own {
-            Some(own) if BoundaryCount::from(&own.boundaries).0 > 1 => self.published(prefix, own),
+            Some(own) if BoundaryCount::from(&own.boundaries).0 > 1 => words
+                .published
+                .0
+                .get_or_init(|| self.snapshot(prefix, Arc::clone(own)))
+                .clone(),
             _ => prefix.clone(),
         }
     }
@@ -235,10 +228,11 @@ impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternServicePort
     /// Finalize the file. A live snapshot keeps its byte buffers at the same addresses.
     fn freeze(&self, mut words: Dictionary) -> FrozenDictionary {
         let own = words.own.take();
+        let published = words.published.0.take();
         let prefix = DictionaryView::from(&words).prefix;
         match own {
             None => prefix.clone(),
-            Some(slots) => take_published(&slots).unwrap_or_else(|| self.snapshot(prefix, slots)),
+            Some(slots) => published.unwrap_or_else(|| self.snapshot(prefix, slots)),
         }
     }
     fn intern(&self, words: &mut Dictionary, text: TextBytes<'_>) -> TextId {
@@ -344,7 +338,6 @@ impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternServicePort
             )?
         };
         let slots = SymbolSlots {
-            view: PublishedView::default(),
             first: TextId::from(0),
             bytes: packed,
             boundaries,
@@ -363,19 +356,6 @@ const SOFT_CAP_BYTES: usize = 128 * 1024;
 
 /// Maximum boundary / hash-table slot capacity retained in a cleared worker suffix.
 const SOFT_CAP_SLOTS: usize = 8_192;
-
-/// Move the cached view out before the writer releases its suffix. Immutable readers
-/// may continue holding the same spelling buffers after the writer goes away.
-fn take_published(own: &SymbolSlots) -> Option<FrozenDictionary> {
-    let cell = own.view.0.get()?;
-    cell.lock().unwrap_or_else(PoisonError::into_inner).take()
-}
-
-impl Drop for Dictionary {
-    fn drop(&mut self) {
-        drop(self.own.as_deref().and_then(take_published));
-    }
-}
 
 /// Check the combined slot number before mutating any buffer.
 fn checked_id(next: TextCount, operation: SlotOperation) -> TextId {
@@ -528,7 +508,7 @@ fn writable_slot(dictionary: &mut Dictionary, id: TextId) -> &mut SymbolSlots {
 /// The first ID belongs to the writable suffix that assigns all following local slots.
 #[inline(never)]
 fn begin_suffix(dictionary: &mut Dictionary) {
-    if let Some(view) = dictionary.own.as_deref().and_then(take_published) {
+    if let Some(view) = dictionary.published.0.take() {
         dictionary.prefix = ReadPrefix::Frozen(view);
         dictionary.own = None;
     }
@@ -537,7 +517,6 @@ fn begin_suffix(dictionary: &mut Dictionary) {
 fn empty_slots(first: TextId) -> SymbolSlots {
     SymbolSlots {
         first,
-        view: PublishedView::default(),
         bytes: PackedSpellings::default(),
         boundaries: SlotBounds::default(),
         ordinary: OrdinaryIndex::Compact(HashTable::new()),

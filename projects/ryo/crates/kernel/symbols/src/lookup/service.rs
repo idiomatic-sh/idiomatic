@@ -2,16 +2,14 @@
 use super::interface::LookupServicePort;
 use super::types::{
     BodyMatch, BoundaryCount, CompactEntry, DictionaryView, FrozenDictionary, OrdinaryCount,
-    OrdinaryIndex, PackedSpellings, PublishedView, SlotBounds, SnapshotId, SpellingBits,
-    SpellingHash, SymbolSlots, SymbolSnapshot, TextBytes, TextCount, TextId, TextLookup,
-    VisibleSlots,
+    OrdinaryIndex, PackedSpellings, SlotBounds, SnapshotId, SpellingBits, SpellingHash,
+    SymbolSlots, SymbolSnapshot, TextBytes, TextCount, TextId, TextLookup, VisibleSlots,
 };
 use crate::history::interface::HistoryServicePort;
 use crate::history::types::HistoryPart;
 use crate::intern::types::{Dictionary, DictionaryPoint, ReadPrefix};
 use crate::lookup::types::FragmentHistory;
 use crate::probe::interface::ProbeServicePort;
-use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::hash::BuildHasher as _;
 use instrumentation::Instruments;
 use rustc_hash::FxBuildHasher;
@@ -124,17 +122,6 @@ impl From<(&FrozenDictionary, &FrozenDictionary)> for BodyMatch {
 impl From<TextBytes<'_>> for SpellingHash {
     fn from(text: TextBytes<'_>) -> Self {
         SpellingHash(FxBuildHasher.hash_one(<&[u8]>::from(text)))
-    }
-}
-impl Debug for PublishedView {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        Debug::fmt(&self.0.get().is_some(), f)
-    }
-}
-
-impl Clone for PublishedView {
-    fn clone(&self) -> Self {
-        Self::default()
     }
 }
 
