@@ -14,7 +14,6 @@ use crate::subject::table_columns::interface::TableColumnsServicePort;
 use crate::subject::table_read::interface::TableReadServicePort;
 use instrumentation::Off;
 use ryo_table::row_lookup::interface::RowLookupServicePort as _;
-use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::DirectSlice;
 use std::cell::{Cell, OnceCell};
 use std::cmp::Ordering;
@@ -208,7 +207,7 @@ impl TableReadServicePort for CountingReader<'_> {
     }
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
         let column = fake::slot(u32::from(column));
-        let mut indexes = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
+        let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
         let build = || {
             indexes.build(
                 (0..usize::from(self.rows())).map(|row| u64::from(self.word(row, column)).into()),

@@ -3,7 +3,7 @@
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_replay::{Counterexample, OracleChecks, Preparation, ReplayCase};
-use ryo_table::row_lookup::interface::RowLookupServicePort;
+use ryo_table::row_lookup::interface::{FilePostingsServicePort as _, RowLookupServicePort};
 use ryo_table::row_lookup::types::{ColumnIndex, IndexKey, IndexSpare};
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::{CellWord, RowNumber};
@@ -29,23 +29,32 @@ fn adjacent_key(service: &impl RowLookupServicePort, ordinal: u32) -> IndexKey {
 
 /// Build dense and composite postings from generated keys using one worker’s spare.
 pub(crate) fn column_index_build(bencher: Bencher<'_, '_>, count: u32) {
-    let mut indexes = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
+    measure_build(
+        bencher,
+        count,
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
+}
+
+/// Time a worker build and a file-scoped build with distinct retained storage.
+fn measure_build<L>(bencher: Bencher<'_, '_>, count: u32, mut indexes: L)
+where
+    L: RowLookupServicePort,
+{
     let lookup = indexes.clone();
     let mut buffers = IndexSpare::default();
     bencher.bench_local(|| {
         let index = indexes.build((0..count).map(ordinal_key));
         let _retained_after_black_box = indexes.give_back(hint::black_box(index));
-        let batched = indexes.build_in(
-            &mut buffers,
-            (0..count).map(|ordinal| adjacent_key(&lookup, ordinal)),
-        );
-        let _batched_capacity = indexes.recycle_in(&mut buffers, hint::black_box(batched));
+        let mut file = L::File::from((&indexes, &mut buffers));
+        let batched = file.build((0..count).map(|ordinal| adjacent_key(&lookup, ordinal)));
+        let _batched_capacity = file.give_back(hint::black_box(batched));
     });
 }
 
 /// Borrow each matching posting; Divan releases the input index after the timed closure.
 pub(crate) fn column_index_get(bencher: Bencher<'_, '_>, count: u32) {
-    let mut indexes = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
+    let mut indexes = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
     let lookup = indexes.clone();
     bencher
         .with_inputs(|| indexes.build((0..count).map(ordinal_key)))
@@ -131,15 +140,19 @@ impl<I: Instruments> ReplayCase<I> for BuildReplay {
         })
     }
     fn run((keys, spare, kit): &mut Self::Prepared) -> ColumnIndex {
-        ryo_table::factory::new(kit.clone(), std::mem::take(spare))
-            .row_lookup()
-            .build(std::mem::take(keys).into_iter())
+        ryo_table::factory::new(
+            Off,
+            ryo_table::row_key::factory::new(Off),
+            ryo_table::row_lookup::factory::new(kit.clone(), std::mem::take(spare)),
+        )
+        .row_lookup()
+        .build(std::mem::take(keys).into_iter())
     }
     fn verify<'a>(expected: &Self::Expected, actual: ColumnIndex, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        let lookup = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
+        let lookup = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
         checks.check(
             "posting-counts",
             (expected
@@ -177,7 +190,7 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
             data.probes.len(),
         )?;
         let (keys, spare) = data.inputs()?;
-        let mut indexes = ryo_table::factory::new(kit.clone(), spare).row_lookup();
+        let mut indexes = ryo_table::row_lookup::factory::new(kit.clone(), spare);
         let index = indexes.build(keys.into_iter());
         let (probes, expected): (Vec<_>, Vec<_>) = data
             .probes
@@ -197,7 +210,7 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
     }
     fn run<'a>((kit, index, keys, empty): &'a mut Self::Prepared) -> Self::Output<'a> {
         let mut replies: Vec<&'a [RowNumber]> = std::mem::take(empty);
-        let lookup = ryo_table::factory::new(kit.clone(), IndexSpare::default()).row_lookup();
+        let lookup = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default());
         replies.extend(keys.iter().map(|&key| lookup.get(index, key).0));
         replies
     }

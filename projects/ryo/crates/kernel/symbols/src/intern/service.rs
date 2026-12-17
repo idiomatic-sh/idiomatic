@@ -4,8 +4,7 @@ use super::types::{
     Dictionary, DictionaryBytes, DictionaryPoint, DictionaryRestoreFault, DictionarySnapshot,
     ReadPrefix, SlotEndOffset, SlotOperation,
 };
-use crate::history::interface::HistoryServicePort;
-use crate::history::types::WriterLine;
+use crate::history::types::{HistoryPart, WriterLine};
 use crate::lookup::types::PublishedView;
 use crate::probe::interface::ProbeServicePort;
 use hashbrown::HashTable;
@@ -41,28 +40,17 @@ impl From<DictionaryPoint> for PointName {
 
 /// Build writable layers with independent publication and lookup state.
 #[derive(Clone)]
-pub(super) struct InternService<I, H, L> {
+pub(super) struct InternService<I, L> {
     /// Measurements selected by the caller.
     kit: I,
-    /// Access to the immutable history indexes.
-    history: H,
     /// Live and frozen membership and spelling reads.
     lookup: L,
 }
 
-impl<
-    I: Instruments,
-    H: HistoryServicePort<Instruments = I>,
-    L: LookupServicePort + ProbeServicePort,
-> InternService<I, H, L>
-{
+impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternService<I, L> {
     /// Bind the selected instruments and direct inputs.
-    pub(super) fn new(kit: I, history: H, lookup: L) -> Self {
-        Self {
-            kit,
-            history,
-            lookup,
-        }
+    pub(super) fn new(kit: I, lookup: L) -> Self {
+        Self { kit, lookup }
     }
     /// Return the one existing observable snapshot for this suffix.
     fn published(&self, prefix: &FrozenDictionary, own: &Arc<SymbolSlots>) -> FrozenDictionary {
@@ -121,14 +109,20 @@ impl<
                         } else {
                             WriterLine::Fork
                         };
-                        self.history.publish_history(history, tail, line)
+                        self.lookup.publish_history(HistoryPart {
+                            prior: history,
+                            tail,
+                            line,
+                        })
                     }
                     TailPublication::Shared(sealed) => {
                         let mut writer = None;
                         let indexed = sealed.get_or_init(|| {
-                            let mut indexed =
-                                self.history
-                                    .publish_history(history, tail, WriterLine::Continue);
+                            let mut indexed = self.lookup.publish_history(HistoryPart {
+                                prior: history,
+                                tail,
+                                line: WriterLine::Continue,
+                            });
                             // Only the child that indexed the packed tail can append to its pages.
                             writer = indexed.family.take();
                             Box::new(indexed)
@@ -152,11 +146,8 @@ impl<
     }
 }
 
-impl<
-    I: Instruments,
-    H: HistoryServicePort<Instruments = I>,
-    L: LookupServicePort + ProbeServicePort,
-> LookupServicePort for InternService<I, H, L>
+impl<I: Instruments, L: LookupServicePort + ProbeServicePort> LookupServicePort
+    for InternService<I, L>
 {
     fn count<'a>(&self, words: impl Into<DictionaryView<'a>>) -> TextCount {
         self.lookup.count(words)
@@ -169,11 +160,8 @@ impl<
     }
 }
 
-impl<
-    I: Instruments,
-    H: HistoryServicePort<Instruments = I>,
-    L: LookupServicePort + ProbeServicePort,
-> InternServicePort for InternService<I, H, L>
+impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternServicePort
+    for InternService<I, L>
 {
     type Instruments = I;
     fn layer(&self, base: &FrozenDictionary) -> Dictionary {

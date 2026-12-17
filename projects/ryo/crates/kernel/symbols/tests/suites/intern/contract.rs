@@ -14,7 +14,7 @@ use std::path::Path;
 /// Check every captured ID and the read-only hits against the real public ports.
 #[test]
 fn django_spellings_retain_recorded_ids() {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
 
     let capture = Capture::load(Path::new(MANIFEST)).expect("valid captured Django spellings");
     let mut input = builder::restore(&capture).expect("recorded starting dictionary");
@@ -34,7 +34,7 @@ fn django_spellings_retain_recorded_ids() {
 /// Fork the real starting dictionary and derive pre-insert misses from the reference IDs.
 #[test]
 fn django_workers_preserve_snapshot_hits_and_misses() {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
 
     let capture = Capture::load(Path::new(MANIFEST)).expect("pinned Django fixture");
     let input = builder::restore(&capture).expect("captured starting dictionary");
@@ -102,7 +102,7 @@ fn shared_spelling_bytes_survive_independent_workers() {
     ) -> *const u8 {
         <&[u8]>::from(symbols.text(words, id)).as_ptr()
     }
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
 
     let common = TextBytes::from(b"common".as_slice());
     let reserved = TextBytes::from(b"reserved".as_slice());
@@ -192,11 +192,38 @@ fn exercise(service: &impl InternServicePort) {
 
 #[test]
 fn generic_dictionary_contract() {
-    exercise(&ryo_symbols::factory::new(Off));
+    exercise(&builder::symbols(Off));
     let recorder = Recorder::default();
-    exercise(&ryo_symbols::factory::new(recorder.clone()));
+    exercise(&builder::symbols(recorder.clone()));
     let record = recorder.snapshot().expect("all operations finished");
     let points = &record.threads[&std::thread::current().id()].points;
     assert_eq!(points["symbols.intern"].calls, 4);
     assert_eq!(points["symbols.find"].calls, 5);
+}
+
+#[test]
+fn the_selected_history_and_lookup_observe_distinct_operations() {
+    let history_events = Recorder::default();
+    let lookup_events = Recorder::default();
+    let history = ryo_symbols::history::factory::new(history_events.clone());
+    let lookup = ryo_symbols::lookup::factory::new(lookup_events.clone(), history);
+    let symbols = ryo_symbols::factory::new(Off, lookup);
+    let mut first = symbols.layer(&FrozenDictionary::default());
+    let _seed = symbols.intern(&mut first, b"seed".as_slice().into());
+    let mut second = symbols.layer(&symbols.freeze(first));
+    let text = b"branch".as_slice().into();
+    let id = symbols.intern(&mut second, text);
+    let mut third = symbols.layer(&symbols.freeze(second));
+    let _leaf = symbols.intern(&mut third, b"leaf".as_slice().into());
+    let published = symbols.freeze(third);
+    assert_eq!(symbols.find(&published, text), TextLookup::Found(id));
+    let worker = std::thread::current().id();
+    let history_report = history_events.snapshot().expect("publication finished");
+    let lookup_report = lookup_events.snapshot().expect("lookup finished");
+    let writes = &history_report.threads[&worker].points;
+    let reads = &lookup_report.threads[&worker].points;
+    assert_eq!(writes["symbols.history.publish"].calls, 1);
+    assert_eq!(reads["symbols.find"].calls, 1);
+    assert!(!writes.contains_key("symbols.find"));
+    assert!(!reads.contains_key("symbols.history.publish"));
 }

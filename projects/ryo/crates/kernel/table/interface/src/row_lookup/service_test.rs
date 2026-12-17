@@ -1,4 +1,5 @@
-use super::interface::RowLookupServicePort;
+use super::interface::{FilePostingsServicePort as _, RowLookupServicePort};
+use super::service::RowLookupService;
 use super::types::{ColumnIndex, NullBucket, PostingStorage};
 use crate::row_lookup::types::{IndexKey, IndexSpare};
 use crate::table::types::{CellWord, RowNumber};
@@ -96,7 +97,7 @@ fn an_index_answers_each_keys_rows_in_row_order() {
 #[test]
 fn a_given_back_index_lends_its_buffers_to_the_next() {
     for base in [0, 1_u64 << 40_u32] {
-        let mut indexes = super::factory::new(Off, IndexSpare::default());
+        let mut indexes = RowLookupService::new(Off, IndexSpare::default());
 
         let mut keys = Vec::with_capacity(128);
         keys.extend((0_u64..64).map(|ordinal| IndexKey::from(base + ordinal % 63)));
@@ -153,7 +154,7 @@ fn a_given_back_index_lends_its_buffers_to_the_next() {
         }
     }
 
-    let mut indexes = super::factory::new(Off, IndexSpare::default());
+    let mut indexes = RowLookupService::new(Off, IndexSpare::default());
     let keys = vec![IndexKey::from(0); 65_537];
     let finished = indexes.build(keys.into_iter());
     let _retained_after_finished = indexes.give_back(finished);
@@ -167,7 +168,7 @@ fn a_given_back_index_lends_its_buffers_to_the_next() {
 #[test]
 fn interrupted_key_generation_keeps_the_workers_warm_buffer() {
     let kit = Recorder::default();
-    let mut indexes = super::factory::new(kit.clone(), IndexSpare::default());
+    let mut indexes = RowLookupService::new(kit.clone(), IndexSpare::default());
 
     let input = [IndexKey::from(7); 3];
     let finished = indexes.build(input.into_iter());
@@ -200,13 +201,13 @@ fn retained_buffers_obey_each_source_capacity_bound() {
     held.order.reserve(65_537);
     held.fill.reserve(65_537);
     {
-        let mut indexes = super::factory::new(Off, held);
+        let mut indexes = RowLookupService::new(Off, held);
         let built = indexes.build(std::iter::once(0.into()));
         let _retained_after_built = indexes.give_back(built);
         assert_eq!(indexes.as_ref().order.capacity(), 0);
         assert_eq!(indexes.as_ref().fill.capacity(), 0);
     }
-    let mut indexes = super::factory::new(Off, IndexSpare::default());
+    let mut indexes = RowLookupService::new(Off, IndexSpare::default());
     for capacity in [1 << 20_u32, 1, (1 << 20_u32) + 1] {
         let index = PostingStorage {
             offsets: Vec::new(),
@@ -368,7 +369,7 @@ fn dense_layout_handles_large_sequential_keys_above_zero_dense_max_span() {
 
 #[test]
 fn sparse_index_handles_empty_duplicates_high_cardinality_and_collision_edges() {
-    let mut indexes = super::factory::new(Off, IndexSpare::default());
+    let mut indexes = RowLookupService::new(Off, IndexSpare::default());
 
     // 1. Empty input builds an empty index without disturbing spare buffers.
     let empty = indexes.build(std::iter::empty());
@@ -451,7 +452,7 @@ fn sparse_index_handles_empty_duplicates_high_cardinality_and_collision_edges() 
 
 #[test]
 fn large_sparse_index_handles_high_and_low_cardinality_and_frees_oversized_order() {
-    let mut indexes = super::factory::new(Off, IndexSpare::default());
+    let mut indexes = RowLookupService::new(Off, IndexSpare::default());
 
     // High-cardinality oversized (> 65_536) sparse keys: exact lookups + oversized `order` released.
     let total = 70_000_usize;
@@ -537,7 +538,7 @@ fn oversized_postings_fail_before_borrowing_scratch_or_starting_measurement() {
     let kit = Recorder::default();
     let mut initial = IndexSpare::default();
     initial.keys.push(IndexKey::from(91));
-    let mut indexes = super::factory::new(kit.clone(), initial);
+    let mut indexes = RowLookupService::new(kit.clone(), initial);
     let count = usize::try_from(u32::MAX).expect("native width") + 1;
     let oversized = std::iter::repeat_n(IndexKey::from(7), count);
     let failure = std::panic::catch_unwind(AssertUnwindSafe(|| {
@@ -553,7 +554,10 @@ fn oversized_postings_fail_before_borrowing_scratch_or_starting_measurement() {
     assert_eq!(kit.0.lock().expect("events").len(), 0);
 }
 
-fn check(service: &mut impl RowLookupServicePort) {
+fn check<L>(service: &mut L)
+where
+    L: RowLookupServicePort,
+{
     let expected = ColumnIndex(PostingStorage {
         base: 3.into(),
         present_buckets: 2.into(),
@@ -571,30 +575,43 @@ fn check(service: &mut impl RowLookupServicePort) {
         crate::table::types::MatchedRows(&[0, 2].map(RowNumber::from))
     );
     assert_eq!(service.key_of([CellWord::from(99)].into_iter()), 99.into());
-    let mut file = IndexSpare::default();
-    assert_eq!(
-        service.build_in(&mut file, [3, 4, 3].map(IndexKey::from).into_iter()),
-        expected
-    );
-    let returned = ColumnIndex(PostingStorage {
-        base: 3.into(),
-        present_buckets: 2.into(),
-        null_bucket: NullBucket::Absent,
-        offsets: vec![0.into(), 2.into(), 3.into()],
-        rows: vec![0.into(), 2.into(), 1.into()],
-        spans: FxHashMap::default(),
-    });
-    assert_eq!(service.recycle_in(&mut file, returned), 6.into());
+    let mut buffers = IndexSpare::default();
+    {
+        let mut file = L::File::from((&*service, &mut buffers));
+        assert_eq!(
+            file.build([3, 4, 3].map(IndexKey::from).into_iter()),
+            expected
+        );
+        let returned = ColumnIndex(PostingStorage {
+            base: 3.into(),
+            present_buckets: 2.into(),
+            null_bucket: NullBucket::Absent,
+            offsets: vec![0.into(), 2.into(), 3.into()],
+            rows: vec![0.into(), 2.into(), 1.into()],
+            spans: FxHashMap::default(),
+        });
+        assert_eq!(file.give_back(returned), 6.into());
+    }
+    assert_eq!(buffers.cells, 6.into());
     assert_eq!(service.give_back(expected), 6.into());
 }
 #[test]
 fn index_covers_all_input_rows() {
     check(&mut super::factory::new(Off, IndexSpare::default()));
+    let recorder = RecordingRecorder::default();
+    check(&mut super::factory::new(
+        recorder.clone(),
+        IndexSpare::default(),
+    ));
+    let snapshot = recorder.snapshot().expect("worker and file builds closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["table.row_lookup.build"].calls, 2);
+    assert_eq!(points["table.row_lookup.build"].counts["rows_in"], 6);
 }
 
 #[test]
 fn cloning_a_warm_lookup_starts_an_independent_worker_budget() {
-    let mut original = super::factory::new(Off, IndexSpare::default());
+    let mut original = RowLookupService::new(Off, IndexSpare::default());
     let keys = [1_u64, 0, 1, 2].map(IndexKey::from);
     let first = original.build(keys.into_iter());
     let retained = original.give_back(first);

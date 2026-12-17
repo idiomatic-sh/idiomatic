@@ -5,7 +5,7 @@ use super::constants::{
     OFFSET_DENSE_MIN, REUSE_MIN_CAP, SCRATCH_CAPACITY, SOURCE_ORDINALS, ZERO_DENSE_FACTOR,
     ZERO_DENSE_MAX_SPAN, ZERO_DENSE_MIN,
 };
-use super::interface::RowLookupServicePort;
+use super::interface::{FilePostingsServicePort, RowLookupServicePort};
 use super::types::{
     ColumnIndex, IndexCounter, IndexKey, IndexSpare, NullBucket, PostingRange, PostingStorage,
     TablePoint,
@@ -14,6 +14,7 @@ use crate::table::types::{CellWord, Count, Half, MatchedRows, RowNumber};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{CountName, Instruments, MeasurementCount, PointName};
 use rustc_hash::FxHashMap;
+use std::borrow::Borrow;
 use std::collections::hash_map::Entry;
 use std::iter::Zip;
 
@@ -31,11 +32,11 @@ impl From<IndexCounter> for CountName {
 
 /// Builds worker-local postings with the instruments selected at composition.
 #[derive(Clone, Debug)]
-pub(super) struct RowLookupService<I> {
+pub(super) struct RowLookupService<I, Storage = IndexSpare> {
     /// The worker's measurement capability.
     instruments: I,
     /// Reusable worker storage.
-    spare: IndexSpare,
+    spare: Storage,
 }
 
 impl<I: Instruments> RowLookupService<I> {
@@ -43,8 +44,29 @@ impl<I: Instruments> RowLookupService<I> {
     pub(super) fn new(instruments: I, spare: IndexSpare) -> Self {
         Self { instruments, spare }
     }
-    /// Charge construction only after all input keys have been validated.
-    fn publish(&self, buffers: &mut IndexSpare, input: PostingInput) -> ColumnIndex {
+}
+
+impl<I: Instruments> Borrow<I> for RowLookupService<I> {
+    fn borrow(&self) -> &I {
+        &self.instruments
+    }
+}
+
+impl<'a, I: Instruments, W: RowLookupServicePort + Borrow<I>> From<(&'a W, &'a mut IndexSpare)>
+    for RowLookupService<&'a I, &'a mut IndexSpare>
+{
+    fn from((worker, buffers): (&'a W, &'a mut IndexSpare)) -> Self {
+        Self {
+            instruments: worker.borrow(),
+            spare: buffers,
+        }
+    }
+}
+
+impl<I: Instruments> FilePostingsServicePort for RowLookupService<&I, &mut IndexSpare> {
+    fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex {
+        let buffers = &mut *self.spare;
+        let input = prepare_keys(keys, buffers);
         let PostingInput { buffer, input_rows } = input;
         let start = self.instruments.enter(TablePoint::BuildIndex.into());
         let index = postings(&buffer, input_rows, buffers);
@@ -64,23 +86,24 @@ impl<I: Instruments> RowLookupService<I> {
         );
         index
     }
+
+    fn give_back(&mut self, index: ColumnIndex) -> Count {
+        recycle(self.spare, index)
+    }
 }
 
 impl<I: Instruments> RowLookupServicePort for RowLookupService<I> {
+    type File<'a>
+        = RowLookupService<&'a I, &'a mut IndexSpare>
+    where
+        Self: 'a;
+
     fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex {
-        let input = prepare_keys(keys, &mut self.spare);
-        let mut buffers = std::mem::take(&mut self.spare);
-        let built = self.publish(&mut buffers, input);
-        self.spare = buffers;
-        built
-    }
-    fn build_in(
-        &self,
-        buffers: &mut IndexSpare,
-        keys: impl ExactSizeIterator<Item = IndexKey>,
-    ) -> ColumnIndex {
-        let input = prepare_keys(keys, buffers);
-        self.publish(buffers, input)
+        RowLookupService {
+            instruments: &self.instruments,
+            spare: &mut self.spare,
+        }
+        .build(keys)
     }
     fn get<'a>(&self, index: &'a ColumnIndex, key: IndexKey) -> MatchedRows<'a> {
         let index = &index.0;
@@ -124,9 +147,6 @@ impl<I: Instruments> RowLookupServicePort for RowLookupService<I> {
     /// Returns the index's storage to the worker's bounded spare.
     fn give_back(&mut self, index: ColumnIndex) -> Count {
         recycle(&mut self.spare, index)
-    }
-    fn recycle_in(&self, buffers: &mut IndexSpare, index: ColumnIndex) -> Count {
-        recycle(buffers, index)
     }
 
     /// Returns a single word unchanged, or combines several words in column order.
@@ -593,6 +613,7 @@ impl Debug for IndexSpare {
     }
 }
 
+#[cfg(test)]
 impl<I> AsRef<IndexSpare> for RowLookupService<I> {
     fn as_ref(&self) -> &IndexSpare {
         &self.spare

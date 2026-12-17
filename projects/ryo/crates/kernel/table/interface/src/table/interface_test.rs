@@ -327,7 +327,11 @@ fn table_ports_compose_on_one_worker() {
     let validated = filler.filled().expect("filled");
     assert_eq!(usize::from(store.raw(&validated).rows()), 0);
 
-    let service = crate::factory::new(Off, IndexSpare::default());
+    let service = crate::factory::new(
+        Off,
+        crate::row_key::factory::new(Off),
+        crate::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
     store.bind_words(&validated, {
         service.word_map(WordRenumbering(&[]), service.reserved_words(0.into()))
     });

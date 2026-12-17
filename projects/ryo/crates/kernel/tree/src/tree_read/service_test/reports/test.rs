@@ -3,7 +3,6 @@ use super::super::super::interface::TreeReadServicePort;
 use crate::tree_read::types::*;
 use instrumentation::Off;
 use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::{Count, Position};
 
 fn check(service: &mut impl TreeReadServicePort) {
@@ -78,11 +77,10 @@ fn check(service: &mut impl TreeReadServicePort) {
 fn properties_and_diagnostics_retain_their_producer() {
     check(&mut super::super::super::factory::new(
         Off,
-        ryo_table::factory::new(Off, IndexSpare::default()).row_lookup(),
         crate::numbering::factory::new(Off),
         crate::tree_lookup::factory::new(
             Off,
-            ryo_table::factory::new(Off, IndexSpare::default()).row_lookup(),
+            ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
             crate::numbering::factory::new(Off),
             crate::tree_text::factory::new(Off),
         ),

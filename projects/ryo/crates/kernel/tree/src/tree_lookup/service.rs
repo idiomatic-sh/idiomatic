@@ -8,7 +8,7 @@ use crate::tree_read::types::{
 };
 use crate::tree_text::interface::TreeTextServicePort;
 use instrumentation::Instruments;
-use ryo_table::row_lookup::interface::RowLookupServicePort;
+use ryo_table::row_lookup::interface::{FilePostingsServicePort as _, RowLookupServicePort};
 use ryo_table::row_lookup::types::{ColumnIndex, IndexKey};
 use ryo_table::table::types::{NameText, Offset, Position};
 use std::sync::PoisonError;
@@ -57,15 +57,12 @@ where
                 .postings
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            self.indexes.build_in(
-                &mut buffers,
-                topology.span.iter().map(|span| {
-                    IndexKey::from(u64::from(u32::from(match side {
-                        Boundary::Start => span.start,
-                        Boundary::End => span.end,
-                    })))
-                }),
-            )
+            L::File::from((&self.indexes, &mut *buffers)).build(topology.span.iter().map(|span| {
+                IndexKey::from(u64::from(u32::from(match side {
+                    Boundary::Start => span.start,
+                    Boundary::End => span.end,
+                })))
+            }))
         };
         self.instruments
             .measure(FileTreePoint::OffsetIndex.into(), build)
@@ -94,6 +91,14 @@ where
     N: NumberingServicePort,
     T: TreeTextServicePort,
 {
+    fn recycle(&self, columns: &mut FileColumns, index: ColumnIndex) {
+        let buffers = columns
+            .postings
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut file = L::File::from((&self.indexes, buffers));
+        let _retained = file.give_back(index);
+    }
     fn kinds<'a>(&self, columns: &'a FileColumns) -> impl Iterator<Item = KindBits> + 'a {
         self.numbering.kinds(&columns.present)
     }

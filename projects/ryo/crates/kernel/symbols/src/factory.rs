@@ -1,15 +1,27 @@
-//! Bind all dictionary components to the caller's instruments.
+//! Bind the caller's history and lookup policies to a dictionary worker.
 use crate::intern::interface::InternServicePort;
-use crate::{history, intern, lookup};
+use crate::lookup::interface::LookupServicePort;
+use crate::probe::interface::ProbeServicePort;
 use instrumentation::Instruments;
 
-/// Open independently mutable dictionaries measured with the selected instruments.
+/// Use one reader and its selected history for both publication and prehashed probes.
+///
+/// The dictionary implementation and its internal constructor stay private.
+///
+/// ```compile_fail,E0603
+/// use ryo_symbols::intern::factory::new;
+/// ```
+///
+/// ```compile_fail,E0603
+/// use ryo_symbols::history::service::HistoryService;
+/// ```
 #[must_use = "open a layer or a seeded worker with the returned dictionary service"]
-pub fn new<I>(kit: I) -> impl InternServicePort<Instruments = I>
+pub fn new<I>(
+    kit: I,
+    lookup: impl LookupServicePort + ProbeServicePort,
+) -> impl InternServicePort<Instruments = I>
 where
     I: Instruments,
 {
-    let history = history::factory::new(kit.clone());
-    let lookup = lookup::factory::new(kit.clone(), history.clone());
-    intern::factory::new(kit, history, lookup)
+    crate::intern::factory::new(kit, lookup)
 }

@@ -11,9 +11,21 @@ use std::borrow::Borrow as _;
 #[test]
 fn caller_selected_measurements_reach_the_grouping_service() {
     let recorder = Recorder::default();
-    let service = ryo_table::factory::new(recorder.clone(), IndexSpare::default()).row_key();
+    let service = ryo_table::factory::new(
+        Off,
+        ryo_table::row_key::factory::new(recorder.clone()),
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+    )
+    .row_key();
     check_grouping(&service);
-    check_grouping(&ryo_table::factory::new(Off, IndexSpare::default()).row_key());
+    check_grouping(
+        &ryo_table::factory::new(
+            Off,
+            ryo_table::row_key::factory::new(Off),
+            ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+        )
+        .row_key(),
+    );
     let recording = recorder.snapshot().expect("closed measurements");
     assert_eq!(
         recording.threads[&std::thread::current().id()].points["table.row_key.first_rows"].calls,

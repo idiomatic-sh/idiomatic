@@ -2,7 +2,7 @@
 
 use super::row_lookup;
 use divan::Bencher;
-use instrumentation::Instruments;
+use instrumentation::{Instruments, Off};
 use rustc_hash::FxHasher;
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -154,7 +154,12 @@ impl ReplayCase<RecordingKit> for FirstRowsReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let (grouping, width, keys, order, kept) = state;
         let keys = keys.as_slice();
-        let grouping = ryo_table::factory::new(grouping.clone(), IndexSpare::default()).row_key();
+        let grouping = ryo_table::factory::new(
+            Off,
+            ryo_table::row_key::factory::new(grouping.clone()),
+            ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+        )
+        .row_key();
         let valid = Cell::new(true);
         let status = &valid;
         let columns = (0..*width).map(|column| {

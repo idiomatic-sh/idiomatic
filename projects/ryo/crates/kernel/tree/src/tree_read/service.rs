@@ -18,7 +18,6 @@ use crate::tree_reports::interface::TreeReportsServicePort;
 use crate::tree_write::interface::TreeWriteServicePort;
 use fmt::{Arguments, Debug, Formatter, Result as FmtResult};
 use instrumentation::{Instruments, PointName};
-use ryo_table::row_lookup::interface::RowLookupServicePort;
 use ryo_table::row_lookup::types::{ColumnIndex, IndexSpare};
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset, Position};
 use std::fmt::{self, Write as _};
@@ -27,15 +26,6 @@ use std::sync::PoisonError;
 /// Native address of an item within a contiguous storage column.
 type StorageIndex = usize;
 
-/// Retire the lazy indexes before editing the published tree.
-fn clear_probes(columns: &mut FileColumns) -> [Option<ColumnIndex>; 2] {
-    drop(columns.topology.attached.take());
-    drop(columns.roots.take());
-    [
-        columns.topology.by_start.take(),
-        columns.topology.by_end.take(),
-    ]
-}
 /// Convert a stored element position to its column index.
 fn slot(id: Position) -> StorageIndex {
     usize::try_from(u32::from(id)).unwrap_or(usize::MAX)
@@ -74,12 +64,11 @@ fn span_of_columns(columns: &FileColumns, at: Position) -> ByteSpan {
         })
 }
 
-impl<I, L, N, T, P> TreeReadService<I, L, N, T, P> {
+impl<I, N, T, P> TreeReadService<I, N, T, P> {
     /// Bind index storage to this tree and initialize empty staging buffers.
-    pub(super) fn new(instruments: I, indexes: L, numbering: N, lookup: T, publication: P) -> Self
+    pub(super) fn new(instruments: I, numbering: N, lookup: T, publication: P) -> Self
     where
         I: Instruments,
-        L: RowLookupServicePort,
     {
         Self {
             instruments,
@@ -88,7 +77,6 @@ impl<I, L, N, T, P> TreeReadService<I, L, N, T, P> {
             publication,
             numbering,
             lookup,
-            indexes,
             staging: Staging {
                 kinds: Count::default(),
                 open: Vec::new(),
@@ -103,25 +91,19 @@ impl<I, L, N, T, P> TreeReadService<I, L, N, T, P> {
             },
         }
     }
-
-    /// Recycle released posting buffers without locking an ordinary warm probe.
-    fn recycle(&self, stale: [Option<ColumnIndex>; 2])
-    where
-        L: RowLookupServicePort,
-    {
-        if stale.iter().all(Option::is_none) {
-            return;
-        }
-        let mut buffers = self
-            .columns
-            .postings
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        for index in stale.into_iter().flatten() {
-            let _retained = self.indexes.recycle_in(&mut buffers, index);
-        }
-    }
 }
+/// Detach every derived result before lending the reusable postings to a worker.
+fn retire(columns: &mut FileColumns) -> impl Iterator<Item = ColumnIndex> + use<> {
+    drop(columns.topology.attached.take());
+    drop(columns.roots.take());
+    [
+        columns.topology.by_start.take(),
+        columns.topology.by_end.take(),
+    ]
+    .into_iter()
+    .flatten()
+}
+
 /// The parser records inferred positions in ascending order.
 fn implied(positions: &ImpliedPositions, at: Position) -> Implied {
     if positions.latest.is_some_and(|latest| {
@@ -133,13 +115,8 @@ fn implied(positions: &ImpliedPositions, at: Position) -> Implied {
     }
 }
 
-impl<
-    I: Instruments,
-    L: RowLookupServicePort + 'static,
-    N: NumberingServicePort,
-    T: TreeLookupServicePort,
-    P: TreeWriteServicePort,
-> TreeReadServicePort for TreeReadService<I, L, N, T, P>
+impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeWriteServicePort>
+    TreeReadServicePort for TreeReadService<I, N, T, P>
 {
     type Lookup = T;
     fn lookup(&self) -> &Self::Lookup {
@@ -147,8 +124,9 @@ impl<
     }
     fn clear(&mut self) {
         let oversized_tree = self.columns.kind.capacity() > SOFT_CAP_ELEMENTS;
-        let stale = clear_probes(&mut self.columns);
-        self.recycle(stale);
+        for index in retire(&mut self.columns) {
+            self.lookup.recycle(&mut self.columns, index);
+        }
         self.numbering.reset(&mut self.columns);
         let columns = &mut self.columns;
         if oversized_tree {
@@ -160,8 +138,9 @@ impl<
         self.numbering.trim(&mut self.staging, columns);
     }
     fn writer(&mut self, kinds: Count) -> &mut Self {
-        let stale = clear_probes(&mut self.columns);
-        self.recycle(stale);
+        for index in retire(&mut self.columns) {
+            self.lookup.recycle(&mut self.columns, index);
+        }
         self.numbering.reset(&mut self.columns);
         let decoded = &mut self.columns.decoded;
         // Reuse last file's actual text record storage during this parse.
@@ -235,8 +214,9 @@ impl<
             self.columns.kind.len(),
             "one field per element"
         );
-        let stale = clear_probes(&mut self.columns);
-        self.recycle(stale);
+        for index in retire(&mut self.columns) {
+            self.lookup.recycle(&mut self.columns, index);
+        }
         for (index, field) in fields.iter().copied().enumerate() {
             list(
                 &mut self.columns.topology.by_field,
@@ -344,7 +324,7 @@ impl<
     }
 }
 
-impl<I, L, N, T, P> Debug for TreeReadService<I, L, N, T, P> {
+impl<I, N, T, P> Debug for TreeReadService<I, N, T, P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         let columns = &self.columns;
         f.debug_tuple(std::any::type_name::<Self>())
@@ -380,7 +360,7 @@ impl From<FileTreePoint> for PointName {
 }
 
 /// A reusable, measured tree shared by its read and write projections.
-pub(super) struct TreeReadService<I, L, N, T, P> {
+pub(super) struct TreeReadService<I, N, T, P> {
     /// Recorder for the lazy root index.
     instruments: I,
     /// Reusable storage and derived indexes for one file.
@@ -392,15 +372,13 @@ pub(super) struct TreeReadService<I, L, N, T, P> {
     publication: P,
     /// Borrowed column queries bound when the worker is created.
     lookup: T,
-    /// The index service chosen when the worker is composed.
-    indexes: L,
 
     /// Parser state retained while lending the tree to a writer.
     staging: Staging,
 }
 
-impl<I, L, N, T: TreeLookupServicePort, P: TreeWriteServicePort> TreeReportsServicePort
-    for TreeReadService<I, L, N, T, P>
+impl<I, N, T: TreeLookupServicePort, P: TreeWriteServicePort> TreeReportsServicePort
+    for TreeReadService<I, N, T, P>
 {
     fn decoded_of(&self, at: Position) -> TokenText<'_> {
         self.lookup.decoded_of(&self.columns, at)
@@ -446,18 +424,14 @@ fn append_text(arena: &mut TextArena, text: Spelling<'_>) -> Range<ByteIndex> {
     start..arena.len()
 }
 
-impl<
-    I: Instruments,
-    L: RowLookupServicePort + 'static,
-    N: NumberingServicePort,
-    T: TreeLookupServicePort,
-    P: TreeWriteServicePort,
-> TreeEventsServicePort for TreeReadService<I, L, N, T, P>
+impl<I: Instruments, N: NumberingServicePort, T: TreeLookupServicePort, P: TreeWriteServicePort>
+    TreeEventsServicePort for TreeReadService<I, N, T, P>
 {
     fn enter_node(&mut self, kind: KindBits, field: FieldCode, start: Offset) {
         if self.staging.state == Completion::Finished {
-            let stale = clear_probes(&mut self.columns);
-            self.recycle(stale);
+            for index in retire(&mut self.columns) {
+                self.lookup.recycle(&mut self.columns, index);
+            }
             self.staging.state = Completion::Open;
         }
         self.numbering
@@ -467,8 +441,9 @@ impl<
         let id = position(self.columns.kind.len());
         let cursor = self.staging.cursor;
         if self.staging.state == Completion::Finished {
-            let stale = clear_probes(&mut self.columns);
-            self.recycle(stale);
+            for index in retire(&mut self.columns) {
+                self.lookup.recycle(&mut self.columns, index);
+            }
             self.staging.state = Completion::Open;
         }
         self.numbering
@@ -486,8 +461,9 @@ impl<
     }
     fn leave_node(&mut self, end: Offset) {
         if self.staging.state == Completion::Finished {
-            let stale = clear_probes(&mut self.columns);
-            self.recycle(stale);
+            for index in retire(&mut self.columns) {
+                self.lookup.recycle(&mut self.columns, index);
+            }
             self.staging.state = Completion::Open;
         }
         self.numbering
@@ -648,7 +624,7 @@ impl Debug for Staging {
     }
 }
 
-impl<I, L, N, T, P> AsRef<FileColumns> for TreeReadService<I, L, N, T, P> {
+impl<I, N, T, P> AsRef<FileColumns> for TreeReadService<I, N, T, P> {
     fn as_ref(&self) -> &FileColumns {
         &self.columns
     }
