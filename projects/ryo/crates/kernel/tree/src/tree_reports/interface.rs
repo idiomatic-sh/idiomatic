@@ -10,10 +10,12 @@ pub trait TreeReportsServicePort {
     /// Explicit decoded text, then an available embedded logical range, otherwise `AsWritten`.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::tree_read::types::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
@@ -24,10 +26,12 @@ pub trait TreeReportsServicePort {
     /// A recorded property of a node: `Recorded` with its text, `Unrecorded` when the node has none.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::tree_read::types::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
@@ -38,10 +42,12 @@ pub trait TreeReportsServicePort {
     /// Every diagnostic the parser recorded, in order; read by the language's syntax error rows.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::tree_read::types::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
@@ -53,10 +59,12 @@ pub trait TreeReportsServicePort {
     /// Every embedded segment (a region parsed as a tree inside its host node), in order.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::tree_read::types::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
@@ -67,10 +75,12 @@ pub trait TreeReportsServicePort {
     /// Whether the parser accepted the file; execute reads it for every file.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::tree_read::types::SyntaxAcceptance::Rejected); sink.leave_node(1.into());
@@ -81,10 +91,12 @@ pub trait TreeReportsServicePort {
     /// How many diagnostics the parser recorded, of every phase (parse and validation).
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.decoded_token(5.into(),0.into(),0.into(),1.into(),"x".into());
     /// # sink.node_property(2.into(),"name".into()); sink.diagnose(0.into(),1.into(),"bad input".into());
     /// # sink.set_syntax_acceptance(ryo_tree::tree_read::types::SyntaxAcceptance::Rejected); sink.leave_node(1.into());

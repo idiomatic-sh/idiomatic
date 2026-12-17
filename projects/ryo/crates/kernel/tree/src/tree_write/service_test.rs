@@ -9,7 +9,6 @@ use crate::trees::interface::TreesServicePort;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::{NameText, Offset, Position};
 use std::fmt::{Arguments, Result as FmtResult};
 #[test]
@@ -330,8 +329,27 @@ pub(crate) fn trees<I>(kit: I) -> impl TreesServicePort
 where
     I: Instruments,
 {
-    let service = ryo_table::factory::new(kit.clone(), IndexSpare::default());
-    crate::factory::new(kit, service.row_lookup())
+    let indexes = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default());
+    let lookup = crate::tree_lookup::factory::new(
+        kit.clone(),
+        indexes,
+        crate::numbering::factory::new(kit.clone()),
+        crate::tree_text::factory::new(kit.clone()),
+    );
+    let cursor = kit.clone();
+    crate::factory::new(
+        kit.clone(),
+        lookup.clone(),
+        move || {
+            crate::tree_read::factory::new(
+                kit.clone(),
+                crate::numbering::factory::new(kit.clone()),
+                lookup.clone(),
+                crate::tree_write::factory::new(kit.clone()),
+            )
+        },
+        move || crate::locate::factory::new(cursor.clone()),
+    )
 }
 
 #[test]

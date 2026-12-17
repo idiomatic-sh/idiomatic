@@ -1,5 +1,5 @@
 //! Resolve indexed and textual queries against borrowed file columns.
-pub(crate) mod factory;
+pub mod factory;
 pub mod interface;
 mod service;
 #[cfg(test)]

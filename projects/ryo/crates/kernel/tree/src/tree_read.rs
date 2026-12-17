@@ -1,6 +1,6 @@
 //! The `tree_read` concept.
 pub(crate) mod constants;
-pub(crate) mod factory;
+pub mod factory;
 pub mod interface;
 pub mod schema;
 #[cfg(test)]
