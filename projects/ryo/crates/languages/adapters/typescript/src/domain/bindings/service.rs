@@ -21,7 +21,6 @@ use ryo_language::ParameterKind;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::Symbol;
-use std::cell::{Ref, RefCell};
 
 /// Looks up the lazily computed semantic reference fact at `at`, if any.
 fn reference_fact<'a>(tree: &'a TypeScriptFile<'_>, at: Position) -> Option<&'a ReferenceFact> {
@@ -140,18 +139,13 @@ where
             .chain(parameters)
     }
 
-    fn indexed<'m>(
-        &self,
-        tree: &TypeScriptFile<'_>,
-        cell: &'m RefCell<BindingIndex>,
-    ) -> Ref<'m, BindingIndex> {
-        if cell.borrow().state == IndexState::Pending {
+    fn indexed(&self, tree: &TypeScriptFile<'_>, index: &mut BindingIndex) {
+        if index.state == IndexState::Pending {
             let mark = self.instruments.enter(PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(BindingsService.indexed)
             )));
-            let mut index = cell.borrow_mut();
             for at in self.syntax.positions(tree) {
                 for definition in self.definitions(tree, at) {
                     index.names.push(BoundName {
@@ -165,10 +159,8 @@ where
                 (name.redeclares.unwrap_or(name.start), name.start, name.at)
             });
             index.state = IndexState::Indexed;
-            drop(index);
             self.instruments.leave(mark, &[]);
         }
-        cell.borrow()
     }
 
     fn candidates<'i>(

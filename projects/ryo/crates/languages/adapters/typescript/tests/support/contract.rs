@@ -293,6 +293,7 @@ where
     let trees = ryo_provider_fixtures::trees(kit.clone());
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
+    let keys = ryo_language::author::concepts::keys::factory::new(kit.clone());
     let selected =
         ryo_language::factory::new(kit.clone(), dependencies, move |observer: I| TextRoles {
             dictionaries: words.clone(),
@@ -305,7 +306,7 @@ where
                 ryo_provider_fixtures::cells(observer.clone()),
             ),
             relations: FlowRoles {
-                keys: ryo_language::author::concepts::keys::factory::new(observer.clone()),
+                keys: keys.clone(),
                 flow_source: wiring::source(observer.clone()),
                 decoded: ryo_language::author::concepts::decoded::factory::new(observer.clone()),
                 flow_words: ryo_language::author::concepts::flow::factory::new(observer.clone()),

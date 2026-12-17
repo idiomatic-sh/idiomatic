@@ -220,11 +220,9 @@ pub(crate) struct TypeScriptFile<'f> {
     pub decoded: &'f TokenSpellings,
 }
 
-/// Walked file lent to `Fillers`, holding independent lazy pass states that materialize
-/// `oxc_semantic` bindings, CFG flow facts, and regex pattern facts only when a surviving rule
-/// actually requests them.
+/// Per-file syntax tree and reusable lazy-pass buffers lent for the duration of a file visit.
 #[derive(Debug)]
-pub(crate) struct TypeScriptWalkFile<'f, S, P, N> {
+pub(crate) struct TypeScriptWalkState<'f, P> {
     /// Finalized engine file tree (syntax-only walk output).
     pub table: &'f FileColumns,
     /// Original file bytes handed to `WalkRequest`.
@@ -253,10 +251,6 @@ pub(crate) struct TypeScriptWalkFile<'f, S, P, N> {
     pub patterns_ready: PassState,
     /// Reusable syntax-adapter scratch lent for lazy semantic/CFG passes.
     pub syntax_scratch: &'f mut P,
-    /// Borrowed syntax adapter used to lazily compute semantics, CFG, and patterns on demand.
-    pub syntax: &'f S,
-    /// Borrowed per-file notes codec composed once at link time.
-    pub notes: &'f N,
 }
 
 /// Finalized tree and the number of elements available to the lazy file views.

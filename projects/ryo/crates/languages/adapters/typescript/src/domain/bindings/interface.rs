@@ -6,7 +6,6 @@ use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::Instruments as InstrumentsPort;
 use ryo_language::Position;
 use ryo_language::Symbol;
-use std::cell::{Ref, RefCell};
 
 /// Operations over lexical bindings and semantic resolutions in a TypeScript syntax tree.
 pub(crate) trait BindingsServicePort: Clone + Send + Sync + 'static {
@@ -20,12 +19,8 @@ pub(crate) trait BindingsServicePort: Clone + Send + Sync + 'static {
         at: Position,
     ) -> impl Iterator<Item = Definition> + 'a;
 
-    /// Lazily builds and borrows the file's `BindingIndex`.
-    fn indexed<'m>(
-        &self,
-        tree: &TypeScriptFile<'_>,
-        cell: &'m RefCell<BindingIndex>,
-    ) -> Ref<'m, BindingIndex>;
+    /// Lazily populates the file's `BindingIndex` if pending.
+    fn indexed(&self, tree: &TypeScriptFile<'_>, index: &mut BindingIndex);
 
     /// Candidate declarations that reference `at` resolves to.
     fn candidates<'i>(

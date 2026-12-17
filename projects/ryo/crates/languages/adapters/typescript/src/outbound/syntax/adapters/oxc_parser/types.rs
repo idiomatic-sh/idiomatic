@@ -15,7 +15,7 @@ use ryo_language::author::concepts::decoded::types::FloatBits;
 use ryo_language::author::concepts::flow::types::BlockNumber;
 use ryo_language::author::concepts::flow::types::FlowStepFact;
 
-/// Whether `VisitorStack` records Oxc semantic `NodeId` mappings alongside projected nodes.
+/// Whether `ArenaState` records Oxc semantic `NodeId` mappings alongside projected nodes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum TrackNodes {
     /// Do not record semantic `NodeId` mappings (pure syntax walk).
@@ -25,7 +25,7 @@ pub(super) enum TrackNodes {
     Yes,
 }
 
-/// Whether `VisitorStack` collects decoded token values and scalar node properties.
+/// Whether `ArenaState` collects decoded token values and scalar node properties.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum CollectDecoded {
     /// Skip decoded token spellings and scalar properties (lazy CFG node mapping).
@@ -257,26 +257,6 @@ pub(super) struct ScratchHandles<'buf> {
     pub open: &'buf mut Vec<SiblingHandle>,
     /// Reusable buffer for sorting children during `attach` and tracking cursors during `attach_leaves`.
     pub sibling: &'buf mut Vec<SiblingHandle>,
-}
-
-/// A visitor's stack, lookup tables, and completed root nodes while walking the Oxc AST.
-pub(super) struct VisitorStack<'buf> {
-    /// Flat arena receiving projected nodes, properties, and decoded strings.
-    pub arena: &'buf mut FlatArena,
-    /// Stack of open AST nodes currently being visited, reused from `WalkBuffers`.
-    pub open: &'buf mut Vec<SiblingHandle>,
-    /// Completed root node index.
-    pub root: Option<NodeIndex>,
-    /// Parser-decoded values indexed by their exact source ranges.
-    pub decoded: &'buf mut Vec<OxcDecoded>,
-    /// Native node whose typed callback finishes its projection after the upstream walk.
-    pub deferred: Option<VisitDepth>,
-    /// Reusable buffers buffer for sorting a node's child list during `attach`.
-    pub sort_scratch: &'buf mut Vec<SiblingHandle>,
-    /// Whether to record semantic `NodeId` mappings for lazy CFG projection.
-    pub track_nodes: TrackNodes,
-    /// Whether to collect decoded token values (`Yes` for syntax walk, `No` for CFG mapping).
-    pub collect_decoded: CollectDecoded,
 }
 
 /// The decoded value at an exact parser source range, referencing `FlatArena::decoded_ranges`.

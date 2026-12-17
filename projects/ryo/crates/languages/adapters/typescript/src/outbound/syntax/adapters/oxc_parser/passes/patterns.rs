@@ -18,10 +18,11 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, PatternNode};
 use crate::domain::tokens::types::Token;
 use oxc_allocator::Allocator;
-use oxc_regular_expression::ast::Pattern;
-use oxc_regular_expression::visit::{RegExpAstKind, Visit};
+use oxc_regular_expression::ast::{
+    CharacterClass, CharacterClassContents, ClassStringDisjunction, Disjunction, Pattern, Term,
+};
 use oxc_regular_expression::{ConstructorParser, LiteralParser, Options};
-use oxc_span::{GetSpan as _, Span};
+use oxc_span::Span;
 use ryo_language::ByteSpan;
 use ryo_language::ChildOrdinal;
 use ryo_language::Element;
@@ -37,29 +38,321 @@ use ryo_language::author::concepts::source_trees::interface::SourceTreesServiceP
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::ToolMessage;
 
-/// Maps an `oxc_regular_expression` AST node kind onto a domain `PatternNode`.
-fn pattern_node(kind: RegExpAstKind<'_>) -> Option<PatternNode> {
-    Some(match kind {
-        RegExpAstKind::Pattern(_) => PatternNode::Pattern,
-        RegExpAstKind::Disjunction(_) => PatternNode::Disjunction,
-        RegExpAstKind::Alternative(_) => PatternNode::Alternative,
-        RegExpAstKind::Term(_) | RegExpAstKind::CharacterClassContents(_) => return None,
-        RegExpAstKind::LookAroundAssertion(_) => PatternNode::LookAroundAssertion,
-        RegExpAstKind::Quantifier(_) => PatternNode::Quantifier,
-        RegExpAstKind::CapturingGroup(_) => PatternNode::CapturingGroup,
-        RegExpAstKind::IgnoreGroup(_) => PatternNode::IgnoreGroup,
-        RegExpAstKind::BoundaryAssertion(_) => PatternNode::BoundaryAssertion,
-        RegExpAstKind::Character(_) => PatternNode::Character,
-        RegExpAstKind::Dot(_) => PatternNode::Dot,
-        RegExpAstKind::CharacterClassEscape(_) => PatternNode::CharacterClassEscape,
-        RegExpAstKind::UnicodePropertyEscape(_) => PatternNode::UnicodePropertyEscape,
-        RegExpAstKind::CharacterClass(_) => PatternNode::CharacterClass,
-        RegExpAstKind::CharacterClassRange(_) => PatternNode::CharacterClassRange,
-        RegExpAstKind::CharacterClassStringDisjunction(_) => PatternNode::ClassStringDisjunction,
-        RegExpAstKind::CharacterClassString(_) => PatternNode::ClassString,
-        RegExpAstKind::IndexedReference(_) => PatternNode::IndexedReference,
-        RegExpAstKind::NamedReference(_) => PatternNode::NamedReference,
-    })
+/// Parent context threaded through recursive flattening of a parsed regular-expression AST.
+#[derive(Clone, Copy)]
+struct PatternParent {
+    /// Carrier literal position in `FileColumns`.
+    carrier: Position,
+    /// Starting synthetic position (`PATTERN_ELEMENT_BASE`).
+    base: Position,
+    /// Direct parent position (`carrier` for the root `Pattern`, else parent element id).
+    parent: Position,
+    /// Whether the direct parent is a `CharacterClassRange`.
+    parent_kind: PatternParentKind,
+    /// Whether the element is the root `Pattern` or nested beneath one.
+    nesting: PatternNesting,
+}
+
+/// Appends one flattened `PatternElementFact` in exact pre-order and returns its synthetic id.
+fn push_element(
+    elements: &mut Vec<PatternElementFact>,
+    context: PatternParent,
+    ordinal: ChildOrdinal,
+    kind: PatternNode,
+    span: Span,
+    value: Integer,
+) -> Position {
+    let id = Position::from(
+        u32::from(context.base).saturating_add(u32::try_from(elements.len()).unwrap_or(u32::MAX)),
+    );
+    elements.push(PatternElementFact {
+        id,
+        carrier: context.carrier,
+        parent: context.parent,
+        ordinal,
+        kind,
+        span: ByteSpan {
+            start: Offset::from(span.start),
+            end: Offset::from(span.end),
+        },
+        value,
+        parent_kind: context.parent_kind,
+        nesting: context.nesting,
+    });
+    id
+}
+
+/// Derives the nested child `PatternParent` for elements directly under `id`.
+const fn nested(
+    context: PatternParent,
+    id: Position,
+    parent_kind: PatternParentKind,
+) -> PatternParent {
+    PatternParent {
+        carrier: context.carrier,
+        base: context.base,
+        parent: id,
+        parent_kind,
+        nesting: PatternNesting::Nested,
+    }
+}
+
+/// Flattens a parsed `Pattern` into `elements` in exact pre-order.
+fn walk_pattern(
+    pattern: &Pattern<'_>,
+    carrier: Position,
+    base: Position,
+    elements: &mut Vec<PatternElementFact>,
+) {
+    let root = PatternParent {
+        carrier,
+        base,
+        parent: carrier,
+        parent_kind: PatternParentKind::Other,
+        nesting: PatternNesting::Root,
+    };
+    let zero_ord = ChildOrdinal::from(0_u32);
+    let id = push_element(
+        elements,
+        root,
+        zero_ord,
+        PatternNode::Pattern,
+        pattern.span,
+        Integer::from(0_i64),
+    );
+    walk_disjunction(
+        &pattern.body,
+        nested(root, id, PatternParentKind::Other),
+        zero_ord,
+        elements,
+    );
+}
+
+/// Flattens a `Disjunction` and its `Alternative` children in pre-order.
+fn walk_disjunction(
+    disjunction: &Disjunction<'_>,
+    context: PatternParent,
+    ordinal: ChildOrdinal,
+    elements: &mut Vec<PatternElementFact>,
+) {
+    let zero = Integer::from(0_i64);
+    let id = push_element(
+        elements,
+        context,
+        ordinal,
+        PatternNode::Disjunction,
+        disjunction.span,
+        zero,
+    );
+    let child_ctx = nested(context, id, PatternParentKind::Other);
+    for (idx, alt) in disjunction.body.iter().enumerate() {
+        let alt_id = push_element(
+            elements,
+            child_ctx,
+            ChildOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+            PatternNode::Alternative,
+            alt.span,
+            zero,
+        );
+        let term_ctx = nested(child_ctx, alt_id, PatternParentKind::Other);
+        for (term_idx, term) in alt.body.iter().enumerate() {
+            walk_term(
+                term,
+                term_ctx,
+                ChildOrdinal::from(u32::try_from(term_idx).unwrap_or(u32::MAX)),
+                elements,
+            );
+        }
+    }
+}
+
+/// Flattens one transparent `Term` wrapper in pre-order.
+fn walk_term(
+    term: &Term<'_>,
+    context: PatternParent,
+    ordinal: ChildOrdinal,
+    elements: &mut Vec<PatternElementFact>,
+) {
+    let zero = Integer::from(0_i64);
+    let zero_ord = ChildOrdinal::from(0_u32);
+    let group = match term {
+        Term::LookAroundAssertion(it) => {
+            Some((PatternNode::LookAroundAssertion, it.span, &it.body))
+        }
+        Term::CapturingGroup(it) => Some((PatternNode::CapturingGroup, it.span, &it.body)),
+        Term::IgnoreGroup(it) => Some((PatternNode::IgnoreGroup, it.span, &it.body)),
+        Term::BoundaryAssertion(_)
+        | Term::Quantifier(_)
+        | Term::Character(_)
+        | Term::Dot(_)
+        | Term::CharacterClassEscape(_)
+        | Term::UnicodePropertyEscape(_)
+        | Term::CharacterClass(_)
+        | Term::IndexedReference(_)
+        | Term::NamedReference(_) => None,
+    };
+    if let Some((kind, span, body)) = group {
+        let id = push_element(elements, context, ordinal, kind, span, zero);
+        walk_disjunction(
+            body,
+            nested(context, id, PatternParentKind::Other),
+            zero_ord,
+            elements,
+        );
+        return;
+    }
+    let (leaf_kind, leaf_span, leaf_value) = match term {
+        Term::LookAroundAssertion(_) | Term::CapturingGroup(_) | Term::IgnoreGroup(_) => return,
+        Term::Quantifier(it) => {
+            let id = push_element(
+                elements,
+                context,
+                ordinal,
+                PatternNode::Quantifier,
+                it.span,
+                zero,
+            );
+            walk_term(
+                &it.body,
+                nested(context, id, PatternParentKind::Other),
+                zero_ord,
+                elements,
+            );
+            return;
+        }
+        Term::CharacterClass(it) => {
+            walk_character_class(it, context, ordinal, elements);
+            return;
+        }
+        Term::BoundaryAssertion(it) => (PatternNode::BoundaryAssertion, it.span, zero),
+        Term::Character(it) => (
+            PatternNode::Character,
+            it.span,
+            Integer::from(i64::from(it.value)),
+        ),
+        Term::Dot(it) => (PatternNode::Dot, it.span, zero),
+        Term::CharacterClassEscape(it) => (PatternNode::CharacterClassEscape, it.span, zero),
+        Term::UnicodePropertyEscape(it) => (PatternNode::UnicodePropertyEscape, it.span, zero),
+        Term::IndexedReference(it) => (
+            PatternNode::IndexedReference,
+            it.span,
+            Integer::from(i64::from(it.index)),
+        ),
+        Term::NamedReference(it) => (PatternNode::NamedReference, it.span, zero),
+    };
+    let _id = push_element(elements, context, ordinal, leaf_kind, leaf_span, leaf_value);
+}
+
+/// Flattens a `ClassStringDisjunction` (`\q{...}`) inside a character class in pre-order.
+fn walk_class_strings(
+    disj: &ClassStringDisjunction<'_>,
+    context: PatternParent,
+    ordinal: ChildOrdinal,
+    elements: &mut Vec<PatternElementFact>,
+) {
+    let zero = Integer::from(0_i64);
+    let disj_id = push_element(
+        elements,
+        context,
+        ordinal,
+        PatternNode::ClassStringDisjunction,
+        disj.span,
+        zero,
+    );
+    let disj_ctx = nested(context, disj_id, PatternParentKind::Other);
+    for (str_idx, string) in disj.body.iter().enumerate() {
+        let str_id = push_element(
+            elements,
+            disj_ctx,
+            ChildOrdinal::from(u32::try_from(str_idx).unwrap_or(u32::MAX)),
+            PatternNode::ClassString,
+            string.span,
+            zero,
+        );
+        let str_ctx = nested(disj_ctx, str_id, PatternParentKind::Other);
+        for (ch_idx, ch) in string.body.iter().enumerate() {
+            let _ch = push_element(
+                elements,
+                str_ctx,
+                ChildOrdinal::from(u32::try_from(ch_idx).unwrap_or(u32::MAX)),
+                PatternNode::Character,
+                ch.span,
+                Integer::from(i64::from(ch.value)),
+            );
+        }
+    }
+}
+
+/// Flattens a `CharacterClass` and its transparent `CharacterClassContents` children in pre-order.
+fn walk_character_class(
+    class: &CharacterClass<'_>,
+    context: PatternParent,
+    ordinal: ChildOrdinal,
+    elements: &mut Vec<PatternElementFact>,
+) {
+    let zero = Integer::from(0_i64);
+    let id = push_element(
+        elements,
+        context,
+        ordinal,
+        PatternNode::CharacterClass,
+        class.span,
+        zero,
+    );
+    let child_ctx = nested(context, id, PatternParentKind::Other);
+    for (idx, item) in class.body.iter().enumerate() {
+        let item_ord = ChildOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX));
+        let (kind, span, value) = match item {
+            CharacterClassContents::CharacterClassRange(range) => {
+                let range_id = push_element(
+                    elements,
+                    child_ctx,
+                    item_ord,
+                    PatternNode::CharacterClassRange,
+                    range.span,
+                    zero,
+                );
+                let range_ctx = nested(child_ctx, range_id, PatternParentKind::Range);
+                let _min = push_element(
+                    elements,
+                    range_ctx,
+                    ChildOrdinal::from(0_u32),
+                    PatternNode::Character,
+                    range.min.span,
+                    Integer::from(i64::from(range.min.value)),
+                );
+                let _max = push_element(
+                    elements,
+                    range_ctx,
+                    ChildOrdinal::from(1_u32),
+                    PatternNode::Character,
+                    range.max.span,
+                    Integer::from(i64::from(range.max.value)),
+                );
+                continue;
+            }
+            CharacterClassContents::NestedCharacterClass(nested_class) => {
+                walk_character_class(nested_class, child_ctx, item_ord, elements);
+                continue;
+            }
+            CharacterClassContents::ClassStringDisjunction(disj) => {
+                walk_class_strings(disj, child_ctx, item_ord, elements);
+                continue;
+            }
+            CharacterClassContents::CharacterClassEscape(it) => {
+                (PatternNode::CharacterClassEscape, it.span, zero)
+            }
+            CharacterClassContents::UnicodePropertyEscape(it) => {
+                (PatternNode::UnicodePropertyEscape, it.span, zero)
+            }
+            CharacterClassContents::Character(it) => (
+                PatternNode::Character,
+                it.span,
+                Integer::from(i64::from(it.value)),
+            ),
+        };
+        let _id = push_element(elements, child_ctx, item_ord, kind, span, value);
+    }
 }
 
 /// Decodes the token at `token_pos` from `decoded`, if present.
@@ -354,90 +647,6 @@ fn parse_carrier<'a>(
     })
 }
 
-/// Open pattern element frame used while collecting synthetic `PatternElementFact`s in pre-order.
-struct OpenPatternFrame {
-    /// Synthetic position of the open pattern element.
-    id: Position,
-    /// Whether this open element is a `CharacterClassRange`.
-    parent_kind: PatternParentKind,
-    /// Next direct child ordinal to assign.
-    next_ordinal: ChildOrdinal,
-}
-
-/// Visits a parsed `oxc_regular_expression::ast::Pattern` and appends `PatternElementFact`s in
-/// exact pre-order with synthetic positions starting at `base`.
-struct PatternElementCollector<'out> {
-    /// Carrier literal position in `FileColumns`.
-    carrier: Position,
-    /// Starting synthetic position (`PATTERN_ELEMENT_BASE`).
-    base: Position,
-    /// Destination flat pre-order element buffer.
-    elements: &'out mut Vec<PatternElementFact>,
-    /// Stack of currently open ancestor pattern elements.
-    open: Vec<OpenPatternFrame>,
-}
-
-impl<'a> Visit<'a> for PatternElementCollector<'_> {
-    fn enter_node(&mut self, kind: RegExpAstKind<'a>) {
-        let Some(node) = pattern_node(kind) else {
-            return;
-        };
-        let id = Position::from(
-            u32::from(self.base)
-                .saturating_add(u32::try_from(self.elements.len()).unwrap_or(u32::MAX)),
-        );
-        let (parent, parent_kind, ordinal, nesting) = if let Some(top) = self.open.last_mut() {
-            let ord = top.next_ordinal;
-            top.next_ordinal = ChildOrdinal::from(u32::from(ord).saturating_add(1_u32));
-            (top.id, top.parent_kind, ord, PatternNesting::Nested)
-        } else {
-            (
-                self.carrier,
-                PatternParentKind::Other,
-                ChildOrdinal::from(0_u32),
-                PatternNesting::Root,
-            )
-        };
-        let value = Integer::from(if let RegExpAstKind::Character(character) = kind {
-            i64::from(character.value)
-        } else if let RegExpAstKind::IndexedReference(reference) = kind {
-            i64::from(reference.index)
-        } else {
-            0_i64
-        });
-        let span = kind.span();
-        self.elements.push(PatternElementFact {
-            id,
-            carrier: self.carrier,
-            parent,
-            ordinal,
-            kind: node,
-            span: ByteSpan {
-                start: Offset::from(span.start),
-                end: Offset::from(span.end),
-            },
-            value,
-            parent_kind,
-            nesting,
-        });
-        self.open.push(OpenPatternFrame {
-            id,
-            parent_kind: if node == PatternNode::CharacterClassRange {
-                PatternParentKind::Range
-            } else {
-                PatternParentKind::Other
-            },
-            next_ordinal: ChildOrdinal::from(0_u32),
-        });
-    }
-
-    fn leave_node(&mut self, kind: RegExpAstKind<'a>) {
-        if pattern_node(kind).is_some() {
-            let _popped = self.open.pop();
-        }
-    }
-}
-
 /// Scans `tree` for regex carriers, parses each with `oxc_regular_expression`, and populates `out`.
 fn collect_patterns(
     source: NameText<'_>,
@@ -457,7 +666,6 @@ fn collect_patterns(
     carriers.sort_unstable_by_key(|carrier| carrier.host);
     let base = Position::from(PATTERN_ELEMENT_BASE);
     let allocator = Allocator::default();
-    let mut open = Vec::with_capacity(16_usize);
     for carrier in &carriers {
         let Some(read) = parse_carrier(&allocator, source, carrier) else {
             continue;
@@ -475,15 +683,7 @@ fn collect_patterns(
         };
         match &read.outcome {
             PatternOutcome::Parsed(pattern) => {
-                open.clear();
-                let mut collector = PatternElementCollector {
-                    carrier: carrier.host,
-                    base,
-                    elements: &mut out.elements,
-                    open: std::mem::take(&mut open),
-                };
-                collector.visit_pattern(pattern);
-                open = collector.open;
+                walk_pattern(pattern, carrier.host, base, &mut out.elements);
             }
             PatternOutcome::Refused { message, place } => {
                 fact.flag_status = if place

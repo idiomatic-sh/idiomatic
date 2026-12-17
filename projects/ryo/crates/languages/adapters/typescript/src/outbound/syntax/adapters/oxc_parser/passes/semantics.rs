@@ -2,9 +2,9 @@
 //! `FileColumns` positions.
 use super::super::schemas;
 use super::super::types::{DraftRedeclaration, DraftReference, FlowDraft, IdentPlace, OxcBuffers};
-use super::SyntaxOxcPassReader;
 use super::arena;
 use super::projection;
+use super::{SemanticState, SyntaxOxcPassReader, VisitorSession};
 use crate::domain::bindings::constants::{READ_WRITE, TYPE, VALUE, WRITE};
 use crate::domain::file_view::types::{
     DiagnosticMessage, RedeclarationFact, ReferenceFact, ScriptInput, SemanticDiagnostic,
@@ -13,12 +13,11 @@ use crate::domain::file_view::types::{
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::Program;
 use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
-use oxc_semantic::{Scoping, SemanticBuilder, SemanticBuilderReturn};
+use oxc_semantic::{SemanticBuilder, SemanticBuilderReturn};
 use oxc_span::Span;
 use ryo_language::ByteSpan;
 use ryo_language::Element;
@@ -56,19 +55,7 @@ fn resolve_ident_position(
     }
 }
 
-/// AST visitor collecting lazy `ReferenceFact` and `RedeclarationFact` entries from `Scoping`.
-struct SemanticCollector<'s, 't, 'out> {
-    /// Finalized file tree for shorthand disambiguation.
-    tree: &'t FileColumns,
-    /// All `Node::Identifier` and `Node::JSXIdentifier` positions sorted stably by `span.start`.
-    sorted_idents: &'t [IdentPlace],
-    /// Computed `oxc_semantic::Scoping`.
-    scoping: &'s Scoping,
-    /// Output semantic facts container.
-    out: &'out mut SemanticFacts,
-}
-
-impl<'a> Visit<'a> for SemanticCollector<'_, '_, '_> {
+impl<'a> Visit<'a> for SemanticState<'_, '_, '_> {
     fn enter_node(&mut self, kind: AstKind<'a>) {
         if let AstKind::IdentifierReference(identifier_ref) = kind
             && let Some(id) = identifier_ref.reference_id.get()
@@ -169,93 +156,19 @@ pub(in super::super) fn draft_semantics_from_nodes(
     }
 }
 
-/// Extracts `SemanticFacts` from an already-computed `SemanticBuilderReturn`, reusing `sorted_idents`.
-pub(in super::super) fn populate_semantics_from_return(
-    readable: NameText<'_>,
-    program: &Program<'_>,
-    semantic: &SemanticBuilderReturn<'_>,
-    tree: &FileColumns,
-    sorted_idents: &mut Vec<IdentPlace>,
-    out: &mut SemanticFacts,
-) {
-    out.references.clear();
-    out.redeclarations.clear();
-    out.diagnostics.clear();
-    let readable_bytes = u32::try_from(<&str>::from(readable).len()).unwrap_or(u32::MAX);
-    for diagnostic in &semantic.diagnostics {
-        let span = diagnostic
-            .labels
-            .as_slice()
-            .first()
-            .map_or(Span::new(0_u32, readable_bytes), |label| {
-                Span::new(label.offset(), label.offset().saturating_add(label.len()))
-            });
-        out.diagnostics.push(SemanticDiagnostic {
-            span: ByteSpan {
-                start: Offset::from(span.start),
-                end: Offset::from(span.end),
-            },
-            message: DiagnosticMessage(diagnostic.to_string()),
-        });
-    }
-    sorted_idents.clear();
-    let id_positions = &tree[syntax_types::kind_bits(Kind::Node(Node::Identifier))];
-    let jsx_positions = &tree[syntax_types::kind_bits(Kind::Node(Node::JSXIdentifier))];
-    let needed = id_positions.len().saturating_add(jsx_positions.len());
-    if sorted_idents.capacity() < needed {
-        sorted_idents.reserve(needed);
-    }
-    for &at in id_positions.iter().chain(jsx_positions.iter()) {
-        sorted_idents.push(IdentPlace {
-            start: Element::from((tree, at)).span.start,
-            at,
-        });
-    }
-    // Stable sort preserves exact preorder ties for shorthand properties and specifiers.
-    sorted_idents.sort_by_key(|entry| entry.start);
-    let scoping = semantic.semantic.scoping();
-    let mut collector = SemanticCollector {
-        tree,
-        sorted_idents,
-        scoping,
-        out,
-    };
-    collector.visit_program(program);
-    out.references.sort_unstable_by_key(|entry| entry.at);
-    out.redeclarations.sort_unstable_by_key(|entry| entry.at);
-}
-
-/// Lazily computes `oxc_semantic` binding facts and semantic early errors without CFG construction.
-pub(in super::super) fn collect_semantics(
-    readable: NameText<'_>,
-    script: ScriptInput<'_>,
-    tree: &FileColumns,
-    allocator: &Allocator,
-    sorted_idents: &mut Vec<IdentPlace>,
-    out: &mut SemanticFacts,
-) {
-    let source_str = <&str>::from(readable);
-    let source_type = schemas::source_type_of(script.dialect);
-    let parsed = Parser::new(allocator, source_str, source_type)
-        .with_options(schemas::parse_options())
-        .parse();
-    let semantic = SemanticBuilder::new()
-        .with_check_syntax_error(true)
-        .with_build_nodes(false)
-        .with_cfg(false)
-        .build(&parsed.program);
-    populate_semantics_from_return(
-        readable,
-        &parsed.program,
-        &semantic,
-        tree,
-        sorted_idents,
-        out,
-    );
-}
-
 /// The Oxc adapter's semantics pass over one file.
 pub(in super::super) trait SemanticAnalysisServicePort {
+    /// Extracts `SemanticFacts` from an already-computed `SemanticBuilderReturn`, reusing `sorted_idents`.
+    fn populate_semantics(
+        &self,
+        readable: NameText<'_>,
+        program: &Program<'_>,
+        semantic: &SemanticBuilderReturn<'_>,
+        tree: &FileColumns,
+        sorted_idents: &mut Vec<IdentPlace>,
+        out: &mut SemanticFacts,
+    );
+
     /// Perform the on-demand standalone semantic pass, including buffers recycling.
     fn semantic_facts(
         &self,
@@ -266,7 +179,67 @@ pub(in super::super) trait SemanticAnalysisServicePort {
     );
 }
 
-impl<I: Instruments, T: Trees> SemanticAnalysisServicePort for SyntaxOxcPassReader<'_, I, T> {
+impl<I: Instruments, T: Trees> SemanticAnalysisServicePort for SyntaxOxcPassReader<'_, I, T>
+where
+    Self: VisitorSession,
+{
+    fn populate_semantics(
+        &self,
+        readable: NameText<'_>,
+        program: &Program<'_>,
+        semantic: &SemanticBuilderReturn<'_>,
+        tree: &FileColumns,
+        sorted_idents: &mut Vec<IdentPlace>,
+        out: &mut SemanticFacts,
+    ) {
+        out.references.clear();
+        out.redeclarations.clear();
+        out.diagnostics.clear();
+        let readable_bytes = u32::try_from(<&str>::from(readable).len()).unwrap_or(u32::MAX);
+        for diagnostic in &semantic.diagnostics {
+            let span = diagnostic
+                .labels
+                .as_slice()
+                .first()
+                .map_or(Span::new(0_u32, readable_bytes), |label| {
+                    Span::new(label.offset(), label.offset().saturating_add(label.len()))
+                });
+            out.diagnostics.push(SemanticDiagnostic {
+                span: ByteSpan {
+                    start: Offset::from(span.start),
+                    end: Offset::from(span.end),
+                },
+                message: DiagnosticMessage(diagnostic.to_string()),
+            });
+        }
+        sorted_idents.clear();
+        let id_positions = &tree[syntax_types::kind_bits(Kind::Node(Node::Identifier))];
+        let jsx_positions = &tree[syntax_types::kind_bits(Kind::Node(Node::JSXIdentifier))];
+        let needed = id_positions.len().saturating_add(jsx_positions.len());
+        if sorted_idents.capacity() < needed {
+            sorted_idents.reserve(needed);
+        }
+        for &at in id_positions.iter().chain(jsx_positions.iter()) {
+            sorted_idents.push(IdentPlace {
+                start: Element::from((tree, at)).span.start,
+                at,
+            });
+        }
+        // Stable sort preserves exact preorder ties for shorthand properties and specifiers.
+        sorted_idents.sort_by_key(|entry| entry.start);
+        let scoping = semantic.semantic.scoping();
+        let mut visitor = <Self as VisitorSession>::Semantic::from((
+            tree,
+            sorted_idents.as_slice(),
+            scoping,
+            out,
+        ));
+        visitor.visit_program(program);
+        drop(visitor);
+        out.references.sort_unstable_by_key(|entry| entry.at);
+        out.redeclarations.sort_unstable_by_key(|entry| entry.at);
+    }
+
     fn semantic_facts(
         &self,
         script: ScriptInput<'_>,
@@ -280,14 +253,27 @@ impl<I: Instruments, T: Trees> SemanticAnalysisServicePort for SyntaxOxcPassRead
             stringify!(SyntaxOxcPassReader.semantic_facts)
         )));
         let allocator = arena::take_allocator(buffers);
-        collect_semantics(
-            self.source.readable_text(script.text).0,
-            script,
+        let readable = self.source.readable_text(script.text).0;
+        let source_str = <&str>::from(readable);
+        let source_type = schemas::source_type_of(script.dialect);
+        let parsed = Parser::new(&allocator, source_str, source_type)
+            .with_options(schemas::parse_options())
+            .parse();
+        let semantic = SemanticBuilder::new()
+            .with_check_syntax_error(true)
+            .with_build_nodes(false)
+            .with_cfg(false)
+            .build(&parsed.program);
+        self.populate_semantics(
+            readable,
+            &parsed.program,
+            &semantic,
             tree,
-            &allocator,
             &mut buffers.sorted_idents,
             out,
         );
+        drop(semantic);
+        drop(parsed);
         arena::return_allocator(buffers, allocator);
         arena::clear_and_shrink_sorted_idents(buffers);
         self.instruments.leave(mark, &[]);

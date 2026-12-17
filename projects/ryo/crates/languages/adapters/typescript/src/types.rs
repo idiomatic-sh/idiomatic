@@ -53,5 +53,14 @@ pub(crate) struct ProjectPorts<Npm, Pnpm, Bun, Config, N, M, P, C, L, X, F> {
     pub(crate) files: F,
 }
 
+/// Collaborators lent together when extracting per-file project notes.
+#[derive(Debug)]
+pub(crate) struct WalkNotes<N, F> {
+    /// Extract file facts using the linked provider's instruments.
+    pub(crate) facts: F,
+    /// Encode the extracted facts.
+    pub(crate) codec: N,
+}
+
 /// Dispatch manifest readers for the TypeScript project model.
 pub(crate) struct TypeScriptManifests;

@@ -127,7 +127,11 @@ where
                     continue;
                 };
                 let name = reader.names.identifier(file, &mut words, written);
-                let index = bindings.indexed(file, &file.model.bindings);
+                {
+                    let mut index = file.model.bindings.borrow_mut();
+                    bindings.indexed(file, &mut index);
+                }
+                let index = file.model.bindings.borrow();
                 let Some(definition) = bindings.declaration(file, &index, written) else {
                     continue;
                 };

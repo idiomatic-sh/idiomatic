@@ -7,7 +7,7 @@ use super::super::types::{
 use super::SyntaxOxcWriterReader;
 use super::arena;
 use crate::domain::fields::types::{ChildFamily, ChildIndex};
-use crate::domain::file_view::types::{DecodedEntry, SiblingHandle, TokenOrdinal, WalkBuffers};
+use crate::domain::file_view::types::{DecodedEntry, SiblingHandle, TokenOrdinal};
 use crate::domain::numbered_fields::interface::NumberedFieldsServicePort;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
@@ -59,23 +59,9 @@ impl<I, T, R, D, Tree: TreeRead> SyntaxOxcWriterReader<'_, I, T, R, D, Tree> {
     }
 }
 
-/// Mutable traversal state threaded through `write_numbered` without extra arguments.
-struct WriteState<'src, 'b, 'buf, F, Tree, D> {
-    /// Number formatter chosen for the current worker.
-    decoder: &'buf D,
-    /// Field classifier for this file.
-    roles: &'buf F,
-    /// Count of tokens written so far.
-    tokens: TokenOrdinal,
-    /// File source text for token spellings.
-    source: NameText<'src>,
-    /// Reusable sibling stacks and decoded token store.
-    buffers: &'buf mut WalkBuffers,
-    /// Borrowed tree writer.
-    builder: &'b mut Tree,
-}
-
-impl<F: NumberedFieldsServicePort, Tree: TreeRead, D: Decoded> WriteState<'_, '_, '_, F, Tree, D> {
+impl<I, T, R: NumberedFieldsServicePort, D: Decoded, Tree: TreeRead>
+    SyntaxOxcWriterReader<'_, I, T, R, D, Tree>
+{
     /// Writes all linked properties on a node directly into `builder`.
     fn write_properties(&mut self, arena: &FlatArena, mut prop_idx: PropIndex) {
         let mut float_buf = FloatBuffer::default();
@@ -104,13 +90,19 @@ impl<F: NumberedFieldsServicePort, Tree: TreeRead, D: Decoded> WriteState<'_, '_
     }
 
     /// Writes one leaf handle into `self.builder` and records any decoded spelling.
-    fn write_leaf(&mut self, arena: &FlatArena, leaf_idx: LeafIndex, field: FieldCode) {
+    fn write_leaf(
+        &mut self,
+        arena: &FlatArena,
+        leaf_idx: LeafIndex,
+        field: FieldCode,
+        tokens: &mut TokenOrdinal,
+    ) {
         let Some(&leaf) = arena::leaf_at(arena, leaf_idx) else {
             return;
         };
         let (start, end) = (Offset::from(leaf.span.start), Offset::from(leaf.span.end));
         if leaf.decoded.0 == NO_INDEX {
-            self.tokens = TokenOrdinal(self.tokens.0.saturating_add(1_u32));
+            *tokens = TokenOrdinal(tokens.0.saturating_add(1_u32));
             self.builder
                 .token(syntax_types::kind_bits(leaf.kind), field, start, end);
         } else if let Some(&range) = arena
@@ -124,11 +116,11 @@ impl<F: NumberedFieldsServicePort, Tree: TreeRead, D: Decoded> WriteState<'_, '_
             let to =
                 Offset::from(u32::try_from(self.buffers.decoded.texts.0.len()).unwrap_or(u32::MAX));
             self.buffers.decoded.places.push(DecodedEntry {
-                token: self.tokens,
+                token: *tokens,
                 start: from,
                 end: to,
             });
-            self.tokens = TokenOrdinal(self.tokens.0.saturating_add(1_u32));
+            *tokens = TokenOrdinal(tokens.0.saturating_add(1_u32));
             self.builder
                 .token(syntax_types::kind_bits(leaf.kind), field, start, end);
         } else {
@@ -137,10 +129,17 @@ impl<F: NumberedFieldsServicePort, Tree: TreeRead, D: Decoded> WriteState<'_, '_
     }
 
     /// Writes the standard tree into the numbered file tree, reusing flat sibling stacks so zero Vecs are allocated per node.
-    fn write_numbered(&mut self, arena: &FlatArena, handle: PieceHandle, field: FieldCode) {
+    fn write_numbered(
+        &mut self,
+        arena: &FlatArena,
+        handle: PieceHandle,
+        field: FieldCode,
+        source: NameText<'_>,
+        tokens: &mut TokenOrdinal,
+    ) {
         let node_idx = match arena::piece_ref(handle) {
             Some(PieceRef::Leaf(leaf_idx)) => {
-                self.write_leaf(arena, leaf_idx, field);
+                self.write_leaf(arena, leaf_idx, field, tokens);
                 return;
             }
             Some(PieceRef::Node(node_idx)) => node_idx,
@@ -151,7 +150,7 @@ impl<F: NumberedFieldsServicePort, Tree: TreeRead, D: Decoded> WriteState<'_, '_
         };
         let (start, end) = (Offset::from(node.span.start), Offset::from(node.span.end));
         let Kind::Node(holder) = node.kind else {
-            self.tokens = TokenOrdinal(self.tokens.0.saturating_add(1_u32));
+            *tokens = TokenOrdinal(tokens.0.saturating_add(1_u32));
             self.builder
                 .token(syntax_types::kind_bits(node.kind), field, start, end);
             return;
@@ -203,12 +202,12 @@ impl<F: NumberedFieldsServicePort, Tree: TreeRead, D: Decoded> WriteState<'_, '_
                         .sibling_ends
                         .get(kind_base..)
                         .unwrap_or_default(),
-                    source: self.source,
+                    source,
                 };
                 FieldCode::from(self.roles.field_of_child(&family, ChildIndex(at)))
             };
             if let Some(&raw) = self.buffers.sibling_pieces.get(piece_base + at) {
-                self.write_numbered(arena, PieceHandle(raw.0), role);
+                self.write_numbered(arena, PieceHandle(raw.0), role, source, tokens);
             }
         }
         self.buffers.sibling_kinds.truncate(kind_base);
@@ -236,15 +235,14 @@ where
             stringify!(::),
             stringify!(SyntaxOxcWriterReader.write_tree)
         )));
-        let mut state = WriteState {
-            decoder: self.decoder,
-            tokens: TokenOrdinal(0_u32),
-            roles: self.roles,
+        let mut tokens = TokenOrdinal(0_u32);
+        self.write_numbered(
+            arena,
+            arena::node_handle(root),
+            FieldCode::from(0_u16),
             source,
-            buffers: self.buffers,
-            builder: self.builder,
-        };
-        state.write_numbered(arena, arena::node_handle(root), FieldCode::from(0_u16));
+            &mut tokens,
+        );
         self.instruments.leave(mark, &[]);
     }
 }

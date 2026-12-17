@@ -1,25 +1,32 @@
 //! Low-level flat-arena operations: handle decoding, intrusive child/property lists, and pooled text slicing.
 use super::super::constants::{
-    ALLOCATOR_RETAIN_BYTES, ARENA_RETAIN_ITEMS, ARENA_RETAIN_TEXT_BYTES, LEAF_TAG, NO_INDEX,
+    ALLOCATOR_RETAIN_BYTES, ARENA_RETAIN_ITEMS, ARENA_RETAIN_TEXT_BYTES, IMPORT_OPTIONS_KEY,
+    LEAF_TAG, NO_INDEX,
 };
 use super::super::types::{
     ArenaCapacity, ChildRange, ChildSpan, CollectDecoded, DecodedIndex, FlatArena, FlatLeaf,
     FlatNode, FlatProp, LeafIndex, NodeIndex, OxcBuffers, OxcDecoded, PieceHandle, PieceRef,
     PropIndex, PropValue, RawLeaf, ScratchHandles, SemanticNodeIndex, TextPool, TextRange,
-    TrackNodes, VisitorStack,
+    TrackNodes, VisitDepth,
 };
-use super::SyntaxOxcPassReader;
+use super::{ArenaState, SyntaxOxcPassReader, VisitorSession};
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::SiblingHandle;
+use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
 use oxc_allocator::Allocator;
+use oxc_ast::AstKind;
+use oxc_ast::ast::Program;
 use oxc_ast_visit::Visit as _;
 use oxc_parser::ParserReturn;
-use oxc_span::Span;
+use oxc_span::{GetSpan as _, Span};
 use ryo_language::Count;
 use ryo_language::Instruments;
 use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::PropertyId;
+use std::cmp::Reverse;
 
 /// Converts an AST `NodeIndex` into a `PieceHandle`.
 pub(in super::super) const fn node_handle(index: NodeIndex) -> PieceHandle {
@@ -409,52 +416,204 @@ pub(in super::super) fn release(buffers: &mut OxcBuffers) {
     clear_and_shrink_leaf_scratch(buffers);
     clear_and_shrink_lazy_scratch(buffers);
 }
-/// Creates a projection stack backed by reused `arena`/`decoded` storage and buffers handles.
-pub(in super::super) fn visitor_stack<'buf>(
-    track_nodes: TrackNodes,
-    collect_decoded: CollectDecoded,
-    capacity: ArenaCapacity,
-    arena: &'buf mut FlatArena,
-    decoded: &'buf mut Vec<OxcDecoded>,
-    buffers: &'buf mut ScratchHandles<'_>,
-) -> VisitorStack<'buf> {
-    let node_cap = usize::from(capacity.nodes);
-    let token_count = usize::from(capacity.tokens);
-    let source_bytes = usize::from(capacity.source_bytes);
-    arena.nodes.clear();
-    if arena.nodes.capacity() < node_cap {
-        arena.nodes.reserve(node_cap);
+/// Stably sorts `piece`'s child list by `(start, Reverse(end))` reusing `buffers`.
+fn sort_children(arena: &mut FlatArena, piece: NodeIndex, buffers: &mut Vec<SiblingHandle>) {
+    let Some(range) = node_at(arena, piece).map(|node| ChildRange {
+        first: node.first_child,
+        last: node.last_child,
+    }) else {
+        return;
+    };
+    if range.first.0 == NO_INDEX || range.first == range.last {
+        return;
     }
-    arena.leaves.clear();
-    arena.properties.clear();
-    if collect_decoded == CollectDecoded::Yes && arena.properties.capacity() < 4_usize {
-        arena.properties.reserve(4_usize);
+    let second = next_sibling(arena, range.first);
+    if second == range.last {
+        let first_span = span_of(arena, range.first);
+        let second_span = span_of(arena, second);
+        if (second_span.start, Reverse(second_span.end))
+            < (first_span.start, Reverse(first_span.end))
+        {
+            set_next_sibling(arena, second, range.first);
+            set_next_sibling(arena, range.first, PieceHandle(NO_INDEX));
+            if let Some(node) = node_at_mut(arena, piece) {
+                node.first_child = second;
+                node.last_child = range.first;
+            }
+        }
+        return;
     }
-    arena.text_pool.0.clear();
-    if collect_decoded == CollectDecoded::Yes && arena.text_pool.0.capacity() < source_bytes {
-        arena.text_pool.0.reserve(source_bytes);
+    buffers.clear();
+    let mut cur = range.first;
+    while cur.0 != NO_INDEX {
+        buffers.push(SiblingHandle(cur.0));
+        cur = next_sibling(arena, cur);
     }
-    arena.decoded_ranges.clear();
-    if collect_decoded == CollectDecoded::Yes && arena.decoded_ranges.capacity() < token_count {
-        arena.decoded_ranges.reserve(token_count);
+    buffers.sort_by_key(|&handle| {
+        let span = span_of(arena, PieceHandle(handle.0));
+        (span.start, Reverse(span.end))
+    });
+    for pair in buffers.windows(2) {
+        if let [left, right] = *pair {
+            set_next_sibling(arena, PieceHandle(left.0), PieceHandle(right.0));
+        }
     }
-    arena.node_ids.clear();
-    if track_nodes == TrackNodes::Yes && arena.node_ids.capacity() < node_cap {
-        arena.node_ids.reserve(node_cap);
+    if let (Some(&new_first), Some(&new_last)) = (buffers.first(), buffers.last()) {
+        set_next_sibling(arena, PieceHandle(new_last.0), PieceHandle(NO_INDEX));
+        if let Some(node) = node_at_mut(arena, piece) {
+            node.first_child = PieceHandle(new_first.0);
+            node.last_child = PieceHandle(new_last.0);
+        }
     }
-    decoded.clear();
-    if collect_decoded == CollectDecoded::Yes && decoded.capacity() < token_count {
-        decoded.reserve(token_count);
+    buffers.clear();
+}
+
+impl ArenaState<'_> {
+    /// Postpone closing the node until the typed visitor has normalized it.
+    pub(in super::super) fn defer(&mut self) -> Option<VisitDepth> {
+        self.deferred.replace(VisitDepth(self.open.len()))
     }
-    VisitorStack {
-        arena,
-        open: buffers.open,
-        root: None,
-        decoded,
-        deferred: None,
-        sort_scratch: buffers.sibling,
-        track_nodes,
-        collect_decoded,
+
+    /// Restore nesting and return the completed piece for normalization.
+    pub(in super::super) fn finish(&mut self, previous: Option<VisitDepth>) -> Option<NodeIndex> {
+        self.deferred = previous;
+        self.open.pop().map(|piece| NodeIndex(piece.0))
+    }
+
+    /// Preserve source ordering while attaching a completed standard node or transparent wrapper without extra allocation.
+    pub(in super::super) fn attach(&mut self, piece: NodeIndex) {
+        sort_children(self.arena, piece, self.sort_scratch);
+        let Some((kind, children)) = node_at(self.arena, piece).map(|node| {
+            (
+                node.kind,
+                ChildRange {
+                    first: node.first_child,
+                    last: node.last_child,
+                },
+            )
+        }) else {
+            return;
+        };
+        if let Some(&parent) = self.open.last() {
+            let parent = NodeIndex(parent.0);
+            if matches!(kind, Kind::Node(_)) {
+                append_child(self.arena, parent, node_handle(piece));
+            } else {
+                splice_children(self.arena, parent, children);
+            }
+        } else if matches!(kind, Kind::Node(_)) {
+            if self.root.is_none() {
+                *self.root = Some(piece);
+            }
+        } else {
+            let mut cur = children.first;
+            while let Some(target) = piece_ref(cur) {
+                let next = next_sibling(self.arena, cur);
+                if let PieceRef::Node(child_idx) = target
+                    && self.root.is_none()
+                {
+                    *self.root = Some(child_idx);
+                }
+                cur = next;
+            }
+        }
+    }
+
+    /// The meta and the property of a meta property at `span` (`import.meta`, `new.target`).
+    pub(in super::super) fn meta_words(
+        &mut self,
+        span: Span,
+        words: [NameText<'static>; 2],
+    ) -> [NodeIndex; 2] {
+        let [meta, property] = words;
+        let meta_end = span.start + u32::try_from(<&str>::from(meta).len()).unwrap_or(0_u32);
+        let property_start =
+            span.end - u32::try_from(<&str>::from(property).len()).unwrap_or(0_u32);
+        let spans = [
+            Span::new(span.start, meta_end),
+            Span::new(property_start, span.end),
+        ];
+        if self.collect_decoded == CollectDecoded::Yes {
+            for (word, word_span) in words.into_iter().zip(spans) {
+                let range = push_decoded(self.arena, word);
+                self.decoded.push(OxcDecoded {
+                    span: word_span,
+                    range,
+                    token_kind: Token::Identifier,
+                });
+            }
+        }
+        let track_nodes = self.track_nodes;
+        spans.map(|word_span| {
+            alloc_node(
+                self.arena,
+                track_nodes,
+                Kind::Node(Node::Identifier),
+                word_span,
+                PropIndex(NO_INDEX),
+                SemanticNodeIndex(NO_INDEX),
+            )
+        })
+    }
+
+    /// Records parser-decoded spellings for identifiers, private identifiers, templates, and strings.
+    pub(in super::super) fn collect_decoded_for_node(&mut self, kind: AstKind<'_>) {
+        if let Some(value) = kind.identifier_name() {
+            let import_options = value == IMPORT_OPTIONS_KEY
+                && self
+                    .open
+                    .iter()
+                    .rev()
+                    .take(3)
+                    .filter_map(|&idx| node_at(self.arena, NodeIndex(idx.0)).map(|node| node.kind))
+                    .eq([
+                        Kind::Node(Node::Property),
+                        Kind::Node(Node::ObjectExpression),
+                        Kind::Node(Node::TSImportType),
+                    ]);
+            let range = push_decoded(self.arena, NameText::from(value.as_str()));
+            self.decoded.push(OxcDecoded {
+                span: kind.span(),
+                range,
+                token_kind: if import_options {
+                    Token::Keyword
+                } else {
+                    Token::Identifier
+                },
+            });
+        }
+        if let Some(value) = kind.as_private_identifier() {
+            let range = push_decoded(self.arena, NameText::from(value.name.as_str()));
+            self.decoded.push(OxcDecoded {
+                span: value.span,
+                range,
+                token_kind: Token::PrivateIdentifier,
+            });
+        }
+        if let AstKind::TemplateLiteral(template) = kind
+            && template.expressions.is_empty()
+            && !self.open.last().is_some_and(|&idx| {
+                node_at(self.arena, NodeIndex(idx.0))
+                    .is_some_and(|node| node.kind == Kind::Node(Node::TaggedTemplateExpression))
+            })
+            && let [quasi] = template.quasis.as_slice()
+            && let Some(cooked) = &quasi.value.cooked
+        {
+            let range = push_decoded(self.arena, NameText::from(cooked.as_str()));
+            self.decoded.push(OxcDecoded {
+                span: template.span,
+                range,
+                token_kind: Token::Template,
+            });
+        }
+        if let AstKind::StringLiteral(literal) = kind {
+            let range = push_decoded(self.arena, NameText::from(literal.value.as_str()));
+            self.decoded.push(OxcDecoded {
+                span: literal.span,
+                range,
+                token_kind: Token::String,
+            });
+        }
     }
 }
 
@@ -466,16 +625,27 @@ pub(in super::super) trait SyntaxArenaServicePort {
         parsed: &ParserReturn<'_>,
         source: NameText<'_>,
         buffers: &mut OxcBuffers,
-        handles: &mut ScratchHandles<'_>,
+        handles: ScratchHandles<'_>,
+    ) -> NodeIndex;
+
+    /// Project `program` into `buffers.arena` with `TrackNodes::Yes` to record semantic `NodeId`s.
+    fn project_flow_root(
+        &self,
+        program: &Program<'_>,
+        node_count: Count,
+        buffers: &mut OxcBuffers,
     ) -> NodeIndex;
 }
-impl<I: Instruments, T> SyntaxArenaServicePort for SyntaxOxcPassReader<'_, I, T> {
+impl<I: Instruments, T> SyntaxArenaServicePort for SyntaxOxcPassReader<'_, I, T>
+where
+    Self: VisitorSession,
+{
     fn build_arena(
         &self,
         parsed: &ParserReturn<'_>,
         source: NameText<'_>,
         buffers: &mut OxcBuffers,
-        handles: &mut ScratchHandles<'_>,
+        handles: ScratchHandles<'_>,
     ) -> NodeIndex {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
@@ -483,31 +653,63 @@ impl<I: Instruments, T> SyntaxArenaServicePort for SyntaxOxcPassReader<'_, I, T>
             stringify!(SyntaxOxcPassReader.build_arena)
         )));
         let source_str = <&str>::from(source);
-        let root = {
-            let token_count = parsed.tokens.len();
-            let node_cap = token_count
-                .saturating_add(token_count / 2_usize)
-                .saturating_add(16_usize);
-            let mut projection = visitor_stack(
-                TrackNodes::No,
-                CollectDecoded::Yes,
-                ArenaCapacity {
-                    nodes: Count::from(node_cap),
-                    tokens: Count::from(token_count),
-                    source_bytes: Count::from(source_str.len()),
-                },
-                &mut buffers.arena,
-                &mut buffers.decoded,
-                handles,
-            );
-            projection.visit_program(&parsed.program);
-            projection.root.unwrap_or(NodeIndex(0_u32))
-        };
+        let token_count = parsed.tokens.len();
+        let node_cap = token_count
+            .saturating_add(token_count / 2_usize)
+            .saturating_add(16_usize);
+        let mut root = None;
+        let mut visitor = <Self as VisitorSession>::Arena::from((
+            TrackNodes::No,
+            CollectDecoded::Yes,
+            ArenaCapacity {
+                nodes: Count::from(node_cap),
+                tokens: Count::from(token_count),
+                source_bytes: Count::from(source_str.len()),
+            },
+            &mut buffers.arena,
+            &mut buffers.decoded,
+            &mut root,
+            handles,
+        ));
+        visitor.visit_program(&parsed.program);
+        drop(visitor);
+        let root = root.unwrap_or(NodeIndex(0_u32));
         buffers
             .decoded
             .sort_unstable_by_key(|entry| (entry.span.start, entry.span.end));
 
         self.instruments.leave(mark, &[]);
         root
+    }
+
+    fn project_flow_root(
+        &self,
+        program: &Program<'_>,
+        node_count: Count,
+        buffers: &mut OxcBuffers,
+    ) -> NodeIndex {
+        buffers.flow_open.clear();
+        buffers.flow_sibling.clear();
+        let handles = ScratchHandles {
+            open: &mut buffers.flow_open,
+            sibling: &mut buffers.flow_sibling,
+        };
+        let mut root = None;
+        let mut visitor = <Self as VisitorSession>::Arena::from((
+            TrackNodes::Yes,
+            CollectDecoded::No,
+            ArenaCapacity {
+                nodes: Count::from(usize::from(node_count).saturating_add(16_usize)),
+                tokens: Count::from(0_usize),
+                source_bytes: Count::from(0_usize),
+            },
+            &mut buffers.arena,
+            &mut buffers.decoded,
+            &mut root,
+            handles,
+        ));
+        visitor.visit_program(program);
+        drop(visitor);
+        root.unwrap_or(NodeIndex(0_u32))
     }
 }

@@ -61,6 +61,7 @@ fn registration() -> Result<usize, String> {
     let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&registrar.trees).clone();
+    let keys = ryo_language::author::concepts::keys::factory::new(QuietKit);
     let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
         TextRoles {
             dictionaries: words.clone(),
@@ -73,7 +74,7 @@ fn registration() -> Result<usize, String> {
                 ryo_provider_fixtures::cells(observer),
             ),
             relations: FlowRoles {
-                keys: ryo_language::author::concepts::keys::factory::new(observer),
+                keys: keys.clone(),
                 flow_source: wiring::source(observer),
                 decoded: ryo_language::author::concepts::decoded::factory::new(observer),
                 flow_words: ryo_language::author::concepts::flow::factory::new(observer),

@@ -54,7 +54,11 @@ ryo_language::fills! {
             let Some(context) = bindings.context(file, &mut words, at) else {
                 continue;
             };
-            let index = bindings.indexed(file, &file.model.bindings);
+            {
+                let mut index = file.model.bindings.borrow_mut();
+                bindings.indexed(file, &mut index);
+            }
+            let index = file.model.bindings.borrow();
             let candidates = bindings.candidates(file, &index, at);
             let certainty = bindings.certainty(&mut words, candidates);
             for candidate in candidates {

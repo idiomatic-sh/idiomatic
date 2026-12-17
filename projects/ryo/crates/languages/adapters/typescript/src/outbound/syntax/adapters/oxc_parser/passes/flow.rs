@@ -8,7 +8,6 @@ use super::super::types::{
 };
 use super::SyntaxOxcPassReader;
 use super::arena;
-use super::semantics;
 use crate::domain::file_view::types::{
     FlowFacts, FlowInput, FlowScope, RedeclarationFact, ReferenceFact, SemanticFacts, SiblingHandle,
 };
@@ -25,7 +24,6 @@ use ryo_language::FileColumns;
 use ryo_language::FileSummary;
 use ryo_language::Flag;
 use ryo_language::Instruments;
-use ryo_language::NameText;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::author::concepts::flow::types::BlockNumber;
@@ -262,17 +260,25 @@ fn number(block: BlockNodeId) -> BlockNumber {
     BlockNumber::from(u32::try_from(block.index()).unwrap_or(u32::MAX))
 }
 
+/// Outcome of translating lazy CFG node positions against the finalized `FileColumns`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) enum FlowFinalize {
+    /// Every node mapped onto its exact `FileColumns` preorder position.
+    Mapped,
+    /// Node count diverged; caller must fall back to standalone semantics if needed.
+    Diverged,
+}
+
 /// Assigns `FileColumns` preorder positions from `buffers.arena`, releases arena buffers, remaps
 /// drafted flow/semantic records onto `out` / `semantics_target`, and clears lazy buffers.
 pub(in super::super) fn finalize_flow_positions(
-    readable: NameText<'_>,
     input: FlowInput<'_>,
     tree: &FileColumns,
     root: NodeIndex,
     buffers: &mut OxcBuffers,
     out: &mut FlowFacts,
     semantics_target: Option<&mut SemanticFacts>,
-) {
+) -> FlowFinalize {
     buffers.flow_positions.0.clear();
     buffers.flow_positions.0.resize(
         buffers.flow_draft.node_blocks.len(),
@@ -299,20 +305,8 @@ pub(in super::super) fn finalize_flow_positions(
             out.blocks.clear();
             out.edges.clear();
         }
-        if let Some(sem_out) = semantics_target {
-            let fallback_alloc = arena::take_allocator(buffers);
-            semantics::collect_semantics(
-                readable,
-                input.script,
-                tree,
-                &fallback_alloc,
-                &mut buffers.sorted_idents,
-                sem_out,
-            );
-            arena::return_allocator(buffers, fallback_alloc);
-        }
         arena::clear_and_shrink_lazy_scratch(buffers);
-        return;
+        return FlowFinalize::Diverged;
     }
     remap_flow_and_semantics(
         &buffers.flow_positions.0,
@@ -321,6 +315,7 @@ pub(in super::super) fn finalize_flow_positions(
         semantics_target,
     );
     arena::clear_and_shrink_lazy_scratch(buffers);
+    FlowFinalize::Mapped
 }
 
 /// Assigns exact `FileColumns` preorder node positions onto `positions[sem_id]` by walking `arena` in

@@ -66,7 +66,11 @@ ryo_language::fills! {
             let Some(context) = bindings.context(file, &mut words, at) else {
                 continue;
             };
-            let index = bindings.indexed(file, &file.model.bindings);
+            {
+                let mut index = file.model.bindings.borrow_mut();
+                bindings.indexed(file, &mut index);
+            }
+            let index = file.model.bindings.borrow();
             let state = bindings.state(file, &mut words, &index, at);
             rows.write(Row {
                 reference: owner.views.node_cell(file, at),

@@ -1,7 +1,7 @@
 //! Bind TypeScript's selected worker ports.
 use super::readers::fills::interface::EmbeddedReadersServicePort;
 use super::readers::fills::interface::FillsServicePort;
-use super::use_case::{WalkNotes, WalkPorts, WalkProviderService};
+use super::use_case::{WalkPorts, WalkProviderService};
 use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::fact_notes::interface::FactNotesServicePort;
 use crate::domain::fields::interface::FieldsServicePort;
@@ -12,6 +12,7 @@ use crate::inbound::use_cases::walk::readers::fills::interface::ReaderVocabulary
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use crate::types::WalkNotes;
 use ryo_language::Instruments;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;

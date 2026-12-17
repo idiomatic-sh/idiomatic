@@ -1,7 +1,9 @@
 //! Bind the selected inputs to the `oxc_parser` syntax adapter.
 use super::adapter::SyntaxOxcParserAdapter;
 use super::adapter::{ParserSession, SyntaxOxcParserReader, WriterSession};
-use super::passes::{SyntaxOxcPassReader, SyntaxOxcWriterReader};
+use super::passes::{
+    ArenaState, SemanticState, SyntaxOxcPassReader, SyntaxOxcWriterReader, VisitorSession,
+};
 use super::types::OxcBuffers;
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::numbered_fields::interface::NumberedFieldsServicePort;
@@ -44,4 +46,8 @@ impl<Tree, I, T, F, R, D> WriterSession for SyntaxOxcParserReader<'_, Tree, I, T
         = SyntaxOxcWriterReader<'a, I, T, R, D, Tree>
     where
         Self: 'a;
+}
+impl<I, T> VisitorSession for SyntaxOxcPassReader<'_, I, T> {
+    type Arena<'buf> = ArenaState<'buf>;
+    type Semantic<'s, 't, 'out> = SemanticState<'s, 't, 'out>;
 }

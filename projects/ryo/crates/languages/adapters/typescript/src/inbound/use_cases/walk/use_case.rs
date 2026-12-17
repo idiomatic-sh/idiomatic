@@ -9,12 +9,14 @@ use crate::domain::extras::types::Extra;
 use crate::domain::fact_notes::interface::FactNotesServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{
-    ParserScratch, PassState, ScriptInput, TypeScriptFile, TypeScriptWalkFile,
+    FlowInput, FlowScope, ParserScratch, PassState, ScriptInput, TypeScriptFile,
+    TypeScriptWalkState,
 };
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
+use crate::domain::patterns::types::CarrierPresence;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{
@@ -25,55 +27,37 @@ use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::Markup;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-use crate::types::TypescriptPoint;
-use ryo_language::AbsenceCause;
-use ryo_language::Count;
-use ryo_language::CountName;
-use ryo_language::Demand;
-use ryo_language::Dictionary;
-use ryo_language::Expansions;
-use ryo_language::FileColumns;
-use ryo_language::FileSummary;
-use ryo_language::Instruments;
-use ryo_language::KindBits;
-use ryo_language::MeasurementCount;
-use ryo_language::OptionalCapability;
-use ryo_language::PointName;
-use ryo_language::Relation;
-use ryo_language::RelationsItem;
-use ryo_language::RowsServicePort;
-use ryo_language::TableFillServicePort as TableFill;
-use ryo_language::TextCarriage;
-use ryo_language::TreeReadServicePort as TreeRead;
-use ryo_language::UnknownName;
-use ryo_language::author::types::ByteSlice;
-use ryo_language::author::types::SourcePath;
-use ryo_language::author::types::SyntaxCompleteness;
-use ryo_language::connection::concepts::fillers::interface::FileNotes;
-use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
-use ryo_language::connection::concepts::fillers::interface::NamedFills;
+use crate::types::{TypescriptPoint, WalkNotes};
+use ryo_language::author::types::{ByteSlice, Bytes, SourcePath, SyntaxCompleteness};
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort, NamedFills,
+};
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
-use ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
-use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
-use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+};
 use ryo_language::connection::errors::WalkError;
-use ryo_language::connection::types::Coverage;
-use ryo_language::connection::types::FileCompleteness;
-use ryo_language::connection::types::FileRelation;
-use ryo_language::connection::types::Fill;
-use ryo_language::connection::types::FillCompleteness;
-use ryo_language::connection::types::ProjectUse;
-use ryo_language::connection::types::Recognition;
-use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{
+    Coverage, FileCompleteness, FileRelation, Fill, FillCompleteness, ProjectUse, Recognition,
+    WalkRequest,
+};
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
-use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
-use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
-use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
-use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
+use ryo_language::walk::concepts::syntax_read::interface::{
+    ReadServicePort as _, SyntaxReadServicePort,
+};
+use ryo_language::walk::concepts::walk_provider::interface::{
+    WalkProviderServicePort, WalkServicePort as WalkUseCase,
+};
+use ryo_language::{
+    AbsenceCause, Count, CountName, Demand, Dictionary, Expansions, FileSummary, Instruments,
+    KindBits, MeasurementCount, OptionalCapability, PointName, Relation, RelationsItem,
+    RowsServicePort, TableFillServicePort as TableFill, TextCarriage,
+    TreeReadServicePort as TreeRead, UnknownName,
+};
 use std::str::Utf8Error;
 use strum::EnumCount as _;
 
@@ -111,15 +95,6 @@ fn script_bytes<'a>(
 /// Accept only complete UTF-8 hosts so extracted spans always refer to the original bytes.
 fn markup_of(source: ByteSlice<'_>) -> Result<Markup<'_>, Utf8Error> {
     std::str::from_utf8(<&[u8]>::from(source)).map(Markup)
-}
-
-/// Collaborators lent together when the visitor requests project notes.
-#[derive(Debug)]
-pub(crate) struct WalkNotes<N, F> {
-    /// Extract file facts using the linked provider's instruments.
-    pub(crate) facts: F,
-    /// Encode the extracted facts.
-    pub(crate) codec: N,
 }
 
 /// Collaborators injected into the TypeScript walk use case.
@@ -171,18 +146,18 @@ impl<P> WalkProviderService<P> {
 impl<S, E, H, N, I, L, F, R, K, T, M, Q> EmbeddedReadersServicePort
     for WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
 where
-    L: LanguageServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort + SyntaxReadServicePort<I, Scratch = ParserScratch<S::Projection>>,
     E: EmbeddedOutboundPort + 'static,
     H: EmbeddedOutboundPort + 'static,
-    R: FillsServicePort<I>,
-    T: FileViewServicePort<Instruments = I>,
-    M: ModelServicePort<Instruments = I>,
-    Q: BuffersServicePort,
-    K: SyntaxServicePort + Send + Sync + 'static,
-    N: NotesOutboundPort + 'static,
-    F: FactNotesServicePort,
+    S: Send + Sync + 'static,
+    N: Send + Sync + 'static,
     I: Instruments,
+    L: Send + Sync + 'static,
+    F: Send + Sync + 'static,
+    R: Send + Sync + 'static,
+    K: Send + Sync + 'static,
+    T: Send + Sync + 'static,
+    M: Send + Sync + 'static,
+    Q: Send + Sync + 'static,
 {
     fn claims(&self, path: SourcePath<'_>) -> Recognition {
         if self.ports.vue.claims(path) == Recognition::Reads
@@ -489,7 +464,7 @@ where
         );
         provider.ports.indexes.clear(&mut scratch.model);
         {
-            let mut file = TypeScriptWalkFile {
+            let mut file = TypeScriptWalkState {
                 table,
                 source: request.source,
                 script: ScriptInput {
@@ -507,8 +482,6 @@ where
                 patterns_buf: &mut scratch.parser.walk.patterns,
                 patterns_ready: PassState::Unloaded,
                 syntax_scratch: &mut scratch.parser.projection,
-                syntax: &provider.ports.syntax,
-                notes: &provider.ports.notes,
             };
             self.visit.visit(ParsedFile {
                 tree: table,
@@ -523,25 +496,169 @@ where
     }
 }
 
-impl<'v, S, P, N> From<&'v mut TypeScriptWalkFile<'_, S, P, N>> for TypeScriptFile<'v> {
-    /// Borrow just the syntax without running any lazy pass.
-    fn from(file: &'v mut TypeScriptWalkFile<'_, S, P, N>) -> Self {
-        Self {
-            table: file.table,
-            source: file.source,
-            file: file.file,
-            model: file.model,
+/// Which lazy passes a relation requires before borrowing `TypeScriptFile`.
+#[derive(Clone, Copy)]
+enum LazyView {
+    /// Syntax-only view without running any lazy pass.
+    Syntax,
+    /// Requires `oxc_semantic` binding and diagnostic facts.
+    Semantics,
+    /// Requires CFG blocks and edges, piggybacking semantics when unloaded.
+    FlowGraph,
+    /// Requires CFG steps and memberships, piggybacking graph and semantics when unloaded.
+    FlowNodes,
+    /// Requires regex pattern facts, triggering semantics only for `RegExp(...)` calls.
+    Patterns,
+    /// Triggers regex pattern facts only when the file carries regexes.
+    SourceLocation,
+}
+
+/// Which control-flow pass granularity a relation requests from `ensure_flow`.
+#[derive(Clone, Copy)]
+enum FlowNeed {
+    /// Blocks and edges only (`flow-block`, `flow-edge`).
+    Graph,
+    /// Node-positioned steps and memberships (`flow-step`, `flow-member`).
+    Nodes,
+}
+
+impl<S, E, H, N, I, L, F, R, K, T, M, Q>
+    WalkProviderService<WalkPorts<S, E, H, N, I, L, F, R, K, T, M, Q>>
+where
+    S: SyntaxOutboundPort + SyntaxReadServicePort<I, Scratch = ParserScratch<S::Projection>>,
+    R: FillsServicePort<I>,
+    N: NotesOutboundPort + 'static,
+    F: FactNotesServicePort,
+    I: Instruments,
+{
+    /// Extracts and encodes per-file project notes when requested by the engine.
+    fn write_notes(&self, state: &mut TypeScriptWalkState<'_, S::Projection>, out: &mut Bytes) {
+        let note = self.ports.notes.facts.noted(&TypeScriptFile {
+            table: state.table,
+            source: state.source,
+            file: state.file,
+            model: state.model,
             semantics: None,
             flow: None,
             patterns: None,
-            decoded: file.decoded,
+            decoded: state.decoded,
+        });
+        self.ports.notes.codec.write(&note, out);
+    }
+
+    /// Lazily populates `state.semantics_buf` via `with_cfg(false)`.
+    fn ensure_semantics(&self, state: &mut TypeScriptWalkState<'_, S::Projection>) {
+        if state.semantics_ready == PassState::Unloaded {
+            self.ports.syntax.read_semantics(
+                state.script,
+                state.table,
+                state.syntax_scratch,
+                state.semantics_buf,
+            );
+            state.semantics_ready = PassState::Loaded;
+        }
+    }
+
+    /// Lazily populates `state.patterns_buf` at most once per file.
+    fn ensure_patterns(&self, state: &mut TypeScriptWalkState<'_, S::Projection>) {
+        if state.patterns_ready == PassState::Unloaded {
+            let readable = self.ports.syntax.readable(state.script.text);
+            if CarrierPresence::from((state.table, readable, state.decoded))
+                == CarrierPresence::Present
+            {
+                self.ensure_semantics(state);
+            }
+            let semantics =
+                (state.semantics_ready == PassState::Loaded).then_some(&*state.semantics_buf);
+            self.ports.syntax.read_patterns(
+                state.script.text,
+                state.table,
+                state.decoded,
+                semantics,
+                state.patterns_buf,
+            );
+            state.patterns_ready = PassState::Loaded;
+        }
+    }
+
+    /// Lazily populates `state.flow_buf` for `need`, piggybacking semantics when unloaded.
+    fn ensure_flow(&self, state: &mut TypeScriptWalkState<'_, S::Projection>, need: FlowNeed) {
+        let scope = match need {
+            FlowNeed::Graph if state.flow_graph_ready == PassState::Unloaded => {
+                FlowScope::GraphOnly
+            }
+            FlowNeed::Nodes if state.flow_nodes_ready == PassState::Unloaded => {
+                if state.flow_graph_ready == PassState::Unloaded {
+                    FlowScope::Full
+                } else {
+                    FlowScope::NodesOnly
+                }
+            }
+            FlowNeed::Graph | FlowNeed::Nodes => return,
+        };
+        let piggyback = state.semantics_ready == PassState::Unloaded;
+        self.ports.syntax.read_flow(
+            FlowInput {
+                script: state.script,
+                scope,
+            },
+            state.table,
+            state.syntax_scratch,
+            state.flow_buf,
+            piggyback.then_some(&mut *state.semantics_buf),
+        );
+        if matches!(scope, FlowScope::GraphOnly | FlowScope::Full) {
+            state.flow_graph_ready = PassState::Loaded;
+        }
+        if matches!(scope, FlowScope::NodesOnly | FlowScope::Full) {
+            state.flow_nodes_ready = PassState::Loaded;
+        }
+        if piggyback {
+            state.semantics_ready = PassState::Loaded;
+        }
+    }
+
+    /// Runs any unloaded lazy passes required by `view` and borrows a `TypeScriptFile`.
+    fn open_view<'v>(
+        &self,
+        state: &'v mut TypeScriptWalkState<'_, S::Projection>,
+        view: LazyView,
+    ) -> TypeScriptFile<'v> {
+        match view {
+            LazyView::Syntax => {}
+            LazyView::Semantics => self.ensure_semantics(state),
+            LazyView::FlowGraph => self.ensure_flow(state, FlowNeed::Graph),
+            LazyView::FlowNodes => self.ensure_flow(state, FlowNeed::Nodes),
+            LazyView::Patterns => self.ensure_patterns(state),
+            LazyView::SourceLocation => {
+                let readable = self.ports.syntax.readable(state.script.text);
+                if CarrierPresence::from((state.table, state.script.text, readable, state.decoded))
+                    == CarrierPresence::Present
+                {
+                    self.ensure_patterns(state);
+                }
+            }
+        }
+        TypeScriptFile {
+            table: state.table,
+            source: state.source,
+            file: state.file,
+            model: state.model,
+            semantics: matches!(view, LazyView::Semantics).then_some(&*state.semantics_buf),
+            flow: matches!(view, LazyView::FlowGraph | LazyView::FlowNodes)
+                .then_some(&*state.flow_buf),
+            patterns: (matches!(view, LazyView::Patterns)
+                || (matches!(view, LazyView::SourceLocation)
+                    && state.patterns_ready == PassState::Loaded))
+                .then_some(&*state.patterns_buf),
+            decoded: state.decoded,
         }
     }
 }
 
 /// Delegate each whole-relation request to its worker-bound reader.
 macro_rules! forward {
-    ($( $module:ident: $relation:ident => $with:path; )*) => {
+    ($( $module:ident: $relation:ident => $with:ident; )*) => {
         $(
             fn $module(
                 &self,
@@ -550,7 +667,8 @@ macro_rules! forward {
                 demand: &Demand,
                 rows: &mut impl RowsServicePort<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                self.ports.fills.$module(file, words, demand, rows)
+                let mut view = self.open_view(file, LazyView::$with);
+                self.ports.fills.$module(&mut view, words, demand, rows)
             }
         )*
     };
@@ -571,91 +689,6 @@ macro_rules! absent {
             }
         )*
     };
-}
-
-/// Relations TypeScript does not fill in `Fillers`.
-macro_rules! each_absent {
-    ($callback:path) => {
-        $callback! {
-            analyzed_source: AnalyzedSource => NotYetRead;
-            annotation_evaluation: AnnotationEvaluation => NoSuchConstruct;
-            attribute_path: AttributePath => NoSuchConstruct;
-            binding_event: BindingEvent => NotYetRead;
-            binding_resolution: BindingResolution => NotYetRead;
-            binding_shadow: BindingShadow => NotYetRead;
-            brace_format_field: BraceFormatField => NotYetRead;
-            brace_format_parse: BraceFormatParse => NotYetRead;
-            bytes_literal: BytesLiteral => NotYetRead;
-            constant_key: ConstantKey => NotYetRead;
-            document_link: DocumentLink => NotYetRead;
-            embedded_expression: EmbeddedExpression => NotYetRead;
-            entry: Entry => NotAKeyedDocument;
-            expression_type: ExpressionType => NotYetRead;
-            file_package: FilePackage => NotYetRead;
-            filesystem_executable: FilesystemExecutable => NotYetRead;
-            filesystem_file: FilesystemFile => NotYetRead;
-            filesystem_line: FilesystemLine => NotYetRead;
-            filesystem_line_count: FilesystemLineCount => NotYetRead;
-            filesystem_read_failure: FilesystemReadFailure => NotYetRead;
-            format_field: FormatField => NotYetRead;
-            format_parse: FormatParse => NotYetRead;
-            format_specification: FormatSpecification => NotYetRead;
-            function_terminal: FunctionTerminal => NotYetRead;
-            identifier: Identifier => NotYetRead;
-            impl_block: ImplBlock => NotYetRead;
-            implicit_symbol: ImplicitSymbol => NotYetRead;
-            interpolated_string_literal: InterpolatedStringLiteral => NotYetRead;
-            language_target: LanguageTarget => NotYetRead;
-            literal_expression_parse: LiteralExpressionParse => NotYetRead;
-            literal_properties: LiteralProperties => NotYetRead;
-            lookup_scope: LookupScope => NotYetRead;
-            manifest_diagnostic: ManifestDiagnostic => NotYetRead;
-            mapping: Mapping => NotAKeyedDocument;
-            module_identity: ModuleIdentity => NotYetRead;
-            package_dependency: PackageDependency => NotYetRead;
-            project_namespace_membership: ProjectNamespaceMembership => NotYetRead;
-            prose: Prose => NotADocument;
-            qualified_name: QualifiedName => NotYetRead;
-            raw_format_field: RawFormatField => NotYetRead;
-            raw_format_segment: RawFormatSegment => NotYetRead;
-            sequence_element: SequenceElement => NotAKeyedDocument;
-            source_dependency: SourceDependency => NotYetRead;
-            standard_library_import: StandardLibraryImport => NotYetRead;
-            token_link: TokenLink => NotYetRead;
-            type_bound: TypeBound => NotYetRead;
-            workspace_member: WorkspaceMember => NotYetRead;
-        }
-    };
-}
-
-/// Shared completeness calculation from a finalized `FileColumns`.
-fn completeness_of(table: &FileColumns) -> FileCompleteness {
-    let whole = if usize::from(FileSummary::from(table).errors) == 0 {
-        SyntaxCompleteness::Complete
-    } else {
-        SyntaxCompleteness::Incomplete
-    };
-    FileCompleteness {
-        syntax: whole,
-        lexical: whole,
-    }
-}
-
-/// Shared fill-completeness calculation from a finalized `FileColumns`.
-fn fills_are_complete_of(table: &FileColumns) -> FillCompleteness {
-    if usize::from(FileSummary::from(table).errors) == 0 {
-        FillCompleteness::Complete
-    } else {
-        FillCompleteness::Incomplete
-    }
-}
-
-/// Shared token spelling carriage rule.
-fn spells_of(kind: KindBits) -> TextCarriage {
-    match syntax_types::kind_of(kind) {
-        Kind::Token(_) | Kind::Extra(_) => TextCarriage::Carries,
-        Kind::Node(_) | Kind::Pattern(_) => TextCarriage::Omitted,
-    }
 }
 
 impl<S, E, H, N, I, L, F, R, K, T, M, Q> FillersServicePort
@@ -679,7 +712,7 @@ where
         &self.ports.instruments
     }
     type File<'f>
-        = TypeScriptWalkFile<'f, S, S::Projection, WalkNotes<N, F>>
+        = TypeScriptWalkState<'f, S::Projection>
     where
         Self: 'f;
 
@@ -690,7 +723,15 @@ where
     each_absent!(absent);
 
     fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
-        completeness_of(file.table)
+        let whole = if usize::from(FileSummary::from(file.table).errors) == 0 {
+            SyntaxCompleteness::Complete
+        } else {
+            SyntaxCompleteness::Incomplete
+        };
+        FileCompleteness {
+            syntax: whole,
+            lexical: whole,
+        }
     }
 
     fn coverage(&self, relation: Relation) -> Coverage {
@@ -698,7 +739,11 @@ where
     }
 
     fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
-        fills_are_complete_of(file.table)
+        if usize::from(FileSummary::from(file.table).errors) == 0 {
+            FillCompleteness::Complete
+        } else {
+            FillCompleteness::Incomplete
+        }
     }
 
     fn named<Sink>(&self) -> NamedFills<Self, Sink>
@@ -709,15 +754,16 @@ where
     }
 
     fn notes(&self) -> FileNotes<Self> {
-        FileNotes::FromFile(|_, file, out| {
-            let notes = file.notes;
-            let note = notes.facts.noted(&TypeScriptFile::from(file));
-            notes.codec.write(&note, out);
+        FileNotes::FromFile(|worker, file, out| {
+            worker.write_notes(file, out);
         })
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        spells_of(kind)
+        match syntax_types::kind_of(kind) {
+            Kind::Token(_) | Kind::Extra(_) => TextCarriage::Carries,
+            Kind::Node(_) | Kind::Pattern(_) => TextCarriage::Omitted,
+        }
     }
 
     fn vocabulary(&self) -> WalkVocabulary {

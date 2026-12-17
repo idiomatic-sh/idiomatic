@@ -105,11 +105,13 @@ fn check(service: &impl BindingsServicePort) {
             kind: DeclarationKind::Class
         }]
     );
-    assert_eq!(
-        service.indexed(&input, &input.model.bindings).names,
-        [class, alias]
-    );
-    let index = service.indexed(&input, &input.model.bindings);
+    {
+        let mut index = input.model.bindings.borrow_mut();
+        service.indexed(&input, &mut index);
+        assert_eq!(index.names, [class, alias]);
+    }
+    let mut index = input.model.bindings.borrow_mut();
+    service.indexed(&input, &mut index);
     assert_eq!(service.candidates(&input, &index, 6_u32.into()), &[class]);
     assert_eq!(
         service.declaration(&input, &index, 6_u32.into()),

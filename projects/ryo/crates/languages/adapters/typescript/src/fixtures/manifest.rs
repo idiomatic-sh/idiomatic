@@ -29,6 +29,7 @@ use ryo_language::author::types::ProjectSearchScope;
 use ryo_language::author::types::Repository;
 use ryo_language::author::types::RootPath;
 use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::manifest::interface::ManifestReader;
 use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
 use ryo_language::connection::concepts::manifest::types::ManifestFile;
 use ryo_language::connection::concepts::manifest::types::ManifestInput;
@@ -397,10 +398,7 @@ where
             reports: Vec::new(),
         };
         let mut symbols = Symbols::default();
-        let ryo_language::connection::concepts::manifest::interface::ManifestReader::Declared {
-            read,
-            ..
-        } = Item::READER;
+        let ManifestReader::Declared { read, .. } = Item::READER;
         read(
             worker,
             &ManifestInput {

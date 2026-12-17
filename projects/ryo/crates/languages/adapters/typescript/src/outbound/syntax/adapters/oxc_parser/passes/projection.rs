@@ -2,9 +2,9 @@
 use super::super::constants::{NO_INDEX, SCRATCH_RETAIN_LIMIT};
 use super::super::schemas;
 use super::super::types::{
-    ChildRange, CollectDecoded, DecodedIndex, DecoratorSplit, FlatArena, FlatNode, LiteralMatch,
-    NodeIndex, OxcBuffers, OxcDecoded, PieceHandle, PieceRef, PropIndex, PropValue, RawLeaf,
-    SemanticNodeIndex, TrackNodes, VisitDepth, VisitorStack,
+    ChildRange, DecodedIndex, DecoratorSplit, FlatArena, FlatNode, LiteralMatch, NodeIndex,
+    OxcBuffers, OxcDecoded, PieceHandle, PieceRef, PropIndex, PropValue, RawLeaf,
+    SemanticNodeIndex, TrackNodes,
 };
 use super::SyntaxOxcWriterReader;
 use super::arena;
@@ -25,7 +25,6 @@ use ryo_language::Offset;
 use ryo_language::PointName;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::author::concepts::decoded::types::FloatBits;
-use std::cmp::Reverse;
 
 /// `ESTree` stores a binding's annotation inside the binding, including its range.
 pub(in super::super) fn annotate(arena: &mut FlatArena, piece: NodeIndex) {
@@ -64,111 +63,6 @@ pub(in super::super) fn annotate(arena: &mut FlatArena, piece: NodeIndex) {
             return;
         }
         scan = arena::next_sibling(arena, scan);
-    }
-}
-
-/// Postpone closing the node until the typed visitor has normalized it.
-pub(in super::super) fn defer(projection: &mut VisitorStack<'_>) -> Option<VisitDepth> {
-    projection
-        .deferred
-        .replace(VisitDepth(projection.open.len()))
-}
-/// Restore nesting and return the completed piece for normalization.
-pub(in super::super) fn finish(
-    projection: &mut VisitorStack<'_>,
-    previous: Option<VisitDepth>,
-) -> Option<NodeIndex> {
-    projection.deferred = previous;
-    projection.open.pop().map(|piece| NodeIndex(piece.0))
-}
-/// Stably sorts `piece`'s child list by `(start, Reverse(end))` reusing `buffers`.
-fn sort_children(arena: &mut FlatArena, piece: NodeIndex, buffers: &mut Vec<SiblingHandle>) {
-    let Some(range) = arena::node_at(arena, piece).map(|node| ChildRange {
-        first: node.first_child,
-        last: node.last_child,
-    }) else {
-        return;
-    };
-    if range.first.0 == NO_INDEX || range.first == range.last {
-        return;
-    }
-    let second = arena::next_sibling(arena, range.first);
-    if second == range.last {
-        let first_span = arena::span_of(arena, range.first);
-        let second_span = arena::span_of(arena, second);
-        if (second_span.start, Reverse(second_span.end))
-            < (first_span.start, Reverse(first_span.end))
-        {
-            arena::set_next_sibling(arena, second, range.first);
-            arena::set_next_sibling(arena, range.first, PieceHandle(NO_INDEX));
-            if let Some(node) = arena::node_at_mut(arena, piece) {
-                node.first_child = second;
-                node.last_child = range.first;
-            }
-        }
-        return;
-    }
-    buffers.clear();
-    let mut cur = range.first;
-    while cur.0 != NO_INDEX {
-        buffers.push(SiblingHandle(cur.0));
-        cur = arena::next_sibling(arena, cur);
-    }
-    buffers.sort_by_key(|&handle| {
-        let span = arena::span_of(arena, PieceHandle(handle.0));
-        (span.start, Reverse(span.end))
-    });
-    for pair in buffers.windows(2) {
-        if let [left, right] = *pair {
-            arena::set_next_sibling(arena, PieceHandle(left.0), PieceHandle(right.0));
-        }
-    }
-    if let (Some(&new_first), Some(&new_last)) = (buffers.first(), buffers.last()) {
-        arena::set_next_sibling(arena, PieceHandle(new_last.0), PieceHandle(NO_INDEX));
-        if let Some(node) = arena::node_at_mut(arena, piece) {
-            node.first_child = PieceHandle(new_first.0);
-            node.last_child = PieceHandle(new_last.0);
-        }
-    }
-    buffers.clear();
-}
-
-/// Preserve source ordering while attaching a completed standard node or transparent wrapper without extra allocation.
-pub(in super::super) fn attach(projection: &mut VisitorStack<'_>, piece: NodeIndex) {
-    sort_children(projection.arena, piece, projection.sort_scratch);
-    let Some((kind, children)) = arena::node_at(projection.arena, piece).map(|node| {
-        (
-            node.kind,
-            ChildRange {
-                first: node.first_child,
-                last: node.last_child,
-            },
-        )
-    }) else {
-        return;
-    };
-    if let Some(&parent) = projection.open.last() {
-        let parent = NodeIndex(parent.0);
-        if matches!(kind, Kind::Node(_)) {
-            arena::append_child(projection.arena, parent, arena::node_handle(piece));
-        } else {
-            arena::splice_children(projection.arena, parent, children);
-        }
-    } else if matches!(kind, Kind::Node(_)) {
-        if projection.root.is_none() {
-            projection.root = Some(piece);
-        }
-    } else {
-        let mut cur = children.first;
-        while let Some(target) = arena::piece_ref(cur) {
-            let next = arena::next_sibling(projection.arena, cur);
-            if let PieceRef::Node(child_idx) = target
-                && projection.root.is_none()
-            {
-                projection.root = Some(child_idx);
-            }
-            cur = next;
-        }
     }
 }
 
@@ -446,42 +340,6 @@ pub(in super::super) fn insert_leaf(
         arena::append_child(arena, current, arena::leaf_handle(leaf_idx));
         return;
     }
-}
-
-/// The meta and the property of a meta property at `span` (`import.meta`, `new.target`).
-pub(in super::super) fn meta_words(
-    projection: &mut VisitorStack<'_>,
-    span: Span,
-    words: [NameText<'static>; 2],
-) -> [NodeIndex; 2] {
-    let [meta, property] = words;
-    let meta_end = span.start + u32::try_from(<&str>::from(meta).len()).unwrap_or(0_u32);
-    let property_start = span.end - u32::try_from(<&str>::from(property).len()).unwrap_or(0_u32);
-    let spans = [
-        Span::new(span.start, meta_end),
-        Span::new(property_start, span.end),
-    ];
-    if projection.collect_decoded == CollectDecoded::Yes {
-        for (word, word_span) in words.into_iter().zip(spans) {
-            let range = arena::push_decoded(projection.arena, word);
-            projection.decoded.push(OxcDecoded {
-                span: word_span,
-                range,
-                token_kind: Token::Identifier,
-            });
-        }
-    }
-    let track_nodes = projection.track_nodes;
-    spans.map(|word_span| {
-        arena::alloc_node(
-            projection.arena,
-            track_nodes,
-            Kind::Node(Node::Identifier),
-            word_span,
-            PropIndex(NO_INDEX),
-            SemanticNodeIndex(NO_INDEX),
-        )
-    })
 }
 
 /// The scalar properties the parser gives the node `kind`, returning the linked-list head in `arena.properties`.
