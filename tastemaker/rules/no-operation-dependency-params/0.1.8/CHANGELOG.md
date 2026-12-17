@@ -1,3 +1,9 @@
+## 0.1.8
+
+Remove name-based `dependencies` and `dependency-names` parameters, `{*Scratch,*WorkerState}` / `{scratch,*_scratch,worker_state,*_worker_state}` suffix and parameter globs, and the hardcoded `Instruments` leaf shortcut. Retain only layout configuration (`wiring`, `provider-root`, `entry-root`).
+
+Detect dependencies, behavior contracts, interior-mutable state (`Mutex`, `RwLock`, `RefCell`, `Cell`, `OnceCell`, `OnceLock`, `LazyCell`, `LazyLock`, `UnsafeCell`, atomics), and reusable local worker state structurally: catch any non-standard external trait bound, any workspace behavior trait with receiver methods or non-standard supertraits, any concrete implementer or cross-file component record, any record transitively storing dependency or interior-mutable fields, and any non-passthrough record owned on a worker or service (without leaking single-parameter passthrough wrappers or unanalyzed trait-generic data buffers). Exclude `Hash::hash`/`hash_slice` accumulators, standard Serde `Deserialize`/`Deserializer`/`Serialize` protocols, and mandatory test/bench/fixture code.
+
 ## 0.1.7
 
 Recognize a reader constructed from an unbound worker and a shared slice. Require a direct borrow of the chosen field and the supplied slice. Keep reporting substitutions and operations on an already bound reader.
