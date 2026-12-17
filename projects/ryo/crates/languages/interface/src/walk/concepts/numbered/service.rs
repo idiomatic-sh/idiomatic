@@ -202,6 +202,14 @@ where
     }
 }
 
+/// A validated worker owns the scratch storage selected by its provider.
+struct ReaderWorker<W: WalkProviderServicePort> {
+    /// Parser for this reader.
+    walk: W,
+    /// Storage reused across calls to the parser.
+    scratch: W::Scratch,
+}
+
 /// Per-worker reader opened from `NumberedService`, reusing scratch and per-file dictionaries.
 pub(super) struct TypedWalkReader<'a, W, I, D, S: TokenWordsServicePort, Trees, E>
 where
@@ -227,9 +235,7 @@ where
     /// Reusable syntax columns, staging buffers and posting indexes.
     tree: Trees::File,
     /// Per-reader parser or the reason this factory produced an incompatible worker.
-    worker: Result<W::Worker, WalkError>,
-    /// Reusable language scratch allocated once per worker.
-    scratch: <W::Worker as WalkProviderServicePort>::Scratch,
+    worker: Result<ReaderWorker<W::Worker>, WalkError>,
     /// Spelling policy and recorder retained across all files on this worker.
     tokens: &'a S,
     /// Reusable token-word buffer populated when `WordRequest::Wanted` is requested.
@@ -510,7 +516,7 @@ where
                 notes,
                 words,
             } = visit;
-            let walk = reader.worker.as_ref().map_err(|error| *error)?;
+            let ReaderWorker { walk, scratch } = reader.worker.as_mut().map_err(|error| *error)?;
             // Registration owns routing. Use the same classifier that selected this language.
             if naming == LanguageNaming::Detected
                 && reader.walk.recognizes(request.path) != Recognition::Reads
@@ -553,9 +559,9 @@ where
                         &mut calls,
                     );
                     <W::Worker as WalkProviderServicePort>::UseCase::from((
-                        walk,
+                        &*walk,
                         writer,
-                        &mut reader.scratch,
+                        &mut *scratch,
                         &mut receiver.into_visitor::<W::Worker>(),
                     ))
                     .walk(request)
@@ -563,7 +569,7 @@ where
                 (outcome, state.elements, calls, self.publications)
             };
 
-            reader.scratch.reset_after_file();
+            scratch.reset_after_file();
             shrink_reader_buffers(&mut reader.words, &mut reader.notes);
             reader.dictionaries.clear(&mut reader.fact_words);
             reader.dictionaries.clear(&mut reader.named_words);
@@ -582,7 +588,9 @@ where
         }
         match checked {
             Err(payload) => {
-                reader.scratch.reset_after_file();
+                if let Ok(worker) = &mut reader.worker {
+                    worker.scratch.reset_after_file();
+                }
                 shrink_reader_buffers(&mut reader.words, &mut reader.notes);
                 instruments.leave(walk_start, &[]);
                 std::panic::resume_unwind(payload)
@@ -673,11 +681,13 @@ where
             visits: readers.visits,
             release: TreeLifetime::File,
             tree: readers.trees.empty(),
-            worker,
+            worker: worker.map(|walk| ReaderWorker {
+                scratch: walk.parser_scratch(),
+                walk,
+            }),
             tokens: readers.tokens,
             fact_words,
             named_words,
-            scratch: Default::default(),
             words: Vec::new(),
             notes: Bytes::default(),
         }

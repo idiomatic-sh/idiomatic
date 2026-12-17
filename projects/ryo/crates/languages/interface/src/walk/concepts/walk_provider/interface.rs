@@ -23,7 +23,7 @@ use ryo_tree::tree_read::interface::TreeReadServicePort;
 /// once at the end of every file visit that reaches `walk` on both success and error paths. Implementations must
 /// clear transient per-file state and shrink oversized buffers back to bounded soft caps while
 /// preserving normal small-file capacities for warm zero-allocation reuse.
-pub trait WalkScratchServicePort: Default + Send + 'static {
+pub trait WalkScratchServicePort: Send + 'static {
     /// Clears per-file transient state and shrinks buffers that grew past their soft caps.
     fn reset_after_file(&mut self);
 }
@@ -36,6 +36,9 @@ pub trait WalkProviderServicePort: Fillers + Sized {
         + From<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
     /// Per-worker scratch buffers created once per worker and reused across files.
     type Scratch: WalkScratchServicePort;
+
+    /// Construct reusable parser storage for this worker once it passes registration checks.
+    fn parser_scratch(&self) -> Self::Scratch;
 
     /// Number of grammar kinds in this language's trees, sizing `FileTreeWriter` once per file.
     const KIND_COUNT: Count;

@@ -3,6 +3,7 @@
 pub mod declared;
 pub mod facts;
 pub mod file_project;
+pub mod fill_binding;
 pub mod fill_dispatch;
 pub mod fill_item;
 pub mod filler_writer;

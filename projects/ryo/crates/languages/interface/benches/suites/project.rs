@@ -8,6 +8,7 @@ use crate::{language_capture, project_requests};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::concepts::token_words::{self, interface::TokenWordsServicePort as _};
 use ryo_language::author::types::{
     Bytes, EntryObservation, FilePath, ObservedEntries, ObservedEntryState, ProjectEntries,
 };
@@ -103,8 +104,12 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
             derived: &resolved.derived,
         };
         let mut rows = ProjectFileRows::default();
+        let tokens = token_words::factory::new(crate::author_fixture::table(), Off);
         (WorkspaceMembersReader::READER.read)(
-            &Off,
+            &ryo_language::connection::concepts::manifest::factory::new(
+                Off,
+                tokens.manifest_symbols(),
+            ),
             &input,
             &mut Symbols::default(),
             ManifestSink::from(&mut rows),
@@ -281,7 +286,7 @@ pub(crate) fn resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
     }
     let owned_request = project_requests::build_request(&manifests, &files);
     let request = owned_request.as_request();
-    let engine = ryo_language::link!(@project BenchProject { manifests }, Off);
+    let engine = ryo_language::link!(@project BenchProject { manifests }, Off,crate::author_fixture::table());
     let empty_bytes = Bytes::default();
     let observed_entries = ObservedEntries::default();
 

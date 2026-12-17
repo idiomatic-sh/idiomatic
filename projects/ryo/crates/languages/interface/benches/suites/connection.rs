@@ -583,8 +583,10 @@ where
         .as_ref()
         .project
         .coverage(Relation::AnalyzedSource)];
-    let selection =
-        ManifestServicePort::select(&manifest::factory::new(Off), requested.into_iter());
+    let selection = ManifestServicePort::select(
+        &manifest::factory::new(Off, crate::author_fixture::table()),
+        requested.into_iter(),
+    );
     assert_eq!(
         selection,
         WantedMatch::Matched,

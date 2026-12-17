@@ -1,11 +1,11 @@
 //! walk_missing_capabilities: the compiler rejects this.
 use instrumentation::Off;
 use ryo_language::author::types::{SourcePath, SyntaxCompleteness};
-use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort as Fillers, NamedFills,
 };
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
@@ -90,6 +90,9 @@ impl WalkProviderServicePort for MissingCapabilities {
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = EmptyScratchReader;
+    fn parser_scratch(&self) -> Self::Scratch {
+        EmptyScratchReader
+    }
 
     const KIND_COUNT: Count = ryo_language::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
 

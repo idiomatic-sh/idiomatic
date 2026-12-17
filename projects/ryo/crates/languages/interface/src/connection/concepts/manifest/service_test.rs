@@ -25,7 +25,10 @@ fn support_constructs_reads_and_absent() {
 
 #[test]
 fn demand_rejects_unsupported_relations_and_stops_at_the_first_answer() {
-    check(&factory::new(Off));
+    check(&factory::new(
+        Off,
+        crate::author::types_test::author_fixture::table(),
+    ));
 }
 
 fn check(demand: &impl ManifestServicePort) {

@@ -99,7 +99,7 @@ pub struct ScratchShrinkReport {
     pub max_retained_bytes: HeapBytes,
 }
 
-/// Optional malformed manifest sample supplied to [`super::service::check_project_wanted_gate`].
+/// Optional malformed manifest sample supplied to [`super::interface::ParseMemoryServicePort::check_project_wanted_gate`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrokenManifestProbe<'a> {
     /// Language has no project manifests.

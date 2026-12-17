@@ -19,6 +19,7 @@ use crate::author::types_test::author_fixture;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::fillers::interface::{FileNotes, NamedFills};
 use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
+use crate::connection::concepts::manifest::interface::ManifestServicePort;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
 };
@@ -146,6 +147,9 @@ impl<I: Instruments> WalkProviderServicePort for FakeWalk<I> {
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = EmptyScratchReader;
+    fn parser_scratch(&self) -> Self::Scratch {
+        EmptyScratchReader
+    }
     const KIND_COUNT: Count = Count(1_usize);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -252,7 +256,7 @@ macro_rules! absent_manifests {
         $(
             fn $module<Worker>(
                 &self,
-            ) -> Support<ManifestReader<::ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
+            ) -> Support<ManifestReader<::ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: ManifestServicePort {
                 Support::from(AbsenceCause::NoSuchConstruct)
             }
         )*

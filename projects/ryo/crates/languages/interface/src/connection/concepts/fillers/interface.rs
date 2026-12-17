@@ -69,7 +69,7 @@ pub trait FillersServicePort: Send + Sync + 'static {
     where
         Self: 'f;
 
-    /// Static syntax renderer for this language, or [`NoSyntaxRenderer`] when unsupported.
+    /// Static syntax renderer for this language, or [`NoSyntaxRenderer`](super::types::NoSyntaxRenderer) when unsupported.
     type Renderer: SyntaxRenderer<Self, Callback = SyntaxWriter<Self>>;
 
     ryo_relations::each_relation!(filler_methods);

@@ -5,6 +5,7 @@ use crate::author::types::{
     Bytes, EntryObservation, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries,
     SourcePath,
 };
+use crate::connection::concepts::manifest::interface::ManifestServicePort;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
 };
@@ -22,7 +23,7 @@ macro_rules! manifest_methods {
     ) => {
         $(
             #[doc = stringify!($module)]
-            fn $module<Worker>(&self) -> Support<ManifestReader<::ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments;
+            fn $module<Worker>(&self) -> Support<ManifestReader<::ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: ManifestServicePort;
         )*
     };
 }

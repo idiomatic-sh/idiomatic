@@ -1,7 +1,9 @@
 //! declared_readers: the compiler accepts this.
 use core::marker::PhantomData;
-use instrumentation::Instruments;
 use instrumentation::Off;
+use ryo_relations::terms::collections::vocabularies;
+use ryo_table::table::types::NameText;
+use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
 use ryo_language::author::types::{
     EntryObservation, ManifestName, ObservedEntries, PrimaryFileRole, SourcePath,
 };
@@ -31,9 +33,11 @@ fn should_include(entry: &MemberEntry) -> bool {
 struct Members;
 
 ryo_language::reads! {
-    Members => WorkspaceMember, manifests(Vec<MemberEntry>) |input, _symbols|
+    Members => WorkspaceMember, manifests(Vec<MemberEntry>) |input, symbols, _, worker|
     model entries: &[MemberEntry] = (Some(input.derived.as_slice())) {
         each (entries.iter()) as entry {
+            given label = worker.intern(symbols, NameText::from("workspace"));
+            require label != ryo_relations::terms::types::Symbol::NO_SYMBOL;
             given workspace = entry.workspace;
             require should_include(entry);
             when should_include(entry) {
@@ -61,7 +65,7 @@ macro_rules! all_but_workspace_member {
     };
     (@one workspace_member WorkspaceMember) => {};
     (@one $module:ident $variant:ident) => {
-        fn $module<Worker>(&self) -> Support<ManifestReader<ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
+        fn $module<Worker>(&self) -> Support<ManifestReader<ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: ManifestServicePort {
             Support::from(AbsenceCause::NoManifests)
         }
     };
@@ -102,7 +106,7 @@ impl ProjectUseCase for DeclaredProject {
         &self,
     ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         Support::from(PhantomData::<(Members, _)>)
     }
@@ -110,7 +114,23 @@ impl ProjectUseCase for DeclaredProject {
     ryo_relations::each_relation!(all_but_workspace_member);
 }
 
-fn main() {
+fn check<W: ManifestServicePort>(_: &W) {
     let project = DeclaredProject;
-    let _support = project.workspace_member::<Off>();
+    let _support = project.workspace_member::<W>();
+}
+
+fn main() {
+    let table = ryo_language::author::concepts::symbol_table::factory::new(
+        ryo_relations::terms::factory::new(
+            Off,
+            vocabularies::declaration_kind::factory::new(Off),
+            vocabularies::parameter_kind::factory::new(Off),
+            vocabularies::value_kind::factory::new(Off),
+            vocabularies::mapping_kind::factory::new(Off),
+            vocabularies::dependency_kind::factory::new(Off),
+            vocabularies::dependency_origin::factory::new(Off),
+        ),
+        Off,
+    );
+    check(&ryo_language::connection::concepts::manifest::factory::new(Off, table));
 }

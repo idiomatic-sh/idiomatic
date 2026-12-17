@@ -12,7 +12,7 @@ pub fn new<S, T>(
     instruments: impl Instruments,
 ) -> impl RegistrarServicePort<Table = S, Trees = T>
 where
-    S: TokenWordsServicePort + Clone + Send + Sync + 'static,
+    S: TokenWordsServicePort<Table: Send + Sync + 'static> + Clone + Send + Sync + 'static,
     T: TreesServicePort,
 {
     RegistrarService::new(tokens, trees, instruments)

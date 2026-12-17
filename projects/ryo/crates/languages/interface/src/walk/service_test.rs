@@ -17,6 +17,7 @@ use crate::connection::concepts::fillers::interface::FillersServicePort as Fille
 use crate::connection::concepts::fillers::interface::NamedFills;
 use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
 use crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort as _;
+use crate::connection::concepts::manifest::interface::ManifestServicePort;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
@@ -222,6 +223,9 @@ impl<I: Instruments, D: DiagnosticsServicePort + Clone + Send + Sync + 'static>
     )>;
 
     type Scratch = EmptyScratchReader;
+    fn parser_scratch(&self) -> Self::Scratch {
+        SyntaxOutboundPort::scratch(self)
+    }
     const KIND_COUNT: Count = Count(3_usize);
 
     compact_methods! {
@@ -319,7 +323,7 @@ struct StubProjectUseCase;
 
 macro_rules! absent_unit_readers {
     ($($method:ident => $relation:path),* $(,)?) => {
-        $(fn $method<Worker>(&self) -> Support<ManifestReader<$relation, (), Worker>> where Worker: instrumentation::Instruments {
+        $(fn $method<Worker>(&self) -> Support<ManifestReader<$relation, (), Worker>> where Worker: ManifestServicePort {
             Support::from(AbsenceCause::NoManifests)
         })*
     };
@@ -357,8 +361,10 @@ struct RecordingRegistrar<Trees, S> {
     tables: AtomicUsize,
     registrations: Arc<AtomicUsize>,
 }
-impl<T: FileTrees, S: TokenWordsServicePort + Clone + Send + Sync + 'static> RegistrarServicePort
-    for RecordingRegistrar<T, S>
+impl<
+    T: FileTrees,
+    S: TokenWordsServicePort<Table: Send + Sync + 'static> + Clone + Send + Sync + 'static,
+> RegistrarServicePort for RecordingRegistrar<T, S>
 {
     type Trees = T;
     type Table = S;
@@ -1030,7 +1036,7 @@ fn preparing_a_custom_registration_defers_the_selected_policy() {
     let pending = || {
         let _connection = crate::connection::factory::new(
             walk,
-            crate::link!(@project StubProjectUseCase,Off),
+            crate::link!(@project StubProjectUseCase,Off,author_fixture::table()),
             Off,
         );
         record(
@@ -1074,7 +1080,7 @@ fn binding_a_language_does_not_publish_it_before_registration() {
     .expect("checked walk");
     let pending = crate::connection::factory::new(
         walk,
-        crate::link!(@project StubProjectUseCase,kit.clone()),
+        crate::link!(@project StubProjectUseCase,kit.clone(),author_fixture::table()),
         kit.clone(),
     );
     assert_eq!(kit.0.load(Ordering::SeqCst), 0);

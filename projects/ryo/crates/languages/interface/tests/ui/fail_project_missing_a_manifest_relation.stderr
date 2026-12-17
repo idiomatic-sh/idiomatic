@@ -4,4 +4,4 @@ error[E0046]: not all trait items implemented, missing: `package_dependency`
 35 | impl ProjectUseCase for Missing {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `package_dependency` in implementation
    |
-   = help: implement the missing item: `fn package_dependency<Worker>(&self) -> Support<ManifestReader<ryo_relations::catalog::schema::PackageDependency, <Self as ProviderServicePort>::Derived, Worker>> where Worker: Instruments { todo!() }`
+   = help: implement the missing item: `fn package_dependency<Worker>(&self) -> Support<ManifestReader<ryo_language::PackageDependency, <Self as ProviderServicePort>::Derived, Worker>> where Worker: ManifestServicePort { todo!() }`

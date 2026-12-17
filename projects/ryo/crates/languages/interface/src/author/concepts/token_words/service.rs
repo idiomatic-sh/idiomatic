@@ -22,7 +22,14 @@ impl<S: SymbolTableServicePort, I: Instruments> TokenWordsService<S, I> {
         Self { table, instruments }
     }
 }
-impl<S: SymbolTableServicePort, I: Instruments> TokenWordsServicePort for TokenWordsService<S, I> {
+impl<S: SymbolTableServicePort + Clone, I: Instruments> TokenWordsServicePort
+    for TokenWordsService<S, I>
+{
+    type Table = S;
+    fn manifest_symbols(&self) -> Self::Table {
+        self.table.clone()
+    }
+
     fn collect_words<'s, 'out>(
         &self,
         symbols: &mut Symbols,

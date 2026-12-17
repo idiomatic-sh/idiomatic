@@ -118,6 +118,9 @@ impl WalkProviderServicePort for SecondWalk {
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = EmptyScratchReader;
+    fn parser_scratch(&self) -> Self::Scratch {
+        EmptyScratchReader
+    }
 
     const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
 

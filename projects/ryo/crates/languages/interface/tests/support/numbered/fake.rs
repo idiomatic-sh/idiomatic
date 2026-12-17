@@ -391,6 +391,10 @@ impl<I: Instruments, C: CellsServicePort + Send + Sync + 'static> WalkProviderSe
 
     type Scratch = BatchScratch;
 
+    fn parser_scratch(&self) -> Self::Scratch {
+        BatchScratch { active: None }
+    }
+
     const KIND_COUNT: Count = Count(512_usize);
 
     fn capabilities(&self) -> &'static [OptionalCapability] {

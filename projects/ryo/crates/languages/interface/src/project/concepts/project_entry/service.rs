@@ -83,8 +83,10 @@ impl<I: Instruments, P: ?Sized> CollectServicePort
 /// Declares how a language reads a manifest relation from its derived project model.
 /// The model supplies the cells encoder for node columns and the `element_reads`
 /// service for text and span columns, together with its file and elements.
-/// An optional third binding in `|input, symbols, worker|` borrows the instruments
+/// An optional third binding in `|input, symbols, kit|` borrows the instruments
 /// supplied by the linked project, including while evaluating the model expression.
+/// A fourth binding in `|input, symbols, kit, worker|` borrows the manifest worker.
+/// Use `worker.intern(symbols, name)` to intern a derived project spelling.
 #[macro_export]
 macro_rules! reads {
     (
@@ -98,7 +100,16 @@ macro_rules! reads {
     };
     (
         $item:ident => $relation:ty, manifests ($derived:ty)
-        |$input:ident, $symbols:ident, $worker:tt|
+        |$input:ident, $symbols:ident, $kit:tt| $($tail:tt)*
+    ) => {
+        $crate::reads! {
+            $item => $relation, manifests ($derived)
+            |$input, $symbols, $kit, _| $($tail)*
+        }
+    };
+    (
+        $item:ident => $relation:ty, manifests ($derived:ty)
+        |$input:ident, $symbols:ident, $kit:tt, $worker:tt|
         model $model:ident : $model_type:ty = ($source:expr)
         { $($body:tt)* }
     ) => {
@@ -109,12 +120,14 @@ macro_rules! reads {
 
         impl<Worker, Out> $crate::connection::concepts::manifest_item::interface::ManifestItemServicePort<Worker, Out> for $item
         where
-            Worker: ::instrumentation::Instruments,
-            Out: ::ryo_relations::rows::interface::RowsServicePort<<$relation as ::ryo_relations::cells::interface::RelationsItem>::Row>,
+            Worker: $crate::connection::concepts::manifest::interface::ManifestServicePort,
+            Out: $crate::RowsServicePort<<$relation as $crate::RelationsItem>::Row>,
         {
             const READER: $crate::connection::concepts::manifest::types::ManifestReader<$relation, $derived, Worker, Out> =
                 $crate::connection::concepts::manifest::types::ManifestReader {
-                    read: |$worker, $input, $symbols, mut out| {
+                    read: |receiver, $input, $symbols, mut out| {
+                        let $kit: &<Worker as $crate::connection::concepts::manifest::interface::ManifestServicePort>::Kit = $crate::connection::concepts::manifest::interface::ManifestServicePort::instruments(receiver);
+                        let $worker: &Worker = receiver;
                         if let ::core::option::Option::Some(model) = $source {
                             let $model: &$model_type = &model;
                             let mut scope = || -> ::core::option::Option<()> {
@@ -128,7 +141,7 @@ macro_rules! reads {
                 };
         }
 
-        impl<Kit: ::instrumentation::Instruments> $crate::connection::concepts::manifest_item::interface::ManifestRoute<$relation, $derived, Kit> for $item {
+        impl<Kit: $crate::connection::concepts::manifest::interface::ManifestServicePort> $crate::connection::concepts::manifest_item::interface::ManifestRoute<$relation, $derived, Kit> for $item {
             const ROUTE: ::core::option::Option<(&'static str,$crate::connection::concepts::manifest::types::ManifestReader<$relation,$derived,Kit>)> =
                 ::core::option::Option::Some((concat!(module_path!(), stringify!(::), stringify!($item.read)),
                 <$item as $crate::connection::concepts::manifest_item::interface::ManifestItemServicePort<Kit>>::READER));
@@ -157,7 +170,7 @@ macro_rules! __reads_statements {
         $($rest:tt)*
     ) => {
         {
-            type Row = <$relation as ::ryo_relations::cells::interface::RelationsItem>::Row;
+            type Row = <$relation as $crate::RelationsItem>::Row;
             $out.extend([$crate::connection::concepts::manifest::types::ManifestEmission::<$relation>::Write(Row {
                 $( $column: $crate::__reads_value!($tree $form $( ( $($argument)* ) )?), )+
             })]);
@@ -170,7 +183,7 @@ macro_rules! __reads_statements {
         $($rest:tt)*
     ) => {
         $out.extend([$crate::connection::concepts::manifest::types::ManifestEmission::<$relation>::Partial(
-            ::ryo_relations::row_writer::types::ReportText::from(::core::convert::AsRef::<str>::as_ref(&$cause)),
+            $crate::ReportText::from(::core::convert::AsRef::<str>::as_ref(&$cause)),
             $missing,
         )]);
         $crate::__reads_statements!([$tree $symbols $out $relation] $($rest)*);
@@ -182,7 +195,7 @@ macro_rules! __reads_statements {
     ) => {
         $out.extend([$crate::connection::concepts::manifest::types::ManifestEmission::<$relation>::PartialAt(
             $file,
-            ::ryo_relations::row_writer::types::ReportText::from(::core::convert::AsRef::<str>::as_ref(&$cause)),
+            $crate::ReportText::from(::core::convert::AsRef::<str>::as_ref(&$cause)),
             $missing,
         )]);
         $crate::__reads_statements!([$tree $symbols $out $relation] $($rest)*);
@@ -205,7 +218,7 @@ macro_rules! __reads_statements {
         $($rest:tt)*
     ) => {
         for ($ordinal, $item) in ::core::iter::IntoIterator::into_iter($list).enumerate() {
-            let $ordinal = ::ryo_tree::tree_read::types::ChildOrdinal::from(
+            let $ordinal = $crate::ChildOrdinal::from(
                 ::core::convert::TryFrom::try_from($ordinal).unwrap_or(u32::MAX),
             );
             let mut step = || -> ::core::option::Option<()> {
@@ -237,13 +250,13 @@ macro_rules! __reads_statements {
 #[macro_export]
 macro_rules! __reads_value {
     ($tree:ident node($at:expr)) => {
-        ::ryo_relations::cells::interface::CellsServicePort::node_id(&$tree.cells, $tree.file, $at)
+        $crate::CellsServicePort::node_id(&$tree.cells, $tree.file, $at)
     };
     ($tree:ident file) => {
         $tree.file
     };
     ($tree:ident span($at:expr)) => {
-        ::ryo_table::table::types::ByteSpan {
+        $crate::ByteSpan {
             start: $crate::author::concepts::element_reads::interface::ElementReadsServicePort::start_at(
                 &$tree.element_reads,
                 $tree.elements,

@@ -7,13 +7,13 @@ mod private_language {
     use ryo_language::author::types::{
         ManifestName, PrimaryFileRole, SourcePath, SyntaxCompleteness,
     };
-    use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
     use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
     use ryo_language::connection::concepts::fillers::interface::{FileNotes, NamedFills};
     use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
     use ryo_language::connection::concepts::manifest::types::{
         ManifestReader, ProjectRequest, Resolved, Support,
     };
+    use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
     use ryo_language::connection::concepts::source_words::types::SourceWords;
     use ryo_language::connection::concepts::vocabulary::types::{
         ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
@@ -52,7 +52,7 @@ mod private_language {
             engine { $( $engine:tt )* }
         ) => {
             $(
-                fn $module<Worker>(&self) -> Support<ManifestReader<ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
+                fn $module<Worker>(&self) -> Support<ManifestReader<ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
                     Support::from(AbsenceCause::NoManifests)
                 }
             )*
@@ -127,6 +127,9 @@ mod private_language {
             WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
         type Scratch = EmptyScratchReader;
+        fn parser_scratch(&self) -> Self::Scratch {
+            EmptyScratchReader
+        }
 
         const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
 

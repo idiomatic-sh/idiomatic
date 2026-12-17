@@ -1,6 +1,11 @@
 //! Crate-internal constructors and accessors for `Support`.
 use super::types::ManifestInput;
+use crate::author::concepts::symbol_table::interface::SymbolTableServicePort;
+use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::types::ByteSlice;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
+use ryo_relations::terms::types::Symbol;
+use ryo_table::table::types::NameText;
 
 use super::interface::ManifestServicePort;
 use super::types::ManifestReader;
@@ -74,19 +79,32 @@ impl<'a, T> From<&'a Support<T>> for &'a SupportAnswer<T> {
 }
 
 /// Decide whether a project needs to resolve any requested manifest relations.
-pub(super) struct ManifestService<I> {
+pub(super) struct ManifestService<I, T> {
     /// Recorder selected by the caller.
     instruments: I,
+    /// Policy shared by registered readers and explicit manifest routes.
+    table: T,
 }
 
-impl<I: Instruments> ManifestService<I> {
+impl<I: Instruments, T> ManifestService<I, T> {
     /// Retain the recorder for all calls.
-    pub(super) fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) fn new(instruments: I, table: T) -> Self {
+        Self { instruments, table }
     }
 }
 
-impl<I: Instruments> ManifestServicePort for ManifestService<I> {
+impl<I: Instruments, T: SymbolTableServicePort + Send + Sync> ManifestServicePort
+    for ManifestService<I, T>
+{
+    type Kit = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    fn intern(&self, symbols: &mut Symbols, name: NameText<'_>) -> Symbol {
+        self.table
+            .intern_derived(symbols, ByteSlice::from(&[][..]), name)
+    }
+
     /// Stop at the first relation answered by this project.
     fn select(&self, mut requested: impl Iterator<Item = Coverage>) -> WantedMatch {
         self.instruments

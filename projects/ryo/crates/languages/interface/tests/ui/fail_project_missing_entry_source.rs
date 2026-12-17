@@ -1,7 +1,6 @@
 //! Every project must declare its source of extra observation paths.
 use core::marker::PhantomData;
-use instrumentation::Instruments;
-use instrumentation::Off;
+use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
 use ryo_language::author::types::{
     EntryObservation, ManifestName, ObservedEntries, PrimaryFileRole, SourcePath,
 };
@@ -60,7 +59,7 @@ macro_rules! all_but_workspace_member {
     };
     (@one workspace_member WorkspaceMember) => {};
     (@one $module:ident $variant:ident) => {
-        fn $module<Worker>(&self) -> Support<ManifestReader<ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
+        fn $module<Worker>(&self) -> Support<ManifestReader<ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: ManifestServicePort {
             Support::from(AbsenceCause::NoManifests)
         }
     };
@@ -97,7 +96,7 @@ impl ProjectUseCase for DeclaredProject {
         &self,
     ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         Support::from(PhantomData::<(Members, _)>)
     }
@@ -105,7 +104,9 @@ impl ProjectUseCase for DeclaredProject {
     ryo_relations::each_relation!(all_but_workspace_member);
 }
 
-fn main() {
+pub fn check<W: ManifestServicePort>() {
     let project = DeclaredProject;
-    let _support = project.workspace_member::<Off>();
+    let _support = project.workspace_member::<W>();
 }
+
+fn main() {}

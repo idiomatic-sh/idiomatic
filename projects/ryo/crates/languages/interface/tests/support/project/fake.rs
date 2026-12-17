@@ -11,7 +11,7 @@ use crate::subject::connection::concepts::manifest::types::{
 use crate::subject::connection::errors::ProjectError;
 use crate::subject::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
 use core::marker::PhantomData;
-use instrumentation::Instruments;
+use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
 use ryo_language::connection::concepts::manifest::types::PerFileSupport;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
@@ -78,7 +78,7 @@ macro_rules! project_skip_workspace_member {
     };
     (@one workspace_member WorkspaceMember) => {};
     (@one $module:ident $variant:ident) => {
-        fn $module<Worker>(&self) -> Support<ManifestReader<::ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
+        fn $module<Worker>(&self) -> Support<ManifestReader<::ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: ManifestServicePort {
             Support::from(AbsenceCause::NoManifests)
         }
     };
@@ -304,7 +304,7 @@ impl ProjectUseCase for FixtureProject {
         &self,
     ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         Support::from(PhantomData::<(FixtureMembers, _)>)
     }

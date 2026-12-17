@@ -3,7 +3,6 @@ use crate::author_fixture;
 use crate::connection_fake::ConnFactory;
 use crate::language_capture::FixtureManifest;
 use core::marker::PhantomData;
-use instrumentation::Instruments;
 use instrumentation::Off;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
@@ -13,6 +12,7 @@ use ryo_language::author::types::{
 };
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_language::connection::concepts::languages::types::Languages;
+use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
 use ryo_language::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Refused, Resolved, Support,
 };
@@ -252,7 +252,7 @@ impl ProjectUseCase for BenchProject {
         &self,
     ) -> Support<ManifestReader<PackageDependency, Self::Derived, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         Support::from(PhantomData::<(PackageDepsReader, _)>)
     }
@@ -261,7 +261,7 @@ impl ProjectUseCase for BenchProject {
         &self,
     ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         Support::from(PhantomData::<(WorkspaceMembersReader, _)>)
     }
@@ -270,7 +270,7 @@ impl ProjectUseCase for BenchProject {
         &self,
     ) -> Support<ManifestReader<SourceDependency, Self::Derived, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         Support::from(AbsenceCause::NoManifests)
     }
@@ -279,14 +279,14 @@ impl ProjectUseCase for BenchProject {
         &self,
     ) -> Support<ManifestReader<AnalyzedSource, Self::Derived, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         Support::from(AbsenceCause::NoManifests)
     }
 
     fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Self::Derived, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         Support::from(AbsenceCause::NoManifests)
     }
@@ -295,7 +295,7 @@ impl ProjectUseCase for BenchProject {
         &self,
     ) -> Support<ManifestReader<ModuleIdentity, Self::Derived, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         Support::from(AbsenceCause::NoManifests)
     }
@@ -304,7 +304,7 @@ impl ProjectUseCase for BenchProject {
         &self,
     ) -> Support<ManifestReader<ProjectNamespaceMembership, Self::Derived, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         Support::from(AbsenceCause::NoManifests)
     }
@@ -313,7 +313,7 @@ impl ProjectUseCase for BenchProject {
         &self,
     ) -> Support<ManifestReader<ManifestDiagnostic, Self::Derived, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         Support::from(AbsenceCause::NoManifests)
     }

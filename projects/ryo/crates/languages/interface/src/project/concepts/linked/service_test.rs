@@ -1,10 +1,13 @@
 //! Unit tests for `LinkedProject` and `ProjectEngine`.
+use crate::author::concepts::symbol_table;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::EntryObservation;
 use crate::author::types::{
     Bytes, FilePath, GivenProjectInventory, ManifestName, ObservedEntries, PrimaryFileRole,
     ProjectEntries, ProjectSearchScope, Repository, RootPath, SourcePath, ToolMessage,
 };
+use crate::author::types_test::fixture_terms;
+use crate::connection::concepts::manifest::interface::ManifestServicePort;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Refused, Resolved, Support,
 };
@@ -29,6 +32,8 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::{Missing, ReportText, RowKind};
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::AbsenceCause;
+use ryo_relations::terms::types::Symbol;
+use ryo_table::table::types::NameText;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -41,11 +46,13 @@ struct MemberPair {
 struct MembersReader;
 
 crate::reads! {
-    MembersReader => WorkspaceMember, manifests(Vec<MemberPair>) |input, _symbols, worker|
-    model pairs: &[MemberPair] = (worker.measure(
+    MembersReader => WorkspaceMember, manifests(Vec<MemberPair>) |input, symbols, kit, worker|
+    model pairs: &[MemberPair] = (kit.measure(
         instrumentation::point_literal(b"test.members.model"),
         || Some(input.derived.as_slice())
     )) {
+        given label = worker.intern(symbols, NameText::from("member"));
+        require label != Symbol::NO_SYMBOL;
         each (pairs.iter().copied()) as pair {
             row {
                 workspace: value(pair.workspace),
@@ -109,7 +116,7 @@ impl PerFileProject for PerFileMockProjectUseCase {
 
 macro_rules! absent_readers {
     ($($method:ident => $relation:path),* $(,)?) => {
-        $(fn $method<Worker>(&self) -> Support<ManifestReader<$relation, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
+        $(fn $method<Worker>(&self) -> Support<ManifestReader<$relation, Self::Derived, Worker>> where Worker: ManifestServicePort {
             Support::from(AbsenceCause::NoManifests)
         })*
     };
@@ -169,7 +176,7 @@ impl ProjectUseCase for MockProjectUseCase {
         &self,
     ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         Support::from(PhantomData::<(MembersReader, _)>)
     }
@@ -222,7 +229,7 @@ impl ProjectUseCase for PerFileMockProjectUseCase {
         &self,
     ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
         Support::from(PhantomData::<(MembersReader, _)>)
     }
@@ -330,7 +337,7 @@ fn resolves_empty_files_and_mixed_refusal_with_readable_rows() {
                     reason: ToolMessage::from("bad syntax".to_owned()),
                 }],
             ),
-        },Off,RegisteredManifest);
+        },Off,crate::author::types_test::author_fixture::table(),RegisteredManifest);
     check(&engine);
     assert_eq!(
         engine.coverage(Relation::WorkspaceMember),
@@ -376,7 +383,7 @@ fn propagates_project_errors() {
 
     let ctx_engine = crate::link!(@compose MockProjectUseCase {
             mode: ProjectMode::FailContext,
-        },Off,RegisteredManifest);
+        },Off,crate::author::types_test::author_fixture::table(),RegisteredManifest);
     let ctx_err = ctx_engine.project(&request, &mut symbols, &mut sink);
     assert_eq!(sink, prior);
     assert!(
@@ -394,7 +401,7 @@ fn propagates_project_errors() {
 
     let man_engine = crate::link!(@compose MockProjectUseCase {
             mode: ProjectMode::FailManifest,
-        },Off,RegisteredManifest);
+        },Off,crate::author::types_test::author_fixture::table(),RegisteredManifest);
     let man_err = man_engine.project(&request, &mut symbols, &mut sink);
     assert_eq!(sink, prior);
     assert!(
@@ -433,7 +440,7 @@ fn propagates_project_errors() {
 #[test]
 fn file_rows_drains_into_row_writer_preserving_partials() {
     let kit = Recorder::default();
-    let engine = crate::link!(@compose PerFileMockProjectUseCase,kit.clone(),RegisteredManifest);
+    let engine = crate::link!(@compose PerFileMockProjectUseCase,kit.clone(),crate::author::types_test::author_fixture::table(),RegisteredManifest);
     assert_eq!(engine.per_file_support(), PerFileSupport::Supported);
     assert_eq!(engine.per_file_relations(), &[Relation::WorkspaceMember]);
     let storage = sample_request();
@@ -532,7 +539,7 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
 fn unrelated_wanted_relations_short_circuit_before_resolve() {
     let engine = crate::link!(@compose MockProjectUseCase {
             mode: ProjectMode::FailManifest,
-        },Off,RegisteredManifest);
+        },Off,crate::author::types_test::author_fixture::table(),RegisteredManifest);
     assert_eq!(engine.per_file_support(), PerFileSupport::Unsupported);
     assert_eq!(engine.per_file_relations(), &[]);
     for unrelated in [vec![Relation::PackageDependency], Vec::new()] {
@@ -554,7 +561,7 @@ fn unrelated_wanted_relations_short_circuit_before_resolve() {
 #[derive(Debug)]
 struct MemberPlan;
 
-impl<I: Instruments> ManifestPlan<MockProjectUseCase, I> for MemberPlan {
+impl<I: ManifestServicePort> ManifestPlan<MockProjectUseCase, I> for MemberPlan {
     type WorkspaceMember = MembersReader;
     type FilePackage = RegisteredManifest;
     type AnalyzedSource = RegisteredManifest;
@@ -566,10 +573,21 @@ impl<I: Instruments> ManifestPlan<MockProjectUseCase, I> for MemberPlan {
 }
 
 #[derive(Default, Clone)]
-struct MemberProbe(Arc<AtomicUsize>, Arc<AtomicUsize>);
+struct MemberProbe(Arc<AtomicUsize>, Arc<AtomicUsize>, Arc<AtomicUsize>);
 
 impl Instruments for MemberProbe {
     type Start = ();
+
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        if point
+            == PointName::from(
+                "ryo_language::author::concepts::symbol_table::service::SymbolTableService.intern_derived",
+            )
+        {
+            let _previous = self.2.fetch_add(1, Ordering::Relaxed);
+        }
+        operation()
+    }
 
     fn enter(&self, point: PointName) {
         if point == instrumentation::point_literal(b"test.members.model") {
@@ -594,7 +612,7 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
     let probe = MemberProbe::default();
     let engine = crate::link!(@compose MockProjectUseCase {
             mode: ProjectMode::Resolve(vec![pair, pair], Vec::new()),
-        },probe.clone(),MemberPlan);
+        },probe.clone(),crate::author::types_test::author_fixture::table(),MemberPlan);
     let mut symbols = Symbols::default();
     let mut rows = ProjectFileRows::default();
     let mut sink = Sink::default();
@@ -635,13 +653,18 @@ fn registered_and_typed_manifest_bodies_borrow_their_own_linked_worker() {
     let project = || MockProjectUseCase {
         mode: ProjectMode::Resolve(Vec::new(), Vec::new()),
     };
-    let first = crate::link!(@compose project(),typed.clone(),MemberPlan);
-    let second = crate::link!(@compose project(),registered.clone(),RegisteredManifest);
+    let typed_table = MemberProbe::default();
+    let registered_table = MemberProbe::default();
+    let first = crate::link!(@compose project(),typed.clone(),symbol_table::factory::new(fixture_terms::new(Off), typed_table.clone()),MemberPlan);
+    let second = crate::link!(@compose project(),registered.clone(),symbol_table::factory::new(fixture_terms::new(Off), registered_table.clone()),RegisteredManifest);
     let calls = |probe: &MemberProbe| probe.1.load(Ordering::Relaxed);
+    let interns = |probe: &MemberProbe| probe.2.load(Ordering::Relaxed);
     run(&first);
     assert_eq!([calls(&typed), calls(&registered)], [1, 0]);
+    assert_eq!([interns(&typed_table), interns(&registered_table)], [1, 0]);
     run(&second);
     assert_eq!([calls(&typed), calls(&registered)], [1, 1]);
+    assert_eq!([interns(&typed_table), interns(&registered_table)], [1, 1]);
 }
 
 #[test]
@@ -649,8 +672,8 @@ fn static_manifest_plan_adds_no_storage_to_the_project_or_reader() {
     let project = || MockProjectUseCase {
         mode: ProjectMode::Resolve(Vec::new(), Vec::new()),
     };
-    let typed = crate::link!(@compose project(),MemberProbe::default(),MemberPlan);
-    let registered = crate::link!(@compose project(),MemberProbe::default(),RegisteredManifest);
+    let typed = crate::link!(@compose project(),MemberProbe::default(),crate::author::types_test::author_fixture::table(),MemberPlan);
+    let registered = crate::link!(@compose project(),MemberProbe::default(),crate::author::types_test::author_fixture::table(),RegisteredManifest);
     assert_eq!(size_of_val(&typed), size_of_val(&registered));
     assert_eq!(
         size_of_val(&crate::project::concepts::project_entry::factory::new(
@@ -659,11 +682,15 @@ fn static_manifest_plan_adds_no_storage_to_the_project_or_reader() {
         size_of::<MemberProbe>()
     );
     assert_eq!(
-        size_of_val(&crate::link!(@compose project(),Off,MemberPlan)),
+        size_of_val(
+            &crate::link!(@compose project(),Off,crate::author::types_test::author_fixture::table(),MemberPlan)
+        ),
         size_of::<MockProjectUseCase>()
     );
     assert_eq!(
-        size_of_val(&crate::link!(@compose project(),Off,RegisteredManifest)),
+        size_of_val(
+            &crate::link!(@compose project(),Off,crate::author::types_test::author_fixture::table(),RegisteredManifest)
+        ),
         size_of::<MockProjectUseCase>()
     );
     assert_eq!(

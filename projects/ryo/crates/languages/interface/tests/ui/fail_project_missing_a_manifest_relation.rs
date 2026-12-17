@@ -24,7 +24,7 @@ macro_rules! all_but_package_dependency {
     (@one $module:ident $variant:ident) => {
         fn $module<Worker>(
             &self,
-        ) -> Support<ManifestReader<ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
+        ) -> Support<ManifestReader<ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: ryo_language::connection::concepts::manifest::interface::ManifestServicePort {
             Support::from(AbsenceCause::NoManifests)
         }
     };

@@ -79,7 +79,7 @@ macro_rules! fills {
         )
     };
     (
-        $visibility:vis $item:ident<$($borrow:lifetime,)? $kit:ident $(, $port:ident : $bound:path)*> => $relation:ty, file<$lt:lifetime>($view:ty)
+        $item:ident<$($borrow:lifetime,)? $kit:ident $(, $port:ident : $bound:path)*> => $relation:ty, file<$lt:lifetime>($view:ty)
         |$file:ident, $words:ident, $rows:ident $(, $worker:ident $(, $owner:ident)?)?|
         { $($body:tt)* }
         $(
@@ -90,14 +90,19 @@ macro_rules! fills {
     ) => {
         const _: () = {
         /// One monomorphized reader borrowing the item and its selected sink.
-        $visibility struct BoundReader<'a,Provider,Out,Selector> { binding:(&'a Provider,Selector), output:&'a mut Out }
+        pub(crate) struct BoundReader<'a,Provider,Out,Selector> { binding:(&'a Provider,Selector), output:&'a mut Out }
         impl<'a,Provider,Out,Selector> ::core::convert::From<(&'a Provider,&'a mut Out,Selector)> for BoundReader<'a,Provider,Out,Selector> {
             fn from((provider,output,selector):(&'a Provider,&'a mut Out,Selector))->Self { Self { binding:(provider,selector),output } }
         }
-        impl<$($borrow,)? $kit: ::instrumentation::Instruments $(, $port: $bound)*> $crate::connection::concepts::fill_item::interface::FillBindingFactory for $item<$($borrow,)? $kit $(, $port)*> {
-            type Reader<'a,Out,Selector> = BoundReader<'a,Self,Out,Selector> where Self:'a,Out:'a;
+        impl<$($borrow,)? $kit: $crate::Instruments $(, $port: $bound)*> $crate::connection::concepts::fill_binding::interface::FillBindingServicePort for $item<$($borrow,)? $kit $(, $port)*> {
+            type Relation = $relation;
+            type Instruments = $kit;
+            type File<$lt> = $view;
+            fn instruments(&self) -> &Self::Instruments { &self.instruments }
+            type Reader<'a,Out,Selector> = BoundReader<'a,Self,Out,Selector>
+            where Self:'a, Out:$crate::RowsServicePort<<$relation as $crate::RelationsItem>::Row>+'a;
         }
-        impl<$($borrow,)? $kit: ::instrumentation::Instruments $(, $port: $bound)*,Selector, Out: ::ryo_relations::rows::interface::RowsServicePort<<$relation as ::ryo_relations::cells::interface::RelationsItem>::Row>> $crate::connection::concepts::fill_item::interface::FillItemServicePort for BoundReader<'_,$item<$($borrow,)? $kit $(, $port)*>,Out,Selector> {
+        impl<$($borrow,)? $kit: $crate::Instruments $(, $port: $bound)*,Selector, Out: $crate::RowsServicePort<<$relation as $crate::RelationsItem>::Row>> $crate::connection::concepts::fill_item::interface::FillItemServicePort for BoundReader<'_,$item<$($borrow,)? $kit $(, $port)*>,Out,Selector> {
             type Instruments = $kit;
             type File<$lt> = $view;
             type Provider = $item<$($borrow,)? $kit $(, $port)*>;
@@ -106,9 +111,9 @@ macro_rules! fills {
             fn fill(
                 &mut self,
                 $file: &mut Self::File<'_>,
-                $words: &mut ::ryo_symbols::intern::types::Dictionary,
+                $words: &mut $crate::Dictionary,
             ) {
-                let instruments: &$kit = &self.binding.0.instruments;
+                let instruments: &$kit = $crate::connection::concepts::fill_binding::interface::FillBindingServicePort::instruments(self.binding.0);
                 let $rows=&mut *self.output;
                 $crate::fills!(@measure instruments, $item.fill, {
                     $(let $worker = instruments; $(let $owner = self.binding.0;)?)?
@@ -125,8 +130,10 @@ macro_rules! fills {
     };
     (@bind $provider:expr, $out:expr) => { $crate::fills!(@bind $provider,$out,()) };
     (@bind $provider:expr, $out:expr, $selector:expr) => {{
-        fn bind<'a,B,T,S>(provider:&'a B,out:&'a mut T,selector:S)-><B as $crate::connection::concepts::fill_item::interface::FillBindingFactory>::Reader<'a,T,S>
-        where B:$crate::connection::concepts::fill_item::interface::FillBindingFactory {
+        fn bind<'a,B,T,S>(provider:&'a B,out:&'a mut T,selector:S)-><B as $crate::connection::concepts::fill_binding::interface::FillBindingServicePort>::Reader<'a,T,S>
+        where B:$crate::connection::concepts::fill_binding::interface::FillBindingServicePort,
+              $crate::CatalogMembership: ::core::convert::From<[<B as $crate::connection::concepts::fill_binding::interface::FillBindingServicePort>::Relation; 0]>,
+              T:$crate::RowsServicePort<<<B as $crate::connection::concepts::fill_binding::interface::FillBindingServicePort>::Relation as $crate::RelationsItem>::Row> {
             ::core::convert::From::from((provider,out,selector))
         }
         bind($provider,$out,$selector)
@@ -136,9 +143,9 @@ macro_rules! fills {
         @keyed $item:ident<$($borrow:lifetime,)? $kit:ident $(, $port:ident : $bound:path)*>, $relation:ty;
         $( ($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident| { $($body:tt)* } )+
     ) => {
-        impl<$($borrow,)? $kit: ::instrumentation::Instruments $(, $port: $bound)*,Selector: $crate::walk::interface::WalkServicePort,Out: ::ryo_relations::rows::interface::RowsServicePort<<$relation as ::ryo_relations::cells::interface::RelationsItem>::Row>> $crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort for BoundReader<'_,$item<$($borrow,)? $kit $(, $port)*>,Out,Selector> {
+        impl<$($borrow,)? $kit: $crate::Instruments $(, $port: $bound)*,Selector: $crate::walk::interface::WalkServicePort,Out: $crate::RowsServicePort<<$relation as $crate::RelationsItem>::Row>> $crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort for BoundReader<'_,$item<$($borrow,)? $kit $(, $port)*>,Out,Selector> {
             $crate::fills! {
-                method $item, self, kit = &self.binding.0.instruments;
+                method $item, self, kit = $crate::connection::concepts::fill_binding::interface::FillBindingServicePort::instruments(self.binding.0);
                 keys($relation);
                 $( key($column) |$file, $words, $key, $rows| { $($body)* } )+
             }
@@ -149,13 +156,13 @@ macro_rules! fills {
         keys($relation:ty);
         $( key($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident| { $($body:tt)* } )+
     ) => {
-        const KEYS: &'static [::ryo_relations::catalog::types::Column] = {
+        const KEYS: &'static [$crate::Column] = {
             $crate::fills!(@no_duplicate_keys $( $column ),+);
 
             $(
                 const _: () = {
-                    const DECLARED_COLUMN: ::ryo_relations::catalog::types::Column = $column;
-                    let mut remaining = <$relation as ::ryo_relations::cells::interface::RelationsItem>::KEYS;
+                    const DECLARED_COLUMN: $crate::Column = $column;
+                    let mut remaining = <$relation as $crate::RelationsItem>::KEYS;
                     let mut found = false;
                     while let [first, tail @ ..] = remaining {
                         if let DECLARED_COLUMN = *first {
@@ -177,9 +184,9 @@ macro_rules! fills {
         fn fill_key(
             &mut $this,
             file: &mut Self::File<'_>,
-            words: &mut ::ryo_symbols::intern::types::Dictionary,
-            column: ::ryo_relations::catalog::types::Column,
-            key: ::ryo_table::table::types::CellWord,
+            words: &mut $crate::Dictionary,
+            column: $crate::Column,
+            key: $crate::CellWord,
         ) {
             let $worker: &Self::Instruments = $selected;
             let rows=&mut *$this.output;
@@ -187,7 +194,7 @@ macro_rules! fills {
             $(
                 // Resolve the selector slot and provider metrics at compile time.
                 let inventory = const {
-                    const ACTIVE: ::ryo_relations::catalog::types::Column = $column;
+                    const ACTIVE: $crate::Column = $column;
                     let declared = <Self as $crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort>::KEYS;
                     let mut keys = declared;
                     let mut count = 0_u64;
@@ -208,11 +215,11 @@ macro_rules! fills {
                     return $worker.measure_component(
                         ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.fill_key)).into(),
                         &[
-                            ::instrumentation::MeasurementCount {
+                            $crate::MeasurementCount {
                                 name: ::core::stringify!(key_count).into(),
                                 value: inventory.0.into(),
                             },
-                            ::instrumentation::MeasurementCount {
+                            $crate::MeasurementCount {
                                 name: ::core::stringify!(key_ordinal).into(),
                                 value: inventory.1.into(),
                             },
@@ -227,8 +234,8 @@ macro_rules! fills {
     (@no_duplicate_keys $head:expr $( , $tail:expr )*) => {
         $(
             const _: () = {
-                const FIRST: ::ryo_relations::catalog::types::Column = $head;
-                let second: ::ryo_relations::catalog::types::Column = $tail;
+                const FIRST: $crate::Column = $head;
+                let second: $crate::Column = $tail;
                 if let FIRST = second {
                     ::core::panic!("fills! key clause names the same column more than once");
                 }
@@ -256,11 +263,9 @@ macro_rules! filler_method {
         fn $module(
             &self,
             file: &mut Self::File<'_>,
-            words: &mut ::ryo_symbols::intern::types::Dictionary,
-            demand: &::ryo_operators::prepare::types::Demand,
-            rows: &mut impl ::ryo_relations::rows::interface::RowsServicePort<
-                ::ryo_relations::catalog::schema::$row,
-            >,
+            words: &mut $crate::Dictionary,
+            demand: &$crate::Demand,
+            rows: &mut impl $crate::RowsServicePort<$crate::$row>,
         ) -> $crate::connection::types::Fill;
     };
 }
@@ -280,11 +285,11 @@ macro_rules! no_fillers {
         fn $module(
             &self,
             _file: &mut Self::File<'_>,
-            _words: &mut ::ryo_symbols::intern::types::Dictionary,
-            _demand: &::ryo_operators::prepare::types::Demand,
-            _rows: &mut impl ::ryo_relations::rows::interface::RowsServicePort<::ryo_relations::catalog::schema::$row>,
+            _words: &mut $crate::Dictionary,
+            _demand: &$crate::Demand,
+            _rows: &mut impl $crate::RowsServicePort<$crate::$row>,
         ) -> $crate::connection::types::Fill {
-            $crate::connection::types::Fill::Absent(::ryo_relations::terms::types::AbsenceCause::NoSuchConstruct)
+            $crate::connection::types::Fill::Absent($crate::AbsenceCause::NoSuchConstruct)
         }
     };
 }
@@ -306,15 +311,11 @@ macro_rules! no_filler {
         fn $module(
             &self,
             _file: &mut Self::File<'_>,
-            _words: &mut ::ryo_symbols::intern::types::Dictionary,
-            _demand: &::ryo_operators::prepare::types::Demand,
-            _rows: &mut impl ::ryo_relations::rows::interface::RowsServicePort<
-                ::ryo_relations::catalog::schema::$row,
-            >,
+            _words: &mut $crate::Dictionary,
+            _demand: &$crate::Demand,
+            _rows: &mut impl $crate::RowsServicePort<$crate::$row>,
         ) -> $crate::connection::types::Fill {
-            $crate::connection::types::Fill::Absent(
-                ::ryo_relations::terms::types::AbsenceCause::NoSuchConstruct,
-            )
+            $crate::connection::types::Fill::Absent($crate::AbsenceCause::NoSuchConstruct)
         }
     };
 }

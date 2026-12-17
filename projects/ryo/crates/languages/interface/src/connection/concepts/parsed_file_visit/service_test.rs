@@ -102,6 +102,11 @@ fn check(
 struct Observe<'a, T>(&'a Cell<usize>, T);
 
 impl<T: TokenWordsServicePort> TokenWordsServicePort for Observe<'_, T> {
+    type Table = T::Table;
+    fn manifest_symbols(&self) -> Self::Table {
+        self.1.manifest_symbols()
+    }
+
     fn collect_words<'s, 'out>(
         &self,
         symbols: &mut Symbols,

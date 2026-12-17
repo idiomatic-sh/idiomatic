@@ -41,18 +41,18 @@ pub(super) struct LinkedService<P, I, D, M, A> {
     /// Manifest routing selected when linking.
     plan: D,
     /// Checks which manifest relations are requested.
-    demand: M,
+    manifests: M,
     /// Collector for additional observation paths.
     entries: A,
 }
 impl<P, I: Instruments, D, M, A> LinkedService<P, I, D, M, A> {
     /// Bind a project provider to its manifest and entry policies.
-    pub(super) fn new(project: P, plan: D, instruments: I, demand: M, entries: A) -> Self {
+    pub(super) fn new(project: P, plan: D, instruments: I, manifests: M, entries: A) -> Self {
         Self {
             project,
             instruments,
             plan,
-            demand,
+            manifests,
             entries,
         }
     }
@@ -81,19 +81,20 @@ macro_rules! manifest_readings {
         ) where
             P: ProjectUseCase,
             I: Instruments,
-            D: ManifestPlan<P,I>,
+            D: ManifestPlan<P,M>,
+            M: ManifestServicePort,
 
         {
             $(
                 if input.request.wanted.contains(&Relation::$variant) {
-                    let supported=language.project.$module::<I>();
+                    let supported=language.project.$module::<M>();
                     if let SupportAnswer::Reads(registered) = <&SupportAnswer<_>>::from(&supported) {
                         let instruments=&language.instruments;
-                        match <D::$variant as ManifestRoute<ryo_relations::catalog::schema::$variant,P::Derived,I>>::ROUTE{
-                            None=>(registered.read)(instruments,input,symbols,(&mut *out).into()),
+                        match <D::$variant as ManifestRoute<ryo_relations::catalog::schema::$variant,P::Derived,M>>::ROUTE{
+                            None=>(registered.read)(&language.manifests,input,symbols,(&mut *out).into()),
                             Some((name,item))=>{
                                 let start=instruments.enter(PointName::from(name));
-                                (item.read)(instruments,input,symbols,(&mut *out).into());
+                                (item.read)(&language.manifests,input,symbols,(&mut *out).into());
                                 instruments.leave(start,&[]);
                             }
                         }
@@ -103,13 +104,13 @@ macro_rules! manifest_readings {
         }
 
         /// Returns static project coverage for `relation`.
-        fn manifest_coverage<P, I>(language: &P, relation: Relation) -> Coverage
+        fn manifest_coverage<P, M>(language: &P, relation: Relation) -> Coverage
         where
-            I: Instruments,
+            M: ManifestServicePort,
     P: ProjectUseCase + ?Sized,
         {
             match relation {
-                $( Relation::$variant => match <&SupportAnswer<_>>::from(&language.$module::<I>()) {
+                $( Relation::$variant => match <&SupportAnswer<_>>::from(&language.$module::<M>()) {
                     SupportAnswer::Reads(_) => Coverage::Answers,
                     SupportAnswer::NotInThisLanguage(cause) => Coverage::Absent(*cause),
                 }, )*
@@ -161,27 +162,27 @@ where
 impl<
     P: ProjectUseCase,
     I: Instruments,
-    D: ManifestPlan<P, I>,
-    M: ManifestServicePort + Send + Sync,
+    D: ManifestPlan<P, M>,
+    M: ManifestServicePort,
     A: ProjectEntryServicePort,
 > LinkedService<P, I, D, M, A>
 {
     /// Check for a requested relation supported by the provider.
     fn wants_any_supported(&self, wanted: &[Relation]) -> WantedMatch {
-        self.demand
+        self.manifests
             .select(wanted.iter().map(|&relation| self.coverage(relation)))
     }
 }
 
-impl<P, I, D, M: ManifestServicePort + Send + Sync, A: ProjectEntryServicePort> LinkedServicePort
+impl<P, I, D, M: ManifestServicePort, A: ProjectEntryServicePort> LinkedServicePort
     for LinkedService<P, I, D, M, A>
 where
-    D: ManifestPlan<P, I>,
+    D: ManifestPlan<P, M>,
     P: ProjectUseCase,
     I: Instruments,
 {
     fn coverage(&self, relation: Relation) -> Coverage {
-        manifest_coverage::<_, I>(&self.project, relation)
+        manifest_coverage::<_, M>(&self.project, relation)
     }
 
     fn per_file_support(&self) -> PerFileSupport {

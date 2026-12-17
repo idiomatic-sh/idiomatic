@@ -5,13 +5,13 @@ use crate::language_capture::FixtureEvent;
 use crate::numbered_fake::BatchWalkFactory;
 use core::marker::PhantomData;
 use instrumentation::Instruments;
-use instrumentation::Instruments as RyoLanguageInstruments;
 use instrumentation::Off;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::connection::concepts::facts::interface::FactsServicePort;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
 use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_relations::cells::interface::CellsServicePort as _;
@@ -145,7 +145,7 @@ pub(crate) struct ConnTokenLinkFill<I> {
 }
 
 ryo_language::fills! {
-    pub(crate) ConnTokenLinkFill<I> => TokenLink, file<'f>(ConnFileState) |file, _words, rows| {
+    ConnTokenLinkFill<I> => TokenLink, file<'f>(ConnFileState) |file, _words, rows| {
         for &(src, dst) in &file.links {
             rows.write(TokenLinkRow {
                 source: connection_builder::cells().node_id(file.file, Position::from(src)),
@@ -209,6 +209,9 @@ impl<I: Instruments, D: Dictionaries> WalkProviderServicePort for ConnWalk<I, D>
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = EmptyScratchReader;
+    fn parser_scratch(&self) -> Self::Scratch {
+        EmptyScratchReader
+    }
 
     const KIND_COUNT: Count = Count(4_usize);
 
@@ -325,7 +328,7 @@ impl ProjectUseCase for ConnProject {
         &self,
     ) -> Support<ManifestReader<PackageDependency, Self::Derived, Worker>>
     where
-        Worker: RyoLanguageInstruments,
+        Worker: ManifestServicePort,
     {
         Support::from(AbsenceCause::NoManifests)
     }
@@ -334,7 +337,7 @@ impl ProjectUseCase for ConnProject {
         &self,
     ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
     where
-        Worker: RyoLanguageInstruments,
+        Worker: ManifestServicePort,
     {
         Support::from(AbsenceCause::NoManifests)
     }
@@ -343,7 +346,7 @@ impl ProjectUseCase for ConnProject {
         &self,
     ) -> Support<ManifestReader<SourceDependency, Self::Derived, Worker>>
     where
-        Worker: RyoLanguageInstruments,
+        Worker: ManifestServicePort,
     {
         Support::from(AbsenceCause::NoManifests)
     }
@@ -352,14 +355,14 @@ impl ProjectUseCase for ConnProject {
         &self,
     ) -> Support<ManifestReader<AnalyzedSource, Self::Derived, Worker>>
     where
-        Worker: RyoLanguageInstruments,
+        Worker: ManifestServicePort,
     {
         Support::from(PhantomData::<(ConnAnalyzedSource, _)>)
     }
 
     fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Self::Derived, Worker>>
     where
-        Worker: RyoLanguageInstruments,
+        Worker: ManifestServicePort,
     {
         Support::from(AbsenceCause::NoManifests)
     }
@@ -368,7 +371,7 @@ impl ProjectUseCase for ConnProject {
         &self,
     ) -> Support<ManifestReader<ModuleIdentity, Self::Derived, Worker>>
     where
-        Worker: RyoLanguageInstruments,
+        Worker: ManifestServicePort,
     {
         Support::from(AbsenceCause::NoManifests)
     }
@@ -377,7 +380,7 @@ impl ProjectUseCase for ConnProject {
         &self,
     ) -> Support<ManifestReader<ProjectNamespaceMembership, Self::Derived, Worker>>
     where
-        Worker: RyoLanguageInstruments,
+        Worker: ManifestServicePort,
     {
         Support::from(AbsenceCause::NoManifests)
     }
@@ -386,7 +389,7 @@ impl ProjectUseCase for ConnProject {
         &self,
     ) -> Support<ManifestReader<ManifestDiagnostic, Self::Derived, Worker>>
     where
-        Worker: RyoLanguageInstruments,
+        Worker: ManifestServicePort,
     {
         Support::from(AbsenceCause::NoManifests)
     }

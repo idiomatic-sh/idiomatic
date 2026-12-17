@@ -4,4 +4,4 @@ error[E0046]: not all trait items implemented, missing: `named`
 17 | impl Fillers for MissingNamed {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `named` in implementation
    |
-   = help: implement the missing item: `fn named<Sink>(&self) -> NamedFills<Self, Sink> where Sink: ?Sized, Sink: ryo_table::table_fill::interface::TableFillServicePort { todo!() }`
+   = help: implement the missing item: `fn named<Sink>(&self) -> NamedFills<Self, Sink> where Sink: ?Sized, Sink: TableFillServicePort { todo!() }`

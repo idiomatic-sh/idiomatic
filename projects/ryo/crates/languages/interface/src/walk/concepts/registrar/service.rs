@@ -23,8 +23,11 @@ impl<S, T, I: Instruments> RegistrarService<S, T, I> {
         }
     }
 }
-impl<S: TokenWordsServicePort + Clone + Send + Sync + 'static, T: TreesServicePort, I: Instruments>
-    RegistrarServicePort for RegistrarService<S, T, I>
+impl<
+    S: TokenWordsServicePort<Table: Send + Sync + 'static> + Clone + Send + Sync + 'static,
+    T: TreesServicePort,
+    I: Instruments,
+> RegistrarServicePort for RegistrarService<S, T, I>
 {
     type Trees = T;
     type Table = S;

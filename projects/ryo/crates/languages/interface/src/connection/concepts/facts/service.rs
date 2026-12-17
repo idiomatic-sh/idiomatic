@@ -364,24 +364,24 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T:
 ///
 /// - Import each port from its owning `interface` module and data from `types` or `schema`. Macro users need the dependency names they reference at expansion, including `instrumentation`, `ryo_operators`, `ryo_relations`, `ryo_table`, `ryo_symbols` and `ryo_tree`.
 /// - Implement `walk::concepts::walk_provider::interface::WalkProviderServicePort` and the corresponding `WalkServicePort` on its borrowed use case. The binding includes the provider, tree writer, worker scratch and visitor. Implement `project::concepts::provider::interface::ProviderServicePort` for repository work.
-/// - Supply `walk`, `project`, `dictionaries`, `cells`, `catalog`, `description`, `instruments` and `register` to `link!`. The registrar takes a token spelling policy, tree factory and kit. Use clones of the same recording kit throughout a registration to preserve nested measurements. See `tests/ui/pass_linked_with_a_walk.rs` for a complete registration.
+/// - Supply `walk`, `project`, `dictionaries`, `cells`, `catalog`, `description`, `instruments` and `register` to `link!`. The registrar supplies a single policy for token and manifest spellings, a tree factory and a kit. Use clones of the same recording kit throughout a registration to preserve nested measurements. See `tests/ui/pass_linked_with_a_walk.rs` for a complete registration.
 /// - For direct registration, validate the provider vocabulary with `CheckedVocabulary::try_from((workers, author::factory::new(dictionaries, kit.clone()), &kit))`. Pass that registration, `numbered::schema::ReaderParts`, the kit, catalog and description to `numbered::factory::new`. The reader parts hold the token policy, trees and file visitor. The connection factory binds the numbered walk and linked project. Inspect a published connection through `as_ref()`.
 /// - Bind the consumer with `R::Session::from((&mut reader, &mut consumer))` before calling `visit(request, &mut symbols)`. A successful parse must report one model and publish it once. A second callback is withheld and the walk returns `WalkError::Unsupported`. The first callback may already have produced output.
 /// - Bind unkeyed destinations with `fills!(@bind &item, rows)`. For keyed destinations use `fills!(@bind &item, rows, selector)` with the worker's `walk::interface::WalkServicePort`. Match the visibility in the macro declaration to the item, such as `pub(crate) Links<I>`. See `tests/ui/pass_fills_by_key.rs`.
 /// - The language port validates the ordered entry receipt before publishing the project's `ProjectFileRows`. Keep the project's symbol pool alive while consuming those rows.
 #[macro_export]
 macro_rules! link {
-    (@project $project:expr, $instruments:expr) => {
-        $crate::link!(@compose $project, $instruments, $crate::project::concepts::linked::types::RegisteredManifest)
+    (@project $project:expr, $instruments:expr, $table:expr) => {
+        $crate::link!(@compose $project, $instruments, $table, $crate::project::concepts::linked::types::RegisteredManifest)
     };
-    (@project $project:expr, $instruments:expr, $plan:ty) => {
-        $crate::link!(@compose $project, $instruments, ::core::marker::PhantomData::<$plan>)
+    (@project $project:expr, $instruments:expr, $table:expr, $plan:ty) => {
+        $crate::link!(@compose $project, $instruments, $table, ::core::marker::PhantomData::<$plan>)
     };
-    (@compose $project:expr, $instruments:expr, $plan:expr) => {{
+    (@compose $project:expr, $instruments:expr, $table:expr, $plan:expr) => {{
         let kit=$instruments;
         $crate::project::concepts::linked::factory::new(
             $project,$plan,::core::clone::Clone::clone(&kit),
-            $crate::connection::concepts::manifest::factory::new(::core::clone::Clone::clone(&kit)),
+            $crate::connection::concepts::manifest::factory::new(::core::clone::Clone::clone(&kit),$table),
             $crate::project::concepts::project_entry::factory::new(kit)
         )
     }};
@@ -395,17 +395,19 @@ macro_rules! link {
         let workers=$walk;
         let author=$crate::author::factory::new(dictionaries,::core::clone::Clone::clone(&instruments));
         $crate::walk::concepts::numbered::schema::CheckedVocabulary::try_from((workers,author,&instruments)).map(|checked| {
+            let tokens = $crate::walk::concepts::registrar::interface::RegistrarServicePort::symbol_table(&*registrar);
+            let table = $crate::author::concepts::token_words::interface::TokenWordsServicePort::manifest_symbols(&tokens);
             let walk = $crate::walk::concepts::numbered::factory::new(
                 checked,
                 $crate::walk::concepts::numbered::schema::ReaderParts {
-                    tokens: $crate::walk::concepts::registrar::interface::RegistrarServicePort::symbol_table(&*registrar),
+                    tokens,
                     trees: ::core::clone::Clone::clone($crate::walk::concepts::registrar::interface::RegistrarServicePort::trees(&*registrar)),
                     visits,
                 },
                 ::core::clone::Clone::clone(&instruments),$catalog,$description,
             );
             $(let walk = $route(walk);)?
-            let project = $crate::link!(@project $project, ::core::clone::Clone::clone(&instruments) $(, $plan)?);
+            let project = $crate::link!(@project $project, ::core::clone::Clone::clone(&instruments), table $(, $plan)?);
             let connection = $crate::connection::factory::new(walk,project,instruments);
             let name=::core::convert::From::from(::std::string::ToString::to_string(&$name));
             let build=$crate::connection::types::LanguageBuild::from(::std::string::ToString::to_string($crate::language_crate_version!()));

@@ -57,7 +57,7 @@ crate::reads! {
 
 #[test]
 fn reads_macro_filters_rows_and_emits_partials() {
-    let support = Support::from(PhantomData::<(FilteredMembers, Off)>);
+    let support = Support::from(PhantomData::<(FilteredMembers, _)>);
     let SupportAnswer::Reads(reader) = <&SupportAnswer<_>>::from(&support) else {
         panic!("reads_manifests must produce Reads");
     };
@@ -94,7 +94,12 @@ fn reads_macro_filters_rows_and_emits_partials() {
     };
     let mut symbols = Symbols::default();
     let mut actual = ProjectFileRows::default();
-    (reader.read)(&Off, &input, &mut symbols, ManifestSink::from(&mut actual));
+    (reader.read)(
+        &crate::connection::concepts::manifest::factory::new(Off, author_fixture::table()),
+        &input,
+        &mut symbols,
+        ManifestSink::from(&mut actual),
+    );
 
     let mut expected = ProjectFileRows::default();
     expected.write(WorkspaceMemberRow {
@@ -165,9 +170,9 @@ fn reader_delivers_each_write_to_a_borrowed_sink_before_continuing() {
             wanted: &[],
         },
     };
-    let reader = <StreamingMembers as ManifestItem<Off, BorrowedSink<'_>>>::READER;
+    let reader = <StreamingMembers as ManifestItem<_, BorrowedSink<'_>>>::READER;
     (reader.read)(
-        &Off,
+        &crate::connection::concepts::manifest::factory::new(Off, author_fixture::table()),
         &input,
         &mut Symbols::default(),
         ManifestSink::from(&mut BorrowedSink(&delivered)),
@@ -205,13 +210,8 @@ struct InternedModel {
 
 fn build_model_with_symbols(
     input: &ManifestInput<'_, (FileId, FileId)>,
-    symbols: &mut Symbols,
+    interned: Symbol,
 ) -> InternedModel {
-    let interned = author_fixture::table().intern_derived(
-        symbols,
-        ByteSlice::default(),
-        NameText::from("model-symbol"),
-    );
     InternedModel {
         workspace: input.derived.0,
         package: input.derived.1,
@@ -220,8 +220,8 @@ fn build_model_with_symbols(
 }
 
 crate::reads! {
-    SymbolModelItem => WorkspaceMember, manifests((FileId, FileId)) |input, symbols|
-    model built: InternedModel = (Some(build_model_with_symbols(input, symbols))) {
+    SymbolModelItem => WorkspaceMember, manifests((FileId, FileId)) |input, symbols, _, worker|
+    model built: InternedModel = (Some(build_model_with_symbols(input, worker.intern(symbols, NameText::from("model-symbol"))))) {
         require built.interned != Symbol::NO_SYMBOL;
         row {
             workspace: value(built.workspace),
@@ -235,7 +235,7 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
     assert_eq!(SymbolModelItem::read(), 1_usize, "user read does not clash");
     assert_eq!(SymbolModelItem::rows(), 2_usize, "user rows does not clash");
 
-    let support = Support::from(PhantomData::<(SymbolModelItem, Off)>);
+    let support = Support::from(PhantomData::<(SymbolModelItem, _)>);
     let SupportAnswer::Reads(reader) = <&SupportAnswer<_>>::from(&support) else {
         panic!("reads_manifests must produce Reads");
     };
@@ -261,7 +261,12 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
     };
     let mut symbols = Symbols::default();
     let mut actual = ProjectFileRows::default();
-    (reader.read)(&Off, &input, &mut symbols, ManifestSink::from(&mut actual));
+    (reader.read)(
+        &crate::connection::concepts::manifest::factory::new(Off, author_fixture::table()),
+        &input,
+        &mut symbols,
+        ManifestSink::from(&mut actual),
+    );
 
     let mut expected = ProjectFileRows::default();
     expected.write(WorkspaceMemberRow {

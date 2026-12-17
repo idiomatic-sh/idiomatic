@@ -8,7 +8,7 @@ pub trait RegistrarServicePort: Sized {
     /// Selected file storage and read policy.
     fn trees(&self) -> &Self::Trees;
     /// Policy shared by the registered walk and its readers.
-    type Table: TokenWordsServicePort + Send + Sync + 'static;
+    type Table: TokenWordsServicePort<Table: Send + Sync + 'static> + Send + Sync + 'static;
 
     /// Select the symbol table for the next language.
     fn symbol_table(&self) -> Self::Table;

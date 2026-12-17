@@ -9,17 +9,18 @@ use core::fmt::Debug;
 use instrumentation::Instruments;
 
 /// Bind one language's project engine.
-pub fn new<P, I, D>(
+pub fn new<P, I, D, M>(
     project: P,
     plan: D,
     instruments: I,
-    demand: impl ManifestServicePort + Send + Sync,
+    manifests: M,
     entries: impl ProjectEntryServicePort,
 ) -> impl LinkedServicePort + Debug
 where
     P: ProviderServicePort,
     I: Instruments,
-    D: ManifestPlan<P, I> + Debug,
+    M: ManifestServicePort<Kit = I>,
+    D: ManifestPlan<P, M> + Debug,
 {
-    LinkedService::new(project, plan, instruments, demand, entries)
+    LinkedService::new(project, plan, instruments, manifests, entries)
 }

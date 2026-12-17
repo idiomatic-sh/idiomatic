@@ -1,8 +1,8 @@
 error[E0277]: the trait bound `(): RowsServicePort<WorkspaceMemberRow>` is not satisfied
-  --> tests/ui/fail_manifest_reader_wrong_sink.rs:17:15
+  --> tests/ui/fail_manifest_reader_wrong_sink.rs:18:12
    |
-17 | const READER: ManifestReader<WorkspaceMember, FileId, Off, ()> = Members::READER;
-   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `RowsServicePort<WorkspaceMemberRow>` is not implemented for `()`
+18 |     let _: ManifestReader<WorkspaceMember, FileId, W, ()> = Members::READER;
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `RowsServicePort<WorkspaceMemberRow>` is not implemented for `()`
    |
 help: the trait `RowsServicePort<WorkspaceMemberRow>` is implemented for `ProjectFileRows`
   --> src/connection/concepts/project_rows/service.rs
@@ -22,10 +22,10 @@ note: required by a bound in `ManifestReader`
    = note: this error originates in the macro `project_rows_impls` which comes from the expansion of the macro `ryo_relations::each_relation` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `(): RowsServicePort<WorkspaceMemberRow>` is not satisfied
-  --> tests/ui/fail_manifest_reader_wrong_sink.rs:17:66
+  --> tests/ui/fail_manifest_reader_wrong_sink.rs:18:61
    |
-17 | const READER: ManifestReader<WorkspaceMember, FileId, Off, ()> = Members::READER;
-   |                                                                  ^^^^^^^ the trait `RowsServicePort<WorkspaceMemberRow>` is not implemented for `()`
+18 |     let _: ManifestReader<WorkspaceMember, FileId, W, ()> = Members::READER;
+   |                                                             ^^^^^^^ the trait `RowsServicePort<WorkspaceMemberRow>` is not implemented for `()`
    |
 help: the trait `RowsServicePort<WorkspaceMemberRow>` is implemented for `ProjectFileRows`
   --> src/connection/concepts/project_rows/service.rs
@@ -35,7 +35,7 @@ help: the trait `RowsServicePort<WorkspaceMemberRow>` is implemented for `Projec
 ...
    | ryo_relations::each_relation!(project_rows_impls);
    | ------------------------------------------------- in this macro invocation
-note: required by a bound in `ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort::READER`
+note: required by a bound in `READER`
   --> src/connection/concepts/manifest_item/interface.rs
    |
    | pub trait ManifestItemServicePort<Worker, Out = ProjectFileRows>:

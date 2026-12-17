@@ -137,6 +137,9 @@ macro_rules! stub_walk {
             )>;
 
             type Scratch = EmptyScratchReader;
+            fn parser_scratch(&self) -> Self::Scratch {
+                EmptyScratchReader
+            }
             const KIND_COUNT: Count =
                 ryo_table::table::types::Count(4_usize);
             fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -272,7 +275,6 @@ fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
     );
 }
 
-#[derive(Default)]
 struct TrackingScratch {
     resets: usize,
     buf: Vec<u8>,
@@ -301,6 +303,7 @@ struct GatedWalk {
     metadata: Metadata,
     configuration: ParseConfigurationIdentity<'static>,
     vocabulary_reads: Arc<AtomicUsize>,
+    scratch_created: Arc<AtomicUsize>,
     observed_resets_before_walk: Arc<AtomicUsize>,
     observed_buf_cap_before_walk: Arc<AtomicUsize>,
 }
@@ -312,6 +315,7 @@ impl GatedWalk {
             metadata,
             configuration: NO_CONFIGURATION,
             vocabulary_reads: Arc::default(),
+            scratch_created: Arc::default(),
             observed_resets_before_walk: Arc::default(),
             observed_buf_cap_before_walk: Arc::default(),
         }
@@ -381,6 +385,13 @@ impl WalkProviderServicePort for GatedWalk {
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = TrackingScratch;
+    fn parser_scratch(&self) -> Self::Scratch {
+        let _previous = self.scratch_created.fetch_add(1, Ordering::SeqCst);
+        TrackingScratch {
+            resets: 0,
+            buf: Vec::new(),
+        }
+    }
     const KIND_COUNT: Count = Count(1_usize);
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -659,10 +670,13 @@ fn each_open_owns_one_worker_and_reuses_it_across_files() {
     let count = Arc::clone(&created);
     let resets = [(); 3].map(|()| Arc::new(AtomicUsize::new(usize::MAX)));
     let seen = resets.clone();
+    let scratch = [(); 3].map(|()| Arc::new(AtomicUsize::new(0)));
+    let counters = scratch.clone();
     let walk = numbered(
         move || {
             let slot = count.fetch_add(1, Ordering::SeqCst);
             GatedWalk {
+                scratch_created: Arc::clone(&counters[slot]),
                 observed_resets_before_walk: Arc::clone(&seen[slot]),
                 ..GatedWalk::recorded(&chosen, Metadata::Words)
             }
@@ -700,6 +714,10 @@ fn each_open_owns_one_worker_and_reuses_it_across_files() {
     .expect("retry after failure");
     assert_eq!(created.load(Ordering::SeqCst), 3);
     assert_eq!(
+        scratch.map(|counter| counter.load(Ordering::SeqCst)),
+        [0, 1, 1]
+    );
+    assert_eq!(
         resets.map(|counter| counter.load(Ordering::SeqCst)),
         [usize::MAX, 1, 0]
     );
@@ -719,6 +737,8 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
         let calls = AtomicUsize::new(0);
         let observed = Arc::new(AtomicUsize::new(usize::MAX));
         let parsed = Arc::clone(&observed);
+        let scratch = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&scratch);
         let walk = numbered(
             move || {
                 let first = calls.fetch_add(1, Ordering::SeqCst) == 0;
@@ -728,6 +748,7 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
                     } else {
                         configuration
                     },
+                    scratch_created: Arc::clone(&counter),
                     observed_resets_before_walk: Arc::clone(&parsed),
                     ..GatedWalk::recorded(
                         &chosen,
@@ -755,6 +776,7 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
             );
         }
         assert_eq!(observed.load(Ordering::SeqCst), usize::MAX);
+        assert_eq!(scratch.load(Ordering::SeqCst), 0);
     }
 }
 
@@ -989,6 +1011,9 @@ impl WalkProviderServicePort for StubWalk {
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
     type Scratch = EmptyScratchReader;
+    fn parser_scratch(&self) -> Self::Scratch {
+        EmptyScratchReader
+    }
     const KIND_COUNT: Count = Count(1_usize);
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]

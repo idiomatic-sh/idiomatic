@@ -5,15 +5,17 @@ use crate::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use crate::author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
 use crate::author::types::ByteSlice;
 use crate::author::types_test::author_fixture;
+use crate::connection::concepts::manifest;
+use crate::connection::concepts::manifest::interface::ManifestServicePort as _;
 use instrumentation::Off;
 use ryo_relations::cells::types::{Name, NamePlace};
 use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::{Count, NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
-use std::cell::RefCell;
+use std::sync::Mutex;
 /// Record exactly which spellings entered the selected worker's table.
 #[derive(Clone, Copy)]
-struct ObservedTable<'a>(&'a RefCell<Vec<String>>);
+struct ObservedTable<'a>(&'a Mutex<Vec<String>>);
 
 impl SymbolTableServicePort for ObservedTable<'_> {
     fn intern_source(
@@ -38,7 +40,10 @@ impl SymbolTableServicePort for ObservedTable<'_> {
         source: ByteSlice<'_>,
         text: NameText<'_>,
     ) -> Symbol {
-        self.0.borrow_mut().push(<&str>::from(text).to_owned());
+        self.0
+            .lock()
+            .expect("observations")
+            .push(<&str>::from(text).to_owned());
         author_fixture::table().intern_derived(symbols, source, text)
     }
 
@@ -69,9 +74,17 @@ impl SymbolTableServicePort for ObservedTable<'_> {
 #[test]
 fn ordered_words_keep_empty_slots_and_reuse_existing_symbols_and_storage() {
     check(&super::factory::new(author_fixture::table(), Off));
-    let seen = RefCell::default();
-    check(&super::factory::new(ObservedTable(&seen), Off));
-    assert_eq!(seen.into_inner(), ["second", "first", "second"]);
+    let seen = Mutex::default();
+    let worker = super::factory::new(ObservedTable(&seen), Off);
+    check(&worker);
+    let manifests = manifest::factory::new(Off, worker.manifest_symbols());
+    let mut symbols = Symbols::default();
+    let package = manifests.intern(&mut symbols, NameText::from("example/package"));
+    assert_eq!(package, Symbol::from(0_u32));
+    assert_eq!(
+        seen.lock().expect("observations").as_slice(),
+        ["second", "first", "second", "example/package"]
+    );
 }
 
 fn check(worker: &impl TokenWordsServicePort) {
