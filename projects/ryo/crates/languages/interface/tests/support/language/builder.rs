@@ -1,6 +1,8 @@
 //! Decoder for captured language requests and their independent count receipts.
 use crate::author_fixture;
 use instrumentation::Off;
+use ryo_language::FieldCode;
+use ryo_language::Flags;
 use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
 use ryo_language::author::concepts::element_reads::types::Elements;
 use ryo_language::author::concepts::keys::interface::KeysServicePort as Keys;
@@ -12,8 +14,6 @@ use ryo_language::author::concepts::shapes::types::{PreparedShapes, ShapeClass, 
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_replay::{Capture, OperationId, ReplayError};
 use ryo_table::table::types::Position;
-use ryo_tree::tree_read::types::FieldCode;
-use ryo_tree::tree_read::types::Flags;
 use std::array::TryFromSliceError;
 
 /// Magic header guarding `RYOLNG01` multi-file language replay captures.

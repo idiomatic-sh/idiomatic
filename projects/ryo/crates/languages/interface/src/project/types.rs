@@ -48,7 +48,11 @@ pub struct BaseRoles<L, B> {
 
 /// Worker policies for structural keys, flow reparsing, and literal decoding.
 #[derive(Debug, Clone)]
-pub struct FlowRoles<K, S, D> {
+pub struct FlowRoles<K, S, D, F, T> {
+    /// Convert flow facts to the symbols of the selected catalog.
+    pub terms: T,
+    /// Translate flow graph values with the vocabulary selected at registration.
+    pub flow_words: F,
     /// Index keys for the current file.
     pub keys: K,
     /// Read the same input while constructing the flow graph.
@@ -85,4 +89,13 @@ pub struct WorkerSelection<I, W> {
     pub instruments: I,
     /// Construct the selected provider roles.
     pub worker: W,
+}
+
+/// Vocabulary and selection policies retained by the relation reader.
+#[derive(Debug, Clone)]
+pub struct ReaderRoles<T, S> {
+    /// Vocabulary chosen at registration.
+    pub terms: T,
+    /// Row selector supplied by the worker.
+    pub selector: S,
 }

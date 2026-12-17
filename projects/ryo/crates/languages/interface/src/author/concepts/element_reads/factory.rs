@@ -4,7 +4,7 @@ use super::service::ElementReadsService;
 use instrumentation::Instruments;
 
 /// Retain the supplied dependencies for this worker.
-pub fn new<I>(instruments: I) -> impl ElementReadsServicePort
+pub fn new<I>(instruments: I) -> impl ElementReadsServicePort + Clone
 where
     I: Instruments,
 {
