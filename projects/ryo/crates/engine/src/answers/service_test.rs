@@ -368,9 +368,9 @@ where
 #[test]
 fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
     let kit = Recorder::default();
-    check_locations(&super::factory::new(kit.clone()), kit);
+    check_locations(&super::factory::new(kit.clone()), &kit);
 }
-fn check_locations<A>(service: &A, kit: Recorder)
+fn check_locations<A>(service: &A, kit: &Recorder)
 where
     A: AnswersServicePort,
 {

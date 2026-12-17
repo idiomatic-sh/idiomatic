@@ -31,7 +31,7 @@ fn word_translation_cache_retains_base_and_clears_file_suffix() {
     let _map1 = relations.snapshot(&mut cache, &file_dict, &mut run_dict, &reserved);
     assert_eq!(cache.own_words.len(), 1);
     relations.clear_file(&mut cache);
-    assert!(cache.own_words.is_empty());
+    assert_eq!(cache.own_words, []);
     assert_eq!(cache.base_words.len(), 1);
     let _map2 = relations.snapshot(&mut cache, &file_dict, &mut run_dict, &reserved);
 

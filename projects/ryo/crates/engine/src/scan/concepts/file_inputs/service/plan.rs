@@ -5,11 +5,15 @@ use super::super::types::{FileInputs, FileResources, FillTarget};
 use crate::scan::concepts::catalog_snapshot::types::CapturedExtent;
 use crate::scan::concepts::catalog_snapshot::types::CatalogView;
 use crate::scan::constants::EMPTY_BYTES;
+use crate::scan::constants::NO_NUMBERED_FILE_RENDER;
 use crate::scan::errors::FileRefusal;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
 use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::operator_catalog::errors::FillMessage;
 use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::errors::RenderRefusal;
 use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
 
 use super::super::types::RunWordsView;
 use crate::screen::types::DomainDemand;
@@ -276,7 +280,28 @@ pub(super) fn record_refusal(
     }
     OperatorFault::Fill(FillMessage::from(refusal.to_string()))
 }
+/// Report the missing language model when rendering was requested.
+pub(super) fn no_renderer() -> OperatorFault {
+    OperatorFault::RenderRefused {
+        refusal: RenderRefusal::from(NO_NUMBERED_FILE_RENDER.to_owned()),
+    }
+}
 impl<F> FileResources<'_, '_, F> {
+    /// Resolve a request inside the file dictionary before worker translation.
+    pub(super) fn render(&self, request: RenderRequest<'_>) -> Result<RenderOutcome, OperatorFault>
+    where
+        F: FileFactsServicePort,
+    {
+        let facts = self.facts.ok_or_else(no_renderer)?;
+        let words = self.file_words.ok_or_else(no_renderer)?;
+        facts
+            .borrow_mut()
+            .render(request, &mut words.borrow_mut())
+            .map_err(|failure| OperatorFault::RenderRefused {
+                refusal: RenderRefusal::from(failure.to_string()),
+            })
+    }
+
     /// Borrow the path spelling for a file cell.
     pub(super) fn path(&self, file: CellWord) -> TextBytes<'_> {
         let idx = usize::try_from(u64::from(file)).unwrap_or(usize::MAX);

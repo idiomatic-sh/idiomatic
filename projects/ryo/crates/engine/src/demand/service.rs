@@ -3,6 +3,7 @@
 //! per-file `FileFactCache` slots so partial-column optimizations work without under-filling
 //! shared tables or caching key-narrowed rows.
 use super::interface::DemandServicePort;
+use super::types::DemandRelation;
 use crate::answers::types::AnswerText;
 use crate::file_visit::types::{
     FileDemand, FrozenScan, GroupKey, InitialRefusal, PreparedGroup, SelectionKey,
@@ -60,11 +61,11 @@ fn extend_unique_columns(acc: &mut Vec<ColumnNumber>, extra: &[ColumnNumber]) {
     }
 }
 
-/// Builds a full-width [`Demand::Columns`] covering every column of `target` in `catalog` (or
+/// Builds a full-width [`Demand::Columns`] covering every column of `target` (or
 /// [`Demand::Exists`] if `target` has zero columns).
 #[must_use = "Pass the full-width Demand into CatalogFillRequest."]
-fn full_columns(catalog: &CatalogSnapshot, target: Relation) -> Demand {
-    let width = CatalogView::from((catalog, target)).kinds.len();
+fn full_columns(target: DemandRelation) -> Demand {
+    let width = usize::from(target.width);
     if width == 0_usize {
         return Demand::Exists;
     }
@@ -77,13 +78,9 @@ fn full_columns(catalog: &CatalogSnapshot, target: Relation) -> Demand {
 /// Ensures a whole-relation cache fill never receives [`Demand::Key`] row narrowing by widening
 /// any keyed demand to [`full_columns`].
 #[must_use = "Pass the widened Demand into FactAccess::fill."]
-fn safe_whole_demand<'a>(
-    catalog: &CatalogSnapshot,
-    target: Relation,
-    demand: &'a Demand,
-) -> Cow<'a, Demand> {
+fn safe_whole_demand<'a>(target: DemandRelation, demand: &'a Demand) -> Cow<'a, Demand> {
     match demand {
-        Demand::Key { .. } => Cow::Owned(full_columns(catalog, target)),
+        Demand::Key { .. } => Cow::Owned(full_columns(target)),
         Demand::Columns(_) | Demand::Exists => Cow::Borrowed(demand),
     }
 }
@@ -107,24 +104,20 @@ fn demand_covers(filled: &Demand, needed: &Demand) -> Presence {
 
 /// Collects the raw whole-relation demand summary across all `RelationInput`s in `bound` that
 /// resolve to `InputSource::Filled(target)`.
-fn collect_group_demand<'a>(
-    bound: &'a BoundPrograms,
-    catalog: &CatalogSnapshot,
-    target: Relation,
-) -> GroupDemand<'a> {
+fn collect_group_demand<'a>(bound: &'a BoundPrograms, target: DemandRelation) -> GroupDemand<'a> {
     let mut saw_match = Presence::Absent;
     let mut borrowed: Option<&'a Demand> = None;
     let mut merged: Option<Vec<ColumnNumber>> = None;
 
     for entry in PreparedOverview::from(BoundPlanView::from(bound).0).demands {
-        if BoundInputView::from((bound, entry.input)).0 != InputSource::Filled(target) {
+        if BoundInputView::from((bound, entry.input)).0 != InputSource::Filled(target.target) {
             continue;
         }
         saw_match = Presence::Present;
         match &entry.demand {
             // `Demand::Key` narrows rows, not columns — widen to all columns of `target`.
             Demand::Key { .. } => {
-                return GroupDemand::Columns(Cow::Owned(full_columns(catalog, target)));
+                return GroupDemand::Columns(Cow::Owned(full_columns(target)));
             }
             Demand::Exists => {}
             Demand::Columns(cols) => {
@@ -160,15 +153,11 @@ fn collect_group_demand<'a>(
 /// that resolve to `target`, widening to [`full_columns`] when no entry matches (unknown) or any
 /// entry carries [`Demand::Key`].
 #[must_use = "Pass the resolved whole-relation Demand into CatalogFillRequest."]
-fn group_whole_demand<'a>(
-    bound: &'a BoundPrograms,
-    catalog: &CatalogSnapshot,
-    target: Relation,
-) -> Cow<'a, Demand> {
-    match collect_group_demand(bound, catalog, target) {
+fn group_whole_demand<'a>(bound: &'a BoundPrograms, target: DemandRelation) -> Cow<'a, Demand> {
+    match collect_group_demand(bound, target) {
         GroupDemand::Columns(demand) => demand,
         GroupDemand::Exists => Cow::Borrowed(&Demand::Exists),
-        GroupDemand::Unknown => Cow::Owned(full_columns(catalog, target)),
+        GroupDemand::Unknown => Cow::Owned(full_columns(target)),
     }
 }
 
@@ -182,19 +171,18 @@ fn group_whole_demand<'a>(
 #[must_use = "Pass the resolved whole-relation Demand into CatalogFillRequest."]
 fn resolve_whole_demand<'a>(
     bound: &'a BoundPrograms,
-    catalog: &CatalogSnapshot,
-    target: Relation,
+    target: DemandRelation,
     incoming: &'a Demand,
 ) -> Cow<'a, Demand> {
     if matches!(incoming, Demand::Key { .. }) {
-        return Cow::Owned(full_columns(catalog, target));
+        return Cow::Owned(full_columns(target));
     }
-    let group = collect_group_demand(bound, catalog, target);
+    let group = collect_group_demand(bound, target);
     let Demand::Columns(extra) = incoming else {
         return match group {
             GroupDemand::Columns(demand) => demand,
             GroupDemand::Exists => Cow::Borrowed(&Demand::Exists),
-            GroupDemand::Unknown => Cow::Owned(full_columns(catalog, target)),
+            GroupDemand::Unknown => Cow::Owned(full_columns(target)),
         };
     };
     match group {
@@ -419,16 +407,11 @@ impl<I> DemandServicePort for DemandService<I>
 where
     I: Instruments,
 {
-    fn full_columns(&self, catalog: &CatalogSnapshot, target: Relation) -> Demand {
-        full_columns(catalog, target)
+    fn full_columns(&self, target: DemandRelation) -> Demand {
+        full_columns(target)
     }
-    fn safe_whole_demand<'a>(
-        &self,
-        catalog: &CatalogSnapshot,
-        target: Relation,
-        demand: &'a Demand,
-    ) -> Cow<'a, Demand> {
-        safe_whole_demand(catalog, target, demand)
+    fn safe_whole_demand<'a>(&self, target: DemandRelation, demand: &'a Demand) -> Cow<'a, Demand> {
+        safe_whole_demand(target, demand)
     }
     fn demand_covers(&self, filled: &Demand, needed: &Demand) -> Presence {
         demand_covers(filled, needed)
@@ -436,19 +419,17 @@ where
     fn group_whole_demand<'a>(
         &self,
         bound: &'a BoundPrograms,
-        catalog: &CatalogSnapshot,
-        target: Relation,
+        target: DemandRelation,
     ) -> Cow<'a, Demand> {
-        group_whole_demand(bound, catalog, target)
+        group_whole_demand(bound, target)
     }
     fn resolve_whole_demand<'a>(
         &self,
         bound: &'a BoundPrograms,
-        catalog: &CatalogSnapshot,
-        target: Relation,
+        target: DemandRelation,
         incoming: &'a Demand,
     ) -> Cow<'a, Demand> {
-        resolve_whole_demand(bound, catalog, target, incoming)
+        resolve_whole_demand(bound, target, incoming)
     }
     fn resolve_file_demand<'a, H>(
         &self,
@@ -476,5 +457,12 @@ where
         self.instruments.leave(start, &[]);
         self.instruments.outcome(point, outcome.into());
         demand
+    }
+}
+
+impl From<(&CatalogSnapshot, Relation)> for DemandRelation {
+    fn from((snapshot, target): (&CatalogSnapshot, Relation)) -> Self {
+        let width = Count::from(CatalogView::from((snapshot, target)).kinds.len());
+        Self { target, width }
     }
 }

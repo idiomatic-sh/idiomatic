@@ -1,5 +1,6 @@
 //! Unit tests for whole-relation demand unioning, coverage, and choke-point widening.
 use super::interface::DemandServicePort;
+use crate::demand::types::DemandRelation;
 
 use crate::file_visit::types::FrozenScan;
 use crate::scan::errors::FileRefusal;
@@ -116,8 +117,8 @@ fn bound_with_tree_column_subsets(subsets: &[&[u32]]) -> BoundPrograms {
 fn group_whole_demand_borrows_single_column_set_without_allocating() {
     let catalog = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let bound = bound_with_tree_column_subsets(&[&[0, 2]]);
-    let resolved =
-        super::factory::new(Off).group_whole_demand(&bound, &catalog, Relation::Function);
+    let resolved = super::factory::new(Off)
+        .group_whole_demand(&bound, DemandRelation::from((&catalog, Relation::Function)));
     assert!(
         matches!(resolved, Cow::Borrowed(Demand::Columns(_))),
         "single matching Demand::Columns must borrow directly without allocating"
@@ -135,8 +136,8 @@ fn group_whole_demand_borrows_single_column_set_without_allocating() {
 fn group_whole_demand_unions_disjoint_rule_column_subsets() {
     let catalog = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let bound = bound_with_tree_column_subsets(&[&[0, 1], &[1, 3]]);
-    let resolved =
-        super::factory::new(Off).group_whole_demand(&bound, &catalog, Relation::Function);
+    let resolved = super::factory::new(Off)
+        .group_whole_demand(&bound, DemandRelation::from((&catalog, Relation::Function)));
     let Demand::Columns(cols) = resolved.as_ref() else {
         panic!("expected unioned Demand::Columns");
     };
@@ -161,8 +162,10 @@ fn demand_columns(demand: &Demand) -> &[ColumnNumber] {
 fn group_whole_demand_widens_unknown_relation_to_full_columns() {
     let catalog = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let bound = bound_with_tree_column_subsets(&[&[0, 1]]);
-    let resolved = super::factory::new(Off).group_whole_demand(&bound, &catalog, Relation::Scope);
-    let expected = super::factory::new(Off).full_columns(&catalog, Relation::Scope);
+    let resolved = super::factory::new(Off)
+        .group_whole_demand(&bound, DemandRelation::from((&catalog, Relation::Scope)));
+    let expected =
+        super::factory::new(Off).full_columns(DemandRelation::from((&catalog, Relation::Scope)));
     assert_eq!(
         demand_columns(&resolved),
         demand_columns(&expected),
@@ -178,9 +181,13 @@ fn resolve_whole_demand_widens_key_to_all_columns() {
         column: ColumnNumber::from(2_u32),
         key: CellWord::from(7_u64),
     };
-    let resolved =
-        super::factory::new(Off).resolve_whole_demand(&bound, &catalog, Relation::Function, &keyed);
-    let expected = super::factory::new(Off).full_columns(&catalog, Relation::Function);
+    let resolved = super::factory::new(Off).resolve_whole_demand(
+        &bound,
+        DemandRelation::from((&catalog, Relation::Function)),
+        &keyed,
+    );
+    let expected =
+        super::factory::new(Off).full_columns(DemandRelation::from((&catalog, Relation::Function)));
     assert_eq!(
         demand_columns(&resolved),
         demand_columns(&expected),
@@ -198,8 +205,7 @@ fn resolve_whole_demand_merges_owned_group_columns_with_incoming() {
     ])));
     let resolved = super::factory::new(Off).resolve_whole_demand(
         &bound,
-        &catalog,
-        Relation::Function,
+        DemandRelation::from((&catalog, Relation::Function)),
         &incoming,
     );
     let Demand::Columns(cols) = resolved.as_ref() else {
@@ -231,8 +237,7 @@ fn resolve_whole_demand_forwards_incoming_columns_when_plan_has_no_demands() {
     ])));
     let resolved = super::factory::new(Off).resolve_whole_demand(
         &bound,
-        &catalog,
-        Relation::Function,
+        DemandRelation::from((&catalog, Relation::Function)),
         &incoming,
     );
     assert!(
@@ -288,8 +293,10 @@ fn safe_whole_demand_widens_key_at_choke_point() {
         column: ColumnNumber::from(0_u32),
         key: CellWord::from(1_u64),
     };
-    let resolved = super::factory::new(Off).safe_whole_demand(&catalog, Relation::Function, &keyed);
-    let expected = super::factory::new(Off).full_columns(&catalog, Relation::Function);
+    let resolved = super::factory::new(Off)
+        .safe_whole_demand(DemandRelation::from((&catalog, Relation::Function)), &keyed);
+    let expected =
+        super::factory::new(Off).full_columns(DemandRelation::from((&catalog, Relation::Function)));
     assert_eq!(
         demand_columns(&resolved),
         demand_columns(&expected),

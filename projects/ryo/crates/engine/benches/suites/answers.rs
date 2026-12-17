@@ -33,6 +33,7 @@ use ryo_tree::locate::types::{Line, LineColumn};
 /// Publication with an independently prepared input row.
 pub(crate) struct AnswersReplay;
 impl AnswersReplay {
+    /// Select the publisher and table worker for the measured operation.
     pub(crate) fn bind(
         kit: &RecordingKit,
     ) -> (
@@ -48,12 +49,19 @@ impl AnswersReplay {
 }
 /// Fresh request per sample, including the dictionary of retained spellings.
 pub(crate) struct Request<A, R> {
+    /// Publisher with the recording kit.
     service: A,
+    /// Worker seeded with the unpublished relation.
     worker: R,
+    /// Retained path and symbol namespaces.
     words: AnswerWords,
+    /// Incoming relation dictionary.
     source: Dictionary,
+    /// Prepared program describing the incoming columns.
     plan: PreparedProgram,
+    /// Projection and key for the selected answer.
     bound: BoundEmit,
+    /// File identity from the capture.
     path: String,
 }
 impl<A: AnswersServicePort + 'static, R: RunServicePort<Store> + 'static>
@@ -129,12 +137,12 @@ impl<A: AnswersServicePort + 'static, R: RunServicePort<Store> + 'static>
         worker.seed(node, table);
         let words = AnswerWords::default();
         // Reserve unrelated spellings so publication must translate both source identifiers.
-        service
+        let _prior_path = service
             .intern_path(&words, SourcePath::from("before"))
-            .map_err(|e| ReplayError::new(format!("path: {e:?}")))?;
-        service
+            .map_err(|error| ReplayError::new(format!("path: {error:?}")))?;
+        let _prior_symbol = service
             .intern_symbol(&words, TextBytes::from(&b"before"[..]))
-            .map_err(|e| ReplayError::new(format!("symbol: {e:?}")))?;
+            .map_err(|error| ReplayError::new(format!("symbol: {error:?}")))?;
         let bound = BoundEmit {
             node,
             subject: ColumnNumber::from(0_u32),
@@ -180,7 +188,7 @@ impl<A: AnswersServicePort + 'static, R: RunServicePort<Store> + 'static>
                 }]),
                 paths: &[SourcePath::from(path.as_str())],
             })
-            .map_err(|e| ReplayError::new(format!("publication: {e:?}")))?;
+            .map_err(|error| ReplayError::new(format!("publication: {error:?}")))?;
         let read = service.read(words);
         let cell = |idx: u32| answer.cell(RowNumber::from(0_u32), ColumnNumber::from(idx));
         let AnswerWord::Known(name) = service.text(&read, cell(1)) else {
@@ -191,7 +199,7 @@ impl<A: AnswersServicePort + 'static, R: RunServicePort<Store> + 'static>
         };
         Ok((
             u64::try_from(usize::from(answer.rows()))
-                .map_err(|e| ReplayError::new(e.to_string()))?,
+                .map_err(|error| ReplayError::new(error.to_string()))?,
             file.into(),
             name.into(),
             [u64::from(cell(2)), u64::from(cell(3))],

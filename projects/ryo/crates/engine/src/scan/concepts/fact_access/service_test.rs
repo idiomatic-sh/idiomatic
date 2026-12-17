@@ -109,37 +109,32 @@ where
 
 /// A claimed file that has no facts of the requested kind.
 pub(crate) struct RefusingFile;
-pub(crate) struct TestDestination<'a, T> {
-    source: &'a mut RefusingFile,
-    sink: T,
-}
-impl<'a, T> From<(&'a mut RefusingFile, T)> for TestDestination<'a, T> {
-    fn from((source, sink): (&'a mut RefusingFile, T)) -> Self {
-        Self { source, sink }
+pub(crate) struct TestDestination;
+impl<T> From<(&mut RefusingFile, T)> for TestDestination {
+    fn from(_: (&mut RefusingFile, T)) -> Self {
+        Self
     }
 }
-impl<T: TableFill> CatalogFillServicePort for TestDestination<'_, &mut T> {
+impl CatalogFillServicePort for TestDestination {
     fn fill(self, _relation: Relation, _demand: &Demand, _words: &mut Dictionary) -> FactAnswer {
-        let _destination = (self.source, self.sink);
         FactAnswer::Refused(AbsenceCause::NoSuchConstruct)
     }
 }
 
-impl<T: TableFill> NamedFillServicePort for TestDestination<'_, &mut [&mut T]> {
+impl NamedFillServicePort for TestDestination {
     fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
-        let _destination = (self.source, self.sink);
         Vec::new()
     }
 }
 
 impl FileFactsServicePort for RefusingFile {
     type Fill<'a, T>
-        = TestDestination<'a, &'a mut T>
+        = TestDestination
     where
         Self: 'a,
         T: TableFill + 'a;
     type Named<'a, 'b, T>
-        = TestDestination<'a, &'a mut [&'b mut T]>
+        = TestDestination
     where
         Self: 'a,
         'b: 'a,

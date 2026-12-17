@@ -1,6 +1,7 @@
 //! Up-front relation collection and filling executed between `Screen::contents` and `Screen::checks`.
 use super::interface::{GroupFillServicePort, GroupSyncServicePort, UpfrontFillServicePort};
 use super::types::{FillStage, UpfrontFillContext};
+use crate::demand::types::DemandRelation;
 use crate::project_tables::interface::WitnessServicePort;
 use crate::scan::concepts::catalog_snapshot::types::CapturedName;
 use crate::scan::concepts::catalog_snapshot::types::CatalogView;
@@ -265,11 +266,11 @@ impl<W, I: Instruments> UpfrontFillService<W, I> {
         let needed = self
             .catalog
             .demands()
-            .group_whole_demand(&target_group.bound, catalog, rel);
+            .group_whole_demand(&target_group.bound, DemandRelation::from((catalog, rel)));
         let filled = self
             .catalog
             .demands()
-            .group_whole_demand(&peer_group.bound, catalog, rel);
+            .group_whole_demand(&peer_group.bound, DemandRelation::from((catalog, rel)));
         self.catalog.demands().demand_covers(&filled, &needed)
     }
 
@@ -740,11 +741,10 @@ impl<
                 word_cache: &word_cache_cell,
             };
             for rel in provider_fills {
-                let demand =
-                    policy
-                        .catalog
-                        .demands()
-                        .group_whole_demand(&ctx.group.bound, ctx.catalog, rel);
+                let demand = policy
+                    .catalog
+                    .demands()
+                    .group_whole_demand(&ctx.group.bound, DemandRelation::from((ctx.catalog, rel)));
                 let fill_req = CatalogFillRequest {
                     catalog: ctx.catalog,
                     relation: rel,

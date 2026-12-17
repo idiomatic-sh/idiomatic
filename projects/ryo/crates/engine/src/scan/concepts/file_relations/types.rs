@@ -224,7 +224,7 @@ pub struct FillWordState<'a> {
 
 /// A validated language table needs a map into its worker vocabulary.
 #[derive(Debug, Clone, Copy)]
-pub(super) enum TranslationPoint {
+pub(super) enum FileDictionaryPoint {
     /// Construct the map for one table.
     Snapshot,
 }

@@ -4,7 +4,7 @@ use crate::subject::answers::types::AnswerWords;
 use dhat::HeapStats;
 use instrumentation::Off;
 use ryo_symbols::lookup::types::TextBytes;
-use std::hint::black_box;
+use std::hint;
 
 #[test]
 fn allocation_budget() {
@@ -21,7 +21,7 @@ fn allocation_budget() {
     let before = HeapStats::get();
     for _ in 0_u32..1024 {
         let got = publisher
-            .intern_symbol(&words, black_box(spelling))
+            .intern_symbol(&words, hint::black_box(spelling))
             .expect("existing entry");
         assert_eq!(expected, got);
     }

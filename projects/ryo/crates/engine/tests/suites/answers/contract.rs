@@ -11,7 +11,7 @@ fn public_contract() {
     let publisher = crate::subject::answers::factory::new(Off);
     let words = AnswerWords::default();
     let invalid = publisher.intern_symbol(&words, TextBytes::from(&[0xff_u8][..]));
-    assert!(invalid.is_err());
+    let _refusal = invalid.expect_err("invalid UTF-8 cannot be retained as a symbol");
     let symbol = publisher
         .intern_symbol(&words, TextBytes::from(&b"name"[..]))
         .expect("valid");

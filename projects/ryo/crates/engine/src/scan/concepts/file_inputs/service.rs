@@ -10,10 +10,15 @@ use super::types::{
     LentProvider, RelationCoverage, RelationSlot, RunWordsView, WordSlice,
 };
 use crate::demand::interface::DemandServicePort;
+use crate::demand::types::DemandRelation;
+use crate::scan::concepts::file_relations::interface::RelationWriteServicePort as _;
+use crate::scan::concepts::file_relations::types::FillWordState;
+use ryo_language::connection::concepts::facts::interface::CatalogFillServicePort as _;
+use ryo_table::fill_writer::interface::FillWriterServicePort;
 
 use crate::scan::concepts::catalog_snapshot::types::CatalogView;
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort;
-use crate::scan::constants::NO_NUMBERED_FILE_RENDER;
+
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{FileLanguage, ScanPoint};
 use crate::screen::interface::ScreenFileServicePort;
@@ -27,7 +32,7 @@ use ryo_language::author::types::{ByteSlice, SourcePath};
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
 use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
 use ryo_operators::file_resources::types::{CapturePath, OpenFileBytes};
-use ryo_operators::operator_catalog::errors::{OperatorFault, RenderRefusal};
+use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort as PlanInputs;
 use ryo_operators::prepare::types::{
     BoundObservationPlace, Demand, FrontierPlace, HostedNumber, InputNumber,
@@ -100,7 +105,7 @@ pub(super) struct FileInputsReader<'a, 'f, P, S: Tables, F, W = ()> {
     data: FileInputs<'a, 'f, S, F, W>,
 }
 impl<'a, 'f, P, S: Tables, F, W> FileInputsReader<'a, 'f, P, S, F, W> {
-    /// Borrow the selected inputs for one operation.
+    /// Bind the file loan.
     pub(super) fn with(
         policy: &'a P,
         reader_store: &'a S,
@@ -128,7 +133,7 @@ pub(super) struct FileResourcesReader<'a, 'f, P, F> {
     data: FileResources<'a, 'f, F>,
 }
 impl<'a, 'f, P, F> FileResourcesReader<'a, 'f, P, F> {
-    /// Borrow the selected inputs for one operation.
+    /// Bind the file loan.
     pub(super) fn with(policy: &'a P, data: FileResources<'a, 'f, F>) -> Self {
         Self { policy, data }
     }
@@ -138,15 +143,8 @@ impl<'a, 'f, P, F> From<(&'a P, FileResources<'a, 'f, F>)> for FileResourcesRead
         Self::with(policy, data)
     }
 }
-impl<
-    S: Tables,
-    F: FactAccess,
-    R: FileRelationsServicePort,
-    L: TreeLookupServicePort,
-    D: DemandServicePort,
-    I: Instruments,
-    W: WorkerWriteServicePort<Store = S>,
-> ScreenFileServicePort for FileInputsReader<'_, '_, FileInputsService<R, L, D, I>, S, F, W>
+impl<S: Tables, F: FactAccess, Words: FileInputsServicePort, W: WorkerWriteServicePort<Store = S>>
+    ScreenFileServicePort for FileInputsReader<'_, '_, Words, S, F, W>
 {
     type Reader<'a>
         = S::Reader<'a>
@@ -345,8 +343,7 @@ impl<
             relation: rel,
             demand: &inputs.policy.demands().resolve_whole_demand(
                 inputs.data.bound,
-                inputs.data.catalog,
-                rel,
+                DemandRelation::from((inputs.data.catalog, rel)),
                 demand,
             ),
             facts: inputs.data.cache,
@@ -428,26 +425,15 @@ impl<S: Tables, F: FactAccess, Words: FileInputsServicePort, Loan> PlanInputs<S>
     }
 }
 
-impl<
-    S: Tables,
-    F: FactAccess,
-    R: FileRelationsServicePort,
-    L: TreeLookupServicePort,
-    D: DemandServicePort,
-    I: Instruments,
-> FilePlanServicePort for FileInputsReader<'_, '_, FileInputsService<R, L, D, I>, S, F>
+impl<S: Tables, F: FactAccess, Words: FileInputsServicePort> FilePlanServicePort
+    for FileInputsReader<'_, '_, Words, S, F>
 {
     fn take_demanded_catalog(&self) -> Vec<Relation> {
         self.data.demanded_catalog.take()
     }
 }
-impl<
-    R: FileRelationsServicePort,
-    L: TreeLookupServicePort,
-    D: DemandServicePort,
-    I: Instruments,
-    F: FactAccess,
-> Resources for FileResourcesReader<'_, '_, FileInputsService<R, L, D, I>, F>
+impl<Words: FileInputsServicePort, F: FactAccess> Resources
+    for FileResourcesReader<'_, '_, Words, F>
 {
     type Render<'a>
         = &'a mut Self
@@ -476,13 +462,13 @@ impl<
     }
     fn intern_word(&mut self, text: TextBytes<'_>) -> TextId {
         self.policy
-            .relations
+            .relations()
             .dictionaries()
             .intern(self.data.symbols, text)
     }
     fn find_word(&self, text: TextBytes<'_>) -> TextLookup {
         self.policy
-            .relations
+            .relations()
             .dictionaries()
             .find(&*self.data.symbols, text)
     }
@@ -499,37 +485,17 @@ impl<P: FileInputsServicePort, F: FactAccess> RenderRows
         requests: impl Iterator<Item = RenderRequest<'a>>,
     ) -> impl Iterator<Item = Result<RenderOutcome, OperatorFault>> {
         requests.map(move |request| {
-            let (Some(facts_cell), Some(file_words_cell)) = (self.data.facts, self.data.file_words)
-            else {
-                return Err(OperatorFault::RenderRefused {
-                    refusal: RenderRefusal::from(NO_NUMBERED_FILE_RENDER.to_owned()),
-                });
-            };
-            let raw_outcome = {
-                let mut facts = facts_cell.borrow_mut();
-                let mut file_words = file_words_cell.borrow_mut();
-                facts.render(request, &mut file_words)
-            };
-            let outcome = match raw_outcome {
-                Ok(RenderOutcome::NotApplicable) => RenderOutcome::NotApplicable,
-                Ok(RenderOutcome::Unsupported(reason)) => RenderOutcome::Unsupported(reason),
-                Ok(RenderOutcome::Rendered(file_id)) => {
-                    let run_id = {
-                        let file_words = file_words_cell.borrow();
-                        let spelling = TextBytes::from(&file_words[file_id]);
-                        self.policy
-                            .relations()
-                            .dictionaries()
-                            .intern(self.data.symbols, spelling)
-                    };
-                    RenderOutcome::Rendered(run_id)
-                }
-                Err(walk_err) => {
-                    return Err(OperatorFault::RenderRefused {
-                        refusal: RenderRefusal::from(walk_err.to_string()),
-                    });
-                }
-            };
+            let outcome = self.data.render(request)?;
+            if let RenderOutcome::Rendered(id) = outcome {
+                let file_words = self.data.file_words.ok_or_else(plan::no_renderer)?.borrow();
+                let spelling = TextBytes::from(&file_words[id]);
+                return Ok(RenderOutcome::Rendered(
+                    self.policy
+                        .relations()
+                        .dictionaries()
+                        .intern(self.data.symbols, spelling),
+                ));
+            }
             Ok(outcome)
         })
     }
@@ -547,7 +513,7 @@ pub(super) struct FileInputsService<R, L, D, I> {
     instruments: I,
 }
 impl<R, L, D, I: Instruments> FileInputsService<R, L, D, I> {
-    /// Keep the selected collaborators for this worker’s lifetime.
+    /// Bind worker policies.
     pub(super) fn new(relations: R, lookup: L, demands: D, instruments: I) -> Self {
         Self {
             relations,
@@ -721,7 +687,7 @@ impl<S: Tables, F: FactAccess, Words: FileInputsServicePort, W: WorkerWriteServi
                 demand: &self
                     .policy
                     .demands()
-                    .full_columns(self.data.catalog, relation),
+                    .full_columns(DemandRelation::from((self.data.catalog, relation))),
                 facts: self.data.cache,
                 timing: FillTiming::Lazy,
             };
@@ -806,6 +772,52 @@ impl<
         req: &CatalogFillRequest<'_, S>,
         run_words: &mut Dictionary,
     ) -> Result<(), FileRefusal> {
-        self.policy.populate(self, req, run_words)
+        let Some(cell) = req.vacant()? else {
+            return Ok(());
+        };
+        let fallback = Shape::from(Vec::new());
+        let shape = CatalogView::from((req.catalog, req.relation))
+            .shape
+            .unwrap_or(&fallback);
+        let prepared = self.buffers.prepare(shape);
+        let mut filler = self.buffers.write_filled(&prepared);
+        let safe = self.policy.demands.safe_whole_demand(
+            DemandRelation::from((req.catalog, req.relation)),
+            req.demand,
+        );
+        let provider = self.provider;
+        let answer = F::Fill::from((&mut **provider.facts.borrow_mut(), &mut filler)).fill(
+            req.relation,
+            &safe,
+            &mut provider.file_words.borrow_mut(),
+        );
+        if self.policy.record_answer(req, answer) == Presence::Absent {
+            drop(filler);
+            let empty = self
+                .buffers
+                .write(&prepared, RowCount::from(0_usize))
+                .finish();
+            let _set = cell.set(RelationSlot::Absent(empty));
+            return Ok(());
+        }
+        let answer = FillWriterServicePort::filled(filler)
+            .map_err(|error| FileRefusal::Fill {
+                relation: req.name(),
+                error,
+            })
+            .and_then(|slot| {
+                R::Write::from((&self.policy.relations, &mut *self.buffers))
+                    .validate_and_bind_catalog_fill(
+                        req.catalog,
+                        &provider.bounds_for(req.relation),
+                        &slot,
+                        &mut FillWordState {
+                            file_dict: &provider.file_words.borrow(),
+                            run_dict: run_words,
+                            word_cache: &mut provider.word_cache.borrow_mut(),
+                        },
+                    )
+            });
+        self.policy.finish(req, cell, answer)
     }
 }

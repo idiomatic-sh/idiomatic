@@ -5,7 +5,7 @@ use super::super::types::{
     FieldVocabulary, FileLend, GroupProjectionState, GroupScreenRequest, GroupViewInputs,
     WordProjectionMode, WordProjectionRequest, WordProjectionState,
 };
-use super::{FileScreeningService, GroupScreeningServicePort, ScreeningPassService, ViewStorage};
+use super::{FileScreeningWriter, ScreeningPassService, ViewStorage};
 use crate::file_visit::types::GroupKey;
 use crate::file_visit::types::PreparedGroup;
 use crate::project_tables::interface::ProjectTablesServicePort;
@@ -62,22 +62,7 @@ pub(super) fn fill<'a>(
         file: ctx.file,
     }
 }
-impl<'l, 't: 'l, Sc, Sym, Fields, U, G, Kit, S, L, H, P, F, R> GroupScreeningServicePort
-    for FileScreeningService<
-        '_,
-        '_,
-        '_,
-        'l,
-        't,
-        ScreeningPassService<Sc, Sym, Fields, U, G, Kit>,
-        S,
-        L,
-        H,
-        P,
-        F,
-        R,
-        Kit,
-    >
+impl<Sc, Sym, Fields, U, G, Kit> ScreeningPassService<Sc, Sym, Fields, U, G, Kit>
 where
     Sc: Screen,
     Sym: SymbolTable + Send + Sync,
@@ -85,21 +70,26 @@ where
     U: UpfrontFillServicePort<Instruments = Kit> + Send + Sync,
     G: FileEntryGrouperServicePort + Send + Sync,
     Kit: Instruments,
-    S: Tables,
-    L: Locate,
-    P: ProjectTablesServicePort<Kit>,
-    F: FactAccess,
-    R: RunServicePort<S>,
 {
-    fn prepare_contents(
-        &mut self,
+    /// Reset slots and establish the field and word projection.
+    pub(super) fn prepare_contents<'l, 't, S, L, H, P, F, R>(
+        &self,
+        session: &mut FileScreeningWriter<'_, '_, '_, 'l, 't, Self, S, L, H, P, F, R, Kit>,
         key: GroupKey,
         ctx: &GroupScreenContext<'_>,
         entries: &[GroupRuleEntry],
-    ) -> Option<GroupProjectionState> {
-        let policy = self.policy;
-        let lend = &mut self.lend;
-        let core = self.scratch.core_mut()?;
+    ) -> Option<GroupProjectionState>
+    where
+        't: 'l,
+        S: Tables,
+        L: Locate,
+        P: ProjectTablesServicePort<Kit>,
+        F: FactAccess,
+        R: RunServicePort<S>,
+    {
+        let policy = self;
+        let lend = &mut session.lend;
+        let core = session.scratch.core_mut()?;
         let catalog = &core.shared.state().catalog;
         let group = core.shared.state().groups.get(&key)?;
         let contents_mode = if word_projection::can_find_only(group) == Presence::Present {
@@ -157,12 +147,24 @@ where
         };
         Some(GroupProjectionState { vocab, word_state })
     }
-    fn run_contents(&mut self, request: &mut GroupScreenRequest<'_>) {
+    /// Screen the available contents before any provider fills.
+    pub(super) fn run_contents<'l, 't, S, L, H, P, F, R>(
+        &self,
+        session: &mut FileScreeningWriter<'_, '_, '_, 'l, 't, Self, S, L, H, P, F, R, Kit>,
+        request: &mut GroupScreenRequest<'_>,
+    ) where
+        't: 'l,
+        S: Tables,
+        L: Locate,
+        P: ProjectTablesServicePort<Kit>,
+        F: FactAccess,
+        R: RunServicePort<S>,
+    {
         let key = request.key;
         let ctx = request.ctx;
-        let policy = self.policy;
-        let lend = &mut self.lend;
-        let Some(core) = self.scratch.core_mut() else {
+        let policy = self;
+        let lend = &mut session.lend;
+        let Some(core) = session.scratch.core_mut() else {
             return;
         };
         let catalog = &core.shared.state().catalog;
@@ -224,12 +226,24 @@ where
             policy.instruments.leave(contents_start, &[]);
         }
     }
-    fn fill_upfront(&mut self, request: &mut GroupScreenRequest<'_>) {
+    /// Fill the surviving bindings and prepare the final projection.
+    pub(super) fn fill_upfront<'l, 't, S, L, H, P, F, R>(
+        &self,
+        session: &mut FileScreeningWriter<'_, '_, '_, 'l, 't, Self, S, L, H, P, F, R, Kit>,
+        request: &mut GroupScreenRequest<'_>,
+    ) where
+        't: 'l,
+        S: Tables,
+        L: Locate,
+        P: ProjectTablesServicePort<Kit>,
+        F: FactAccess,
+        R: RunServicePort<S>,
+    {
         let key = request.key;
         let ctx = request.ctx;
-        let policy = self.policy;
-        let lend = &mut self.lend;
-        let Some(core) = self.scratch.core_mut() else {
+        let policy = self;
+        let lend = &mut session.lend;
+        let Some(core) = session.scratch.core_mut() else {
             return;
         };
         let catalog = &core.shared.state().catalog;
@@ -239,7 +253,7 @@ where
         let binding_nums = request.binding_nums;
         let verdicts = &mut *request.verdicts;
         let entries = request.entries;
-        let projects = self.projects;
+        let projects = session.projects;
 
         let word_state = request.projection.word_state;
         U::Sync::from((
@@ -292,16 +306,29 @@ where
             };
         }
     }
-    fn run_checks(&mut self, request: &mut GroupScreenRequest<'_>) -> ScreenResults {
+    /// Screen checks with on-demand facts.
+    pub(super) fn run_checks<'l, 't, S, L, H, P, F, R>(
+        &self,
+        session: &mut FileScreeningWriter<'_, '_, '_, 'l, 't, Self, S, L, H, P, F, R, Kit>,
+        request: &mut GroupScreenRequest<'_>,
+    ) -> ScreenResults
+    where
+        't: 'l,
+        S: Tables,
+        L: Locate,
+        P: ProjectTablesServicePort<Kit>,
+        F: FactAccess,
+        R: RunServicePort<S>,
+    {
         let mut counts = ScreenResults {
             distinct_pairs: Count::from(0_usize),
             literal_positions: Count::from(0_usize),
         };
         let key = request.key;
         let ctx = request.ctx;
-        let policy = self.policy;
-        let lend = &mut self.lend;
-        let Some(core) = self.scratch.core_mut() else {
+        let policy = self;
+        let lend = &mut session.lend;
+        let Some(core) = session.scratch.core_mut() else {
             return counts;
         };
         let catalog = &core.shared.state().catalog;
@@ -317,13 +344,12 @@ where
         let Some(worker_group) = core.groups.get_mut(&key) else {
             return counts;
         };
-        let vocab = request.projection.vocab;
         let checks_view = GroupViewInputs::from((
             key,
             ctx,
             group,
             catalog,
-            vocab,
+            request.projection.vocab,
             hosted,
             ViewStorage {
                 file_field_words: core.file_field_words.as_ref(),
@@ -398,12 +424,25 @@ where
 
         counts
     }
-    fn fill_tail(&mut self, request: &mut GroupScreenRequest<'_>, counts: ScreenResults) {
+    /// Populate deferred engine and project relations and record counts.
+    pub(super) fn fill_tail<'l, 't, S, L, H, P, F, R>(
+        &self,
+        session: &mut FileScreeningWriter<'_, '_, '_, 'l, 't, Self, S, L, H, P, F, R, Kit>,
+        request: &mut GroupScreenRequest<'_>,
+        counts: ScreenResults,
+    ) where
+        't: 'l,
+        S: Tables,
+        L: Locate,
+        P: ProjectTablesServicePort<Kit>,
+        F: FactAccess,
+        R: RunServicePort<S>,
+    {
         let key = request.key;
         let ctx = request.ctx;
-        let policy = self.policy;
-        let lend = &mut self.lend;
-        let Some(core) = self.scratch.core_mut() else {
+        let policy = self;
+        let lend = &mut session.lend;
+        let Some(core) = session.scratch.core_mut() else {
             return;
         };
         let catalog = &core.shared.state().catalog;
@@ -415,7 +454,7 @@ where
         let Some(worker_group) = core.groups.get_mut(&key) else {
             return;
         };
-        let projects = self.projects;
+        let projects = session.projects;
         let entries = request.entries;
         let post = fill(catalog, group, entries, binding_nums, verdicts, ctx);
         U::Fill::from((

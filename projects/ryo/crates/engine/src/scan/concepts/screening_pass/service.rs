@@ -4,8 +4,8 @@
 use super::interface::{ScreenedFileServicePort, ScreeningPassServicePort};
 use super::types::GroupScreenRequest;
 use super::types::{
-    FieldVocabulary, FileLend, GroupProjectionState, GroupScreenContext, GroupViewInputs, LentWalk,
-    ScreenedFile, ScreenedRule, WordProjectionMode, WordProjectionRequest,
+    FieldVocabulary, FileLend, GroupScreenContext, GroupViewInputs, LentWalk, ScreenedFile,
+    ScreenedRule, WordProjectionMode, WordProjectionRequest,
 };
 use crate::file_visit::types::{GroupKey, PreparedGroup, ScanScratch};
 use crate::project_tables::interface::ProjectTablesServicePort;
@@ -13,7 +13,6 @@ use crate::scan::concepts::file_inputs::types::{
     FileFactCache, FileInputs, LentProvider, RunWordsView,
 };
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
-use crate::scan::concepts::upfront_fill::types::GroupRuleEntry;
 
 use crate::scan::concepts::word_projection::service as word_projection;
 use crate::scan::errors::FileRefusal;
@@ -48,9 +47,9 @@ use crate::scan::concepts::word_projection::interface::{
     FieldWordsServicePort, FileEntryGrouperServicePort,
 };
 
-use crate::scan::concepts::file_inputs::interface::FileInputsServicePort;
+use crate::scan::concepts::file_inputs::interface::FileInputsServicePort as _;
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort as _;
-use crate::screen::types::ScreenResults;
+
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::TraversalFieldWords as FieldWords;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
@@ -72,11 +71,6 @@ pub(super) struct ScreeningPassService<Sc, Sym, Fields, U, G, Kit> {
 }
 impl<Sc, Sym, Fields, U, G, Kit> ScreeningPassService<Sc, Sym, Fields, U, G, Kit>
 where
-    Sc: Screen,
-    Sym: SymbolTable + Send + Sync,
-    Fields: FieldWordsServicePort + Send + Sync,
-    U: UpfrontFillServicePort<Instruments = Kit> + Send + Sync,
-    G: FileEntryGrouperServicePort + Send + Sync,
     Kit: Instruments,
 {
     /// Keep the selected collaborators for this worker’s lifetime.
@@ -113,7 +107,7 @@ where
         &self.screen
     }
     type File<'a, 's, 'f, 'l, 't, S, L, H, P, F, R>
-        = FileScreeningService<'a, 's, 'f, 'l, 't, Self, S, L, H, P, F, R, Kit>
+        = FileScreeningWriter<'a, 's, 'f, 'l, 't, Self, S, L, H, P, F, R, Kit>
     where
         Self: 'a,
         's: 'a,
@@ -209,7 +203,7 @@ where
 }
 
 /// Bound file, scratch and language loan.
-pub(super) struct FileScreeningService<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
+pub(super) struct FileScreeningWriter<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
 where
     S: Tables,
     R: RunServicePort<S>,
@@ -226,7 +220,7 @@ where
     scratch: &'a mut ScanScratch<'s, S, L, H, (), Kit, R>,
 }
 impl<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
-    FileScreeningService<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
+    FileScreeningWriter<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
 where
     S: Tables,
     R: RunServicePort<S>,
@@ -255,7 +249,7 @@ impl<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
         &'a [P],
         FileLend<'l, 't, F>,
         &'a mut ScanScratch<'s, S, L, H, (), Kit, R>,
-    )> for FileScreeningService<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
+    )> for FileScreeningWriter<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
 where
     S: Tables,
     R: RunServicePort<S>,
@@ -273,7 +267,7 @@ where
     }
 }
 impl<'l, 't: 'l, Sc, Sym, Fields, U, G, Kit, S, L, H, P, F, R> ScreenedFileServicePort
-    for FileScreeningService<
+    for FileScreeningWriter<
         '_,
         '_,
         '_,
@@ -347,8 +341,9 @@ where
             language_name: &language_name,
         };
 
+        let policy = self.policy;
         for (key, entries) in by_group {
-            let Some(projection) = self.prepare_contents(key, &ctx, &entries) else {
+            let Some(projection) = policy.prepare_contents(&mut self, key, &ctx, &entries) else {
                 continue;
             };
             let mut verdicts = vec![Verdict::Run; entries.len()];
@@ -362,10 +357,10 @@ where
                 verdicts: &mut verdicts,
                 projection,
             };
-            self.run_contents(&mut request);
-            self.fill_upfront(&mut request);
-            let counts = self.run_checks(&mut request);
-            self.fill_tail(&mut request, counts);
+            policy.run_contents(&mut self, &mut request);
+            policy.fill_upfront(&mut self, &mut request);
+            let counts = policy.run_checks(&mut self, &mut request);
+            policy.fill_tail(&mut self, &mut request, counts);
             for (entry, &verdict) in entries.iter().zip(verdicts.iter()) {
                 if let Some(slot) = results.get_mut(usize::from(entry.rule_index)) {
                     slot.verdict = verdict;
@@ -375,25 +370,6 @@ where
         ScreenedFile::from(results)
     }
 }
-/// The ordered phases of one file group's screening session.
-trait GroupScreeningServicePort {
-    /// Reset slots and establish the field and word projection.
-    fn prepare_contents(
-        &mut self,
-        key: GroupKey,
-        ctx: &GroupScreenContext<'_>,
-        entries: &[GroupRuleEntry],
-    ) -> Option<GroupProjectionState>;
-    /// Screen the available contents before any provider fills.
-    fn run_contents(&mut self, request: &mut GroupScreenRequest<'_>);
-    /// Fill the surviving bindings and prepare the final projection.
-    fn fill_upfront(&mut self, request: &mut GroupScreenRequest<'_>);
-    /// Screen checks with on-demand facts.
-    fn run_checks(&mut self, request: &mut GroupScreenRequest<'_>) -> ScreenResults;
-    /// Populate deferred engine and project relations and record counts.
-    fn fill_tail(&mut self, request: &mut GroupScreenRequest<'_>, counts: ScreenResults);
-}
-
 /// Borrowed per-file slices and reader store needed to assemble [`GroupViewInputs`].
 struct ViewStorage<'a, S> {
     /// Per-file field words buffer.

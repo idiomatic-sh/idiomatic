@@ -1,7 +1,7 @@
 //! Word-translation caching, column extent checks, engine relation
 //! filling, host table loading, and named relation reads.
 use super::types::ExtentBounds;
-use super::types::TranslationPoint;
+use super::types::FileDictionaryPoint;
 use super::types::{
     CatalogFillMeta, CatalogSnapshot, EngineFillRequest, EngineFillResult, EngineRelationKind,
     FillWordState, GroupTableCopy, NamedEntry, NamedReadBuffers, NamedReadContext, NamedReadResult,
@@ -147,7 +147,7 @@ impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsS
         reserved: &ReservedWords,
     ) -> WordMap {
         self.instruments
-            .measure(TranslationPoint::Snapshot.into(), || {
+            .measure(FileDictionaryPoint::Snapshot.into(), || {
                 self.build_map(cache, file_dict, run_dict, reserved)
             })
     }
@@ -181,7 +181,7 @@ impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsS
         Self: 'a,
         W: WorkerWriteServicePort + 'a;
     type Named<'a, W, F>
-        = NamedWriter<'a, Self, W, F>
+        = NamedRelationWriter<'a, Self, W, F>
     where
         Self: 'a,
         W: WorkerWriteServicePort + 'a,
@@ -635,7 +635,7 @@ impl<
     }
 }
 /// Read the named schemas of one claimed file.
-pub(super) struct NamedWriter<'a, P, W, F> {
+pub(super) struct NamedRelationWriter<'a, P, W, F> {
     /// Policy chosen when the worker opened.
     policy: &'a P,
     /// Exclusive loan of the worker’s table writer.
@@ -643,7 +643,7 @@ pub(super) struct NamedWriter<'a, P, W, F> {
     /// File model selected by the language reader.
     facts: &'a mut F,
 }
-impl<'a, P, W, F> NamedWriter<'a, P, W, F> {
+impl<'a, P, W, F> NamedRelationWriter<'a, P, W, F> {
     /// Borrow the selected inputs for one operation.
     pub(super) fn with(policy: &'a P, buffers: &'a mut W, facts: &'a mut F) -> Self {
         Self {
@@ -653,7 +653,7 @@ impl<'a, P, W, F> NamedWriter<'a, P, W, F> {
         }
     }
 }
-impl<'a, P, W, F> From<(&'a P, &'a mut W, &'a mut F)> for NamedWriter<'a, P, W, F> {
+impl<'a, P, W, F> From<(&'a P, &'a mut W, &'a mut F)> for NamedRelationWriter<'a, P, W, F> {
     fn from((policy, buffers, facts): (&'a P, &'a mut W, &'a mut F)) -> Self {
         Self::with(policy, buffers, facts)
     }
@@ -665,7 +665,7 @@ impl<
     W: WorkerWriteServicePort<Store = S>,
     F: FactAccess,
     S: Tables,
-> NamedReadServicePort<S> for NamedWriter<'_, FileRelationsService<D, Tab, I>, W, F>
+> NamedReadServicePort<S> for NamedRelationWriter<'_, FileRelationsService<D, Tab, I>, W, F>
 {
     fn read_named_tables(
         &mut self,
@@ -774,10 +774,10 @@ impl<
     }
 }
 
-impl From<TranslationPoint> for PointName {
-    fn from(value: TranslationPoint) -> Self {
+impl From<FileDictionaryPoint> for PointName {
+    fn from(value: FileDictionaryPoint) -> Self {
         match value {
-            TranslationPoint::Snapshot => {
+            FileDictionaryPoint::Snapshot => {
                 const { instrumentation::point_literal(super::constants::POINT_MAP) }
             }
         }
