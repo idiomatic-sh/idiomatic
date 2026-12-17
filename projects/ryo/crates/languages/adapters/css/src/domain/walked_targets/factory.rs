@@ -4,7 +4,10 @@ use super::service::WalkedTargetsService;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::nodes::interface::NodesServicePort;
 use crate::domain::tokens::interface::TokensServicePort;
-use ryo_language::{Instruments, Symbol, Targets, UnknownReason};
+use ryo_language::Instruments;
+use ryo_language::Symbol;
+use ryo_language::UnknownReason;
+use ryo_language::author::concepts::targets::interface::TargetsServicePort as Targets;
 
 /// Bind file access, link classification and symbol encoding for this worker.
 pub(crate) fn new<I, V, T, S>(

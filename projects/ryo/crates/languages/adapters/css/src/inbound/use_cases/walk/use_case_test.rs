@@ -4,21 +4,46 @@ use super::fixtures;
 use super::fixtures::FillProbe;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::file_view::types::{CssScratch, ParserScratch};
+use crate::domain::file_view::types::ParserScratch;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Field;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
-use ryo_language::walk::interface::{
-    SyntaxOutboundPort, SyntaxReadServicePort, WalkProviderServicePort, WalkUseCase as _,
-};
-use ryo_language::{
-    ByteSlice, Catalog as _, CatalogService, CellsService, Count, Demand, DiagnosticRowsService,
-    FactAnswer, FieldCode, FieldRequest, FileId, FileTrees, Fillers as _, LanguageNaming, NameText,
-    NoteRequest, ParsedFile, ParsedVisitServicePort, Recognition, Relation, SourcePath,
-    SourceTextService, Symbols, TargetRoles, TargetsService, Terms, TermsService, TextRoles,
-    TreeRead, VisitRequest, WalkError, WalkParts, WalkRequest, WordRequest,
-};
+use crate::lib_test::observe::Observe as _;
+use crate::lib_test::wiring;
+use ryo_language::CatalogServicePort as _;
+use ryo_language::Count;
+use ryo_language::Demand;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::NameText;
+use ryo_language::Relation;
+
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort as _;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::bound_walk::types::WalkParts;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as SyntaxReadServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use ryo_replay::{PointProbe, RecordingKit};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -134,15 +159,24 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         }
         Given::NumberedVisit => {
             let linked = contracts::linked().map_err(|_err| WalkError::Unsupported)?;
-            let _reader = linked.walk().open();
-            Ok(linked.walk().named_declarations().is_empty())
+            let _reader = linked.as_ref().walk.as_ref().open();
+            Ok(linked
+                .as_ref()
+                .walk
+                .as_ref()
+                .named_declarations()
+                .is_empty())
         }
         Given::WalkBehavior => {
             let css_walk = contracts::walk();
             let recognizes_ok = css_walk.recognizes(SourcePath::from("a.css"))
                 == Recognition::Reads
                 && css_walk.recognizes(SourcePath::from("a.scss")) == Recognition::Declines;
-            let cols = Count::from(CatalogService.kinds(Relation::Comment).len());
+            let cols = Count::from(
+                ryo_provider_fixtures::catalog(QuietKit)
+                    .kinds(Relation::Comment)
+                    .len(),
+            );
             let by_columns = FillProbe::new(&css_walk, QuietKit).fill(
                 SourcePath::from("a.css"),
                 ByteSlice::from(b"/* hi */ a { color: red; }".as_slice()),
@@ -164,7 +198,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Given::ParserFailure => failed_parse(),
         Given::UnsupportedFile => {
             let linked = contracts::linked().map_err(|_err| WalkError::Library)?;
-            let mut reader = linked.walk().open();
+            let mut reader = linked.as_ref().walk.as_ref().open();
             let mut symbols = Symbols::default();
             reader.visit(
                 VisitRequest {
@@ -201,6 +235,9 @@ struct FailingSyntax(Arc<AtomicUsize>);
 
 impl SyntaxOutboundPort<RecordingKit> for FailingSyntax {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> ParserScratch {
+        ParserScratch::default()
+    }
     type Reader<'a, Tree: TreeRead> = FailingReader<'a>;
 }
 
@@ -239,21 +276,22 @@ impl<W: WalkProviderServicePort> ParsedVisitServicePort<W> for NoVisit {
 fn failed_parse() -> Result<bool, WalkError> {
     let point = PointProbe::new("css.walk.syntax");
     let calls = Arc::new(AtomicUsize::new(0));
-    let words = ryo_language::testing::dictionaries::factory::new(point.worker());
-    let trees = ryo_language::testing::trees::factory::new(point.worker());
+    let words = ryo_provider_fixtures::dictionaries(point.worker());
+    let trees = ryo_provider_fixtures::trees(point.worker());
     let worker = super::factory::new(
         point.worker(),
         WalkParts {
             roles: TextRoles {
                 dictionaries: words.clone(),
                 lookup: FileTrees::lookup(&trees).clone(),
-                cells: CellsService,
-                source: SourceTextService::owned(point.worker()),
-                diagnostics: DiagnosticRowsService::new(point.worker(), words),
-                relations: TargetRoles {
-                    targets: TargetsService,
-                    unknown_symbol: |reason| Terms::unknown_symbol(&TermsService, reason),
-                },
+                cells: ryo_provider_fixtures::cells(point.worker()),
+                source: wiring::source(point.worker()),
+                diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                    point.worker(),
+                    words,
+                    ryo_provider_fixtures::cells(point.worker()),
+                ),
+                relations: wiring::target_roles(point.worker()),
             },
             constructors: (
                 |_, _, _, _, _| FailingSyntax(Arc::clone(&calls)),
@@ -264,27 +302,33 @@ fn failed_parse() -> Result<bool, WalkError> {
                 crate::domain::nodes::factory::new,
                 crate::domain::tokens::factory::new,
                 crate::domain::walked_targets::factory::new,
+                crate::domain::buffers::factory::new,
                 crate::factory::build_readers,
             ),
         },
     );
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(point.storage()));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(point.storage()));
     let writer = TreeRead::writer(&mut tree, Count::from(kind_count(&worker)));
     let request = crate::outbound::syntax::fixtures::contract::request(
         b"a {}",
         SourcePath::from("failed.css"),
     );
     let result = point
-        .verify_once(|| {
-            ryo_language::walk::factory::new(
-                &worker,
-                writer,
-                &mut CssScratch::default(),
-                &mut NoVisit,
-            )
-            .walk(request)
-        })
+        .verify_once(|| invoke(&worker, writer, &mut NoVisit, request))
         .expect("one completed CSS syntax measurement on the worker");
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     result.map(|()| true)
+}
+
+fn invoke<W, T>(
+    worker: &W,
+    writer: &mut T,
+    visitor: &mut NoVisit,
+    request: WalkRequest<'_>,
+) -> Result<(), WalkError>
+where
+    W: WalkProviderServicePort,
+    T: TreeRead,
+{
+    W::UseCase::from((worker, writer, &mut worker.parser_scratch(), visitor)).walk(request)
 }

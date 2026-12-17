@@ -4,7 +4,8 @@ use super::super::fixtures::contract::Source;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::reading;
-use ryo_language::{RelationsItem as _, SyntaxError};
+use ryo_language::RelationsItem as _;
+use ryo_language::SyntaxError;
 use ryo_replay::PointProbe;
 
 type Input = Source;
@@ -40,7 +41,7 @@ fn subject(source: Input) -> Value {
         ".fill"
     ));
     let reader = reading::new(point.worker(), point.storage());
-    contract::check_with(source, SyntaxError::kinds(), |path, source| {
+    contract::check_with(source, SyntaxError::KINDS, |path, source| {
         point
             .verify_once(|| reader.read_at::<SyntaxError>(path, source))
             .expect("one worker fill")

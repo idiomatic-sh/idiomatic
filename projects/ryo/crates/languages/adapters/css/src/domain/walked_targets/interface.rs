@@ -6,7 +6,8 @@ use ryo_language::StaticImportRow;
 use ryo_language::StringLiteralRow;
 
 use crate::domain::file_view::types::{Syntax, TextBuffer, TextRange};
-use ryo_language::{NameText, SourcePath};
+use ryo_language::NameText;
+use ryo_language::author::types::SourcePath;
 
 /// Operations identifying CSS target tokens and their owning rules or declarations.
 /// Each row stream measures individual pulls through the first exhausted pull.

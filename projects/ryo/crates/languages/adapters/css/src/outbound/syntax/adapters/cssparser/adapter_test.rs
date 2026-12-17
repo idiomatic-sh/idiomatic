@@ -10,11 +10,19 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
+use crate::lib_test::wiring;
 
-use ryo_language::{
-    Count, Element, FileColumns, FileTrees, Instruments, LosslessTreesService, MeasurementCount,
-    OutcomeName, PointName, Position, SourcePath, SourceTextService, TreeRead,
-};
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::SourcePath;
 use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
@@ -290,7 +298,7 @@ fn project(elements: &FileColumns, text: &str, at: Position, out: &mut Vec<Shape
 
 /// Our tree of `text` in the standard's terms.
 fn projected(text: &str) -> Option<Shape> {
-    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let mut scratch = ParserScratch::default();
     let builder = TreeRead::writer(&mut table, Count::from(64_usize));
     crate::outbound::syntax::fixtures::contract::read(
@@ -444,13 +452,13 @@ fn check_source_reader() {
     let source = ".café { color: red; }";
     let view = crate::fixtures::contracts::view(
         parser.clone(),
-        ryo_language::testing::dictionaries::factory::new(parser.clone()),
+        ryo_provider_fixtures::dictionaries(parser.clone()),
     );
     let tokens = crate::domain::tokens::factory::new(parser.clone());
     let targets = crate::fixtures::contracts::targets(parser.clone(), view.clone(), tokens.clone());
     let plain = super::factory::new(
         parser.clone(),
-        LosslessTreesService,
+        wiring::source(QuietKit),
         view.clone(),
         targets.clone(),
         tokens.clone(),
@@ -461,7 +469,7 @@ fn check_source_reader() {
 
     let measured = super::factory::new(
         parser.clone(),
-        SourceTextService::owned(reader.clone()),
+        wiring::source(reader.clone()),
         view,
         targets,
         tokens,
@@ -469,6 +477,11 @@ fn check_source_reader() {
     let actual =
         crate::outbound::syntax::fixtures::contract::elements_of(parser.clone(), &measured, source);
     assert_eq!(actual, expected);
+    let names: Vec<_> = actual
+        .iter()
+        .filter_map(|(kind, text)| (*kind == Kind::Token(Token::Ident)).then_some(text.as_str()))
+        .collect();
+    assert_eq!(names, ["café", "color", "red"]);
     assert_eq!(reader.0.load(Ordering::Relaxed), 1);
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
 }

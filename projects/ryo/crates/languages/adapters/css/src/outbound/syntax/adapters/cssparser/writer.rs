@@ -13,7 +13,13 @@ use crate::domain::syntax::types::{
     ColonPresence, Field, Importance, Kind, NamePresence, Word, WordPosition, WordTotal,
 };
 use crate::domain::tokens::types::Token as Lexeme;
-use ryo_language::{ByteSlice, Count, FieldCode, NameText, Offset, TreeRead};
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::types::ByteSlice;
 
 /// Reports whether `(bang, word)` forms CSS `!important`.
 #[must_use = "discarding the returned value drops computed data"]
@@ -89,7 +95,7 @@ pub(super) struct Numbered<'b, 't, 'd, Tree, V> {
 
 /// Returns the UTF-8 text of `from..to` in `text`, or empty when out of range / non-UTF-8.
 fn spelled_slice(text: ByteSlice<'_>, from: Offset, to: Offset) -> NameText<'_> {
-    text.row_text(from, to)
+    NameText::from(SymbolText::from((text, from, to)))
 }
 
 /// Builds a `Word` view for `part` using `source` and `held_text`.

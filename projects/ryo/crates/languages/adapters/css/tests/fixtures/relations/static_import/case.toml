@@ -51,3 +51,10 @@ operation = "fill.static_import"
 point = "symbols.intern"
 calls = 2
 counts = {}
+
+[[points]]
+# One encoded row for every independent row in expected.rs.
+operation = "fill.static_import"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}

@@ -38,3 +38,10 @@ operation = "fill.syntax_error"
 point = "symbols.intern"
 calls = 8
 counts = {}
+
+[[points]]
+# One encoded row for every independent row in expected.rs.
+operation = "fill.syntax_error"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}

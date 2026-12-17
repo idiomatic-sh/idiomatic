@@ -5,7 +5,8 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, NameText};
+use ryo_language::FieldCode;
+use ryo_language::NameText;
 
 /// What an element of a CSS syntax tree is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -9,10 +9,21 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::interface::TokensServicePort;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    Dictionary, Flag, Instruments, NameText, PointName, Position, ReferenceRow, SourcePath,
-    StaticImportRow, StringLiteralRow, Symbol, TargetReach, Targets, UnknownReason, WrittenTarget,
-};
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::ReferenceRow;
+use ryo_language::StaticImportRow;
+use ryo_language::StringLiteralRow;
+use ryo_language::Symbol;
+use ryo_language::UnknownReason;
+use ryo_language::author::concepts::targets::interface::TargetsServicePort as Targets;
+use ryo_language::author::concepts::targets::types::TargetReach;
+use ryo_language::author::concepts::targets::types::WrittenTarget;
+use ryo_language::author::types::SourcePath;
 
 /// Normalizes `.` and `..` path segments of `path` into `out`, reusing `parts` with zero allocations.
 fn normalize_into(path: NameText<'_>, out: &mut TextBuffer, parts: &mut Vec<TextRange>) {

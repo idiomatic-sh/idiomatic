@@ -1,7 +1,9 @@
 //! CSS node categories and ownership across nested component values.
 use super::interface::NodesServicePort;
 use super::types::{Category, Node};
-use ryo_language::{Instruments, PointName, StringLiteralRow};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::StringLiteralRow;
 
 /// A worker's CSS nodes vocabulary.
 #[derive(Clone)]

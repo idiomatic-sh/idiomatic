@@ -5,10 +5,16 @@ use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind};
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{
-    FieldCode, Instruments, NameText, Offset, SyntaxAcceptance, TreeRead, WalkError, WalkRequest,
-};
+use ryo_language::FieldCode;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::SyntaxAcceptance;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 
 /// A fixture parser for comment-only files and invalid bytes.
 pub(crate) struct SyntaxFake<V> {
@@ -23,10 +29,13 @@ impl<V> SyntaxFake<V> {
     }
 }
 
-impl<I: Instruments, V: FileViewServicePort<Instruments = I>> SyntaxOutboundPort<I>
+impl<I: Instruments, V: FileViewServicePort<Instruments = I>> SyntaxReadServicePort<I>
     for SyntaxFake<V>
 {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch {
+        ParserScratch::default()
+    }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, V>;
 }
 
@@ -54,7 +63,7 @@ impl<'a, Tree, V> From<(&'a SyntaxFake<V>, &'a mut Tree, &'a mut ParserScratch)>
     }
 }
 
-impl<Tree: TreeRead, V: FileViewServicePort> SyntaxReadServicePort
+impl<Tree: TreeRead, V: FileViewServicePort> BoundSyntaxServicePort
     for SyntaxFakeReader<'_, Tree, V>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {

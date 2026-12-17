@@ -2,7 +2,7 @@
 
 use ryo_language::Relation;
 use ryo_replay::ReplayError;
-use ryo_replay::rows::RowProvider as _;
+use ryo_replay::rows::{RowOracle as _, RowProvider as _};
 use support::contract::Cell;
 use support::relations::RelationFixture;
 use support::replay::Provider;
@@ -26,7 +26,7 @@ fn relation_item_contracts() -> Result<(), ReplayError> {
         support::relations::item_fixtures(),
         env!("CARGO_MANIFEST_DIR"),
         expected_rows,
-        Provider::open,
+        |kit| Provider::open(Provider, kit),
         Provider::read,
         Provider::expected,
     )
@@ -47,7 +47,7 @@ fn check_invalid_cases(cases: Vec<RelationFixture>) -> Result<(), ReplayError> {
         cases,
         env!("CARGO_MANIFEST_DIR"),
         expected_rows,
-        Provider::open,
+        |kit| Provider::open(Provider, kit),
         Provider::read,
         Provider::expected,
     )
@@ -87,7 +87,7 @@ fn same_member_in_another_provider_fails() {
         vec![comment],
         concat!(env!("CARGO_MANIFEST_DIR"), "/../html"),
         expected_rows,
-        Provider::open,
+        |kit| Provider::open(Provider, kit),
         |port, selection, _, _| {
             Provider::read(
                 port,

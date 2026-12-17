@@ -12,7 +12,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token as Lexeme;
 use cssparser::{ParseErrorKind, Token};
-use ryo_language::{NameText, ReportText};
+use ryo_language::NameText;
+use ryo_language::ReportText;
 use std::fmt::Write as _;
 
 /// A token of the library.

@@ -3,7 +3,11 @@
 
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Field, Kind};
-use ryo_language::{ByteSlice, ByteSpan, FileColumns, FileId, Offset};
+use ryo_language::ByteSpan;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
 use std::collections::HashMap;
 
 /// Byte index inside a reusable text scratch buffer.
@@ -40,7 +44,7 @@ pub(crate) struct Syntax<'f> {
     pub(crate) decodings: &'f Decodings,
 }
 
-/// The per-file view lent to every CSS relation filler (`Fillers::File`).
+/// The per-file view lent to every CSS relation filler (`FillersServicePort::File`).
 #[derive(Debug)]
 pub(crate) struct CssFile<'f> {
     /// Walked syntax tree, raw bytes, file id, and decoded token table.

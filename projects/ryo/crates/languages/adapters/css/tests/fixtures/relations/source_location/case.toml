@@ -26,3 +26,10 @@ counts = {}
 
 [expected_outputs]
 "fill.source_location" = ["decoded-rows"]
+
+[[points]]
+# One encoded row for every independent row in expected.rs.
+operation = "fill.source_location"
+point = "relations.cells.encode-row"
+calls = 10
+counts = {}

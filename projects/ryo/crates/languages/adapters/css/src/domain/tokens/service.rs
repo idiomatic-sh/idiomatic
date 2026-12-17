@@ -1,7 +1,9 @@
 //! CSS token pairing and decoding of plain and functional URL tokens.
 use super::interface::TokensServicePort;
 use super::types::Token;
-use ryo_language::{Instruments, PointName, ReferenceRow};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::ReferenceRow;
 
 /// A worker's CSS tokens vocabulary.
 #[derive(Clone)]

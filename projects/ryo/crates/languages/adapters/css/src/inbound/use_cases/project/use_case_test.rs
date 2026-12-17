@@ -2,12 +2,22 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::{
-    AbsenceCause, Coverage, GivenProjectInventory, LinkedProject, ObservedEntries, PrimaryFileRole,
-    ProjectDependencies, ProjectEngine as _, ProjectError, ProjectInputsServicePort as _,
-    ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, SourcePath,
-};
+use ryo_language::AbsenceCause;
+use ryo_language::Relation;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
+
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
 
 /// Nothing: the contract reads no manifest.
 type Input = ();
@@ -29,8 +39,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let contract = super::factory::new(
         QuietKit,
         ProjectDependencies {
-            files: ryo_language::factory::new(QuietKit).files(),
-            context: ryo_language::factory::new(QuietKit).context(),
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
         },
     );
     let search_scope = ProjectSearchScope::default();
@@ -51,7 +61,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let primary_is_source =
         contract.primary_role(SourcePath::from("styles/site.css")) == PrimaryFileRole::Source;
     let manifest_count = contract.manifests().len();
-    let engine = LinkedProject::new(contract, QuietKit);
+    let engine =
+        ryo_language::link!(@project contract,QuietKit,crate::lib_test::wiring::table(QuietKit));
     let manifest_relations = [
         Relation::PackageDependency,
         Relation::WorkspaceMember,

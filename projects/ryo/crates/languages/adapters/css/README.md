@@ -1,16 +1,24 @@
 # idiomatic-sh-ryo-css
 
-Ryo’s CSS provider parses stylesheets so queries can find imported stylesheets and resources referenced by `url()`.
+Ryo’s CSS provider parses stylesheets so queries can find imported stylesheets and resources referenced by `url()`. This example runs in the Ryo workspace with its private test dependency `ryo_provider_fixtures`. Applications supply their own services at registration.
 
 ## Usage example
 
 ```rust
-use ryo_language::ProjectInputsServicePort as _;
-use ryo_language::{
-    FixedNamesError, Instruments, MeasurementCount, OutcomeName, PointName, Recognition,
+use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName, TreesServicePort};
+use ryo_language::author::concepts::{
+    builders, diagnostics, element_reads, files, project_context, source_trees, symbol_table, token_words,
 };
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::{ProjectDependencies, SourcePath};
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::Recognition;
+use ryo_language::project::types::{TextRoles, TargetRoles};
+use ryo_language::TermsServicePort;
+use ryo_language::walk::concepts::registrar;
+use ryo_provider_fixtures as provider;
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Quiet;
 
 impl Instruments for Quiet {
@@ -22,42 +30,43 @@ impl Instruments for Quiet {
 
 fn main() -> Result<(), FixedNamesError> {
     let kit = Quiet;
-    let dependencies = || ryo_language::ProjectDependencies {
-        files: ryo_language::factory::new(kit.clone()).files(),
-        context: ryo_language::factory::new(kit.clone()).context(),
+    let project = move || ProjectDependencies {
+        files: files::factory::new(kit),
+        context: project_context::factory::new(kit),
     };
-    // The testing feature exposes production dictionary wiring for standalone examples.
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
-    let trees = ryo_language::testing::trees::factory::new(kit.clone());
+    let dictionaries = provider::dictionaries(kit);
+    let trees = provider::trees(kit);
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
-        instruments: kit.clone(),
-        project: dependencies,
-        worker: move |observer: Quiet| ryo_language::TextRoles {
+    let lookup = trees.lookup().clone();
+    let table = |kit| symbol_table::factory::new(provider::terms(kit), kit);
+    let selected = ryo_language::factory::new(kit, project, move |observer: Quiet| {
+        let builders = builders::factory::new(
+            observer, element_reads::factory::new(observer), table(observer),
+        );
+        let terms = provider::terms(observer);
+        TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
-            source: ryo_language::SourceTextService::owned(observer.clone()),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
-            relations: ryo_language::TargetRoles {
-                targets: ryo_language::TargetsService,
-                unknown_symbol: |reason| {
-                    ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, reason)
-                },
+            cells: provider::cells(observer),
+            source: source_trees::factory::new(observer, builders, |_, _, _| {}),
+            diagnostics: diagnostics::factory::new(observer, words.clone(), provider::cells(observer)),
+            relations: TargetRoles {
+                targets: ryo_language::author::concepts::targets::factory::new(observer),
+                unknown_symbol: move |reason| terms.unknown_symbol(reason),
             },
-        },
-    })
-    .registration();
-    let provider = ryo_css::factory::new(
-        kit.clone(),
+        }
+    });
+    let registrar = registrar::factory::new(token_words::factory::new(table(kit), kit), trees, kit);
+    let css = ryo_css::factory::new(
         selected,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
+        provider::cells(kit),
+        provider::catalog(kit),
+        provider::description(kit),
+        &registrar,
     )?;
-    let path = "assets/theme.css".into();
-    assert_eq!(provider.walk().recognizes(path), Recognition::Reads);
+    let path = SourcePath::from("assets/theme.css");
+    assert_eq!(css.as_ref().walk.recognizes(path), Recognition::Reads);
     Ok(())
 }
-
 ```

@@ -1349,6 +1349,7 @@ dependencies = [
  "dhat",
  "divan",
  "idiomatic-sh-ryo-language",
+ "idiomatic-sh-ryo-provider-fixtures",
  "idiomatic-sh-ryo-replay",
  "sha2",
  "strum",

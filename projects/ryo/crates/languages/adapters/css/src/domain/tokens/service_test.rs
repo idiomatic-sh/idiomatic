@@ -4,7 +4,12 @@ use super::types::Token;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSpan, FileId, NodeId, Offset, ReferenceRow, Symbol};
+use ryo_language::ByteSpan;
+use ryo_language::FileId;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::ReferenceRow;
+use ryo_language::Symbol;
 use ryo_replay::PointProbe;
 
 type Input = Token;

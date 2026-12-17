@@ -4,7 +4,13 @@ use super::types::{Category, Node};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSpan, FileId, Flag, NodeId, Offset, StringLiteralRow, Symbol};
+use ryo_language::ByteSpan;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::StringLiteralRow;
+use ryo_language::Symbol;
 use ryo_replay::PointProbe;
 
 type Input = Node;

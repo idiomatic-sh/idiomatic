@@ -20,11 +20,22 @@ use cssparser::{
     AtRuleParser, BasicParseErrorKind, CowRcStr, DeclarationParser, Delimiter, ParseError, Parser,
     ParserState, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser, Token,
 };
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{
-    ByteSlice, Count, FieldCode, Instruments, NameText, Offset, PointName, ReportText, SourcePath,
-    SyntaxAcceptance, TreeRead, Trees, WalkError, WalkRequest,
-};
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::ReportText;
+use ryo_language::SyntaxAcceptance;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 
 /// The worker owns its dependencies. A file reader borrows them and binds its output.
 #[derive(Debug)]
@@ -60,9 +71,12 @@ impl<
     V: FileViewServicePort<Instruments = I>,
     W: WalkedTargetsServicePort<I>,
     U: TokensServicePort,
-> SyntaxOutboundPort<I> for SyntaxCssparserAdapter<I, T, V, W, U>
+> SyntaxReadServicePort<I> for SyntaxCssparserAdapter<I, T, V, W, U>
 {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch {
+        ParserScratch::default()
+    }
     type Reader<'a, Tree: TreeRead> = SyntaxCssparserReader<'a, Tree, I, T, V, W, U>;
 }
 
@@ -105,7 +119,7 @@ impl<
     W: WalkedTargetsServicePort<I>,
     U: TokensServicePort,
     Tree: TreeRead,
-> SyntaxReadServicePort for SyntaxCssparserReader<'_, Tree, I, T, V, W, U>
+> BoundSyntaxServicePort for SyntaxCssparserReader<'_, Tree, I, T, V, W, U>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let scratch = &mut *self.scratch;

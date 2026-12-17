@@ -1,12 +1,37 @@
 //! Unit test helpers for the `walk` use case.
 use crate::fixtures::contract::ColumnSink;
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
-use ryo_language::{
-    AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, Dictionaries, Dictionary,
-    Element, FactAnswer, FactSource as _, FieldRequest, FileColumns, FileId, FileTrees, Fillers,
-    FrozenDictionary, Instruments, ParsedFile, ParsedVisitServicePort, Position, Relation,
-    SourcePath, TreeRead, WalkError, WalkRequest,
+use ryo_language::AbsenceCause;
+use ryo_language::ColumnNumber;
+use ryo_language::ColumnSet;
+use ryo_language::Count;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+
+use ryo_language::connection::concepts::facts::interface::{
+    CatalogFillServicePort as _, FactsServicePort, FileFactsServicePort,
+    WorkerFactsServicePort as _,
 };
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 
 /// Result of running one walk and filling one relation.
 #[derive(Debug)]
@@ -46,20 +71,29 @@ struct CaptureFill<'a, W, I> {
     summary: Option<FillSummary>,
 }
 
-impl<I: Instruments, W: Fillers<Instruments = I>> ParsedVisitServicePort<W>
+impl<I: Instruments, W: FillersServicePort<Instruments = I>> ParsedVisitServicePort<W>
     for CaptureFill<'_, W, I>
 {
     fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
-        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
+        let policies = ryo_language::connection::concepts::facts::factory::new(
+            ryo_language::connection::concepts::filler_writer::factory::new(
+                ryo_provider_fixtures::cells(self.worker.instruments().clone()),
+                self.worker.instruments().clone(),
+            ),
+            self.worker.instruments().clone(),
+        );
+        let bound = bind(&policies, self.worker);
+        let mut facts = bound.open(file.model);
+
         let mut words = Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(self.storage.clone()),
+            &ryo_provider_fixtures::dictionaries(self.storage.clone()),
             &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
-        let answer = facts.fill(self.relation, &self.demand, &mut words, &mut sink);
+        let answer = bind_sink(&mut facts, &mut sink).fill(self.relation, &self.demand, &mut words);
         let row_count = sink.columns.first().map_or(0, Vec::len);
         self.summary = Some(FillSummary {
             answer,
@@ -94,11 +128,9 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
         demand: Demand,
     ) -> Result<FillSummary, WalkError> {
         let walk = self.walk;
-        let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(
-            self.storage.clone(),
-        ));
+        let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(self.storage.clone()));
         let builder = TreeRead::writer(&mut tree, W::KIND_COUNT);
-        let mut scratch = W::Scratch::default();
+        let mut scratch = walk.parser_scratch();
         let mut capture = CaptureFill {
             worker: walk,
             storage: self.storage.clone(),
@@ -106,21 +138,19 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
             demand,
             summary: None,
         };
-        ryo_language::walk::factory::new(walk, &mut *builder, &mut scratch, &mut capture).walk(
-            WalkRequest {
-                path,
-                file: FileId::from(0_u32),
-                source,
-                fields: FieldRequest::Wanted,
-            },
-        )?;
+        W::UseCase::from((walk, &mut *builder, &mut scratch, &mut capture)).walk(WalkRequest {
+            path,
+            file: FileId::from(0_u32),
+            source,
+            fields: FieldRequest::Wanted,
+        })?;
         Ok(capture.summary.unwrap_or(FillSummary {
             answer: FactAnswer::Refused(AbsenceCause::NotYetRead),
             row_count: 0,
             sink: ColumnSink::default(),
             preorder: Vec::new(),
             lookup: Dictionaries::layer(
-                &ryo_language::testing::dictionaries::factory::new(self.storage),
+                &ryo_provider_fixtures::dictionaries(self.storage),
                 &FrozenDictionary::default(),
             ),
         }))
@@ -152,4 +182,18 @@ fn fixture_nodes(tree: &FileColumns) -> Vec<u32> {
         );
     }
     preorder
+}
+
+fn bind_sink<'a, F>(facts: &'a mut F, sink: &'a mut ColumnSink) -> F::Fill<'a, ColumnSink>
+where
+    F: FileFactsServicePort,
+{
+    F::Fill::from((facts, sink))
+}
+fn bind<'a, W, F>(factory: &'a F, worker: &'a W) -> F::Session<'a, W>
+where
+    W: FillersServicePort,
+    F: FactsServicePort<W::Instruments>,
+{
+    F::Session::from((factory, worker))
 }

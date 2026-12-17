@@ -4,15 +4,42 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::{ParserScratch, Syntax, TextBuffer};
 use crate::fixtures::contract::QuietKit;
+use crate::lib_test::wiring;
 use crate::outbound::syntax::fixtures::contract;
-use ryo_language::walk::interface::SyntaxOutboundPort;
-use ryo_language::{
-    ByteSlice, ByteSpan, Count, Dictionaries, Dictionary, FileId, FileTrees, Flag,
-    FrozenDictionary, Instruments, MeasurementCount, NameText, NodeId, Offset, OutcomeName,
-    PointName, Position, Reference, ReferenceRow, ResolvedTarget, SourcePath, SourceTextService,
-    StaticImportRow, StringLiteral, StringLiteralRow, Symbol, TargetReach, Targets, TargetsService,
-    Terms, TermsService, TextBytes, TextId, TreeRead, UnknownReason, WrittenTarget,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::Dictionary;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::FrozenDictionary;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::MeasurementCount;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Reference;
+use ryo_language::ReferenceRow;
+use ryo_language::StaticImportRow;
+use ryo_language::StringLiteral;
+use ryo_language::StringLiteralRow;
+use ryo_language::Symbol;
+use ryo_language::TermsServicePort as Terms;
+use ryo_language::TextBytes;
+use ryo_language::TextId;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::UnknownReason;
+use ryo_language::author::concepts::targets::interface::TargetsServicePort as Targets;
+use ryo_language::author::concepts::targets::types::ResolvedTarget;
+use ryo_language::author::concepts::targets::types::TargetReach;
+use ryo_language::author::concepts::targets::types::WrittenTarget;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
 use ryo_replay::PointProbe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -106,14 +133,15 @@ impl Instruments for Probe {
 impl Targets for Probe {
     fn reach_of(&self, written: WrittenTarget<'_>) -> TargetReach {
         let _previous = self.0.classified.fetch_add(1, Ordering::Relaxed);
-        TargetsService.reach_of(written)
+        ryo_language::author::concepts::targets::factory::new(self.clone()).reach_of(written)
     }
     fn resolve_target(
         &self,
         located: SourcePath<'_>,
         written: WrittenTarget<'_>,
     ) -> ResolvedTarget {
-        TargetsService.resolve_target(located, written)
+        ryo_language::author::concepts::targets::factory::new(self.clone())
+            .resolve_target(located, written)
     }
 }
 
@@ -132,20 +160,21 @@ fn parser(
 ) -> impl SyntaxOutboundPort<Probe, Scratch = ParserScratch> {
     let view = crate::fixtures::contracts::view(
         storage.clone(),
-        ryo_language::testing::dictionaries::factory::new(storage.clone()),
+        ryo_provider_fixtures::dictionaries(storage.clone()),
     );
     let tokens = crate::domain::tokens::factory::new(storage.clone());
+    let terms = ryo_provider_fixtures::terms(storage.clone());
     let targets = super::factory::new(
         storage.clone(),
         crate::domain::nodes::factory::new(storage.clone()),
         tokens.clone(),
         view.clone(),
         parser_probe,
-        |reason| Terms::unknown_symbol(&TermsService, reason),
+        move |reason| Terms::unknown_symbol(&terms, reason),
     );
     crate::outbound::syntax::adapters::cssparser::factory::new(
         storage.clone(),
-        SourceTextService::owned(storage),
+        wiring::source(storage),
         view,
         targets,
         tokens,
@@ -171,7 +200,7 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
     let storage = Probe::default();
     let parser_probe = Probe::default();
     let adapter = parser(storage.clone(), parser_probe.clone());
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(storage.clone()));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(storage.clone()));
     let mut scratch = ParserScratch::default();
     let source = br#"@import "a.css"; @namespace url(http://example.com);
         a { background: url(bg.png), url("overlay.png"); }"#;
@@ -190,7 +219,7 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
         decodings: &scratch.decodings,
     };
     let mut words = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(storage),
+        &ryo_provider_fixtures::dictionaries(storage),
         &FrozenDictionary::default(),
     );
     check_counts(probe, 0);
@@ -360,7 +389,7 @@ fn succeeds() {
     let probe = Probe::default();
     let view = crate::domain::file_view::factory::new(
         probe.clone(),
-        ryo_language::testing::dictionaries::factory::new(probe.clone()),
+        ryo_provider_fixtures::dictionaries(probe.clone()),
         700_u64,
         |base, file, at| numbered(*base, file, at),
     );
@@ -375,10 +404,8 @@ fn succeeds() {
         ),
         &probe,
     );
-    let plain_view = crate::fixtures::contracts::view(
-        QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-    );
+    let plain_view =
+        crate::fixtures::contracts::view(QuietKit, ryo_provider_fixtures::dictionaries(QuietKit));
     let standard = crate::fixtures::contracts::targets(
         QuietKit,
         plain_view.clone(),
@@ -390,7 +417,7 @@ fn succeeds() {
         crate::domain::tokens::factory::new(QuietKit),
         plain_view,
         probe.clone(),
-        |reason| Terms::unknown_symbol(&TermsService, reason),
+        |reason| Terms::unknown_symbol(&ryo_provider_fixtures::terms(QuietKit), reason),
     );
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(&standard, input)));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(&observed, input)));

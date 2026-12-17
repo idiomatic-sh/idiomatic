@@ -1,5 +1,9 @@
 //! The names of the `language` concept: the file names the language reads, and the values it cannot resolve.
-use ryo_language::{ManifestName, ReasonName, SkippedDirectory, UnknownName, UnknownReason};
+use ryo_language::ReasonName;
+use ryo_language::UnknownName;
+use ryo_language::UnknownReason;
+use ryo_language::author::types::ManifestName;
+use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
 
 /// The ending of the paths of CSS files, compared without regard to case.
 pub(crate) const EXTENSION: &str = ".css";

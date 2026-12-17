@@ -67,3 +67,10 @@ operation = "fill.string_literal"
 point = "symbols.intern"
 calls = 3
 counts = {}
+
+[[points]]
+# One encoded row for every independent row in expected.rs.
+operation = "fill.string_literal"
+point = "relations.cells.encode-row"
+calls = 3
+counts = {}

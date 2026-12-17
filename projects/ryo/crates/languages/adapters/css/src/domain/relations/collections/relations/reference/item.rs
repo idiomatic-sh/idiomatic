@@ -5,7 +5,6 @@
 use crate::domain::file_view::types::CssFile;
 use crate::domain::walked_targets::interface::WalkedTargetsServicePort;
 use ryo_language::Reference;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct ReferenceItem<I, R> {
@@ -25,25 +24,11 @@ impl<I, R> ReferenceItem<I, R> {
     }
 }
 
-impl<I, R> FillItem for ReferenceItem<I, R>
-where
-    I: Instruments,
-    R: WalkedTargetsServicePort<I>,
-{
-    type Instruments = I;
-    type Relation = Reference;
-    type File<'a> = CssFile<'a>;
-
-    ryo_language::fills! {
-        method ReferenceItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            for row in self.targets.reference_rows(file.syntax, words) {
-                rows.write(row);
-            }
+ryo_language::fills! {
+    ReferenceItem<I, R: WalkedTargetsServicePort<I>> => Reference,
+    file<'f>(CssFile<'f>) |file, words, rows, _kit, owner| {
+        for row in owner.targets.reference_rows(file.syntax, words) {
+            rows.write(row);
         }
     }
 }

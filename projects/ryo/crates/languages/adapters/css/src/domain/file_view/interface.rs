@@ -1,10 +1,16 @@
 //! Contract for reading a walked CSS file's syntax tree, decoded tokens, spans, and words.
 use super::types::{CssFile, CssScratch, Decodings, Syntax};
 use crate::domain::syntax::types::Kind;
-use ryo_language::{
-    ByteSpan, Dictionary, FileColumns, Instruments, NameText, NodeId, Offset, Position, Symbol,
-    WalkRequest,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Dictionary;
+use ryo_language::FileColumns;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::connection::types::WalkRequest;
 
 /// Operations over a walked CSS file view and its decoded token side-table.
 pub(crate) trait FileViewServicePort: Send + Sync + 'static {

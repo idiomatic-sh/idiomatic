@@ -4,8 +4,9 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::CssFile;
 use crate::domain::syntax::types::{Kind, kind_bits};
-use ryo_language::{Comment, CommentRow, Flag};
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::Comment;
+use ryo_language::CommentRow;
+use ryo_language::Flag;
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct CommentItem<I, R> {
@@ -22,35 +23,21 @@ impl<I, R> CommentItem<I, R> {
     }
 }
 
-impl<I, R> FillItem for CommentItem<I, R>
-where
-    I: Instruments,
-    R: FileViewServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = Comment;
-    type File<'a> = CssFile<'a>;
-
-    ryo_language::fills! {
-        method CommentItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            let syntax = file.syntax;
-            for &id in &syntax.table[kind_bits(Kind::Extra(Extra::Comment))] {
-                let Some(text) = self.view.decoded(&syntax, id) else {
-                    continue;
-                };
-                rows.write(CommentRow {
-                    id: self.view.node_cell(&syntax, id),
-                    text: self.view.word(words, text),
-                    file: syntax.file,
-                    span: self.view.span_at(&syntax, id),
-                    doc: Flag::Lowered,
-                });
-            }
+ryo_language::fills! {
+    CommentItem<I, R: FileViewServicePort<Instruments = I>> => Comment,
+    file<'f>(CssFile<'f>) |file, words, rows, _kit, owner| {
+        let syntax = file.syntax;
+        for &id in &syntax.table[kind_bits(Kind::Extra(Extra::Comment))] {
+            let Some(text) = owner.view.decoded(&syntax, id) else {
+                continue;
+            };
+            rows.write(CommentRow {
+                id: owner.view.node_cell(&syntax, id),
+                text: owner.view.word(words, text),
+                file: syntax.file,
+                span: owner.view.span_at(&syntax, id),
+                doc: Flag::Lowered,
+            });
         }
     }
 }
