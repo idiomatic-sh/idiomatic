@@ -22,6 +22,7 @@ use crate::load::types::ProgramsOutcome;
 use crate::load::types::ProgramsPoint;
 use crate::load::types::ProgramsState;
 use crate::load::types::RefusedRule;
+use crate::load::types::RestoredPool;
 use crate::load::types::RowCounts;
 use crate::load::types::SharedLoadedPlan;
 use crate::load::types::SharedPrograms;
@@ -564,6 +565,8 @@ fn build_programs(
                         slice_coverage.insert(entry.rule, Count::from(coverages.len()));
                     coverages.push(coverage);
                 }
+                // resolve_candidate_slot admits only Written emits from this same catalog.
+                // The graph remaps the step alone, preserving the cloned subject and key.
                 if let Some(&pos) = emit_index.get(&entry.rule)
                     && let Some(slot) = emits.get_mut(usize::from(pos))
                 {
@@ -592,6 +595,7 @@ fn build_programs(
         slice_coverage,
         coverages,
         plan_index,
+        restored_pool: RestoredPool::default(),
         shared_build,
     })))
 }

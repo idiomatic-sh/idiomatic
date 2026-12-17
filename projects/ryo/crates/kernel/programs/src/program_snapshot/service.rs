@@ -7,6 +7,8 @@ use super::types::{
     SharedLoadedPlanSnapshot, SnapshotStepIndex,
 };
 use crate::load::types::PlanOrigin;
+use crate::load::types::RestoredPlanId;
+use crate::load::types::RestoredPool;
 use crate::load::types::{
     AdmittedRecord, CompactCatalog, CompactPlannedRule, LoadedRuleBinding, PlanLocation,
     PoolStepIndex, Programs, ProgramsState, SharedLoadedPlan, SharedPrograms,
@@ -75,17 +77,20 @@ impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServ
             instruments,
         }
     }
-    /// Snapshot an optional [`SharedLoadedPlan`], registering its shared plan as pool entry 0.
+    /// Snapshot an optional [`SharedLoadedPlan`], retaining its validated pool ID if restored.
     fn snap_shared_build(
         &self,
         shared_build: Option<&SharedLoadedPlan>,
         plans: &mut Vec<PreparedSnapshot>,
+        restored_id: Option<PlanPoolId>,
     ) -> OptionalSharedPlan {
         let Some(shared) = shared_build else {
             return OptionalSharedPlan::Absent;
         };
-        let shared_plan_id = PlanPoolId(0_u32);
-        plans.push(self.plans.snapshot_prepared(&shared.plan));
+        let shared_plan_id = restored_id.unwrap_or_else(|| {
+            plans.push(self.plans.snapshot_prepared(&shared.plan));
+            PlanPoolId(0)
+        });
         let binding_nodes = shared
             .nodes
             .as_ref()
@@ -135,20 +140,29 @@ impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServ
                     return Err(ProgramsSnapshotFault::HasRefusals);
                 }
 
-                let mut plans = Vec::new();
-                let shared_build = self.snap_shared_build(state.shared_build.as_ref(), &mut plans);
+                let mut plans = state
+                    .restored_pool
+                    .plans
+                    .iter()
+                    .map(|plan| self.plans.snapshot_prepared(plan))
+                    .collect();
+                let shared_build = self.snap_shared_build(
+                    state.shared_build.as_ref(),
+                    &mut plans,
+                    state.restored_pool.shared_id.map(|id| PlanPoolId(id.0)),
+                );
                 let admitted = state
                     .admitted
                     .iter()
                     .map(|record| {
-                        let plan_id = if record.origin == PlanOrigin::Shared
-                            && state.shared_build.is_some()
-                        {
-                            PlanPoolId(0_u32)
-                        } else {
-                            let id = PlanPoolId(u32::try_from(plans.len()).unwrap_or(u32::MAX));
-                            plans.push(self.plans.snapshot_prepared(&record.plan));
-                            id
+                        let plan_id = match record.origin {
+                            PlanOrigin::Restored(index) => PlanPoolId(index.0),
+                            PlanOrigin::Shared if state.shared_build.is_some() => PlanPoolId(0),
+                            PlanOrigin::Individual | PlanOrigin::Shared => {
+                                let id = PlanPoolId(u32::try_from(plans.len()).unwrap_or(u32::MAX));
+                                plans.push(self.plans.snapshot_prepared(&record.plan));
+                                id
+                            }
                         };
                         AdmittedRecordSnapshot {
                             plan_id,
@@ -250,8 +264,7 @@ impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServ
                     .map(restore_catalog)
                     .collect::<Result<Vec<_>, _>>()?;
 
-                let admitted =
-                    restore_admitted_records(snapshot.admitted, &plans, &snapshot.shared_build)?;
+                let admitted = restore_admitted_records(snapshot.admitted, &plans)?;
 
                 let admitted_index =
                     restore_index_map(snapshot.admitted_index, Count::from(admitted.len()))?;
@@ -294,6 +307,12 @@ impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServ
                     }
                 }
 
+                let shared_id = match &snapshot.shared_build {
+                    OptionalSharedPlan::Shared(build) => {
+                        Some(RestoredPlanId(build.shared_plan_id.0))
+                    }
+                    OptionalSharedPlan::Absent => None,
+                };
                 let shared_build = restore_shared_build(snapshot.shared_build, &plans)?;
 
                 Ok(Programs::from(SharedPrograms(Arc::new(ProgramsState {
@@ -310,6 +329,7 @@ impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServ
                     coverages: snapshot.coverages,
                     plan_index,
                     shared_build,
+                    restored_pool: RestoredPool { plans, shared_id },
                 }))))
             })
     }
@@ -456,7 +476,6 @@ fn restore_shared_build(
 fn restore_admitted_records(
     records: Vec<AdmittedRecordSnapshot>,
     plans: &[Arc<PreparedProgram>],
-    shared: &OptionalSharedPlan,
 ) -> Result<Vec<AdmittedRecord>, ProgramsRestoreFault> {
     let mut admitted = Vec::with_capacity(records.len());
     for record_snap in records {
@@ -486,16 +505,7 @@ fn restore_admitted_records(
             }
         };
         admitted.push(AdmittedRecord {
-            origin: match shared {
-                OptionalSharedPlan::Shared(build)
-                    if build.shared_plan_id == record_snap.plan_id =>
-                {
-                    PlanOrigin::Shared
-                }
-                OptionalSharedPlan::Absent | OptionalSharedPlan::Shared(_) => {
-                    PlanOrigin::Individual
-                }
-            },
+            origin: PlanOrigin::Restored(RestoredPlanId(record_snap.plan_id.0)),
             plan,
             bases: record_snap.rule_bases.into_boxed_slice(),
             hosted: record_snap.rule_hosted.into_boxed_slice(),

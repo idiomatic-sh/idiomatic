@@ -385,6 +385,8 @@ pub(crate) struct ProgramsState {
     pub plan_index: BTreeMap<RuleOrdinal, PlanLocation>,
     /// Shared load-time prepared program reusable by `BindService::bind` without duplicating the DAG.
     pub shared_build: Option<SharedLoadedPlan>,
+    /// Original validated pool and shared ID, retained only for restored programs.
+    pub restored_pool: RestoredPool,
 }
 
 /// Position of a planned rule within [`ProgramsState::catalogs`].
@@ -538,4 +540,19 @@ pub(crate) enum PlanOrigin {
     Shared,
     /// An independent rule graph.
     Individual,
+    /// Original validated pool index of a restored graph.
+    Restored(RestoredPlanId),
+}
+
+/// Validated index into the restored graph pool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RestoredPlanId(pub u32);
+
+/// Retain the pool in its original order, including shared and unreferenced slots.
+#[derive(Default, Debug)]
+pub(crate) struct RestoredPool {
+    /// Prepared graphs indexed by their original snapshot position.
+    pub plans: Vec<Arc<PreparedProgram>>,
+    /// Shared graph index if supplied by the snapshot.
+    pub shared_id: Option<RestoredPlanId>,
 }

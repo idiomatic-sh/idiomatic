@@ -805,6 +805,9 @@ fn assert_shared_emit_shapes(programs: &Programs, ordinals: &[RuleOrdinal]) {
         };
         assert_eq!(columns, expected_columns);
         assert_eq!(u32::from(em.subject_column), subject);
+        assert_eq!(em.subject.as_ref(), "file");
+        assert_eq!(em.key.len(), 1);
+        assert_eq!(em.key[0].as_ref(), "span");
         emit_nodes.push(emit_node);
     }
     emit_nodes.sort();

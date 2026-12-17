@@ -1,5 +1,6 @@
 //! Round-trip parity, shared-plan reuse, and fail-closed restore tests for [`ProgramsSnapshot`].
 use super::interface::ProgramSnapshotServicePort;
+use super::types::OptionalSharedPlan;
 use super::types::PlanLocationSnapshot;
 use super::types::PlanPoolId;
 use super::types::ProgramsRestoreFault;
@@ -487,4 +488,62 @@ fn an_independent_plan_of_the_same_size_stays_independent() {
     assert_eq!(next.plans.len(), 2);
     assert_eq!(next.admitted[0].plan_id, PlanPoolId(1));
     assert_eq!(next.admitted[1].plan_id, PlanPoolId(0));
+}
+
+#[test]
+fn restored_plan_pool_retains_arbitrary_ids_and_aliases() {
+    let (loader, _binder) = real_services();
+    let original = load_two_sample_rules(&loader, &cases::sample_language());
+    let codec = crate::composition::snapshot(SnapshotParts {
+        plan_codec: plan_snapshots(Off),
+        dictionaries: crate::composition::symbols(Off),
+        instruments: Off,
+    })
+    .snapshots();
+    let mut snapshot = codec
+        .snapshot_programs(&original)
+        .expect("snapshot succeeds");
+    snapshot.shared_build = OptionalSharedPlan::Absent;
+    let restored = codec.restore_programs(snapshot).expect("no shared build");
+    let next = codec.snapshot_programs(&restored).expect("recapture");
+    assert_eq!(next.plans.len(), 1);
+    assert_eq!(next.admitted.len(), 2);
+    assert!(
+        next.admitted
+            .iter()
+            .all(|record| record.plan_id == PlanPoolId(0))
+    );
+    assert!(matches!(next.shared_build, OptionalSharedPlan::Absent));
+}
+
+#[test]
+fn restored_plan_pool_retains_nonzero_shared_id() {
+    let (loader, _binder) = real_services();
+    let original = load_two_sample_rules(&loader, &cases::sample_language());
+    let codec = crate::composition::snapshot(SnapshotParts {
+        plan_codec: plan_snapshots(Off),
+        dictionaries: crate::composition::symbols(Off),
+        instruments: Off,
+    })
+    .snapshots();
+    let mut snapshot = codec
+        .snapshot_programs(&original)
+        .expect("snapshot succeeds");
+    snapshot.plans.push(snapshot.plans[0].clone());
+    let OptionalSharedPlan::Shared(shared) = &mut snapshot.shared_build else {
+        panic!("expected a shared build");
+    };
+    shared.shared_plan_id = PlanPoolId(1);
+    snapshot.admitted[1].plan_id = PlanPoolId(1);
+    let restored = codec
+        .restore_programs(snapshot)
+        .expect("nonzero shared plan");
+    let next = codec.snapshot_programs(&restored).expect("recapture");
+    assert_eq!(next.plans.len(), 2);
+    assert_eq!(next.admitted[0].plan_id, PlanPoolId(0));
+    assert_eq!(next.admitted[1].plan_id, PlanPoolId(1));
+    let OptionalSharedPlan::Shared(recaptured) = next.shared_build else {
+        panic!("expected restored shared build");
+    };
+    assert_eq!(recaptured.shared_plan_id, PlanPoolId(1));
 }

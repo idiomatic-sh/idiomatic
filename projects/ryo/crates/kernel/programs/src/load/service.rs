@@ -26,6 +26,7 @@ use crate::load::concepts::assembly::interface::AssemblyServicePort;
 use crate::load::concepts::catalog_parse::interface::CatalogParseServicePort;
 use crate::load::errors::RuleRefusal;
 use crate::load::types::PlanOrigin;
+use crate::load::types::RestoredPool;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
@@ -262,6 +263,7 @@ impl From<ProgramParts> for Programs {
             slice_coverage,
             coverages,
             plan_index,
+            restored_pool: RestoredPool::default(),
             shared_build: None,
         })))
     }

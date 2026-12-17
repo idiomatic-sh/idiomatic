@@ -72,7 +72,7 @@ fn replay() -> Result<(), ReplayError> {
     })?;
     suite
         .run_corpus_matrix_with::<LoadStageReplay<AdmitCandidates, _>, _>(&subject_dir, |kit| {
-            suites::load::checked_loader(kit.at_point(<AdmitCandidates as LoadTarget>::POINT))
+            suites::load::admission_loader(kit.at_point(<AdmitCandidates as LoadTarget>::POINT))
         })?;
     suite.run_corpus_matrix_with::<BindReplay<PublishBindings, _>, _>(&subject_dir, |kit| {
         suites::bind::build_binder(<PublishBindings as BindTarget>::kit(kit))

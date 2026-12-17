@@ -3,6 +3,7 @@
 use super::types::Programs;
 use super::types::ProgramsState;
 use super::types::SharedPrograms;
+use crate::load::types::RestoredPool;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextId;
 use std::collections::BTreeMap;
@@ -24,6 +25,7 @@ fn programs_from_and_as_ref_preserve_state() {
         slice_coverage: BTreeMap::new(),
         coverages: Vec::new(),
         plan_index: BTreeMap::new(),
+        restored_pool: RestoredPool::default(),
         shared_build: None,
     };
     let loaded = Programs::from(SharedPrograms(Arc::new(state)));

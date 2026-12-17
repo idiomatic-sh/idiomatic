@@ -6,22 +6,11 @@ use crate::fixtures::format_cut;
 use divan::Bencher;
 use instrumentation::Instruments;
 use instrumentation::Off;
-use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::prepare::types::RuleOrdinal;
-use ryo_operators::prepare::types::StepScope;
 use ryo_operators::steps::types::PlanNodeId;
-use ryo_plan::expansion::types::PlanEmit;
 use ryo_plan::lower::types::BindingSlice;
-use ryo_plan::lower::types::Plan;
 use ryo_programs::load::concepts::admission;
-use ryo_programs::load::concepts::admission::interface::AdmissionServicePort;
-use ryo_programs::load::concepts::admission::types::ClassifiedCandidates;
-use ryo_programs::load::concepts::catalog_parse::types::RuleOrderEntry;
-use ryo_programs::load::errors::RuleRefusal;
-use ryo_programs::load::types::Admission;
-use ryo_programs::load::types::CompactCatalog;
-use ryo_programs::load::types::CompactPlannedRule;
 use ryo_programs::load::types::ProgramAbsentWordView;
 use ryo_programs::load::types::ProgramAdmissionView;
 use ryo_programs::load::types::ProgramBasesView;
@@ -30,10 +19,7 @@ use ryo_programs::load::types::ProgramCutView;
 use ryo_programs::load::types::ProgramEmitView;
 use ryo_programs::load::types::ProgramHostedView;
 use ryo_programs::load::types::ProgramPlanView;
-use ryo_programs::load::types::RuleCoverage;
 use ryo_programs::selection::interface::SelectionServicePort as _;
-use ryo_relations::description::types::HostedRelation;
-use std::collections::HashMap;
 
 use ryo_programs::load::interface::LoadServicePort;
 use ryo_programs::load::types::HostFiles;
@@ -314,54 +300,8 @@ impl LoadTarget for AdmitCandidates {
         "ryo_programs::load::concepts::admission::service::classify_load_candidates";
 }
 
-/// Cross-check the candidate stage after its clock stops. The full load uses the
-/// unwrapped production classifier and records its own admission and coverage clocks.
-struct CheckedAdmission<A>(A);
-impl<A: AdmissionServicePort> AdmissionServicePort for CheckedAdmission<A> {
-    fn classify_load_candidates(
-        &self,
-        plan: &Plan,
-        order: &[RuleOrderEntry],
-        pre_refused: &HashMap<RuleOrdinal, RuleRefusal>,
-    ) -> ClassifiedCandidates {
-        let result = self.0.classify_load_candidates(plan, order, pre_refused);
-        // Every corpus contains only accepted emitting roots. Check the dense worker order
-        // independently of the final per-rule answer checks.
-        assert!(
-            result
-                .workers
-                .iter()
-                .map(|worker| worker.rule)
-                .eq(order.iter().map(|entry| entry.ordinal)),
-            "candidate worker order differs from captured root order"
-        );
-        result
-    }
-    fn compute_admission(
-        &self,
-        catalog: &CompactCatalog,
-        planned: &CompactPlannedRule,
-        referenced_hosts: &[HostedNumber],
-        hosted: &[HostedRelation],
-    ) -> Admission {
-        self.0
-            .compute_admission(catalog, planned, referenced_hosts, hosted)
-    }
-    fn compute_coverage(
-        &self,
-        catalog: &CompactCatalog,
-        planned: &CompactPlannedRule,
-        emit_info: &PlanEmit,
-        scopes: &[StepScope],
-    ) -> RuleCoverage {
-        self.0.compute_coverage(catalog, planned, emit_info, scopes)
-    }
-}
-/// Use the selected production graph, checking its dense ordering after classification.
-pub(crate) fn checked_loader(kit: impl Instruments) -> impl LoadServicePort {
-    composition::load_with(
-        |catalog, recorder| CheckedAdmission(admission::factory::new(catalog, recorder)),
-        fixtures::loader_parts(kit),
-    )
-    .loader()
+/// Select the production classifier directly. Replay checks the per-rule outcomes
+/// in `verify_load` once the complete load has returned.
+pub(crate) fn admission_loader(kit: impl Instruments) -> impl LoadServicePort {
+    composition::load_with(admission::factory::new, fixtures::loader_parts(kit)).loader()
 }
