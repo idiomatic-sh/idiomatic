@@ -1,0 +1,30 @@
+description = "A private parser pass implements a trait declared in its own module."
+why = "External parser traversals may share one adapter and its retained state. A file of free functions is not a traversal contract."
+query = '''
+let files = select path from "filesystem.file" where glob_any(path,"**/passes/*.rs");
+let contracts = select name, file from "defines" where kind="trait";
+let implemented = select l.file as path from contracts as l join "inherits" as r on l.file=r.file and l.name=r.target;
+let missing = antijoin(left=files, right=implemented, left-on=["path"], right-on=["path"]);
+emit missing subject "path" key("path");
+'''
+[diagnostic]
+primary = "path"
+help = "Declare the local traversal trait and implement it on the shared parser."
+message = "The parser pass must implement its local trait."
+
+[[scenarios]]
+id = "private-traversal"
+scenario = "A parser-specific traversal runs on a shared worker."
+given.files.'passes/scan.rs' = 'pub(super) trait Scan { fn scan(&self); } impl Scan for Worker { fn scan(&self) {} }'
+
+[[scenarios]]
+id = "helper"
+scenario = "A helper file has no pass contract."
+given.files.'passes/scan.rs' = 'fn helper() {}'
+then.findings = [{ path = "passes/scan.rs" }]
+
+[[scenarios]]
+id = "unrelated"
+scenario = "A different trait implementation cannot discharge this pass."
+given.files.'passes/scan.rs' = 'trait Scan { fn scan(&self); } impl Different for Worker {}'
+then.findings = [{ path = "passes/scan.rs" }]
