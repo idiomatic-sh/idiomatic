@@ -1,4 +1,5 @@
 //! Unit cases for `ExpressionShapesService`.
+use super::interface::ExpressionShapeRowsServicePort as _;
 use super::interface::ExpressionShapesServicePort;
 use super::types::{KeyCompleteness, ShapeKeyBuffer};
 use crate::cases;
@@ -14,10 +15,18 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts as fixture;
 use fixture::Element::Branch;
-use ryo_language::{
-    ByteSlice, Count, Dictionaries, ExpressionShapeRow, FieldCode, FileId, FileTrees,
-    FrozenDictionary, KeysService, Offset, Position, TreeRead, TreeWrite as _,
-};
+use ryo_language::Count;
+use ryo_language::ExpressionShapeRow;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
 use strum::EnumCount as _;
 
 type Input = ();
@@ -32,7 +41,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject(service: &impl ExpressionShapesServicePort, (): ()) -> bool {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let builder = TreeRead::writer(&mut tree, kind_count);
     builder.enter_node(
@@ -55,14 +64,14 @@ fn subject(service: &impl ExpressionShapesServicePort, (): ()) -> bool {
         decoded: &decoded,
     };
     let mut dict = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
     let (_, syntax) = crate::fixtures::contracts::tree_readers(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     let mut shapes = ShapeTable::default();
@@ -80,22 +89,34 @@ fn subject(service: &impl ExpressionShapesServicePort, (): ()) -> bool {
 #[test]
 fn succeeds() {
     let (views, syntax, names) = fixture::names();
-    let keys = KeysService;
-    let indexes = crate::domain::model::factory::new(QuietKit, keys);
+    let keys = ryo_language::author::concepts::keys::factory::new(QuietKit);
+    let indexes = crate::domain::model::factory::new(QuietKit, keys.clone());
     check(&super::factory::new(
         QuietKit,
         views.clone(),
         syntax.clone(),
         names.clone(),
         indexes.clone(),
-        keys,
+        keys.clone(),
+        ryo_language::author::concepts::key_classes::factory::new(QuietKit, keys.clone()),
     ));
-    let service = super::factory::new(QuietKit, views, syntax, names, indexes, keys);
+    let service = super::factory::new(
+        QuietKit,
+        views,
+        syntax,
+        names,
+        indexes,
+        keys.clone(),
+        ryo_language::author::concepts::key_classes::factory::new(QuietKit, keys),
+    );
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
 /// A non-root identifier has one complete shape class.
-fn check(service: &impl ExpressionShapesServicePort) {
+fn check<Provider>(service: &Provider)
+where
+    Provider: ExpressionShapesServicePort,
+{
     let mut sample = fixture::sample(b"x", &[Branch(Node::Identifier, 0, 1, &[])]);
 
     let input = sample.file();
@@ -121,6 +142,7 @@ fn check(service: &impl ExpressionShapesServicePort) {
         span: fixture::span(0, 1),
     }]);
     assert_ne!(expression_shape_out, expression_shape_expected);
-    service.expression_shape_rows(&input, &mut words, &mut expression_shape_out);
+    Provider::ExpressionShapeRows::from((service, &mut expression_shape_out))
+        .expression_shape_rows(&input, &mut words);
     assert_eq!(expression_shape_out, expression_shape_expected);
 }

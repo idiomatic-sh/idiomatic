@@ -1,10 +1,31 @@
 // The unit and integration suites use the same typed oracle, dictionary and tree numbering.
-use ryo_language::{
-    ByteSlice, ByteSpan, CellKind, CellWord, Cells as _, CellsService, Dictionary, Element,
-    FileColumns, FileId, FileSummary, Flag, Integer, Offset, Position, Symbol, SymbolTable as _,
-    SymbolTableService, SymbolText, Symbols, Terms as _, TermsService, TextBytes, TextId,
-    UnknownName, Value,
-};
+use ryo_language::ByteSpan;
+use ryo_language::CellKind;
+use ryo_language::CellWord;
+use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName};
+
+use ryo_language::CellsServicePort as _;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Flag;
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::Symbol;
+
+use ryo_language::TermsServicePort as _;
+use ryo_language::TextBytes;
+use ryo_language::TextId;
+use ryo_language::UnknownName;
+use ryo_language::Value;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
 
 /// One-based line and column coordinate matching build-139 `Want` debug formatting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -140,6 +161,11 @@ pub(crate) struct Expected {
     pub(crate) rows: Vec<Vec<Cell>>,
 }
 
+impl From<(&'static str, Vec<Vec<Cell>>)> for Expected {
+    fn from((relation, rows): (&'static str, Vec<Vec<Cell>>)) -> Self {
+        Self { relation, rows }
+    }
+}
 /// Trait converting one typed expected row into a `Vec<Cell>`.
 pub(crate) trait ExpectedRow {
     /// Relation folder name.
@@ -157,10 +183,7 @@ where
 {
     let mut out: Vec<Vec<Cell>> = rows.iter().map(ExpectedRow::cells).collect();
     out.sort();
-    Expected {
-        relation: Row::FOLDER,
-        rows: out,
-    }
+    Expected::from((Row::FOLDER, out))
 }
 
 /// Field type for one column kind in an `*ExpectedRow` struct.
@@ -306,25 +329,27 @@ pub(crate) fn offset_to_point(bytes: &[u8], offset: Offset) -> Point {
 }
 
 /// Borrowed context for decoding encoded `CellWord` values.
-struct DecodeContext<'a> {
+pub(crate) struct DecodeContext<'a> {
     /// Optional per-file symbol arena.
-    symbols: Option<&'a Symbols>,
+    pub(crate) symbols: Option<&'a Symbols>,
     /// Optional frozen dictionary snapshot.
-    lookup: Option<&'a Dictionary>,
+    pub(crate) lookup: Option<&'a Dictionary>,
     /// Source bytes for span decoding and source-slice symbol reads.
-    bytes: &'a [u8],
+    pub(crate) bytes: &'a [u8],
     /// File path table for multi-file project reads.
-    files: &'a [&'a str],
+    pub(crate) files: &'a [&'a str],
     /// Display path for single-file reads.
-    shown: &'a str,
+    pub(crate) shown: &'a str,
     /// Declared unknown reasons.
-    unknowns: &'a [UnknownName],
+    pub(crate) unknowns: &'a [UnknownName],
 }
 
 /// Decodes one `CellWord` of `kind` using `context`.
-fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> Cell {
-    match CellsService.decode(kind, word) {
-        Value::Node(node_id) => Cell::Node(u32::from(CellsService.node_position(node_id))),
+pub(crate) fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> Cell {
+    match ryo_provider_fixtures::cells(OracleKit).decode(kind, word) {
+        Value::Node(node_id) => Cell::Node(u32::from(
+            ryo_provider_fixtures::cells(OracleKit).node_position(node_id),
+        )),
         Value::Symbol(symbol) => decode_symbol(symbol, context),
         Value::Name(_) => Cell::Name(String::new()),
         Value::File(file_id) => {
@@ -364,14 +389,14 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
     if symbol == Symbol::NO_SYMBOL {
         return Cell::Name(String::new());
     }
-    if let Some(term) = TermsService
+    if let Some(term) = ryo_provider_fixtures::terms(OracleKit)
         .declared_terms()
         .find(|each| each.symbol == symbol)
     {
         return Cell::Name(<&str>::from(term.text).to_owned());
     }
     for unknown in context.unknowns {
-        if TermsService.unknown_symbol(unknown.reason) == symbol {
+        if ryo_provider_fixtures::terms(OracleKit).unknown_symbol(unknown.reason) == symbol {
             return Cell::Unknown(<&str>::from(unknown.text).to_owned());
         }
     }
@@ -379,7 +404,12 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
         let raw = <&[u8]>::from(TextBytes::from(&table[TextId::from(u32::from(symbol))]));
         Cell::Name(String::from_utf8_lossy(raw).into_owned())
     } else if let Some(table) = context.symbols {
-        match SymbolTableService.text_of(table, ByteSlice::from(context.bytes), symbol) {
+        match ryo_language::author::concepts::symbol_table::factory::new(
+            ryo_provider_fixtures::terms(OracleKit),
+            OracleKit,
+        )
+        .text_of(table, ByteSlice::from(context.bytes), symbol)
+        {
             SymbolText::Text(text) => Cell::Name(<&str>::from(text).to_owned()),
             SymbolText::NoBytes | SymbolText::NotUtf8 => Cell::Name(String::new()),
         }
@@ -512,4 +542,18 @@ pub(crate) fn remap_nodes(rows: Vec<Vec<Cell>>, dfs_map: &[u32]) -> Vec<Vec<Cell
         .collect();
     out.sort();
     out
+}
+
+/// The oracle decodes independently of measured worker instrumentation.
+#[derive(Clone, Copy, Debug)]
+struct OracleKit;
+
+impl Instruments for OracleKit {
+    type Start = ();
+
+    fn enter(&self, _point: PointName) -> Self::Start {}
+
+    fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
+
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }

@@ -2,10 +2,16 @@
 use super::types::{Assignment, NameReference, TokenSpelling};
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{
-    AnnotatesRow, DeclarationKind, Dictionary, InheritsRow, Instruments as InstrumentsPort,
-    NameText, ParameterRow, Position, Rows, Symbol,
-};
+use ryo_language::AnnotatesRow;
+use ryo_language::DeclarationKind;
+use ryo_language::Dictionary;
+use ryo_language::InheritsRow;
+use ryo_language::Instruments as InstrumentsPort;
+use ryo_language::NameText;
+use ryo_language::ParameterRow;
+use ryo_language::Position;
+use ryo_language::RowsServicePort;
+use ryo_language::Symbol;
 
 /// Operations extracting static names and syntactic roles from a TypeScript tree.
 pub(crate) trait NameFactsServicePort: Clone + Send + Sync + 'static {
@@ -101,24 +107,36 @@ pub(crate) trait NameFactsServicePort: Clone + Send + Sync + 'static {
     ) -> impl Iterator<Item = Position> + 'a;
 
     /// Write the parameter rows of one TypeScript file.
-    fn parameter_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<ParameterRow>,
-    );
+    type ParameterRows<'a, Out: RowsServicePort<ParameterRow> + 'a>: From<(&'a Self, &'a mut Out)>
+        + ParameterRowsServicePort
+    where
+        Self: 'a;
     /// Write the annotates rows of one TypeScript file.
-    fn annotates_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<AnnotatesRow>,
-    );
+    type AnnotatesRows<'a, Out: RowsServicePort<AnnotatesRow> + 'a>: From<(&'a Self, &'a mut Out)>
+        + AnnotatesRowsServicePort
+    where
+        Self: 'a;
     /// Write the inherits rows of one TypeScript file.
-    fn inherits_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<InheritsRow>,
-    );
+    type InheritsRows<'a, Out: RowsServicePort<InheritsRow> + 'a>: From<(&'a Self, &'a mut Out)>
+        + InheritsRowsServicePort
+    where
+        Self: 'a;
+}
+
+/// Borrow the destination for the current file.
+pub(crate) trait ParameterRowsServicePort {
+    /// Stream the selected rows without buffering a second copy.
+    fn parameter_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary);
+}
+
+/// Borrow the destination for the current file.
+pub(crate) trait AnnotatesRowsServicePort {
+    /// Stream the selected rows without buffering a second copy.
+    fn annotates_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary);
+}
+
+/// Borrow the destination for the current file.
+pub(crate) trait InheritsRowsServicePort {
+    /// Stream the selected rows without buffering a second copy.
+    fn inherits_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary);
 }

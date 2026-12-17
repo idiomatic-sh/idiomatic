@@ -2,19 +2,35 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::{QuietKit, SampleText};
-use crate::inbound::use_cases::walk::use_case::EmbeddedReadersServicePort as _;
+use crate::inbound::use_cases::walk::readers::fills::interface::EmbeddedReadersServicePort as _;
 use crate::types::TypescriptPoint;
-use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
-use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{
-    ByteSlice, CellsService, DiagnosticRowsService, Dictionaries, FileTrees, FixedNamesError,
-    FlowRoles, Function, Instruments, KeysService, LanguageBuild, LanguageName,
-    LanguageRegistration, LosslessTreesService, MeasurementCount, NumberedWalk,
-    OrdinaryRegistration, OutcomeName, PointName, ProjectDependencies,
-    ProjectInputsServicePort as _, ProjectUse, RegistrationServicePort, SourceLocation, SourcePath,
-    SourceTextService, SymbolTableService, TextRoles, WalkEngine as _, WalkFactoryServicePort,
-    WalkSelection,
-};
+use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::Recognition;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
+
+use ryo_language::Function;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::SourceLocation;
+use ryo_language::TreesServicePort as FileTrees;
+
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::types::SourcePath;
+
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::types::ProjectUse;
+
+use ryo_language::project::types::FlowRoles;
+use ryo_language::project::types::TextRoles;
+
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort as _;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -34,67 +50,25 @@ impl Instruments for RootQuietInstruments {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Capturing `LanguageRegistration` used to verify `register`.
-struct RootCapturingRegistrar<T> {
-    /// File storage selected for this provider.
+/// A typed alternate registrar that retains the caller's storage and token policy.
+struct CaptureRegistrar<T, S> {
+    /// File storage.
     trees: T,
-    /// Registered language names in call order.
-    names: Vec<LanguageName>,
-    /// Project usage flag observed from each registered walk.
-    project_uses: Vec<ProjectUse>,
+    /// Policy for token spellings.
+    tokens: S,
 }
-
-/// Inputs held until the provider commits its registration.
-type RegistrationInputs<'a, W, P, T> = (
-    &'a mut RootCapturingRegistrar<T>,
-    LanguageName,
-    LanguageBuild,
-    W,
-    P,
-);
-
-/// Retain the concrete walk and project together with the test registrar.
-struct PendingRegistration<'a, W, P, T>(RegistrationInputs<'a, W, P, T>);
-
-impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<'a, W, P, T> {
-    fn from(inputs: RegistrationInputs<'a, W, P, T>) -> Self {
-        Self(inputs)
-    }
-}
-
-impl<I: Instruments, T: FileTrees> LanguageRegistration<I> for RootCapturingRegistrar<T> {
+impl<
+    T: FileTrees,
+    S: TokenWordsServicePort<Table: Send + Sync + 'static> + Clone + Send + Sync + 'static,
+> RegistrarServicePort for CaptureRegistrar<T, S>
+{
     type Trees = T;
     fn trees(&self) -> &T {
         &self.trees
     }
-    type Table = SymbolTableService;
-    fn symbol_table(&self) -> Self::Table {
-        SymbolTableService
-    }
-    type Registered = LanguageName;
-    type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
-    where
-        Self: 'a,
-        F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: Dictionaries<Instruments = I>,
-        P: ProjectEngine + 'static;
-}
-
-impl<I: Instruments, F, P, D, T: FileTrees> RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
-where
-    F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: Dictionaries<Instruments = I>,
-    P: ProjectEngine + 'static,
-{
-    type Registered = LanguageName;
-
-    fn register(self) -> Self::Registered {
-        let (registrar, name, _build, walk, _project) = self.0;
-        registrar.names.push(name.clone());
-        registrar.project_uses.push(walk.uses_project());
-        name
+    type Table = S;
+    fn symbol_table(&self) -> S {
+        self.tokens.clone()
     }
 }
 
@@ -254,55 +228,48 @@ fn both_registrars_record_field_names_inside_the_walk_vocabulary_span() -> Answe
     let trace = WorkerTrace::default();
     let _connection = register(
         trace.clone(),
-        &mut OrdinaryRegistration(
-            SymbolTableService,
-            ryo_language::testing::trees::factory::new(trace.clone()),
+        &ryo_language::walk::concepts::registrar::factory::new(
+            ryo_language::author::concepts::token_words::factory::new(
+                wiring::table(trace.clone()),
+                trace.clone(),
+            ),
+            ryo_provider_fixtures::trees(trace.clone()),
+            trace.clone(),
         ),
     )
     .expect("link TypeScript");
     let linked = trace.assert_complete();
-    let _name = register(
-        trace.clone(),
-        &mut RootCapturingRegistrar {
-            trees: ryo_language::testing::trees::factory::new(RootQuietInstruments),
-            names: Vec::new(),
-            project_uses: Vec::new(),
-        },
-    )
-    .expect("register TypeScript");
+    let _name = register(trace.clone(), &alternate()).expect("register TypeScript");
     let registered = trace.assert_complete();
     Answer::Count(linked + registered)
 }
-
+/// Select independent token and tree policies for the test registrar.
+fn alternate() -> impl RegistrarServicePort {
+    CaptureRegistrar {
+        tokens: ryo_language::author::concepts::token_words::factory::new(
+            wiring::table(RootQuietInstruments),
+            RootQuietInstruments,
+        ),
+        trees: ryo_provider_fixtures::trees(RootQuietInstruments),
+    }
+}
 /// Read the language name of the linked provider.
 fn linked_succeeds() -> Answer {
-    let connection = register(
-        RootQuietInstruments,
-        &mut OrdinaryRegistration(
-            SymbolTableService,
-            ryo_language::testing::trees::factory::new(RootQuietInstruments),
-        ),
-    )
-    .expect("factory::new must succeed");
-    assert_eq!(connection.name().as_ref(), "typescript");
-    Answer::Name(Cow::Owned(connection.name().as_ref().to_owned()))
+    let connection = crate::fixtures::contracts::linked().expect("factory::new must succeed");
+    let name = connection.as_ref().identity.name.as_ref();
+    assert_eq!(name, "typescript");
+    Answer::Name(Cow::Owned(name.to_owned()))
 }
-
-/// Capture the registered walk and project.
+/// Check registration and the selected walk's project usage.
 fn register_delivers_typescript_walk() -> Answer {
-    let mut registrar = RootCapturingRegistrar {
-        trees: ryo_language::testing::trees::factory::new(RootQuietInstruments),
-        names: Vec::new(),
-        project_uses: Vec::new(),
-    };
     let registered =
-        register(RootQuietInstruments, &mut registrar).expect("factory::new must succeed");
-    assert_eq!(registered.as_ref(), "typescript");
-    assert_eq!(registrar.names.len(), 1_usize);
-    assert_eq!(registrar.project_uses, vec![ProjectUse::Ignores]);
-    Answer::Count(registrar.names.len())
+        register(RootQuietInstruments, &alternate()).expect("factory::new must succeed");
+    assert_eq!(registered.as_ref().identity.name.as_ref(), "typescript");
+    assert_eq!(registered.as_ref().walk.uses_project(), ProjectUse::Ignores);
+    Answer::Count(usize::from(
+        registered.as_ref().identity.name.as_ref() == "typescript",
+    ))
 }
-
 /// Check the distinct names of walk measurements.
 fn typescript_point_maps_every_variant_to_distinct_point_name() -> Answer {
     let names = [
@@ -383,7 +350,9 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() -> Answer {
     assert!(read.columns > 0_usize);
     let walked = crate::outbound::syntax::fixtures::library::walk()(sample);
     assert_ne!(walked.len(), 0_usize);
-    let diffs = crate::outbound::syntax::fixtures::library::oracle()(sample);
+    let oracle = crate::outbound::syntax::fixtures::library::oracle();
+    assert_eq!(oracle(sample, &[]).len(), 1);
+    let diffs = oracle(sample, &read.rows);
     assert_eq!(diffs.len(), 0_usize);
     Answer::Count(diffs.len())
 }
@@ -402,19 +371,19 @@ fn an_invalid_host_stays_claimed_but_yields_no_partial_script() -> Answer {
                 ByteSlice::from(b"<script>let a;</script>".as_slice()),
                 &mut blocks
             ),
-            ryo_language::Recognition::Reads
+            Recognition::Reads
         );
         assert_eq!(blocks.len(), 1);
         recognized += blocks.len();
         assert_eq!(
             readers.stretches(claimed, malformed, &mut blocks),
-            ryo_language::Recognition::Reads
+            Recognition::Reads
         );
         assert_eq!(blocks, []);
     }
     assert_eq!(
         readers.stretches(SourcePath::from("file.ts"), malformed, &mut blocks),
-        ryo_language::Recognition::Declines
+        Recognition::Declines
     );
     Answer::Count(recognized)
 }
@@ -492,35 +461,58 @@ fn line_index_uses_the_workers_recorder_inside_the_location_fill() -> Answer {
 }
 
 /// Register on the caller's actual tree store and recorder.
-fn register<I, R>(kit: I, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
+fn register<I, R>(
+    kit: I,
+    registrar: &R,
+) -> Result<
+    LanguageConnection<impl NumberedServicePort + use<I, R>, impl LinkedServicePort + use<I, R>>,
+    FixedNamesError,
+>
 where
     I: Instruments,
-    R: LanguageRegistration<I>,
+    R: RegistrarServicePort,
 {
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
+    let project_kit = kit.clone();
+    let dependencies = move || ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(project_kit.clone()),
+        context: ryo_language::author::concepts::project_context::factory::new(project_kit.clone()),
+    };
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit.clone());
+
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let project_kit = kit.clone();
-    let dependencies = ryo_language::factory::new(WalkSelection {
-        instruments: kit.clone(),
-        project: move || ProjectDependencies {
-            files: ryo_language::factory::new(project_kit.clone()).files(),
-            context: ryo_language::factory::new(project_kit.clone()).context(),
-        },
-        worker: move |observer: I| TextRoles {
+    let selected =
+        ryo_language::factory::new(kit.clone(), dependencies, move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: CellsService,
-            source: SourceTextService::owned(observer.clone()),
-            diagnostics: DiagnosticRowsService::new(observer.clone(), words.clone()),
+            cells: ryo_provider_fixtures::cells(observer.clone()),
+            source: wiring::source(observer.clone()),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer.clone(),
+                words.clone(),
+                ryo_provider_fixtures::cells(observer.clone()),
+            ),
             relations: FlowRoles {
-                keys: KeysService,
-                flow_source: LosslessTreesService,
-                decoded: ryo_language::factory::new(observer).decoded(),
+                keys: ryo_language::author::concepts::keys::factory::new(observer.clone()),
+                flow_source: wiring::source(observer.clone()),
+                decoded: ryo_language::author::concepts::decoded::factory::new(observer.clone()),
+                flow_words: ryo_language::author::concepts::flow::factory::new(observer.clone()),
+                terms: ryo_provider_fixtures::terms(observer.clone()),
             },
-        },
-    })
-    .registration();
-
-    crate::factory::new(kit, dependencies, dictionaries, registrar)
+        });
+    crate::factory::new(
+        selected,
+        dictionaries,
+        ryo_provider_fixtures::cells(kit.clone()),
+        ryo_provider_fixtures::catalog(kit.clone()),
+        ryo_provider_fixtures::description(kit),
+        registrar,
+    )
 }
+#[cfg(test)]
+#[path = "../tests/support/provider/builder.rs"]
+pub(crate) mod wiring;
+
+#[cfg(test)]
+#[path = "../tests/support/provider/fixtures.rs"]
+pub(crate) mod observe;

@@ -142,3 +142,33 @@ operation = "fill.compiler_feature.ts"
 point = "tree.text.property"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.cjs"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.js"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.jsx"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.mjs"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.ts"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

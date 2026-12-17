@@ -1,20 +1,34 @@
-//! Shared contract rows every `ScriptParserServicePort` implementation (real adapter and fake) must pass.
+//! Shared contract rows every `SyntaxOutboundPort` implementation (real adapter and fake) must pass.
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::ScriptParserServicePort;
 use crate::domain::file_view::types::{FlowInput, FlowScope, ParserScratch, ScriptInput};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Dialect, Kind, PatternNode};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
-use ryo_language::{
-    ByteSlice, Count, Element, FieldRequest, FileId, FileSummary, FileTrees, Instruments, NameText,
-    Position, SourcePath, SourceWords, SyntaxAcceptance, TreeRead, TreeText as _, WalkError,
-    WalkRequest, WordForm,
-};
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Position;
+use ryo_language::SyntaxAcceptance;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreeReportsServicePort as _;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use strum::EnumCount as _;
 
 /// Requests use the same native path rules as the walk.
@@ -36,7 +50,7 @@ pub(crate) fn read<I, S>(
 ) -> Result<(), WalkError>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I>,
+    S: SyntaxReadServicePort<I>,
 {
     S::Reader::from((adapter, writer, scratch)).read(request)
 }
@@ -48,7 +62,7 @@ type Value = bool;
 /// Failure type (infallible for contract rows).
 type Failure = ();
 
-/// Shared contract rows run against every `ScriptParserServicePort` implementation.
+/// Shared contract rows run against every `SyntaxOutboundPort` implementation.
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_empty_file_writes_at_least_its_root"),
@@ -68,9 +82,9 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 #[must_use = "caller asserts on the elements produced by the syntax adapter"]
 pub(crate) fn elements_of<S>(adapter: &S, source: &str) -> Vec<(Kind, String)>
 where
-    S: ScriptParserServicePort<QuietKit>,
+    S: SyntaxOutboundPort + SyntaxReadServicePort<QuietKit, Scratch = ParserScratch<S::Projection>>,
 {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let file_writer = TreeRead::writer(&mut tree, kind_count);
     let mut scratch = ParserScratch::default();
@@ -99,11 +113,15 @@ where
     collected
 }
 
-/// Runs the shared `ScriptParserServicePort` contract rows on `adapter`.
+/// Runs the shared `SyntaxOutboundPort` contract rows on `adapter`.
 pub(crate) fn check<S>(adapter: &S)
 where
-    S: ScriptParserServicePort<QuietKit>,
+    S: SyntaxOutboundPort + SyntaxReadServicePort<QuietKit, Scratch = ParserScratch<S::Projection>>,
 {
+    assert_eq!(
+        <&str>::from(adapter.readable(ByteSlice::from(&b"ok\xff"[..]))),
+        "ok"
+    );
     let words = adapter.source_words();
     let SourceWords::Declared { identifier, .. } = words else {
         panic!("syntax adapter must declare source_words identifier test");
@@ -121,7 +139,7 @@ where
         Ok(ok)
     });
     let sample = "function f(x: number) { if (x > 0) return /a+/g.test('a'); return x; }\n";
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let file_writer = TreeRead::writer(&mut tree, kind_count);
     let mut scratch = ParserScratch::default();
@@ -141,6 +159,7 @@ where
         text: ByteSlice::from(sample.as_bytes()),
         dialect: Dialect::TypeScript,
     };
+    assert_eq!(<&str>::from(adapter.readable(script.text)), sample);
     adapter.read_semantics(script, finalized, scratch, &mut buffers.semantics);
     adapter.read_flow(
         FlowInput {
@@ -169,6 +188,7 @@ where
         Some(&buffers.semantics),
         &mut buffers.patterns,
     );
+    adapter.release()(scratch);
     check_dialect_binding(adapter);
     check_reuse(adapter);
     ryo_replay::report::contract_subject(module_path!(), adapter);
@@ -177,10 +197,10 @@ where
 /// A recovery token and its diagnostic must not survive into a subsequent file.
 fn check_reuse<S>(adapter: &S)
 where
-    S: SyntaxOutboundPort<QuietKit>,
+    S: SyntaxReadServicePort<QuietKit>,
 {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let mut scratch = S::Scratch::default();
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let mut scratch = adapter.scratch();
     let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     for (source, child, acceptance, errors) in [
         (
@@ -228,21 +248,18 @@ where
 /// The grammar belongs to one reader. Reusing its buffers must not retain that selection.
 fn check_dialect_binding<S>(adapter: &S)
 where
-    S: ScriptParserServicePort<QuietKit>,
+    S: SyntaxOutboundPort + SyntaxReadServicePort<QuietKit, Scratch = ParserScratch<S::Projection>>,
 {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let mut scratch = ParserScratch::default();
     let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let source = b"const node: JSX.Element = <p/>;";
     for host in ["page.vue", "page.svelte"] {
         let embedded = request(source, host);
         let output = TreeRead::writer(&mut tree, kinds);
-        S::with_dialect(
-            S::Reader::from((adapter, &mut *output, &mut scratch)),
-            Dialect::Tsx,
-        )
-        .read(&embedded)
-        .expect("the host selected TSX");
+        S::Script::from((adapter, &mut *output, &mut scratch, Dialect::Tsx))
+            .read(&embedded)
+            .expect("the host selected TSX");
         assert_eq!(
             TreeRead::finished(output).acceptance_of(),
             SyntaxAcceptance::Accepted

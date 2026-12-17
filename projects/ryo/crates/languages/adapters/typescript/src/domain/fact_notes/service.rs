@@ -6,7 +6,11 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Instruments, NameText, Offset, PointName, Position};
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// Extractor bound to one worker's syntax reader and measurements.
 #[derive(Debug)]

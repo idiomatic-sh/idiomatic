@@ -7,11 +7,10 @@ pub(crate) mod contracts;
 pub(crate) mod kinds;
 #[cfg(test)]
 pub(crate) mod manifest;
-pub(crate) mod projects;
+pub(crate) mod project;
 #[cfg(test)]
 pub(crate) mod reading;
 pub(crate) mod relations;
-pub(crate) mod workspaces;
 
 /// The fixtures of the language for unit-test wiring.
 #[must_use = "caller inspects the language fixture bundle"]

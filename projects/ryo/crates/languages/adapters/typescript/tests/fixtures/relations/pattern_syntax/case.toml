@@ -50,3 +50,9 @@ operation = "fill.pattern_syntax"
 point = "symbols.intern"
 calls = 98
 counts = {}
+
+[[points]]
+operation = "fill.pattern_syntax"
+point = "relations.cells.encode-row"
+calls = 49
+counts = {}

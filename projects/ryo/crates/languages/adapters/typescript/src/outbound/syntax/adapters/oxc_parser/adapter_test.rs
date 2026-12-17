@@ -1,8 +1,8 @@
 //! The `oxc_parser` adapter of the syntax port: runs the port contract and pinned standard checks.
+use super::types::OxcBuffers;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::{LazyFactsServicePort, ScriptParserServicePort};
 use crate::domain::file_view::types::{
     FlowFacts, FlowInput, FlowScope, ParserScratch, ScriptInput, SemanticFacts,
 };
@@ -11,11 +11,19 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Dialect, PatternNode};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{
-    ByteSlice, Count, FileColumns, FileSummary, FileTrees, Instruments, LosslessTreesService,
-    MeasurementCount, OutcomeName, PointName, ProjectInputsServicePort as _, SourceTextService,
-    TreeRead,
-};
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use ryo_language::Count;
+use ryo_language::FileColumns;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_replay::PointProbe;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -23,7 +31,7 @@ use strum::EnumCount as _;
 
 /// Adapter test question.
 #[derive(Clone, Copy, Debug)]
-enum Ask {
+enum Input {
     /// Empty file produces only the `program` root node.
     EmptyRoot,
     /// Pinned `typescript-estree` reference dump under `tests/fixtures/standard/output.txt` matches root projection.
@@ -37,7 +45,7 @@ enum Ask {
 }
 
 /// Adapter test input.
-type Input = Ask;
+const STANDARD: &str = "tests/fixtures/standard";
 /// Empty string on pass, or diagnostic message on mismatch.
 type Value = String;
 /// Failure type (infallible for these cases).
@@ -48,31 +56,31 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_empty_file_is_its_program_root"),
         word: Word::Succeeds,
-        input: || Ask::EmptyRoot,
+        input: || Input::EmptyRoot,
         expect: Expect::Value(String::new()),
     },
     Case {
         name: CaseName("pinned_standard_trees_match_typescript_estree"),
         word: Word::Succeeds,
-        input: || Ask::PinnedStandard,
+        input: || Input::PinnedStandard,
         expect: Expect::Value(String::new()),
     },
     Case {
         name: CaseName("wrong_tree_is_a_difference"),
         word: Word::Succeeds,
-        input: || Ask::WrongTreeIsADifference,
+        input: || Input::WrongTreeIsADifference,
         expect: Expect::Value(String::new()),
     },
     Case {
         name: CaseName("semantic_early_error_deferred_to_lazy_pass"),
         word: Word::Succeeds,
-        input: || Ask::SemanticEarlyErrorDeferredToLazyPass,
+        input: || Input::SemanticEarlyErrorDeferredToLazyPass,
         expect: Expect::Value(String::new()),
     },
     Case {
         name: CaseName("piggybacked_semantics_matches_standalone"),
         word: Word::Succeeds,
-        input: || Ask::PiggybackedSemanticsMatchesStandalone,
+        input: || Input::PiggybackedSemanticsMatchesStandalone,
         expect: Expect::Value(String::new()),
     },
 ];
@@ -100,18 +108,18 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
     }
 }
 
-/// Evaluates one `Ask` case against `SyntaxOxcParserAdapter`.
+/// Evaluates one `Input` case against `SyntaxOxcParserAdapter`.
 fn subject(ask: Input) -> Value {
     let adapter = super::factory::new(
         QuietKit,
-        ryo_language::factory::new(QuietKit).decoded(),
+        ryo_language::author::concepts::decoded::factory::new(QuietKit),
         crate::fixtures::contracts::numbered_fields(QuietKit),
-        LosslessTreesService,
-        LosslessTreesService,
+        crate::lib_test::wiring::source(QuietKit),
+        crate::lib_test::wiring::source(QuietKit),
     );
-    let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
+    let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join(STANDARD);
     match ask {
-        Ask::EmptyRoot => {
+        Input::EmptyRoot => {
             let elements = crate::outbound::syntax::fixtures::contract::elements_of(&adapter, "");
             let first = elements
                 .first()
@@ -121,7 +129,7 @@ fn subject(ask: Input) -> Value {
             }
             String::new()
         }
-        Ask::PinnedStandard => {
+        Input::PinnedStandard => {
             let dump_path = standard.join("output.txt");
             let dump = match std::fs::read_to_string(&dump_path) {
                 Ok(text) => text,
@@ -140,15 +148,15 @@ fn subject(ask: Input) -> Value {
                 .map_or("", |(kind, _)| <&str>::from(syntax_types::kind_name(*kind)));
             diff_root(root, &dump).unwrap_or_default()
         }
-        Ask::WrongTreeIsADifference => {
+        Input::WrongTreeIsADifference => {
             if diff_root("identifier", "tree 0 N program 0 10\n").is_some() {
                 String::new()
             } else {
                 "negative control failed to report difference".to_owned()
             }
         }
-        Ask::SemanticEarlyErrorDeferredToLazyPass => {
-            let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+        Input::SemanticEarlyErrorDeferredToLazyPass => {
+            let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
             let kind_count =
                 Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
             let file_writer = TreeRead::writer(&mut tree, kind_count);
@@ -187,7 +195,7 @@ fn subject(ask: Input) -> Value {
                 String::new()
             }
         }
-        Ask::PiggybackedSemanticsMatchesStandalone => check_piggybacked_semantics(),
+        Input::PiggybackedSemanticsMatchesStandalone => check_piggybacked_semantics(),
     }
 }
 
@@ -240,7 +248,7 @@ fn check_piggybacked_semantics() -> String {
     ];
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     for (path, dialect, source) in samples {
-        let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(log.clone()));
+        let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(log.clone()));
         let file_writer = TreeRead::writer(&mut tree, kind_count);
         let mut scratch = ParserScratch::default();
         if let Err(err) = crate::outbound::syntax::fixtures::contract::read(
@@ -251,25 +259,7 @@ fn check_piggybacked_semantics() -> String {
         ) {
             return format!("walk failed unexpectedly for {dialect:?}: {err:?}");
         }
-        assert_eq!(
-            log.completed(),
-            [
-                PointName::from("tree.trees.empty"),
-                PointName::from("language.source.prefix"),
-                PointName::from(
-                    "ryo_typescript::outbound::syntax::adapters::oxc_parser::arena::service::OxcPasses.build_arena"
-                ),
-                PointName::from(
-                    "ryo_typescript::outbound::syntax::adapters::oxc_parser::projection::service::OxcPasses.attach_leaves"
-                ),
-                PointName::from(
-                    "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree"
-                ),
-                PointName::from(
-                    "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read"
-                ),
-            ]
-        );
+        assert_read_passes(&log);
         let finalized = TreeRead::finished(file_writer).as_ref();
         assert_eq!(
             log.completed(),
@@ -286,9 +276,12 @@ fn check_piggybacked_semantics() -> String {
         adapter.read_semantics(script, finalized, &mut scratch.projection, &mut standalone);
         assert_eq!(
             log.completed(),
-            [PointName::from(
-                "ryo_typescript::outbound::syntax::adapters::oxc_parser::semantics::service::OxcPasses.semantic_facts"
-            )]
+            [
+                PointName::from("language.source.prefix"),
+                PointName::from(
+                    "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::semantics::SyntaxOxcPassReader.semantic_facts"
+                )
+            ]
         );
         adapter.read_patterns(
             script.text,
@@ -299,9 +292,12 @@ fn check_piggybacked_semantics() -> String {
         );
         assert_eq!(
             log.completed(),
-            [PointName::from(
-                "ryo_typescript::outbound::syntax::adapters::oxc_parser::patterns::service::OxcPasses.pattern_facts"
-            )]
+            [
+                PointName::from("language.source.prefix"),
+                PointName::from(
+                    "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::patterns::SyntaxOxcPassReader.pattern_facts"
+                )
+            ]
         );
         if let Err(error) = check_flow_passes(
             &adapter,
@@ -327,14 +323,14 @@ fn check_flow_passes<S>(
     standalone: &SemanticFacts,
 ) -> Result<(), String>
 where
-    S: LazyFactsServicePort,
+    S: SyntaxOutboundPort,
 {
     let dialect = script.dialect;
     let pass = PointName::from(
         "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow",
     );
     let graph = PointName::from(
-        "ryo_typescript::outbound::syntax::adapters::oxc_parser::flow::service::OxcPasses.project_graph",
+        "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::flow::SyntaxOxcPassReader.project_graph",
     );
     let mut graph_flow = FlowFacts::default();
     let mut graph_piggybacked = SemanticFacts::default();
@@ -397,10 +393,10 @@ fn succeeds() {
     flow_uses_its_own_source_reader();
     let adapter = super::factory::new(
         QuietKit,
-        ryo_language::factory::new(QuietKit).decoded(),
+        ryo_language::author::concepts::decoded::factory::new(QuietKit),
         crate::fixtures::contracts::numbered_fields(QuietKit),
-        LosslessTreesService,
-        LosslessTreesService,
+        crate::lib_test::wiring::source(QuietKit),
+        crate::lib_test::wiring::source(QuietKit),
     );
     crate::outbound::syntax::fixtures::contract::check(&adapter);
     let log = OxcPassLog::default();
@@ -409,10 +405,10 @@ fn succeeds() {
     let point = PointProbe::new(formatter);
     let measured = super::factory::new(
         QuietKit,
-        ryo_language::factory::new(point.worker().at_point(formatter)).decoded(),
+        ryo_language::author::concepts::decoded::factory::new(point.worker().at_point(formatter)),
         crate::fixtures::contracts::numbered_fields(QuietKit),
-        SourceTextService::owned(log.clone()),
-        LosslessTreesService,
+        crate::lib_test::wiring::source(log.clone()),
+        crate::lib_test::wiring::source(QuietKit),
     );
     let sample = "const café = 1;";
     assert_eq!(
@@ -432,12 +428,12 @@ fn flow_uses_its_own_source_reader() {
     let log = OxcPassLog::default();
     let adapter = super::factory::new(
         QuietKit,
-        ryo_language::factory::new(QuietKit).decoded(),
+        ryo_language::author::concepts::decoded::factory::new(QuietKit),
         crate::fixtures::contracts::numbered_fields(QuietKit),
-        LosslessTreesService,
-        SourceTextService::owned(log.clone()),
+        crate::lib_test::wiring::source(QuietKit),
+        crate::lib_test::wiring::source(log.clone()),
     );
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let file_writer = TreeRead::writer(&mut tree, kind_count);
     let mut scratch = ParserScratch::default();
@@ -468,13 +464,39 @@ fn flow_uses_its_own_source_reader() {
 }
 
 /// Bind the source reader and parser passes to the same recorder.
-fn recording_adapter(log: &OxcPassLog) -> impl ScriptParserServicePort<OxcPassLog> {
-    let reader = SourceTextService::owned(log.clone());
+fn recording_adapter(
+    log: &OxcPassLog,
+) -> impl SyntaxReadServicePort<OxcPassLog, Scratch = ParserScratch<OxcBuffers>>
++ SyntaxOutboundPort<Projection = OxcBuffers> {
+    let reader = crate::lib_test::wiring::source(log.clone());
     super::factory::new(
         log.clone(),
-        ryo_language::factory::new(log.clone()).decoded(),
+        ryo_language::author::concepts::decoded::factory::new(log.clone()),
         crate::fixtures::contracts::numbered_fields(log.clone()),
         reader,
-        LosslessTreesService,
+        crate::lib_test::wiring::source(QuietKit),
     )
+}
+
+/// Check that a single read runs every required parser pass exactly once.
+fn assert_read_passes(log: &OxcPassLog) {
+    assert_eq!(
+        log.completed(),
+        [
+            PointName::from("tree.trees.empty"),
+            PointName::from("language.source.prefix"),
+            PointName::from(
+                "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::arena::SyntaxOxcPassReader.build_arena"
+            ),
+            PointName::from(
+                "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::projection::SyntaxOxcWriterReader.attach_leaves"
+            ),
+            PointName::from(
+                "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::writer::SyntaxOxcWriterReader.write_tree"
+            ),
+            PointName::from(
+                "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read"
+            ),
+        ]
+    );
 }

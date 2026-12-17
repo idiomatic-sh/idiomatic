@@ -1,5 +1,6 @@
 //! Implementation of `ProloguesServicePort`: reads ECMAScript directive prologues from a TypeScript tree.
 use super::constants::NO_ARGUMENT;
+use super::interface::DirectiveRowsServicePort;
 use super::interface::ProloguesServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
@@ -9,21 +10,28 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    Dictionary, DirectiveRow, Instruments, NameText, PointName, Position, Rows, Symbol,
-};
+use ryo_language::Dictionary;
+use ryo_language::DirectiveRow;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::RowsServicePort;
+use ryo_language::Symbol;
 
 /// Reads prologues with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
-pub(super) struct ProloguesService<I, V, S, N> {
-    /// Recorder selected when constructing the worker.
-    instruments: I,
+pub(super) struct ProloguesService<Owner, V = (), S = (), N = (), Output = ()> {
+    /// The worker owns its recorder. A projection borrows the entire worker.
+    owner: Owner,
+    /// A bound projection borrows one concrete destination for its entire lifetime.
+    output: Output,
     /// Worker-bound file view operations.
     views: V,
     /// Worker-bound syntax reading operations.
     syntax: S,
     /// Worker-bound name facts operations.
-    names: N,
+    directive_names: N,
 }
 
 impl<I, V, S, N> ProloguesService<I, V, S, N>
@@ -33,10 +41,11 @@ where
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S, names: N) -> Self {
         Self {
-            instruments,
+            owner: instruments,
+            output: (),
             views,
             syntax,
-            names,
+            directive_names: names,
         }
     }
 }
@@ -74,7 +83,7 @@ where
             .syntax
             .children(tree, literal)
             .find(|child| self.syntax.kind(tree, *child) == Kind::Token(Token::String))?;
-        let raw = self.names.text(tree, token).0;
+        let raw = self.directive_names.text(tree, token).0;
         let inner = raw.get(1..raw.len().checked_sub(1)?)?;
         Some(self.syntax.derived(symbols, NameText::from(inner)))
     }
@@ -88,37 +97,10 @@ where
 {
     type Instruments = I;
 
-    fn directive_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<DirectiveRow>,
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(ProloguesService.directive_rows)
-        )));
-        {
-            let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = self.syntax.word_sink(words, &mut word_buf);
-            for at in self
-                .views
-                .of_kinds(file, &[Kind::Node(Node::ExpressionStatement)])
-            {
-                let Some(word) = self.directive(file, &mut words, at) else {
-                    continue;
-                };
-                rows.write(DirectiveRow {
-                    file: file.file,
-                    span: self.views.span_at(file, at),
-                    kind: word,
-                    text: self.argument(&mut words),
-                });
-            }
-        }
-        self.instruments.leave(start, &[]);
-    }
+    type DirectiveRows<'a, Out: RowsServicePort<DirectiveRow> + 'a>
+        = ProloguesService<&'a Self, (), (), (), &'a mut Out>
+    where
+        Self: 'a;
 
     fn directive(
         &self,
@@ -144,7 +126,7 @@ where
             return None;
         }
         if !self
-            .names
+            .directive_names
             .nodes(tree, enclosing)
             .take_while(|statement| *statement != at)
             .all(|statement| self.literal_of(tree, statement).is_some())
@@ -156,5 +138,58 @@ where
 
     fn argument(&self, symbols: &mut WordSink<'_>) -> Symbol {
         self.syntax.derived(symbols, NameText::from(NO_ARGUMENT))
+    }
+}
+
+impl<I, V, S, N, Out: RowsServicePort<DirectiveRow>> DirectiveRowsServicePort
+    for ProloguesService<&ProloguesService<I, V, S, N>, (), (), (), &mut Out>
+where
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
+{
+    fn directive_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary) {
+        let reader = self.owner;
+        let rows = &mut *self.output;
+
+        let start = reader.owner.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ProloguesService.directive_rows)
+        )));
+        {
+            let mut word_buf = file.model.word_buf.borrow_mut();
+            let mut words = reader.syntax.word_sink(words, &mut word_buf);
+            for at in reader
+                .views
+                .of_kinds(file, &[Kind::Node(Node::ExpressionStatement)])
+            {
+                let Some(word) = reader.directive(file, &mut words, at) else {
+                    continue;
+                };
+                rows.write(DirectiveRow {
+                    file: file.file,
+                    span: reader.views.span_at(file, at),
+                    kind: word,
+                    text: reader.argument(&mut words),
+                });
+            }
+        }
+        reader.owner.leave(start, &[]);
+    }
+}
+
+impl<'a, Worker, Out> From<(&'a Worker, &'a mut Out)>
+    for ProloguesService<&'a Worker, (), (), (), &'a mut Out>
+{
+    fn from((owner, output): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            owner,
+            output,
+            views: (),
+            syntax: (),
+            directive_names: (),
+        }
     }
 }

@@ -1,8 +1,8 @@
 //! The `project` use case: resolves package manifests and configuration references, and, when requested,
 //! source dependencies and analyzed sources from per-file notes.
-use crate::domain::catalogs::interface::ResolveCatalogs;
+use crate::domain::catalogs::interface::CatalogsServicePort;
 use crate::domain::language::constants::TYPESCRIPT_MANIFESTS;
-use crate::domain::links::interface::ResolveLinks;
+use crate::domain::links::interface::LinksServicePort;
 use crate::domain::links::types::Linked;
 use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
 use crate::domain::manifests::collections::manifests::file_package::item::FilePackageItem;
@@ -18,15 +18,42 @@ use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::manifest_reading::types::ManifestRequest;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::{ProjectPorts, TypeScriptManifests};
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::{
-    AbsenceCause, AnalyzedSource, EntryObservation, FilePackage, FilePath, FilesServicePort,
-    Instruments, ManifestDiagnostic, ManifestFile, ManifestName, ManifestPlan, ManifestReader,
-    ModuleIdentity, NameText, NoPerFileProject, ObservedEntries, PackageDependency, PerFileHandle,
-    PointName, PrimaryFileRole, ProjectContextServicePort, ProjectEntrySource, ProjectError,
-    ProjectNamespaceMembership, ProjectRequest, Refused, RegisteredManifest, Resolved,
-    SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember,
-};
+use ryo_language::AbsenceCause;
+use ryo_language::AnalyzedSource;
+use ryo_language::FilePackage;
+use ryo_language::Instruments;
+use ryo_language::ManifestDiagnostic;
+use ryo_language::ModuleIdentity;
+use ryo_language::NameText;
+use ryo_language::PackageDependency;
+use ryo_language::PointName;
+use ryo_language::ProjectNamespaceMembership;
+use ryo_language::SourceDependency;
+use ryo_language::WorkspaceMember;
+use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
+use ryo_language::author::types::EntryObservation;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ManifestName;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestReader;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::manifest::types::Refused;
+use ryo_language::connection::concepts::manifest::types::Resolved;
+use ryo_language::connection::concepts::manifest::types::Support;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::project::concepts::linked::interface::ManifestPlan;
+use ryo_language::project::concepts::linked::types::RegisteredManifest;
+use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::provider::interface::PerFileHandle;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
+use ryo_language::project::concepts::provider::types::NoPerFileReader as NoPerFileProject;
+use std::marker::PhantomData;
 
 /// A single bound reader contributes facts only for the basenames it claims.
 trait ReadMatchingServicePort: ManifestReadingOutboundPort {
@@ -81,7 +108,7 @@ where
     }
 }
 
-/// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
+/// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 pub(super) struct ProjectUseCaseImpl<I, Ports> {
     /// The instrument kit supplied by the language composition root.
     instruments: I,
@@ -97,7 +124,7 @@ impl<I, Ports> ProjectUseCaseImpl<I, Ports> {
     }
 }
 
-impl<I, Npm, Pnpm, Bun, Config, N, M, P, C, L, X, F> ProjectUseCase
+impl<I, Npm, Pnpm, Bun, Config, N, M, P, C, L, X, F> ProviderServicePort
     for ProjectUseCaseImpl<I, ProjectPorts<Npm, Pnpm, Bun, Config, N, M, P, C, L, X, F>>
 where
     I: Instruments,
@@ -108,8 +135,8 @@ where
     N: NotesOutboundPort,
     M: ManifestsServicePort<Instruments = I>,
     P: PackagesServicePort<Instruments = I>,
-    C: ResolveCatalogs + Send + Sync,
-    L: ResolveLinks + Send + Sync,
+    C: CatalogsServicePort + Send + Sync,
+    L: LinksServicePort + Send + Sync,
     X: ProjectContextServicePort + Send + Sync,
     F: FilesServicePort + Send + Sync,
 {
@@ -231,84 +258,68 @@ where
         &self,
     ) -> Support<ManifestReader<PackageDependency, Linked, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
-        ryo_language::reads_manifests::<
-            <TypeScriptManifests as ManifestPlan<Self>>::PackageDependency,
-            _,
-        >()
+        Support::from(PhantomData::<(PackageDependencyItem, Worker)>)
     }
 
     fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, Linked, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
-        ryo_language::reads_manifests::<
-            <TypeScriptManifests as ManifestPlan<Self>>::WorkspaceMember,
-            _,
-        >()
+        Support::from(PhantomData::<(WorkspaceMemberItem, Worker)>)
     }
 
     fn manifest_diagnostic<Worker>(
         &self,
     ) -> Support<ManifestReader<ManifestDiagnostic, Linked, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
-        ryo_language::reads_manifests::<
-            <TypeScriptManifests as ManifestPlan<Self>>::ManifestDiagnostic,
-            _,
-        >()
+        Support::from(PhantomData::<(ManifestDiagnosticItem, Worker)>)
     }
 
     fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, Linked, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
-        ryo_language::absent(AbsenceCause::NotYetRead)
+        Support::from(AbsenceCause::NotYetRead)
     }
 
     fn project_namespace_membership<Worker>(
         &self,
     ) -> Support<ManifestReader<ProjectNamespaceMembership, Linked, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
-        ryo_language::absent(AbsenceCause::NotYetRead)
+        Support::from(AbsenceCause::NotYetRead)
     }
 
     fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Linked, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
-        ryo_language::reads_manifests::<<TypeScriptManifests as ManifestPlan<Self>>::FilePackage, _>(
-        )
+        Support::from(PhantomData::<(FilePackageItem, Worker)>)
     }
 
     fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, Linked, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
-        ryo_language::reads_manifests::<
-            <TypeScriptManifests as ManifestPlan<Self>>::SourceDependency,
-            _,
-        >()
+        Support::from(PhantomData::<(SourceDependencyItem, Worker)>)
     }
 
     fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, Linked, Worker>>
     where
-        Worker: Instruments,
+        Worker: ManifestServicePort,
     {
-        ryo_language::reads_manifests::<
-            <TypeScriptManifests as ManifestPlan<Self>>::AnalyzedSource,
-            _,
-        >()
+        Support::from(PhantomData::<(AnalyzedSourceItem, Worker)>)
     }
 }
 
-impl<P> ManifestPlan<P> for TypeScriptManifests
+impl<P, I: ManifestServicePort> ManifestPlan<P, I> for TypeScriptManifests
 where
-    P: ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject>,
+    P: ProviderServicePort<Derived = Linked, PerFile = NoPerFileProject>,
 {
     type AnalyzedSource = AnalyzedSourceItem;
     type FilePackage = FilePackageItem;

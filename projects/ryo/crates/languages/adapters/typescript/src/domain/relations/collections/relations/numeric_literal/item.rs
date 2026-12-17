@@ -1,7 +1,8 @@
 //! TypeScript `numeric_literal` rows: the kind and value the parser decoded for each numeric literal, never its spelling.
 use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::syntax_reading::interface::NumericLiteralRowsServicePort as _;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, NumericLiteral, RelationsItem, Rows};
+use ryo_language::NumericLiteral;
 
 /// Reads the `numeric-literal` rows of one TypeScript file from the numeric properties of its literals.
 pub(super) struct NumericLiteralItem<I, S> {
@@ -22,23 +23,9 @@ impl<I, S> NumericLiteralItem<I, S> {
 }
 
 // The engine fills `numeric-literal` from the walked file: every row of the file, once.
-impl<I, S> FillItem for NumericLiteralItem<I, S>
-where
-    I: Instruments,
-    S: SyntaxReadingServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = NumericLiteral;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method NumericLiteralItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            self.syntax.numeric_literal_rows(file, words, rows);
-        }
+ryo_language::fills! {
+    NumericLiteralItem<I, S: SyntaxReadingServicePort<Instruments = I>> => NumericLiteral,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        S::NumericLiteralRows::from((&owner.syntax,rows)).numeric_literal_rows(file, words);
     }
 }

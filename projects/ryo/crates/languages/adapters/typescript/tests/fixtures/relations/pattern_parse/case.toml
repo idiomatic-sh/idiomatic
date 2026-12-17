@@ -14,7 +14,7 @@ sha256 = "8b65073505a7515cc0dde22586c7bf2cd396cd5c14fc71c777bc8b17020ed467"
 
 [components]
 "rows.pattern_parse" = "src/domain/patterns/service.rs"
-"oxc.pattern_facts" = "src/outbound/syntax/adapters/oxc_parser/patterns/service.rs"
+"oxc.pattern_facts" = "src/outbound/syntax/adapters/oxc_parser/passes/patterns.rs"
 "fill.pattern_parse" = "src/domain/relations/collections/relations/pattern_parse/item.rs"
 
 [operations]
@@ -35,11 +35,11 @@ counts = {}
 
 [entry_clocks]
 "rows.pattern_parse" = "ryo_typescript::domain::patterns::service::PatternsService.pattern_parse_rows"
-"oxc.pattern_facts" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::patterns::service::OxcPasses.pattern_facts"
+"oxc.pattern_facts" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::patterns::SyntaxOxcPassReader.pattern_facts"
 
 [[points]]
 operation = "oxc.pattern_facts"
-point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::patterns::service::OxcPasses.pattern_facts"
+point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::patterns::SyntaxOxcPassReader.pattern_facts"
 calls = 1
 counts = {}
 
@@ -59,4 +59,10 @@ counts = {}
 operation = "fill.pattern_parse"
 point = "symbols.intern"
 calls = 15
+counts = {}
+
+[[points]]
+operation = "fill.pattern_parse"
+point = "relations.cells.encode-row"
+calls = 6
 counts = {}

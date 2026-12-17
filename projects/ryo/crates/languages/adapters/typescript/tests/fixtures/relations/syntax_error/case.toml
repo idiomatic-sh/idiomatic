@@ -56,3 +56,9 @@ operation = "fill.syntax_error"
 point = "symbols.intern"
 calls = 4
 counts = {}
+
+[[points]]
+operation = "fill.syntax_error"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

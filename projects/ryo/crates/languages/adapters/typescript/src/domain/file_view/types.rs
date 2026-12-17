@@ -1,10 +1,20 @@
 //! The types of the `file_view` concept: the language as the engine's walk names it, and the view of one walked file the fillers read.
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::syntax::types::{Dialect, Kind, PatternNode};
-use ryo_language::{
-    ByteSlice, ByteSpan, ChildOrdinal, Count, FileColumns, FileId, FlowBlockFact, FlowEdgeFact,
-    FlowMemberFact, FlowStepFact, Integer, NameText, Offset, Position,
-};
+use ryo_language::ByteSpan;
+use ryo_language::ChildOrdinal;
+use ryo_language::Count;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::author::concepts::flow::types::FlowBlockFact;
+use ryo_language::author::concepts::flow::types::FlowEdgeFact;
+use ryo_language::author::concepts::flow::types::FlowMemberFact;
+use ryo_language::author::concepts::flow::types::FlowStepFact;
+use ryo_language::author::types::ByteSlice;
 
 /// The control-flow facts of a file as the parser's semantic pass drafted them, each node as its id in the numbered table.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -271,7 +281,7 @@ pub(crate) struct ScriptInput<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SiblingHandle(pub u32);
 
-/// Which control-flow facts a lazy `LazyFactsServicePort::read_flow` invocation materializes.
+/// Which control-flow facts a lazy `SyntaxOutboundPort::read_flow` invocation materializes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum FlowScope {
     /// Only basic blocks and CFG edges (`flow-block`, `flow-edge`): skips second AST projection
@@ -285,7 +295,7 @@ pub(crate) enum FlowScope {
     Full,
 }
 
-/// Borrowed source input, dialect, and requested granularity for `LazyFactsServicePort::read_flow`.
+/// Borrowed source input, dialect, and requested granularity for `SyntaxOutboundPort::read_flow`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FlowInput<'a> {
     /// Script already projected by the syntax pass.

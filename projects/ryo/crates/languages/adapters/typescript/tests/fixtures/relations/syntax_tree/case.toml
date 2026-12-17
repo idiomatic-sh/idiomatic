@@ -13,8 +13,8 @@ roles = ["expected"]
 sha256 = "25220c2d79f20986c2acf46020520f11c097484c6cb6cfb33caf9649c81c4bba"
 
 [components]
-"oxc.build_arena" = "src/outbound/syntax/adapters/oxc_parser/arena/service.rs"
-"oxc.attach_leaves" = "src/outbound/syntax/adapters/oxc_parser/projection/service.rs"
+"oxc.build_arena" = "src/outbound/syntax/adapters/oxc_parser/passes/arena.rs"
+"oxc.attach_leaves" = "src/outbound/syntax/adapters/oxc_parser/passes/projection.rs"
 
 [operations]
 "oxc.build_arena" = 1
@@ -25,17 +25,17 @@ sha256 = "25220c2d79f20986c2acf46020520f11c097484c6cb6cfb33caf9649c81c4bba"
 "oxc.attach_leaves" = ["decoded-rows"]
 
 [entry_clocks]
-"oxc.build_arena" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::arena::service::OxcPasses.build_arena"
-"oxc.attach_leaves" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::projection::service::OxcPasses.attach_leaves"
+"oxc.build_arena" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::arena::SyntaxOxcPassReader.build_arena"
+"oxc.attach_leaves" = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::projection::SyntaxOxcWriterReader.attach_leaves"
 
 [[points]]
 operation = "oxc.build_arena"
-point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::arena::service::OxcPasses.build_arena"
+point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::arena::SyntaxOxcPassReader.build_arena"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "oxc.attach_leaves"
-point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::projection::service::OxcPasses.attach_leaves"
+point = "ryo_typescript::outbound::syntax::adapters::oxc_parser::passes::projection::SyntaxOxcWriterReader.attach_leaves"
 calls = 1
 counts = {}

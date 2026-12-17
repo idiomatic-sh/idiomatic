@@ -114,3 +114,21 @@ operation = "fill.comment.ts"
 point = "symbols.intern"
 calls = 2
 counts = {}
+
+[[points]]
+operation = "fill.comment.js"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "fill.comment.mts"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "fill.comment.ts"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}

@@ -1,5 +1,6 @@
 //! Unit cases for `ResolutionsService`.
 use super::interface::ResolutionsServicePort;
+use super::interface::ResolvesRowsServicePort as _;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
@@ -11,10 +12,16 @@ use crate::domain::syntax::types::{Kind, PatternNode};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts as fixture;
-use ryo_language::{
-    ByteSlice, Count, FieldCode, FileId, FileTrees, Offset, Position, ResolvesRow, TreeRead,
-    TreeWrite as _,
-};
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::ResolvesRow;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
 use strum::EnumCount as _;
 
 type Input = ();
@@ -29,7 +36,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject(service: &impl ResolutionsServicePort, (): ()) -> Option<u32> {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let builder = TreeRead::writer(&mut tree, kind_count);
     builder.enter_node(
@@ -87,7 +94,10 @@ fn succeeds() {
 }
 
 /// Resolve a class through a distinct type alias holder.
-fn check(service: &impl ResolutionsServicePort) {
+fn check<Provider>(service: &Provider)
+where
+    Provider: ResolutionsServicePort,
+{
     let (mut tree, semantics) = fixture::linked_type();
     let mut input = tree.file();
     input.semantics = Some(&semantics);
@@ -107,6 +117,6 @@ fn check(service: &impl ResolutionsServicePort) {
         span: fixture::span(20, 21),
     }]);
     assert_ne!(resolves_out, resolves_expected);
-    service.resolves_rows(&input, &mut words, &mut resolves_out);
+    Provider::ResolvesRows::from((service, &mut resolves_out)).resolves_rows(&input, &mut words);
     assert_eq!(resolves_out, resolves_expected);
 }

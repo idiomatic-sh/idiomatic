@@ -1,6 +1,8 @@
 //! TypeScript `flow_block` rows: the basic blocks of the file's control flow graphs, numbered from zero, as the read kept them from `oxc_semantic`'s graph.
 use crate::domain::file_view::types::TypeScriptFile;
-use ryo_language::{Dictionary, FillItem, FlowBlock, Instruments, Integer, RelationsItem, Rows};
+use ryo_language::FlowBlock;
+use ryo_language::Integer;
+use ryo_language::RelationsItem;
 
 /// Reads the `flow-block` rows of one TypeScript file from the graphs its read kept.
 pub(super) struct FlowBlockItem<I> {
@@ -16,35 +18,22 @@ impl<I> FlowBlockItem<I> {
 }
 
 // The engine fills `flow-block` from the walked file: every block of the file's control flow graphs, once.
-impl<I> FillItem for FlowBlockItem<I>
-where
-    I: Instruments,
-{
-    type Instruments = I;
-    type Relation = FlowBlock;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method FlowBlockItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            _words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            /// One row of the relation.
-            type Row = <FlowBlock as RelationsItem>::Row;
-            let Some(flow) = &file.flow else {
-                return;
-            };
-            for (number, block) in flow.blocks.iter().enumerate() {
-                rows.write(Row {
-                    block: Integer::from(i64::try_from(number).unwrap_or(i64::MAX)),
-                    reachable: block.reachable,
-                    live: block.live,
-                    implicit_return: block.implicit_return,
-                    file: file.file,
-                });
-            }
+ryo_language::fills! {
+    FlowBlockItem<I> => FlowBlock,
+    file<'f>(TypeScriptFile<'f>) |file, _words, rows, _kit, owner| {
+        /// One row of the relation.
+        type Row = <FlowBlock as RelationsItem>::Row;
+        let Some(flow) = &file.flow else {
+            return;
+        };
+        for (number, block) in flow.blocks.iter().enumerate() {
+            rows.write(Row {
+                block: Integer::from(i64::try_from(number).unwrap_or(i64::MAX)),
+                reachable: block.reachable,
+                live: block.live,
+                implicit_return: block.implicit_return,
+                file: file.file,
+            });
         }
     }
 }

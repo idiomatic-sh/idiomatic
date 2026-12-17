@@ -1,14 +1,17 @@
 //! Bun catalog shapes: top level, beside the workspace packages, and neither.
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::catalogs::interface::ReadRequirements as _;
-use crate::domain::catalogs::service::CatalogsService;
 use crate::domain::packages::types::{Binding, Declared, Directory, Spec};
+use crate::domain::requirements::interface::RequirementsServicePort as _;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestRequest;
-use ryo_language::{DependencyKind, FilePath, ManifestFile, ManifestText, Optionality};
+use ryo_language::DependencyKind;
+use ryo_language::Optionality;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 
 type Input = &'static str;
 /// Default catalog entries, named catalogs, and where each default entry says its package comes from.
@@ -47,7 +50,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 fn subject(text: Input) -> Result<Value, Failure> {
-    super::factory::new(QuietKit, CatalogsService)
+    super::super::factory::new(QuietKit, crate::fixtures::contracts::catalogs())
         .declared(ManifestRequest {
             manifest: &ManifestFile {
                 path: FilePath::from("package.json".to_owned()),
@@ -76,9 +79,10 @@ fn origins(declared: &Declared) -> &'static str {
         .map(|(name, version)| {
             format!(
                 "{:?}",
-                crate::domain::catalogs::types::RequirementReader {
-                    packages: crate::fixtures::contracts::packages()
-                }
+                crate::domain::requirements::factory::new(
+                    QuietKit,
+                    crate::fixtures::contracts::packages()
+                )
                 .requirement(
                     Directory(""),
                     Binding(&name.0),

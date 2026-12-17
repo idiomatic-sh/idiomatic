@@ -178,11 +178,38 @@ path = "npm-invalid.txt"
 roles = ["expected"]
 sha256 = "d21fe638d06a5c11c1cf9942a90ce793a673f1b8ed0b4865ac0d40e8dd5e72e6"
 
+[[files]]
+path = "one-package/package.json"
+roles = ["input"]
+sha256 = "390a5c8a5b607d8d7131627bb1d2e6be42c0316a65477c8d2992ceea392f0cbc"
+
+[[files]]
+path = "one-package.txt"
+roles = ["expected"]
+sha256 = "59918678552c15de1b4481b4ac92247e09a750f6ac7e35ef06777d72132014dc"
+
+[[files]]
+path = "one-source/index.ts"
+roles = ["input"]
+sha256 = "54ddffb46b9b5317168d1d371884ea57a70ae19628df57ebfd64d3c90454b346"
+
+[[files]]
+path = "one-source/lib/helper.ts"
+roles = ["input"]
+sha256 = "f017cf92f05e097238bd7bdba695cd0a83b4c4729384b1ad79000b5674ce4a27"
+
+[[files]]
+path = "one-source.txt"
+roles = ["expected"]
+sha256 = "d5780c257c91c0906b6a4be47d32dc0302b7cf2fbedf94ad9482acb20b97a1c5"
+
 [components]
 "manifests.links_demand" = "src/domain/manifests/service.rs"
 "catalogs.resolve" = "src/domain/catalogs/service.rs"
+"requirements.read" = "src/domain/requirements/service.rs"
 "packages.assemble" = "src/domain/packages/service.rs"
 "links.resolve" = "src/domain/links/service.rs"
+"specifiers.normalize" = "src/domain/specifiers/service.rs"
 "parser.npm.valid" = "src/outbound/manifest_reading/adapters/npm/adapter.rs"
 "parser.npm.invalid" = "src/outbound/manifest_reading/adapters/npm/adapter.rs"
 "parser.bun.valid" = "src/outbound/manifest_reading/adapters/bun/adapter.rs"
@@ -201,8 +228,10 @@ sha256 = "d21fe638d06a5c11c1cf9942a90ce793a673f1b8ed0b4865ac0d40e8dd5e72e6"
 [operations]
 "manifests.links_demand" = 1
 "catalogs.resolve" = 1
+"requirements.read" = 1
 "packages.assemble" = 1
 "links.resolve" = 1
+"specifiers.normalize" = 1
 "parser.npm.valid" = 1
 "parser.npm.invalid" = 1
 "parser.bun.valid" = 1
@@ -219,10 +248,12 @@ sha256 = "d21fe638d06a5c11c1cf9942a90ce793a673f1b8ed0b4865ac0d40e8dd5e72e6"
 "manifest.workspace_member" = 1
 
 [entry_clocks]
+"specifiers.normalize" = "ryo_typescript::domain::specifiers::service::SpecifiersService.normalized"
+"requirements.read" = "ryo_typescript::domain::requirements::service::RequirementsService.requirement"
 "manifests.links_demand" = "ryo_typescript::domain::manifests::service::ManifestsService.links_demand"
-"catalogs.resolve" = "ryo_typescript::domain::catalogs::service::CatalogResolver.resolved"
+"catalogs.resolve" = "ryo_typescript::domain::catalogs::service::CatalogsService.resolved"
 "packages.assemble" = "ryo_typescript::domain::packages::service::PackageAssembler.assembled"
-"links.resolve" = "ryo_typescript::domain::links::service::LinkResolver.linked"
+"links.resolve" = "ryo_typescript::domain::links::service::LinksService.linked"
 "parser.npm.valid" = "ryo_typescript::outbound::manifest_reading::adapters::npm::adapter::ManifestReadingNpmAdapter.declared"
 "parser.npm.invalid" = "ryo_typescript::outbound::manifest_reading::adapters::npm::adapter::ManifestReadingNpmAdapter.declared"
 "parser.bun.valid" = "ryo_typescript::outbound::manifest_reading::adapters::bun::adapter::ManifestReadingBunAdapter.declared"
@@ -325,8 +356,10 @@ counts = {}
 [expected_outputs]
 "manifests.links_demand" = ["project-answer"]
 "catalogs.resolve" = ["project-answer"]
+"requirements.read" = ["project-answer"]
 "packages.assemble" = ["project-answer"]
 "links.resolve" = ["project-answer"]
+"specifiers.normalize" = ["project-answer"]
 "parser.npm.valid" = ["project-answer"]
 "parser.npm.invalid" = ["project-answer"]
 "parser.bun.valid" = ["project-answer"]
@@ -344,7 +377,7 @@ counts = {}
 
 [[points]]
 operation = "links.resolve"
-point = "ryo_typescript::domain::links::service::LinkResolver.linked"
+point = "ryo_typescript::domain::links::service::LinksService.linked"
 calls = 1
 counts = {}
 
@@ -356,12 +389,24 @@ counts = {}
 
 [[points]]
 operation = "catalogs.resolve"
-point = "ryo_typescript::domain::catalogs::service::CatalogResolver.resolved"
+point = "ryo_typescript::domain::catalogs::service::CatalogsService.resolved"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "manifests.links_demand"
 point = "ryo_typescript::domain::manifests::service::ManifestsService.links_demand"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "requirements.read"
+point = "ryo_typescript::domain::requirements::service::RequirementsService.requirement"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "specifiers.normalize"
+point = "ryo_typescript::domain::specifiers::service::SpecifiersService.normalized"
 calls = 1
 counts = {}

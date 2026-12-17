@@ -2,10 +2,11 @@
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::interface::ModelServicePort;
-use ryo_language::{
-    Dictionary, FillItem, Instruments, Integer, Offset, Position, RelationsItem, Rows,
-    SourceLocation,
-};
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::RelationsItem;
+use ryo_language::SourceLocation;
 
 /// Fills the `source-location` rows of one TypeScript file from its file tree.
 pub(super) struct SourceLocationItem<I, V, M> {
@@ -50,40 +51,50 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
     }
 }
 
-impl<I, V, M> FillItem for SourceLocationItem<I, V, M>
-where
-    I: Instruments,
-    M: ModelServicePort<Instruments = I>,
-    V: FileViewServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = SourceLocation;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method SourceLocationItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            _words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            /// One row of the relation.
-            type Row = <SourceLocation as RelationsItem>::Row;
-            let bytes = <&[u8]>::from(file.source);
-            let mut starts = file.model.lines.borrow_mut();
-            self.model.line_starts(file.source, &mut starts);
-            let count = u32::try_from(usize::from(ryo_language::FileSummary::from(file.table).elements)).unwrap_or(u32::MAX);
-            for id in (0..count).map(Position::from) {
-                let span = self.views.span_at(file, id);
+ryo_language::fills! {
+    SourceLocationItem<I, V: FileViewServicePort<Instruments = I>, M: ModelServicePort<Instruments = I>> => SourceLocation,
+    file<'f>(TypeScriptFile<'f>) |file, _words, rows, _kit, owner| {
+        /// One row of the relation.
+        type Row = <SourceLocation as RelationsItem>::Row;
+        let bytes = <&[u8]>::from(file.source);
+        let mut starts = file.model.lines.borrow_mut();
+        owner.model.line_starts(file.source, &mut starts);
+        let count = u32::try_from(usize::from(ryo_language::FileSummary::from(file.table).elements)).unwrap_or(u32::MAX);
+        for id in (0..count).map(Position::from) {
+            let span = owner.views.span_at(file, id);
+            let start_u32 = u32::from(span.start);
+            let end_u32 = u32::from(span.end);
+            if start_u32 > end_u32 || usize::try_from(end_u32).unwrap_or(usize::MAX) > bytes.len() {
+                continue;
+            }
+            let start_pos = place(&starts, span.start);
+            let end_pos = place(&starts, span.end);
+            rows.write(Row {
+                id: owner.views.node_cell(file, id),
+                file: file.file,
+                span,
+                start_line: start_pos.line,
+                end_line: end_pos.line,
+                start_byte: Integer::from(i64::from(start_u32)),
+                end_byte: Integer::from(i64::from(end_u32)),
+                start_column: start_pos.column,
+                end_column: end_pos.column,
+            });
+        }
+        if let Some(patterns) = file.patterns {
+            for element in &patterns.elements {
+                let span = element.span;
                 let start_u32 = u32::from(span.start);
                 let end_u32 = u32::from(span.end);
-                if start_u32 > end_u32 || usize::try_from(end_u32).unwrap_or(usize::MAX) > bytes.len() {
+                if start_u32 > end_u32
+                    || usize::try_from(end_u32).unwrap_or(usize::MAX) > bytes.len()
+                {
                     continue;
                 }
                 let start_pos = place(&starts, span.start);
                 let end_pos = place(&starts, span.end);
                 rows.write(Row {
-                    id: self.views.node_cell(file, id),
+                    id: owner.views.node_cell(file, element.id),
                     file: file.file,
                     span,
                     start_line: start_pos.line,
@@ -94,32 +105,7 @@ where
                     end_column: end_pos.column,
                 });
             }
-            if let Some(patterns) = file.patterns {
-                for element in &patterns.elements {
-                    let span = element.span;
-                    let start_u32 = u32::from(span.start);
-                    let end_u32 = u32::from(span.end);
-                    if start_u32 > end_u32
-                        || usize::try_from(end_u32).unwrap_or(usize::MAX) > bytes.len()
-                    {
-                        continue;
-                    }
-                    let start_pos = place(&starts, span.start);
-                    let end_pos = place(&starts, span.end);
-                    rows.write(Row {
-                        id: self.views.node_cell(file, element.id),
-                        file: file.file,
-                        span,
-                        start_line: start_pos.line,
-                        end_line: end_pos.line,
-                        start_byte: Integer::from(i64::from(start_u32)),
-                        end_byte: Integer::from(i64::from(end_u32)),
-                        start_column: start_pos.column,
-                        end_column: end_pos.column,
-                    });
-                }
-            }
-            self.model.release_lines(&mut starts);
         }
+        owner.model.release_lines(&mut starts);
     }
 }

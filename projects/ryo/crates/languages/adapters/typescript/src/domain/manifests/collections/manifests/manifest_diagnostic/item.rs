@@ -7,30 +7,33 @@ use super::constants::{
 use crate::domain::links::types::Linked;
 use crate::domain::packages::types::PackageView;
 use crate::domain::packages::types::{Diagnosed, Stage};
-use ryo_language::{ByteSlice, ByteSpan, NameText, Offset, SymbolTable as _, SymbolTableService};
+use ryo_language::ByteSpan;
+use ryo_language::ManifestDiagnostic;
+use ryo_language::NameText;
+use ryo_language::Offset;
 
 /// Answers the `manifest-diagnostic` rows of the repository's manifests.
 pub(crate) struct ManifestDiagnosticItem;
 
 // The reader says a refusal as text, with no place in it a byte span could be made of, so the row is at the origin of the file.
 ryo_language::reads! {
-    ManifestDiagnosticItem => ryo_language::ManifestDiagnostic, manifests(Linked) |input, symbols|
+    ManifestDiagnosticItem => ManifestDiagnostic, manifests(Linked) |input, symbols, _kit, worker|
     model diagnosed: Vec<Diagnosed> = (Some(Vec::<Diagnosed>::from(PackageView::from(input)))) {
         each (diagnosed) as diagnosis {
             row {
                 file: value(diagnosis.file),
                 span: value(ByteSpan { start: Offset::from(0), end: Offset::from(0) }),
-                location_kind: value(SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), NameText::from(FILE_ORIGIN))),
-                phase: value(SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), NameText::from(match diagnosis.stage {
+                location_kind: value(worker.intern(symbols, NameText::from(FILE_ORIGIN))),
+                phase: value(worker.intern(symbols, NameText::from(match diagnosis.stage {
                     Stage::Parse => PARSE,
                     Stage::Validation => VALIDATION,
                 }))),
-                schema: value(SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), NameText::from(diagnosis.read_as.0.as_ref()))),
-                code: value(SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), NameText::from(match diagnosis.stage {
+                schema: value(worker.intern(symbols, NameText::from(diagnosis.read_as.0.as_ref()))),
+                code: value(worker.intern(symbols, NameText::from(match diagnosis.stage {
                     Stage::Parse => UNREADABLE_MANIFEST,
                     Stage::Validation => UNRESOLVED_CATALOG_ENTRY,
                 }))),
-                message: value(SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), NameText::from(diagnosis.reason.as_ref()))),
+                message: value(worker.intern(symbols, NameText::from(diagnosis.reason.as_ref()))),
             }
         }
     }

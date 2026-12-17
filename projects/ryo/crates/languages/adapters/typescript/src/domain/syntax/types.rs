@@ -1,6 +1,7 @@
 //! The types of the `syntax` concept: plain data, public fields and derives, with no constructor
 //! and no inherent impl. A kind of node or token is a node, a token or an extra, named in kebab case; the element table holds its number.
 
+use super::constants::{DOC_OPEN, EMPTY_BLOCK};
 use crate::domain::extras::types::Extra;
 use crate::domain::language::constants::{
     COMMONJS_EXTENSION, DECLARATIONS_END, DECLARATIONS_MARK, EXTENSION, JSX_EXTENSION,
@@ -10,7 +11,11 @@ use crate::domain::language::constants::{
 use crate::domain::nodes::types::Node;
 use crate::domain::packages::constants::SEPARATOR;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Count, Recognition, SourcePath};
+use ryo_language::Count;
+use ryo_language::Flag;
+use ryo_language::NameText;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::Recognition;
 
 /// What a node or a token of a typescript syntax tree is: a node or a token of the standard, an extra the standard lacks, or an element
 /// of a regular-expression pattern the file carries. The element table holds its number: the nodes first, then the tokens, then the
@@ -242,4 +247,32 @@ pub(crate) enum PatternNode {
     IndexedReference,
     /// `\k<name>`.
     NamedReference,
+}
+
+/// Source spelling examined for comment rows.
+pub(crate) struct CommentText<'a>(pub NameText<'a>);
+
+/// Source spelling examined for `compiler_feature` rows.
+pub(crate) struct SyntaxFlag<'a>(pub NameText<'a>);
+/// Whether a comment written as `raw` is documentation.
+impl From<CommentText<'_>> for Flag {
+    fn from(CommentText(raw): CommentText<'_>) -> Self {
+        let raw = <&str>::from(raw);
+        if raw.starts_with(DOC_OPEN) && raw != EMPTY_BLOCK {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
+}
+
+/// Whether a file is TypeScript, from the text of its `Program`'s syntax flag.
+impl From<SyntaxFlag<'_>> for Flag {
+    fn from(SyntaxFlag(flag): SyntaxFlag<'_>) -> Self {
+        if <&str>::from(flag) == super::constants::RAISED_FLAG {
+            Flag::Raised
+        } else {
+            Flag::Lowered
+        }
+    }
 }

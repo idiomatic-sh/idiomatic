@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use super::types::Leftover;
 use crate::domain::fact_notes::types::{ImportNote, ImportSpelling, Note, Specifier};
 use crate::outbound::notes::errors::NotesError;
-use ryo_language::{ByteSlice, Bytes, Offset};
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 
 /// A place in a file, in bytes, as it is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

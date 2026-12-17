@@ -10,12 +10,22 @@ use super::types::{
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::{
-    DependencyKind, DependencyOrigin, FileId, FilePackageRow, FilePath, Instruments,
-    MeasurementCount, Optionality, OutcomeName, PointName, ProjectDependencies,
-    ProjectInputsServicePort as _, Refused, ToolMessage, WorkspaceMemberRow,
-};
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::FileId;
+use ryo_language::FilePackageRow;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::Optionality;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::WorkspaceMemberRow;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::Refused;
+
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
 use std::sync::{Arc, Mutex};
 
 mod classification;
@@ -133,7 +143,7 @@ const DEMAND: &str = "ryo_typescript::domain::manifests::service::ManifestsServi
 const NOTE: &str =
     "ryo_typescript::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in";
 /// Linking all decoded imports in the project.
-const LINK: &str = "ryo_typescript::domain::links::service::LinkResolver.linked";
+const LINK: &str = "ryo_typescript::domain::links::service::LinksService.linked";
 
 /// Track assembly and every source-link phase on the project recorder.
 #[derive(Clone, Default)]
@@ -162,21 +172,21 @@ fn workspace_members(declarations: impl CombineDeclarationsServicePort) -> Vec<M
     let project = crate::factory::project_reader(
         trace.clone(),
         ProjectDependencies {
-            files: ryo_language::factory::new(trace.clone()).files(),
-            context: ryo_language::factory::new(trace.clone()).context(),
+            files: ryo_language::author::concepts::files::factory::new(trace.clone()),
+            context: ryo_language::author::concepts::project_context::factory::new(trace.clone()),
         },
         crate::domain::manifests::factory::new(trace.clone()),
         super::factory::new(trace.clone(), declarations),
     );
-    let request = crate::fixtures::projects::request(
-        crate::fixtures::workspaces::PNPM_MEMBERS,
+    let request = crate::fixtures::manifest::request(
+        crate::fixtures::project::PNPM_MEMBERS,
         vec![ryo_language::Relation::WorkspaceMember],
     );
     let resolved = request
         .with_request(|req| {
             assert_eq!(
                 req.notes.len(),
-                crate::fixtures::workspaces::PNPM_MEMBERS.len()
+                crate::fixtures::project::PNPM_MEMBERS.len()
             );
             project.resolve(req)
         })
@@ -188,7 +198,7 @@ fn workspace_members(declarations: impl CombineDeclarationsServicePort) -> Vec<M
     assert_eq!(resolved.refused, []);
 
     // Exercise both skipped phases on the same project and recorder.
-    let sources = crate::fixtures::projects::request(
+    let sources = crate::fixtures::manifest::request(
         &[
             ("app.ts", "import './lib';"),
             ("lib.ts", "export const value = 1;"),

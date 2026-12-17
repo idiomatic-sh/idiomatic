@@ -1,22 +1,57 @@
 //! Read generated inputs and a pinned corpus with one worker per workload.
+
+use crate::wiring as fixture;
+use core::fmt::Write as _;
 use core::time::Duration;
 use divan::Bencher;
-use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{
-    ByteSlice, Catalog, CatalogService, CellWord, CellsService, ColumnNumber, ColumnSet, Coverage,
-    Demand, DiagnosticRowsService, Dictionaries, FactAnswer, FactSource, FieldRequest, FileId,
-    FileTrees, FlowRoles, Instruments, KeysService, LanguageBuild, LanguageName, LanguageNaming,
-    LanguageRegistration, LosslessTreesService, MeasurementCount, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, OutcomeName, PointName, ProjectDependencies, ProjectEngine,
-    ProjectInputsServicePort as _, RegistrationServicePort, Relation, SourcePath,
-    SourceTextService, SymbolTable, SymbolTableService, Symbols, TableFill, TextRoles, TypedReader,
-    VisitRequest, WalkEngine, WalkError, WalkFactoryServicePort, WalkRequest, WalkSelection,
-    WordRequest,
+use ryo_language::CatalogServicePort as Catalog;
+use ryo_language::CellWord;
+use ryo_language::ColumnNumber;
+use ryo_language::ColumnSet;
+use ryo_language::Demand;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Relation;
+use ryo_language::TableFillServicePort as TableFill;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::{
+    GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
 };
-use std::fmt::Write as _;
+use ryo_language::connection::concepts::facts::interface::CatalogFillServicePort as _;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use ryo_language::connection::concepts::manifest::types::{ManifestFile, ProjectRequest};
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
+use ryo_language::connection::concepts::typed_reader::interface::TypedReaderServicePort as TypedReader;
+use ryo_language::connection::concepts::typed_reader::interface::{
+    ConsumeServicePort, VisitServicePort as _,
+};
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as WalkEngine;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::types::FlowRoles;
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort as _;
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
 use std::io::Result as IoResult;
 use std::path::Path;
-
 /// Item count of the smaller generated input.
 const SIZE: usize = 2_500;
 /// Maximum time ratio for a fourfold increase in input size.
@@ -77,26 +112,33 @@ impl Instruments for QuietKit {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Observe every column and return its cleared allocation to the pool.
-#[derive(Default)]
+/// Reusable columnar sink for benchmark fills.
+#[derive(Debug, Default)]
 struct BenchSink {
-    /// Reusable column storage.
-    spare: Vec<Vec<CellWord>>,
-    /// Row count of the first emitted column for the current demand.
-    first: Option<usize>,
-    /// Sum of relation rows in this file.
-    rows: usize,
+    /// Emitted columns for the current fill.
+    columns: Vec<Vec<CellWord>>,
+    /// Recycled buffers for subsequent fills.
+    pool: Vec<Vec<CellWord>>,
+}
+
+impl BenchSink {
+    /// Clears emitted columns while retaining allocations in the pool.
+    fn recycle(&mut self) {
+        for mut col in self.columns.drain(..) {
+            col.clear();
+            self.pool.push(col);
+        }
+    }
 }
 
 impl TableFill for BenchSink {
     fn take(&mut self) -> Vec<CellWord> {
-        self.spare.pop().unwrap_or_default()
+        self.pool.pop().unwrap_or_default()
     }
 
-    fn column(&mut self, mut cells: Vec<CellWord>) {
-        let _first = self.first.get_or_insert(cells.len());
-        cells.clear();
-        self.spare.push(cells);
+    fn column(&mut self, cells: Vec<CellWord>) {
+        let _measured = std::hint::black_box(&cells);
+        self.columns.push(cells);
     }
 }
 
@@ -109,43 +151,53 @@ struct BenchVisit {
 }
 
 impl NumberedConsumer for BenchVisit {
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, _symbols: &mut Symbols)
-    where
-        F: FactSource + ?Sized + 'file,
-    {
-        for (relation, demand) in &self.demands {
-            self.sink.first = None;
-            let answer = file
-                .facts
-                .fill(*relation, demand, file.fact_words, &mut self.sink);
+    type Session<'a, F: FactSource + 'a> = BenchSession<'a, F>;
+}
+/// The current file's deferred facts and the sink reused across rounds.
+struct BenchSession<'a, F>(&'a mut BenchVisit, &'a mut F);
+impl<'a, F> From<(&'a mut BenchVisit, &'a mut F)> for BenchSession<'a, F> {
+    fn from((visit, facts): (&'a mut BenchVisit, &'a mut F)) -> Self {
+        Self(visit, facts)
+    }
+}
+impl<F: FactSource> ConsumeServicePort for BenchSession<'_, F> {
+    fn consume(self, file: NumberedFile<'_>, _symbols: &mut Symbols) {
+        let Self(visit, facts) = self;
+        let mut rows_total = 0_usize;
+        for (relation, demand) in &visit.demands {
+            visit.sink.recycle();
+            let answer = F::Fill::from((&mut *facts, &mut visit.sink)).fill(
+                *relation,
+                demand,
+                file.fact_words,
+            );
             assert!(
                 matches!(answer, FactAnswer::Answered(_)),
-                "expected rows for {relation:?}: {answer:?}"
+                "benchmark fill did not answer {relation:?}: {answer:?}"
             );
-            self.sink.rows = self
-                .sink
-                .rows
-                .saturating_add(self.sink.first.unwrap_or_default());
+            rows_total += visit.sink.columns.first().map_or(0, Vec::len);
         }
-        let _rows = std::hint::black_box(self.sink.rows);
+        assert!(
+            core::hint::black_box(rows_total) > 0,
+            "benchmark must emit rows"
+        );
     }
 }
 
 /// Ask for every column of every supported relation supplied by the provider.
-fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    let reads: Vec<_> = catalog
+fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
+    catalog
         .all()
         .iter()
         .copied()
         .filter(|relation| {
-            walk.coverage(*relation) == Coverage::Answers
-                && !matches!(
-                    relation,
-                    Relation::SyntaxTree
-                        | Relation::SyntaxChild
-                        | Relation::SemanticSyntax
-                        | Relation::SemanticChild
-                )
+            !matches!(
+                relation,
+                Relation::SyntaxTree
+                    | Relation::SyntaxChild
+                    | Relation::SemanticSyntax
+                    | Relation::SemanticChild
+            )
         })
         .map(|relation| {
             let columns = (0..catalog.kinds(relation).len())
@@ -153,7 +205,11 @@ fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Dem
                 .collect();
             (relation, Demand::Columns(ColumnSet(columns)))
         })
-        .collect();
+        .collect()
+}
+/// Limit the measured requests to the supported TypeScript relations.
+fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
+    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -220,16 +276,13 @@ where
         };
         // The typed reader resets tree columns, scratch and dictionaries on reuse.
         // Word collection is disabled and the consumer leaves the symbol arena untouched.
-        self.consumer.sink.rows = 0;
-        self.reader
-            .visit(visit, &mut self.symbols, &mut self.consumer)
+        R::Session::from((&mut self.reader, &mut self.consumer)).visit(visit, &mut self.symbols)
     }
 
     fn timed(&mut self, text: &str) -> Duration {
         core::iter::repeat_with(|| {
-            let sample = ryo_replay::sample(|| self.read("growth.ts", text));
+            let sample = ryo_replay::sample(|| self.read(GENERATED_PATH, text));
             assert_eq!(sample.output, Ok(()), "generated input must be readable");
-            assert!(self.consumer.sink.rows > 0, "growth check must emit rows");
             sample.elapsed.wall
         })
         .take(ROUNDS)
@@ -240,154 +293,111 @@ where
 
 /// Measurements selected by the benchmark entry points.
 enum Workload<'a, 'b> {
+    /// Resolve all manifest variants as a single project.
+    Manifest(Bencher<'a, 'b>, Vec<ManifestFile>),
     /// Check scaling on generated sources.
-    Growth,
+    Growth(usize, &'a mut Duration),
+    /// Time one generated document.
+    Generated(Bencher<'a, 'b>, String),
     /// Time the supplied sources with Divan.
     Replay(Bencher<'a, 'b>, Vec<(String, String)>),
 }
 
-/// The benchmark edge selects the catalog and allocates the buffers once.
-struct BenchInputs<'a, 'b> {
-    /// Work selected before registration.
-    workload: Workload<'a, 'b>,
-    /// Catalog used to prepare demands.
-    catalog: CatalogService,
-
-    /// Per-worker symbol storage.
-    symbols: Symbols,
-    /// Column buffers reused across fills.
-    sink: BenchSink,
-}
-
-/// Bind the selected symbol policy and consume the workload exactly once.
-struct BenchRegistration<'a, 'b, S, T>(Option<BenchInputs<'a, 'b>>, S, T);
-/// The workload and the concrete numbered walk supplied by the provider.
-struct PendingBench<'a, 'b, W>(Option<BenchInputs<'a, 'b>>, W);
-
-impl<'a, 'b, S, T: FileTrees> LanguageRegistration<QuietKit> for BenchRegistration<'a, 'b, S, T>
+/// Bind a real token policy and file storage for the measured provider.
+struct BenchRegistration<S, T>(S, T);
+impl<S, T: FileTrees> RegistrarServicePort for BenchRegistration<S, T>
 where
-    S: SymbolTable + Clone + Send + Sync + 'static,
+    S: TokenWordsServicePort<Table: Send + Sync + 'static> + Clone + Send + Sync + 'static,
 {
     type Trees = T;
     fn trees(&self) -> &T {
-        &self.2
+        &self.1
     }
     type Table = S;
-
-    fn symbol_table(&self) -> Self::Table {
-        self.1.clone()
-    }
-
-    type Registered = Option<()>;
-    type Pending<'r, F, P, D>
-        = PendingBench<'a, 'b, NumberedWalk<F, QuietKit, D, S, T>>
-    where
-        Self: 'r,
-        F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
-        D: Dictionaries<Instruments = QuietKit>,
-        P: ProjectEngine + 'static;
-}
-
-/// Inputs supplied by the language registration contract.
-type RegistrationInputs<'r, 'a, 'b, W, P, S, T> = (
-    &'r mut BenchRegistration<'a, 'b, S, T>,
-    LanguageName,
-    LanguageBuild,
-    W,
-    P,
-);
-
-impl<'a, 'b, W, P, S, T> From<RegistrationInputs<'_, 'a, 'b, W, P, S, T>>
-    for PendingBench<'a, 'b, W>
-{
-    fn from((registrar, _, _, walk, _): RegistrationInputs<'_, 'a, 'b, W, P, S, T>) -> Self {
-        Self(registrar.0.take(), walk)
+    fn symbol_table(&self) -> S {
+        self.0.clone()
     }
 }
-
-impl<F, D, S, T: FileTrees> RegistrationServicePort
-    for PendingBench<'_, '_, NumberedWalk<F, QuietKit, D, S, T>>
-where
-    F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = QuietKit>>,
-    D: Dictionaries<Instruments = QuietKit>,
-    S: SymbolTable + Send + Sync + 'static,
-{
-    type Registered = Option<()>;
-
-    fn register(self) -> Self::Registered {
-        let Self(pending, walk) = self;
-        let inputs = pending?;
-        let consumer = BenchVisit {
-            demands: demands(&inputs.catalog, &walk),
-            sink: inputs.sink,
-        };
-        let mut worker = BenchmarkService::new(walk.open_typed(), inputs.symbols, consumer);
-        match inputs.workload {
-            Workload::Growth => {
-                let small = worker.timed(&generated(SIZE));
-                let large = worker.timed(&generated(4 * SIZE));
-                let limit = small.saturating_mul(GROWTH_LIMIT);
-                assert!(
-                    large <= limit,
-                    "fourfold input grew from {small:?} to {large:?}, limit {limit:?}"
-                );
-            }
-            Workload::Replay(bencher, inputs) => {
-                bencher.bench_local(|| {
-                    for (path, text) in &inputs {
-                        assert_eq!(worker.read(path, text), Ok(()), "reading {path}");
-                    }
-                });
-            }
-        }
-        Some(())
-    }
-}
-
 /// Choose the worker dependencies and run one workload.
 fn link_provider(workload: Workload<'_, '_>) {
     let kit = QuietKit;
     let dependencies = || ProjectDependencies {
-        files: ryo_language::factory::new(kit).files(),
-        context: ryo_language::factory::new(kit).context(),
+        files: ryo_language::author::concepts::files::factory::new(kit),
+        context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
-    let mut registrar = BenchRegistration(
-        Some(BenchInputs {
-            workload,
-            catalog: CatalogService,
-
-            symbols: Symbols::default(),
-            sink: BenchSink::default(),
-        }),
-        SymbolTableService,
-        ryo_language::testing::trees::factory::new(kit),
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
+    let registrar = BenchRegistration(
+        ryo_language::author::concepts::token_words::factory::new(fixture::table(kit), kit),
+        ryo_provider_fixtures::trees(kit),
     );
     let words = dictionaries.clone();
-    let lookup = FileTrees::lookup(&registrar.2).clone();
-    let selected = ryo_language::factory::new(WalkSelection {
-        instruments: QuietKit,
-        project: dependencies,
-        worker: move |observer: QuietKit| TextRoles {
+    let lookup = FileTrees::lookup(registrar.trees()).clone();
+    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+        TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: CellsService,
-            source: SourceTextService::owned(observer),
-            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            cells: ryo_provider_fixtures::cells(observer),
+            source: fixture::source(observer),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer,
+                words.clone(),
+                ryo_provider_fixtures::cells(observer),
+            ),
             relations: FlowRoles {
-                keys: KeysService,
-                flow_source: LosslessTreesService,
-                decoded: ryo_language::factory::new(observer).decoded(),
+                keys: ryo_language::author::concepts::keys::factory::new(observer),
+                flow_source: fixture::source(observer),
+                decoded: ryo_language::author::concepts::decoded::factory::new(observer),
+                flow_words: ryo_language::author::concepts::flow::factory::new(observer),
+                terms: ryo_provider_fixtures::terms(observer),
             },
-        },
-    })
-    .registration();
-    let linked = ryo_typescript::factory::new(kit, selected, dictionaries, &mut registrar);
-    assert!(
-        matches!(linked, Ok(Some(()))),
-        "register workload once: {linked:?}"
+        }
+    });
+    let catalog = ryo_provider_fixtures::catalog(kit);
+    let requests = planned(&catalog);
+    let registration = ryo_typescript::factory::new(
+        selected,
+        dictionaries,
+        ryo_provider_fixtures::cells(kit),
+        catalog,
+        ryo_provider_fixtures::description(kit),
+        &registrar,
     );
-    assert!(registrar.0.is_none(), "provider must register the workload");
+    assert!(
+        registration.is_ok(),
+        "TypeScript benchmark registration failed with {:?}",
+        registration.as_ref().err()
+    );
+    let Ok(linked) = registration else { return };
+    let walk = linked.as_ref().walk.as_ref();
+    let consumer = BenchVisit {
+        demands: demands(requests, walk),
+        sink: BenchSink::default(),
+    };
+    let mut worker = BenchmarkService::new(walk.open_typed(), Symbols::default(), consumer);
+    match workload {
+        Workload::Manifest(bencher, manifests) => {
+            bench_project(bencher, &manifests, linked.as_ref().project.as_ref());
+        }
+        Workload::Growth(count, elapsed) => {
+            *elapsed = worker.timed(&generated(count));
+        }
+        Workload::Generated(bencher, text) => {
+            bencher.bench_local(|| {
+                assert_eq!(
+                    worker.read(GENERATED_PATH, &text),
+                    Ok(()),
+                    "reading {GENERATED_PATH}"
+                );
+            });
+        }
+        Workload::Replay(bencher, inputs) => {
+            bencher.bench_local(|| {
+                for (path, text) in &inputs {
+                    assert_eq!(worker.read(path, text), Ok(()), "reading {path}");
+                }
+            });
+        }
+    }
 }
 
 /// Build a representative source with the requested number of items.
@@ -406,14 +416,21 @@ fn generated(count: usize) -> String {
 
 /// Compare the two generated sizes on one worker.
 fn complexity() {
-    link_provider(Workload::Growth);
+    // Each growth size starts with an independent worker and fresh buffers.
+    let mut small = Duration::ZERO;
+    let mut large = Duration::ZERO;
+    link_provider(Workload::Growth(SIZE, &mut small));
+    link_provider(Workload::Growth(4 * SIZE, &mut large));
+    assert!(
+        large <= small.saturating_mul(GROWTH_LIMIT),
+        "fourfold input grew from {small:?} to {large:?}"
+    );
 }
 
 /// Read all supported relations at both generated sizes.
 #[divan::bench(args = [SIZE, 4 * SIZE])]
 fn generated_every_relation(bencher: Bencher<'_, '_>, count: usize) {
-    let inputs = vec![(GENERATED_PATH.to_owned(), generated(count))];
-    link_provider(Workload::Replay(bencher, inputs));
+    link_provider(Workload::Generated(bencher, generated(count)));
 }
 
 /// Load the pinned samples outside the timing loop.
@@ -483,4 +500,41 @@ fn main() {
         complexity();
     }
     divan::main();
+}
+
+#[path = "../../tests/support/provider/builder.rs"]
+mod wiring;
+
+mod performance;
+
+/// Resolve a complete project for each measured manifest workload.
+fn bench_project(
+    bencher: Bencher<'_, '_>,
+    manifests: &[ManifestFile],
+    project: &impl LinkedServicePort,
+) {
+    let root = RootPath::from(String::from("/work"));
+    let request = ProjectRequest {
+        root: &root,
+        repository: Repository::Disk,
+        search_scope: &ProjectSearchScope::default(),
+        given_inventory: &GivenProjectInventory::default(),
+        observed_entries: &ObservedEntries::default(),
+        manifests,
+        files: &[],
+        notes: &[],
+        wanted: &[
+            Relation::PackageDependency,
+            Relation::WorkspaceMember,
+            Relation::ManifestDiagnostic,
+        ],
+    };
+
+    bencher.bench_local(|| {
+        let mut rows = ProjectFileRows::default();
+        let mut symbols = Symbols::default();
+        let resolved = project.project(&request, &mut symbols, &mut rows);
+        assert!(resolved.is_ok(), "resolve benchmark workspace");
+        let _observed = std::hint::black_box((resolved, rows, symbols));
+    });
 }

@@ -3,10 +3,12 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
-use crate::domain::syntax::service::documentation_of;
+use crate::domain::syntax::types::CommentText;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Comment, Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::Comment;
+use ryo_language::Flag;
+use ryo_language::RelationsItem;
 
 /// Reads the `comment` rows of one TypeScript file from its syntax tree.
 pub(super) struct CommentItem<I, V, N> {
@@ -30,42 +32,27 @@ impl<I, V, N> CommentItem<I, V, N> {
 }
 
 // The engine fills `comment` from the walked file: every row of the file, once.
-impl<I, V, N> FillItem for CommentItem<I, V, N>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-    N: NameFactsServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = Comment;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method CommentItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
+ryo_language::fills! {
+    CommentItem<I, V: FileViewServicePort<Instruments = I>, N: NameFactsServicePort<Instruments = I>> => Comment,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        /// One row of the relation.
+        type Row = <Comment as RelationsItem>::Row;
+        for at in owner.views.of_kinds(
+            file,
+            &[
+                Kind::Token(Token::Line),
+                Kind::Token(Token::Block),
+                Kind::Extra(Extra::Hashbang),
+            ],
         ) {
-            /// One row of the relation.
-            type Row = <Comment as RelationsItem>::Row;
-            for at in self.views.of_kinds(
-                file,
-                &[
-                    Kind::Token(Token::Line),
-                    Kind::Token(Token::Block),
-                    Kind::Extra(Extra::Hashbang),
-                ],
-            ) {
-                let raw = self.views.written(file, at);
-                rows.write(Row {
-                    id: self.views.node_cell(file, at),
-                    text: self.views.word(words, self.names.comment_content(raw)),
-                    file: file.file,
-                    span: self.views.span_at(file, at),
-                    doc: documentation_of(raw),
-                });
-            }
+            let raw = owner.views.written(file, at);
+            rows.write(Row {
+                id: owner.views.node_cell(file, at),
+                text: owner.views.word(words, owner.names.comment_content(raw)),
+                file: file.file,
+                span: owner.views.span_at(file, at),
+                doc: Flag::from(CommentText(raw)),
+            });
         }
     }
 }

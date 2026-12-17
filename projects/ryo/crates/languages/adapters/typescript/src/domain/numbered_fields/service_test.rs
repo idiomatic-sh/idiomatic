@@ -7,7 +7,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{NameText, Offset};
+use ryo_language::NameText;
+use ryo_language::Offset;
 
 /// Scenarios exercising `NumberedFieldsService::field_of_child`.
 #[derive(Clone, Copy, Debug)]

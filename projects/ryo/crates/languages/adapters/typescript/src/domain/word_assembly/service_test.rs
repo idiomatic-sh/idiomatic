@@ -6,7 +6,13 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSlice, Dictionaries, Instruments, NameText, Symbol, TextBytes, TextId};
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::TextId;
+use ryo_language::author::types::ByteSlice;
 use ryo_replay::PointProbe;
 use std::fmt::Debug;
 
@@ -79,10 +85,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     check(
-        &super::factory::new(
-            QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ),
+        &super::factory::new(QuietKit, ryo_provider_fixtures::dictionaries(QuietKit)),
         QuietKit,
     );
     let point = PointProbe::new(concat!(
@@ -94,16 +97,13 @@ fn succeeds() {
             check(
                 &super::factory::new(
                     point.worker(),
-                    ryo_language::testing::dictionaries::factory::new(point.worker()),
+                    ryo_provider_fixtures::dictionaries(point.worker()),
                 ),
                 point.storage(),
             );
         })
         .expect("one dotted target recorded by the selected worker");
-    let service = super::factory::new(
-        QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-    );
+    let service = super::factory::new(QuietKit, ryo_provider_fixtures::dictionaries(QuietKit));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
 
@@ -143,7 +143,7 @@ fn subject(service: &impl WordAssemblyServicePort, input: Input) -> Value {
             let selected = service.selection(&mut sink, Symbol::from(0_u32), Symbol::from(1_u32));
             assert_eq!(sink.built.0, "keep:");
             let next = Dictionaries::intern(
-                &ryo_language::testing::dictionaries::factory::new(QuietKit),
+                &ryo_provider_fixtures::dictionaries(QuietKit),
                 sink.words,
                 TextBytes::from(b"next".as_slice()),
             );
@@ -153,7 +153,7 @@ fn subject(service: &impl WordAssemblyServicePort, input: Input) -> Value {
         Scenario::InvalidName => {
             let mut words = crate::fixtures::contracts::dictionary(QuietKit, &[]);
             let bad = Symbol::from(u32::from(Dictionaries::intern(
-                &ryo_language::testing::dictionaries::factory::new(QuietKit),
+                &ryo_provider_fixtures::dictionaries(QuietKit),
                 &mut words,
                 TextBytes::from(b"part\xff".as_slice()),
             )));
@@ -263,7 +263,7 @@ fn recorded_selection_id() -> Value {
     let probe = PointProbe::new("symbols.intern");
     let service = super::factory::new(
         probe.storage(),
-        ryo_language::testing::dictionaries::factory::new(probe.worker()),
+        ryo_provider_fixtures::dictionaries(probe.worker()),
     );
     let mut names = crate::fixtures::contracts::dictionary(probe.storage(), &["x", "y"]);
     let mut buffer = WordBuffer::default();

@@ -1,6 +1,6 @@
 //! Bind the `pnpm` adapter to the worker.
 use super::adapter::ManifestReadingPnpmAdapter;
-use crate::domain::catalogs::interface::CatalogEntries;
+use crate::domain::catalogs::interface::CatalogEntriesServicePort;
 use crate::domain::packages::interface::ManifestPathsServicePort;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use ryo_language::Instruments;
@@ -15,7 +15,7 @@ pub(crate) fn new<I, P, C>(
 where
     I: Instruments,
     P: ManifestPathsServicePort + Send + Sync,
-    C: CatalogEntries + Send + Sync,
+    C: CatalogEntriesServicePort + Send + Sync,
 {
     ManifestReadingPnpmAdapter::new(instruments, packages, catalogs)
 }

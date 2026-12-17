@@ -1,7 +1,8 @@
 //! TypeScript annotates rows.
 use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::name_facts::interface::AnnotatesRowsServicePort as _;
 use crate::domain::name_facts::interface::NameFactsServicePort;
-use ryo_language::{Annotates, Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::Annotates;
 
 /// Reads the `annotates` rows of one TypeScript file from its syntax tree.
 pub(super) struct AnnotatesItem<I, N> {
@@ -19,23 +20,9 @@ impl<I, N> AnnotatesItem<I, N> {
 }
 
 // The engine fills `annotates` from the walked file: every row of the file, once.
-impl<I, N> FillItem for AnnotatesItem<I, N>
-where
-    I: Instruments,
-    N: NameFactsServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = Annotates;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method AnnotatesItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            self.names.annotates_rows(file, words, rows);
-        }
+ryo_language::fills! {
+    AnnotatesItem<I, N: NameFactsServicePort<Instruments = I>> => Annotates,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        N::AnnotatesRows::from((&owner.names,rows)).annotates_rows(file, words);
     }
 }

@@ -1,9 +1,12 @@
 //! Contract for extracting TypeScript import bindings and module sources.
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{
-    Dictionary, Instruments as InstrumentsPort, Position, Rows, StaticImportRow, Symbol,
-};
+use ryo_language::Dictionary;
+use ryo_language::Instruments as InstrumentsPort;
+use ryo_language::Position;
+use ryo_language::RowsServicePort;
+use ryo_language::StaticImportRow;
+use ryo_language::Symbol;
 
 /// Operations reading import bindings and module specifiers from a TypeScript syntax tree.
 pub(crate) trait ImportsServicePort: Clone + Send + Sync + 'static {
@@ -11,12 +14,7 @@ pub(crate) trait ImportsServicePort: Clone + Send + Sync + 'static {
     type Instruments: InstrumentsPort;
 
     /// Stream all static import rows for the requested file.
-    fn static_import_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<StaticImportRow>,
-    );
+    type StaticImportRows<'a, Out:RowsServicePort<StaticImportRow>+'a>:From<(&'a Self,&'a mut Out)>+StaticImportRowsServicePort where Self:'a;
 
     /// Iterates each imported binding node (or `at` itself for a side-effect import).
     fn imports<'a>(
@@ -40,4 +38,10 @@ pub(crate) trait ImportsServicePort: Clone + Send + Sync + 'static {
         symbols: &mut WordSink<'_>,
         at: Position,
     ) -> Option<Symbol>;
+}
+
+/// Borrow the destination for the current file.
+pub(crate) trait StaticImportRowsServicePort {
+    /// Stream the selected rows without buffering a second copy.
+    fn static_import_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary);
 }

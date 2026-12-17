@@ -1,5 +1,9 @@
 //! The names of the `language` concept: the file names the language reads, text that came from disk.
-use ryo_language::{ManifestName, ReasonName, SkippedDirectory, UnknownName, UnknownReason};
+use ryo_language::ReasonName;
+use ryo_language::UnknownName;
+use ryo_language::UnknownReason;
+use ryo_language::author::types::ManifestName;
+use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
 
 /// The ending of the paths of the files the language reads: TypeScript's, and JavaScript's, which TypeScript reads as well.
 pub(crate) const EXTENSIONS: &[&str] = &[

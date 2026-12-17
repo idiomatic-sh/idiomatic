@@ -1,11 +1,14 @@
 //! The catalogs Bun writes in the root package manifest.
 use super::constants::CLAIMS;
-use crate::domain::catalogs::interface::CatalogEntries;
+use crate::domain::catalogs::interface::CatalogEntriesServicePort;
 use crate::domain::packages::types::{Declared, ManifestPath};
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::manifest_reading::types::ManifestRequest;
-use ryo_language::{Instruments, ManifestFile, ManifestName, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::ManifestName;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 
 /// Reads the catalogs a Bun workspace declares in its root package manifest.
 #[derive(Debug)]
@@ -30,25 +33,39 @@ where
     }
 }
 
-impl<I: Instruments, C: CatalogEntries + Send + Sync> ManifestReadingOutboundPort
+impl<I: Instruments, C: CatalogEntriesServicePort + Send + Sync> ManifestReadingOutboundPort
     for ManifestReadingBunAdapter<I, C>
 {
     fn claims(&self) -> &'static [ManifestName] {
-        CLAIMS
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ManifestReadingBunAdapter.claims)
+        )));
+        let result = { CLAIMS };
+        self.instruments.leave(start, &[]);
+        result
     }
 
     fn about(&self, manifest: &ManifestFile) -> ManifestPath {
-        ManifestPath(manifest.path.as_ref().into())
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ManifestReadingBunAdapter.about)
+        )));
+        let result = { ManifestPath(manifest.path.as_ref().into()) };
+        self.instruments.leave(start, &[]);
+        result
     }
 
     fn declared(&self, request: ManifestRequest<'_>) -> Result<Declared, ManifestReadingError> {
-        self.instruments.measure(
-            PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ManifestReadingBunAdapter.declared)
-            )),
-            || self.read(request.manifest),
-        )
+        let start = self.instruments.enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            stringify!(ManifestReadingBunAdapter.declared)
+        )));
+        let result = self.read(request.manifest);
+        self.instruments.leave(start, &[]);
+        result
     }
 }

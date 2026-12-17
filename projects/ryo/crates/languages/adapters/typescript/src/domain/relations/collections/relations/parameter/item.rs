@@ -1,7 +1,8 @@
 //! TypeScript parameter rows.
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFactsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, Parameter, RelationsItem, Rows};
+use crate::domain::name_facts::interface::ParameterRowsServicePort as _;
+use ryo_language::Parameter;
 
 /// Reads the `parameter` rows of one TypeScript file from its syntax tree.
 pub(super) struct ParameterItem<I, N> {
@@ -19,23 +20,9 @@ impl<I, N> ParameterItem<I, N> {
 }
 
 // The engine fills `parameter` from the walked file: every row of the file, once.
-impl<I, N> FillItem for ParameterItem<I, N>
-where
-    I: Instruments,
-    N: NameFactsServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = Parameter;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method ParameterItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            self.names.parameter_rows(file, words, rows);
-        }
+ryo_language::fills! {
+    ParameterItem<I, N: NameFactsServicePort<Instruments = I>> => Parameter,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        N::ParameterRows::from((&owner.names,rows)).parameter_rows(file, words);
     }
 }

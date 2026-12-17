@@ -5,7 +5,9 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestRequest;
-use ryo_language::{FilePath, ManifestFile, ManifestText};
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 
 type Input = &'static str;
 /// How many references the configuration declares, its base, its aliases with their paths, and the configurations it extends.
@@ -41,7 +43,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 fn subject(text: Input) -> Result<Value, Failure> {
-    super::factory::new(QuietKit, crate::fixtures::contracts::packages())
+    super::super::factory::new(QuietKit, crate::fixtures::contracts::packages())
         .declared(ManifestRequest {
             manifest: &ManifestFile {
                 path: FilePath::from("tsconfig.json".to_owned()),

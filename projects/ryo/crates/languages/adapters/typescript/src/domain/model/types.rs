@@ -1,6 +1,10 @@
 //! The types of the `model` concept: plain data, public fields and derives, with no constructor and no inherent impl. What the
 //! language's readers work out of a file once, on the first read that asks.
-use ryo_language::{Offset, Position, RetainedKeyIndex, ShapeWord, StructuralKeySlot};
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::author::concepts::keys::types::RetainedKeyIndex;
+use ryo_language::author::concepts::keys::types::ShapeWord;
+use ryo_language::author::concepts::keys::types::StructuralKeySlot;
 use std::cell::RefCell;
 
 /// One name a declaration of the file binds, by where its binding identifier starts.

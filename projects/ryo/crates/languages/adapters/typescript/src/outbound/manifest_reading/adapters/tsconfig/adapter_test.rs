@@ -6,7 +6,9 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::fixtures::fake::Relocated;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestRequest;
-use ryo_language::{FilePath, ManifestFile, ManifestText};
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 
 type Input = ();
 type Value = ();

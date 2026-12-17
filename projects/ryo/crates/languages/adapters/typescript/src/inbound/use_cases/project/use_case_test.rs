@@ -4,14 +4,18 @@ use super::fixtures;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::projects;
-use crate::fixtures::projects::WORKSPACE;
+use crate::fixtures::manifest as projects;
+use crate::fixtures::manifest::WORKSPACE;
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
-use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::{
-    EntryObservation, FilePath, ObservedEntries, ObservedEntryState, ProjectContextServicePort,
-    ProjectError, ProjectInputsServicePort as _, Relation,
-};
+use ryo_language::Relation;
+use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
+use ryo_language::author::types::EntryObservation;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ObservedEntryState;
+use ryo_language::connection::errors::ProjectError;
+
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
 
 /// Whether the run asks for a relation of the links between the files.
 #[derive(Clone, Copy, Debug)]
@@ -97,7 +101,7 @@ fn succeeds() {
                 path: FilePath::from("selected".to_owned()),
                 state: ObservedEntryState::Directory,
             }],
-            context: ryo_language::factory::new(QuietKit).context(),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
         },
     );
     let result = owned

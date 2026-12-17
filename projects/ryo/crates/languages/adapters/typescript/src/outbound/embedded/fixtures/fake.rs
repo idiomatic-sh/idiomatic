@@ -4,7 +4,8 @@ use super::super::interface::EmbeddedOutboundPort;
 use super::super::types::Markup;
 use crate::domain::syntax::types::{Stretch, Written};
 use ryo_language::Count;
-use ryo_language::{Recognition, SourcePath};
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::Recognition;
 
 /// Recognizes the fixture host and an optional typed script tag.
 #[derive(Clone, Copy, Debug)]

@@ -3,5 +3,5 @@ use super::SyntaxFake;
 
 #[test]
 fn succeeds() {
-    crate::outbound::syntax::fixtures::contract::check(&SyntaxFake);
+    crate::outbound::syntax::fixtures::contract::check(&SyntaxFake::new());
 }

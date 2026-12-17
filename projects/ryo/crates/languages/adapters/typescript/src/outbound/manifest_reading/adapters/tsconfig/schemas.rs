@@ -8,7 +8,7 @@ use crate::domain::packages::types::{
 };
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use jsonc_parser::ParseOptions;
-use ryo_language::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -160,3 +160,7 @@ impl<I, P: ManifestPathsServicePort> ManifestReadingTsconfigAdapter<I, P> {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "schemas_test.rs"]
+mod tests;

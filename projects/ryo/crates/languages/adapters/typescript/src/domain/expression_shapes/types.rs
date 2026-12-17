@@ -1,5 +1,8 @@
 //! Plain data types for `expression_shapes`: key-building buffer over a retained shape table.
-use ryo_language::{Position, RetainedKeyIndex, ShapeWord, StructuralKeySlot};
+use ryo_language::Position;
+use ryo_language::author::concepts::keys::types::RetainedKeyIndex;
+use ryo_language::author::concepts::keys::types::ShapeWord;
+use ryo_language::author::concepts::keys::types::StructuralKeySlot;
 
 /// Whether every shape word pushed into the retained index fit within index limits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

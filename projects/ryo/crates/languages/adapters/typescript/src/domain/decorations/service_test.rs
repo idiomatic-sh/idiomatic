@@ -1,4 +1,5 @@
 //! Unit cases for `DecorationsService`.
+use super::interface::DecoratesRowsServicePort as _;
 use super::interface::DecorationsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -13,10 +14,18 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts as fixture;
 use fixture::Element::Branch;
-use ryo_language::{
-    ByteSlice, Count, DecoratesRow, Dictionaries, FieldCode, FileId, FileTrees, FrozenDictionary,
-    Offset, Position, TreeRead, TreeWrite as _,
-};
+use ryo_language::Count;
+use ryo_language::DecoratesRow;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
 use strum::EnumCount as _;
 
 type Input = ();
@@ -31,7 +40,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject(service: &impl DecorationsServicePort, (): ()) -> String {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let builder = TreeRead::writer(&mut tree, kind_count);
     builder.enter_node(
@@ -54,14 +63,14 @@ fn subject(service: &impl DecorationsServicePort, (): ()) -> String {
         decoded: &decoded,
     };
     let mut dict = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
     let (_, syntax) = crate::fixtures::contracts::tree_readers(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     let sym = service.arguments(&file, &mut sink, Position::from(0_u32));
@@ -75,7 +84,7 @@ fn succeeds() {
     let (views, syntax, names) = fixture::names();
     let assembly = crate::domain::word_assembly::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_provider_fixtures::dictionaries(QuietKit),
     );
     check(&super::factory::new(
         QuietKit,
@@ -89,7 +98,10 @@ fn succeeds() {
 }
 
 /// Extract the decorator name and the source between its parentheses.
-fn check(service: &impl DecorationsServicePort) {
+fn check<Provider>(service: &Provider)
+where
+    Provider: DecorationsServicePort,
+{
     let mut sample = fixture::sample(
         b"@f(x) class A{}",
         &[Branch(
@@ -133,6 +145,6 @@ fn check(service: &impl DecorationsServicePort) {
         span: fixture::span(0, 5),
     }]);
     assert_ne!(decorates_out, decorates_expected);
-    service.decorates_rows(&input, &mut words, &mut decorates_out);
+    Provider::DecoratesRows::from((service, &mut decorates_out)).decorates_rows(&input, &mut words);
     assert_eq!(decorates_out, decorates_expected);
 }

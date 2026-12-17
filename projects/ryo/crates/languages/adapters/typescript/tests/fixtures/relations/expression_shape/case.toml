@@ -63,3 +63,9 @@ operation = "fill.expression_shape"
 point = "tree.text.property"
 calls = 39
 counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "relations.cells.encode-row"
+calls = 12
+counts = {}

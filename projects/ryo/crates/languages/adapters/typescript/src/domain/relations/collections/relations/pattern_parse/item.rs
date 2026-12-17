@@ -1,7 +1,8 @@
 //! TypeScript `pattern_parse` rows: the outcome of each regular-expression pattern the file carries, as the language's library read it.
 use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::patterns::interface::PatternParseRowsServicePort as _;
 use crate::domain::patterns::interface::PatternsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, PatternParse, RelationsItem, Rows};
+use ryo_language::PatternParse;
 
 /// Reads the `pattern-parse` rows of one TypeScript file from its syntax tree.
 pub(super) struct PatternParseItem<I, T> {
@@ -22,23 +23,9 @@ impl<I, T> PatternParseItem<I, T> {
 }
 
 // The engine fills `pattern-parse` from the walked file: what the library made of each pattern a carrier gives it.
-impl<I, T> FillItem for PatternParseItem<I, T>
-where
-    I: Instruments,
-    T: PatternsServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = PatternParse;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method PatternParseItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            self.patterns.pattern_parse_rows(file,words,rows);
-        }
+ryo_language::fills! {
+    PatternParseItem<I, T: PatternsServicePort<Instruments = I>> => PatternParse,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        T::PatternParseRows::from((&owner.patterns,rows)).pattern_parse_rows(file,words);
     }
 }

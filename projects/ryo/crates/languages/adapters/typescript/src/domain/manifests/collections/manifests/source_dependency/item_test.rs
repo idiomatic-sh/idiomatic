@@ -3,8 +3,8 @@
 use super::item::SourceDependencyItem;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::fixtures::projects;
-use crate::fixtures::projects::{IMPORTS, WORKSPACE};
+use crate::fixtures::manifest as projects;
+use crate::fixtures::manifest::{IMPORTS, WORKSPACE};
 use ryo_language::Relation;
 use std::borrow::Cow;
 
@@ -43,7 +43,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    let (written, symbols) = projects::read::<SourceDependencyItem>(files);
+    let (written, symbols) =
+        projects::read::<SourceDependencyItem, _>(&crate::fixtures::manifest::worker(), files);
     let rows: Vec<Link> = written
         .rows
         .iter()
@@ -64,6 +65,7 @@ fn subject(files: Input) -> Value {
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
         &SourceDependencyItem,
         Relation::SourceDependency,
         &["0 > 1 at 0..21 as import'./lib/index';"],

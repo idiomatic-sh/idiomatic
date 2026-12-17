@@ -1,7 +1,8 @@
 //! TypeScript decorates rows.
+use crate::domain::decorations::interface::DecoratesRowsServicePort as _;
 use crate::domain::decorations::interface::DecorationsServicePort;
 use crate::domain::file_view::types::TypeScriptFile;
-use ryo_language::{Decorates, Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::Decorates;
 
 /// Reads the `decorates` rows of one TypeScript file from its syntax tree.
 pub(super) struct DecoratesItem<I, D> {
@@ -22,23 +23,9 @@ impl<I, D> DecoratesItem<I, D> {
 }
 
 // The engine fills `decorates` from the walked file: every row of the file, once.
-impl<I, D> FillItem for DecoratesItem<I, D>
-where
-    I: Instruments,
-    D: DecorationsServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = Decorates;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method DecoratesItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            self.decorations.decorates_rows(file, words, rows);
-        }
+ryo_language::fills! {
+    DecoratesItem<I, D: DecorationsServicePort<Instruments = I>> => Decorates,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        D::DecoratesRows::from((&owner.decorations,rows)).decorates_rows(file, words);
     }
 }

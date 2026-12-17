@@ -1,7 +1,8 @@
 //! TypeScript `directive` rows: the directives of a prologue, by the word between their quotes.
 use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::prologues::interface::DirectiveRowsServicePort as _;
 use crate::domain::prologues::interface::ProloguesServicePort;
-use ryo_language::{Dictionary, Directive, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::Directive;
 
 /// Reads the `directive` rows of one TypeScript file from its syntax tree.
 pub(super) struct DirectiveItem<I, P> {
@@ -22,23 +23,9 @@ impl<I, P> DirectiveItem<I, P> {
 }
 
 // The engine fills `directive` from the walked file: every row of the file, once.
-impl<I, P> FillItem for DirectiveItem<I, P>
-where
-    I: Instruments,
-    P: ProloguesServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = Directive;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method DirectiveItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            self.prologues.directive_rows(file, words, rows);
-        }
+ryo_language::fills! {
+    DirectiveItem<I, P: ProloguesServicePort<Instruments = I>> => Directive,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        P::DirectiveRows::from((&owner.prologues,rows)).directive_rows(file, words);
     }
 }

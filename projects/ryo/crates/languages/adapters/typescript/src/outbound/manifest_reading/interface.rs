@@ -4,7 +4,8 @@
 use super::errors::ManifestReadingError;
 use crate::domain::packages::types::{Declared, ManifestPath};
 use crate::outbound::manifest_reading::types::ManifestRequest;
-use ryo_language::{ManifestFile, ManifestName};
+use ryo_language::author::types::ManifestName;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 
 /// Reads one kind of manifest into what it declares about the repository's packages.
 pub(crate) trait ManifestReadingOutboundPort: Send + Sync {

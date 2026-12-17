@@ -1,7 +1,12 @@
 //! Implementation of `ModelServicePort`: clears reusable per-file indexes while shrinking oversized buffers.
 use super::interface::ModelServicePort;
 use super::types::{IndexState, ReadIndexes, ShapeTable};
-use ryo_language::{ByteSlice, Instruments, Keys, Offset, PointName, RetainedKeyIndex};
+use ryo_language::Instruments;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::author::concepts::keys::interface::KeysServicePort as Keys;
+use ryo_language::author::concepts::keys::types::RetainedKeyIndex;
+use ryo_language::author::types::ByteSlice;
 
 /// Soft capacity retained in `BindingIndex::names` and `ReadIndexes::lines` between files.
 const SOFT_CAP_NAMES_AND_LINES: usize = 4_096;

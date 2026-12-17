@@ -7,7 +7,12 @@ use crate::domain::model::types::{BoundName, WordBuffer};
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort as _;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts as fixture;
-use ryo_language::{DeclarationKind, Dictionaries, FileTrees, FrozenDictionary, Offset, Position};
+use ryo_language::DeclarationKind;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreesServicePort as FileTrees;
 
 type Input = usize;
 type Value = &'static str;
@@ -37,14 +42,14 @@ fn subject(service: &impl BindingsServicePort, count: usize) -> &'static str {
         })
         .collect();
     let mut dict = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
     let (_, syntax) = crate::fixtures::contracts::tree_readers(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
     );
     let mut sink = syntax.word_sink(&mut dict, &mut buf);
     let sym = service.certainty(&mut sink, &candidates);

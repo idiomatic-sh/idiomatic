@@ -1,4 +1,5 @@
 //! Unit cases for `contracts::tree_readers(QuietKit).1` and `WordSink`.
+use super::interface::NumericLiteralRowsServicePort as _;
 use super::interface::SyntaxReadingServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -12,11 +13,25 @@ use crate::domain::syntax::types::{Kind, Leaf, PatternNode};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{self, Written};
-use ryo_language::{
-    ByteSlice, Count, DiagnosticRowsService, Dictionaries, FieldCode, FileId, FileTrees, Flag,
-    FrozenDictionary, Instruments, NameText, NodeId, Offset, ParameterKind, Position,
-    ProjectInputsServicePort as _, Symbol, TextBytes, TreeRead, TreeWrite as _,
-};
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::FrozenDictionary;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::ParameterKind;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+
 use ryo_replay::PointProbe;
 use strum::EnumCount as _;
 
@@ -67,16 +82,18 @@ fn succeeds() {
     check(
         &super::factory::new(
             QuietKit,
-            ryo_language::factory::new(QuietKit).decoded(),
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+            ryo_language::author::concepts::decoded::factory::new(QuietKit),
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
             crate::domain::file_view::factory::new(
                 QuietKit,
-                ryo_language::testing::dictionaries::factory::new(QuietKit),
-                DiagnosticRowsService::new(
+                ryo_provider_fixtures::dictionaries(QuietKit),
+                ryo_language::author::concepts::diagnostics::factory::new(
                     QuietKit,
-                    ryo_language::testing::dictionaries::factory::new(QuietKit),
+                    ryo_provider_fixtures::dictionaries(QuietKit),
+                    ryo_provider_fixtures::cells(QuietKit),
                 ),
+                ryo_provider_fixtures::cells(QuietKit),
             ),
         ),
         QuietKit,
@@ -90,17 +107,18 @@ fn succeeds() {
             check(
                 &super::factory::new(
                     point.worker(),
-                    ryo_language::factory::new(point.worker()).decoded(),
-                    ryo_language::testing::dictionaries::factory::new(point.worker()),
-                    FileTrees::lookup(&ryo_language::testing::trees::factory::new(point.worker()))
-                        .clone(),
+                    ryo_language::author::concepts::decoded::factory::new(point.worker()),
+                    ryo_provider_fixtures::dictionaries(point.worker()),
+                    FileTrees::lookup(&ryo_provider_fixtures::trees(point.worker())).clone(),
                     crate::domain::file_view::factory::new(
                         point.worker(),
-                        ryo_language::testing::dictionaries::factory::new(point.worker()),
-                        DiagnosticRowsService::new(
+                        ryo_provider_fixtures::dictionaries(point.worker()),
+                        ryo_language::author::concepts::diagnostics::factory::new(
                             point.worker(),
-                            ryo_language::testing::dictionaries::factory::new(point.worker()),
+                            ryo_provider_fixtures::dictionaries(point.worker()),
+                            ryo_provider_fixtures::cells(point.worker()),
                         ),
+                        ryo_provider_fixtures::cells(point.worker()),
                     ),
                 ),
                 point.storage(),
@@ -109,26 +127,28 @@ fn succeeds() {
         .expect("one projection recorded by the worker");
     let service = super::factory::new(
         QuietKit,
-        ryo_language::factory::new(QuietKit).decoded(),
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        ryo_language::author::concepts::decoded::factory::new(QuietKit),
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
         crate::domain::file_view::factory::new(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            DiagnosticRowsService::new(
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_language::author::concepts::diagnostics::factory::new(
                 QuietKit,
-                ryo_language::testing::dictionaries::factory::new(QuietKit),
+                ryo_provider_fixtures::dictionaries(QuietKit),
+                ryo_provider_fixtures::cells(QuietKit),
             ),
+            ryo_provider_fixtures::cells(QuietKit),
         ),
     );
     plain_integer_float_is_exact(&service);
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
     let mut words = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let bad = Symbol::from(u32::from(Dictionaries::intern(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &mut words,
         TextBytes::from(b"part\xff".as_slice()),
     )));
@@ -147,7 +167,7 @@ fn subject(
         end_of_name,
     }: Input,
 ) -> Value {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
     let builder = TreeRead::writer(&mut tree, count);
     let field = FieldCode::from(0_u16);
@@ -210,11 +230,12 @@ where
 }
 
 /// A single literal with distinct source spelling and decoded numeric value.
-fn check<I>(service: &impl SyntaxReadingServicePort, storage: I)
+fn check<I, Provider>(service: &Provider, storage: I)
 where
     I: Instruments,
+    Provider: SyntaxReadingServicePort,
 {
-    let mut table = ryo_language::testing::trees::factory::new(storage.clone()).empty();
+    let mut table = ryo_provider_fixtures::trees(storage.clone()).empty();
     let builder = literal(&mut table, "10".into(), 3_u32.into());
     let literal_kind = Kind::Node(Node::Literal);
     let start = 0_u32.into();
@@ -298,13 +319,17 @@ where
         reports: Vec::new(),
     };
     assert_ne!(out, expected);
-    service.numeric_literal_rows(&input, &mut words, &mut out);
+    Provider::NumericLiteralRows::from((service, &mut out))
+        .numeric_literal_rows(&input, &mut words);
     assert_eq!(out, expected);
 }
 
 /// Read the exact decimal spelling through the same numeric relation as the worker.
-fn plain_integer_float_is_exact(service: &impl SyntaxReadingServicePort) {
-    let mut table = ryo_language::testing::trees::factory::new(QuietKit).empty();
+fn plain_integer_float_is_exact<Provider>(service: &Provider)
+where
+    Provider: SyntaxReadingServicePort,
+{
+    let mut table = ryo_provider_fixtures::trees(QuietKit).empty();
     let builder = literal(&mut table, "1".into(), 1_u32.into());
     let input = TypeScriptFile {
         table: TreeRead::finished(builder).as_ref(),
@@ -318,7 +343,8 @@ fn plain_integer_float_is_exact(service: &impl SyntaxReadingServicePort) {
     };
     let mut words = contracts::dictionary(QuietKit, &[]);
     let mut out = contracts::rows([]);
-    service.numeric_literal_rows(&input, &mut words, &mut out);
+    Provider::NumericLiteralRows::from((service, &mut out))
+        .numeric_literal_rows(&input, &mut words);
     assert_eq!(out.rows.len(), 1);
     let literal = out.rows.first().expect("one number");
     assert_eq!(literal.exact_digits, Flag::Raised);

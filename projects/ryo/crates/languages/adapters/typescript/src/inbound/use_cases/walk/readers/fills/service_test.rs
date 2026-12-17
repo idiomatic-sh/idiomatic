@@ -5,10 +5,16 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::relations::collections::relations::fixtures::contract::{self, Source};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::{contracts, relations};
-use ryo_language::{
-    AbsenceCause, Comment, Coverage, FactAnswer, FileTrees, FillExtent, Instruments, KeysService,
-    Relation,
-};
+use crate::inbound::use_cases::walk::readers::fills::interface::ReaderVocabulary;
+use ryo_language::AbsenceCause;
+use ryo_language::Comment;
+use ryo_language::Instruments;
+use ryo_language::Relation;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FillExtent;
 use ryo_replay::PointProbe;
 
 type Input = Relation;
@@ -55,22 +61,28 @@ where
 
 fn subject(input: Input) -> Value {
     let provider = contracts::linked().expect("link the production worker");
-    provider.walk().coverage(input)
+    provider.as_ref().walk.as_ref().coverage(input)
 }
 
 #[test]
 fn succeeds() {
-    let keys = KeysService;
+    let keys = ryo_language::author::concepts::keys::factory::new(QuietKit);
+    let (views, syntax) = contracts::tree_readers(
+        QuietKit,
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
+    );
     let readers = crate::factory::build_readers(
         &QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        contracts::tree_readers(
-            QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
-        ),
-        crate::domain::model::factory::new(QuietKit, keys),
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        views,
+        syntax,
+        crate::domain::model::factory::new(QuietKit, keys.clone()),
         keys,
+        ReaderVocabulary {
+            flow_words: ryo_language::author::concepts::flow::factory::new(QuietKit),
+            terms: ryo_provider_fixtures::terms(QuietKit),
+        },
     );
     check(&super::factory::new(QuietKit, readers));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));

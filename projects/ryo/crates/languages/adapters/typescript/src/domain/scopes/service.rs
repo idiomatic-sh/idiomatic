@@ -1,4 +1,6 @@
 //! Implementation of `ScopesServicePort`: lexical environments and declared function names in TypeScript trees.
+use super::interface::FunctionRowsServicePort;
+use super::interface::ScopeRowsServicePort;
 use super::interface::ScopesServicePort;
 use super::types::{Declaredness, LexicalScope};
 use crate::domain::file_view::interface::FileViewServicePort;
@@ -10,22 +12,29 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReadingServicePort;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{
-    Cells as _, CellsService, Dictionary, FunctionRow, Instruments, NodeId, PointName, Position,
-    Rows, ScopeRow, Symbol,
-};
+use ryo_language::Dictionary;
+use ryo_language::FunctionRow;
+use ryo_language::Instruments;
+use ryo_language::NodeId;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::RowsServicePort;
+use ryo_language::ScopeRow;
+use ryo_language::Symbol;
 
 /// Reads scopes with the dependencies selected for this worker.
 #[derive(Clone, Debug)]
-pub(super) struct ScopesService<I, V, S, N> {
-    /// Recorder selected when constructing the worker.
-    instruments: I,
+pub(super) struct ScopesService<Owner, V = (), S = (), N = (), Output = ()> {
+    /// The worker owns its recorder. A projection borrows the entire worker.
+    owner: Owner,
+    /// A bound projection borrows one concrete destination for its entire lifetime.
+    output: Output,
     /// Worker-bound file view operations.
     views: V,
     /// Worker-bound syntax reading operations.
     syntax: S,
     /// Worker-bound name facts operations.
-    names: N,
+    scope_names: N,
 }
 
 impl<I, V, S, N> ScopesService<I, V, S, N>
@@ -35,10 +44,11 @@ where
     /// Bind the worker's inputs without touching file storage.
     pub(super) const fn new(instruments: I, views: V, syntax: S, names: N) -> Self {
         Self {
-            instruments,
+            owner: instruments,
+            output: (),
             views,
             syntax,
-            names,
+            scope_names: names,
         }
     }
 }
@@ -91,7 +101,7 @@ where
     }
 
     fn owner(&self, tree: &TypeScriptFile<'_>, at: Position) -> NodeId {
-        CellsService.node_id(tree.file, self.enclosing(tree, at))
+        self.views.node_cell(tree, self.enclosing(tree, at))
     }
 
     fn function_form(&self, tree: &TypeScriptFile<'_>, at: Position) -> Declaredness {
@@ -104,7 +114,7 @@ where
                 let method = match self.syntax.kind(tree, holder) {
                     Kind::Node(Node::MethodDefinition | Node::TSAbstractMethodDefinition) => true,
                     Kind::Node(Node::Property) => self
-                        .names
+                        .scope_names
                         .token(tree, holder, TokenSpelling(PROPERTY_SEPARATOR))
                         .is_none(),
                     Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) | Kind::Pattern(_) => false,
@@ -112,8 +122,8 @@ where
                 if !method {
                     return Declaredness::Expression;
                 }
-                let key = self.names.nodes(tree, holder).next().filter(|key| {
-                    self.names
+                let key = self.scope_names.nodes(tree, holder).next().filter(|key| {
+                    self.scope_names
                         .token(tree, holder, TokenSpelling(OPEN_COMPUTED))
                         .is_none()
                         && matches!(
@@ -137,30 +147,52 @@ where
     ) -> Symbol {
         match self.function_form(tree, at) {
             Declaredness::Method(key) => key.map_or_else(
-                || self.names.unknown(),
-                |key| self.names.identifier(tree, symbols, key),
+                || self.scope_names.unknown(),
+                |key| self.scope_names.identifier(tree, symbols, key),
             ),
-            Declaredness::Expression => self.names.unknown(),
+            Declaredness::Expression => self.scope_names.unknown(),
             Declaredness::Function => self
-                .names
+                .scope_names
                 .name_before(
                     tree,
                     at,
-                    self.names.token(tree, at, TokenSpelling(OPEN_PARAMETERS)),
+                    self.scope_names
+                        .token(tree, at, TokenSpelling(OPEN_PARAMETERS)),
                 )
                 .map_or_else(
-                    || self.names.unknown(),
-                    |name| self.names.identifier(tree, symbols, name),
+                    || self.scope_names.unknown(),
+                    |name| self.scope_names.identifier(tree, symbols, name),
                 ),
         }
     }
-    fn scope_rows(&self, file: &TypeScriptFile<'_>, rows: &mut impl Rows<ScopeRow>) {
-        let start = self.instruments.enter(PointName::from(concat!(
+    type ScopeRows<'a, Out: RowsServicePort<ScopeRow> + 'a>
+        = ScopesService<&'a Self, (), (), (), &'a mut Out>
+    where
+        Self: 'a;
+    type FunctionRows<'a, Out: RowsServicePort<FunctionRow> + 'a>
+        = ScopesService<&'a Self, (), (), (), &'a mut Out>
+    where
+        Self: 'a;
+}
+
+impl<I, V, S, N, Out: RowsServicePort<ScopeRow>> ScopeRowsServicePort
+    for ScopesService<&ScopesService<I, V, S, N>, (), (), (), &mut Out>
+where
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
+{
+    fn scope_rows(&mut self, file: &TypeScriptFile<'_>) {
+        let reader = self.owner;
+        let rows = &mut *self.output;
+
+        let start = reader.owner.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(ScopeWriter.scope_rows)
         )));
-        for at in self.views.of_kinds(
+        for at in reader.views.of_kinds(
             file,
             &[
                 Kind::Node(Node::Program),
@@ -181,33 +213,41 @@ where
                 Kind::Node(Node::StaticBlock),
             ],
         ) {
-            if self.opens(self.syntax.kind(file, at)) != LexicalScope::Opens {
+            if reader.opens(reader.syntax.kind(file, at)) != LexicalScope::Opens {
                 continue;
             }
             rows.write(ScopeRow {
-                parent: self.views.node_cell(file, self.enclosing(file, at)),
-                child: self.views.node_cell(file, at),
+                parent: reader.views.node_cell(file, reader.enclosing(file, at)),
+                child: reader.views.node_cell(file, at),
                 file: file.file,
-                span: self.views.span_at(file, at),
+                span: reader.views.span_at(file, at),
             });
         }
-        self.instruments.leave(start, &[]);
+        reader.owner.leave(start, &[]);
     }
-    fn function_rows(
-        &self,
-        file: &TypeScriptFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<FunctionRow>,
-    ) {
-        let start = self.instruments.enter(PointName::from(concat!(
+}
+
+impl<I, V, S, N, Out: RowsServicePort<FunctionRow>> FunctionRowsServicePort
+    for ScopesService<&ScopesService<I, V, S, N>, (), (), (), &mut Out>
+where
+    I: Instruments,
+    V: FileViewServicePort<Instruments = I>,
+    S: SyntaxReadingServicePort<Instruments = I>,
+    N: NameFactsServicePort<Instruments = I>,
+{
+    fn function_rows(&mut self, file: &TypeScriptFile<'_>, words: &mut Dictionary) {
+        let reader = self.owner;
+        let rows = &mut *self.output;
+
+        let start = reader.owner.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(ScopeWriter.function_rows)
         )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = self.syntax.word_sink(words, &mut word_buf);
-            for at in self.views.of_kinds(
+            let mut words = reader.syntax.word_sink(words, &mut word_buf);
+            for at in reader.views.of_kinds(
                 file,
                 &[
                     Kind::Node(Node::FunctionDeclaration),
@@ -216,17 +256,31 @@ where
                     Kind::Node(Node::TSEmptyBodyFunctionExpression),
                 ],
             ) {
-                if self.function_form(file, at) == Declaredness::Expression {
+                if reader.function_form(file, at) == Declaredness::Expression {
                     continue;
                 }
                 rows.write(FunctionRow {
-                    id: self.views.node_cell(file, at),
-                    name: self.function_name(file, &mut words, at),
+                    id: reader.views.node_cell(file, at),
+                    name: reader.function_name(file, &mut words, at),
                     file: file.file,
-                    span: self.views.span_at(file, at),
+                    span: reader.views.span_at(file, at),
                 });
             }
         }
-        self.instruments.leave(start, &[]);
+        reader.owner.leave(start, &[]);
+    }
+}
+
+impl<'a, Worker, Out> From<(&'a Worker, &'a mut Out)>
+    for ScopesService<&'a Worker, (), (), (), &'a mut Out>
+{
+    fn from((owner, output): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            owner,
+            output,
+            views: (),
+            syntax: (),
+            scope_names: (),
+        }
     }
 }

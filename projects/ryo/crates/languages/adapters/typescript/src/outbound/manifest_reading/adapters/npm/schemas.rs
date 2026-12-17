@@ -1,15 +1,19 @@
 //! The package manifest's shape as npm and Yarn write it, with the overrides pnpm writes in it, and its conversion to a package
 //! declaration.
 use super::adapter::ManifestReadingNpmAdapter;
-use crate::domain::catalogs::interface::{CatalogEntries, ReadRequirements};
+use crate::domain::catalogs::interface::CatalogEntriesServicePort;
 use crate::domain::packages::interface::ManifestPathsServicePort;
 use crate::domain::packages::types::{
     Binding, Declared, Directory, ManifestKind, ManifestPath, PackageName, RepositoryPath, Spec,
     Version,
 };
+use crate::domain::requirements::interface::RequirementsServicePort;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use globset::GlobBuilder;
-use ryo_language::{DependencyKind, FilePath, ManifestFile, Optionality};
+use ryo_language::DependencyKind;
+use ryo_language::Optionality;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -112,7 +116,7 @@ impl From<NpmTextSchema> for PackageName {
     }
 }
 
-impl<I, P: ManifestPathsServicePort, C: CatalogEntries, R: ReadRequirements>
+impl<I, P: ManifestPathsServicePort, C: CatalogEntriesServicePort, R: RequirementsServicePort>
     ManifestReadingNpmAdapter<I, P, C, R>
 {
     /// The specs the manifest puts in the place of every dependency on a package, by its name: npm's `overrides`, then Yarn's
@@ -266,3 +270,7 @@ impl<I, P: ManifestPathsServicePort, C: CatalogEntries, R: ReadRequirements>
         })
     }
 }
+
+#[cfg(test)]
+#[path = "schemas_test.rs"]
+mod tests;

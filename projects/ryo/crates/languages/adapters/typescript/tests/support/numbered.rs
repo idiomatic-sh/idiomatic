@@ -1,86 +1,126 @@
-//! Numbered-visit integration checks for `idiomatic-sh-ryo-typescript`.
+//! Checks ordinary and custom registration, then verifies vocabulary and token words
+//! in a numbered walk over a TypeScript file.
 use super::contract::QuietKit;
-use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
-use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{
-    ByteSlice, CellsService, DiagnosticRowsService, Dictionaries, FieldRequest, FileId,
-    FileSummary, FileTrees, FlowRoles, Instruments, KeysService, LanguageBuild, LanguageName,
-    LanguageNaming, LanguageRegistration, LosslessTreesService, NoteRequest, NumberedWalk,
-    ProjectDependencies, ProjectInputsServicePort as _, ProjectUse, RegistrationServicePort,
-    SourcePath, SourceTextService, SymbolTableService, Symbols, TextRoles, VisitRequest,
-    WalkEngine as _, WalkFactoryServicePort, WalkRequest, WalkSelection, WordRequest,
-};
+use super::observe::Observe as _;
+use super::wiring;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::ProjectUse;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::project::types::FlowRoles;
 
-/// Captures registrations handed to `ryo_typescript::factory::new`.
-struct RecordingRegistrar<T> {
-    /// File storage selected for this provider.
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
+/// A typed alternate registrar that retains the caller's storage and token policy.
+struct CaptureRegistrar<T, S> {
+    /// File storage.
     trees: T,
-    /// Registered language names.
-    names: Vec<LanguageName>,
-    /// Project usage modes observed on registered walks.
-    uses: Vec<ProjectUse>,
+    /// Policy for token spellings.
+    tokens: S,
 }
-
-/// Inputs held until the provider commits its registration.
-type RegistrationInputs<'a, W, P, T> = (
-    &'a mut RecordingRegistrar<T>,
-    LanguageName,
-    LanguageBuild,
-    W,
-    P,
-);
-
-/// Retain the concrete walk and project together with the test registrar.
-struct PendingRegistration<'a, W, P, T>(RegistrationInputs<'a, W, P, T>);
-
-impl<'a, W, P, T> From<RegistrationInputs<'a, W, P, T>> for PendingRegistration<'a, W, P, T> {
-    fn from(inputs: RegistrationInputs<'a, W, P, T>) -> Self {
-        Self(inputs)
-    }
-}
-
-impl<I: Instruments, T: FileTrees> LanguageRegistration<I> for RecordingRegistrar<T> {
+impl<
+    T: FileTrees,
+    S: TokenWordsServicePort<Table: Send + Sync + 'static> + Clone + Send + Sync + 'static,
+> RegistrarServicePort for CaptureRegistrar<T, S>
+{
     type Trees = T;
     fn trees(&self) -> &T {
         &self.trees
     }
-    type Table = SymbolTableService;
-    fn symbol_table(&self) -> Self::Table {
-        SymbolTableService
-    }
-    type Registered = LanguageName;
-    type Pending<'a, F, P, D>
-        = PendingRegistration<'a, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
-    where
-        Self: 'a,
-        F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-        D: Dictionaries<Instruments = I>,
-        P: ProjectEngine + 'static;
-}
-
-impl<I: Instruments, F, P, D, T: FileTrees> RegistrationServicePort
-    for PendingRegistration<'_, NumberedWalk<F, I, D, SymbolTableService, T>, P, T>
-where
-    F: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: Dictionaries<Instruments = I>,
-    P: ProjectEngine + 'static,
-{
-    type Registered = LanguageName;
-
-    fn register(self) -> Self::Registered {
-        let (registrar, name, _build, walk, _project) = self.0;
-        registrar.names.push(name.clone());
-        registrar.uses.push(walk.uses_project());
-        name
+    type Table = S;
+    fn symbol_table(&self) -> S {
+        self.tokens.clone()
     }
 }
 
-/// Runs the numbered visit and registration integration checks.
+/// Count the kinds published by the alternate registration edge.
+fn registration() -> Result<usize, String> {
+    let registrar = CaptureRegistrar {
+        tokens: ryo_language::author::concepts::token_words::factory::new(
+            wiring::table(QuietKit),
+            QuietKit,
+        ),
+        trees: ryo_provider_fixtures::trees(QuietKit),
+    };
+    let dependencies = || ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(QuietKit),
+        context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
+    };
+    let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
+    let words = dictionaries.clone();
+    let lookup = FileTrees::lookup(&registrar.trees).clone();
+    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+        TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: ryo_provider_fixtures::cells(observer),
+            source: wiring::source(observer),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer,
+                words.clone(),
+                ryo_provider_fixtures::cells(observer),
+            ),
+            relations: FlowRoles {
+                keys: ryo_language::author::concepts::keys::factory::new(observer),
+                flow_source: wiring::source(observer),
+                decoded: ryo_language::author::concepts::decoded::factory::new(observer),
+                flow_words: ryo_language::author::concepts::flow::factory::new(observer),
+                terms: ryo_provider_fixtures::terms(observer),
+            },
+        }
+    });
+    let registered = ryo_typescript::factory::new(
+        selected,
+        dictionaries,
+        ryo_provider_fixtures::cells(QuietKit),
+        ryo_provider_fixtures::catalog(QuietKit),
+        ryo_provider_fixtures::description(QuietKit),
+        &registrar,
+    )
+    .map_err(|err| format!("ryo_typescript::factory::new failed: {err}"))?;
+    let reg_kinds = usize::from(registered.as_ref().walk.kind_count());
+    assert_eq!(
+        registered.as_ref().identity.name.as_ref(),
+        "typescript",
+        "registered language name must be typescript"
+    );
+    assert_eq!(
+        reg_kinds, 203,
+        "TypeScript defines exactly 203 grammar kinds"
+    );
+
+    Ok(reg_kinds)
+}
+/// Runs the numbered visit integration check.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    let reg_kinds = registration()?;
     let language = super::contract::provider(QuietKit)
         .map_err(|err| format!("ryo_typescript::factory::new failed: {err}"))?;
-    let mut reader = language.walk().open();
+    let walk = language.as_ref().walk.as_ref();
+    assert_eq!(
+        usize::from(walk.kind_count()),
+        reg_kinds,
+        "linked kind count must match registered kind count"
+    );
 
+    assert_eq!(
+        walk.uses_project(),
+        ProjectUse::Ignores,
+        "file parsing does not consult project state"
+    );
+    let mut reader = walk.open();
     let mut symbols = Symbols::default();
     let mut lent = 0_usize;
     let mut element_count = 0_usize;
@@ -107,47 +147,5 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         "numbered TypeScript tree must contain elements"
     );
 
-    let mut registrar = RecordingRegistrar {
-        trees: ryo_language::testing::trees::factory::new(QuietKit),
-        names: Vec::new(),
-        uses: Vec::new(),
-    };
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
-    let words = dictionaries.clone();
-    let lookup = FileTrees::lookup(&registrar.trees).clone();
-    let project_kit = QuietKit;
-    let dependencies = ryo_language::factory::new(WalkSelection {
-        instruments: QuietKit,
-        project: move || ProjectDependencies {
-            files: ryo_language::factory::new(project_kit).files(),
-            context: ryo_language::factory::new(project_kit).context(),
-        },
-        worker: move |observer: QuietKit| TextRoles {
-            dictionaries: words.clone(),
-            lookup: lookup.clone(),
-            cells: CellsService,
-            source: SourceTextService::owned(observer),
-            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
-            relations: FlowRoles {
-                keys: KeysService,
-                flow_source: LosslessTreesService,
-                decoded: ryo_language::factory::new(observer).decoded(),
-            },
-        },
-    })
-    .registration();
-    let registered =
-        ryo_typescript::factory::new(QuietKit, dependencies, dictionaries, &mut registrar)
-            .map_err(|err| format!("ryo_typescript::factory::new failed: {err}"))?;
-    assert_eq!(
-        registrar.names,
-        vec![registered],
-        "register must record the registered language name"
-    );
-    assert_eq!(
-        registrar.uses,
-        vec![ProjectUse::Ignores],
-        "typescript walk must declare ProjectUse::Ignores"
-    );
     Ok(())
 }

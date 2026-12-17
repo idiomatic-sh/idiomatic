@@ -1,7 +1,8 @@
 //! TypeScript `pattern_syntax` rows: every element of the regular-expression patterns the file carries.
 use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::patterns::interface::PatternSyntaxRowsServicePort as _;
 use crate::domain::patterns::interface::PatternsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, PatternSyntax, RelationsItem, Rows};
+use ryo_language::PatternSyntax;
 
 /// Reads the `pattern-syntax` rows of one TypeScript file from its lazily parsed regex patterns.
 pub(super) struct PatternSyntaxItem<I, T> {
@@ -22,23 +23,9 @@ impl<I, T> PatternSyntaxItem<I, T> {
 }
 
 // The engine fills `pattern-syntax` from the walked file: every element of every pattern under a carrier.
-impl<I, T> FillItem for PatternSyntaxItem<I, T>
-where
-    I: Instruments,
-    T: PatternsServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = PatternSyntax;
-    type File<'f> = TypeScriptFile<'f>;
-
-    ryo_language::fills! {
-        method PatternSyntaxItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            self.patterns.pattern_syntax_rows(file,words,rows);
-        }
+ryo_language::fills! {
+    PatternSyntaxItem<I, T: PatternsServicePort<Instruments = I>> => PatternSyntax,
+    file<'f>(TypeScriptFile<'f>) |file, words, rows, _kit, owner| {
+        T::PatternSyntaxRows::from((&owner.patterns,rows)).pattern_syntax_rows(file,words);
     }
 }

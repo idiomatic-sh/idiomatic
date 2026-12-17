@@ -4,7 +4,10 @@ use super::types::Field;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{FieldCode, FieldNames, Fillers as _, NameText};
+use ryo_language::FieldCode;
+use ryo_language::NameText;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort as _;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use strum::IntoEnumIterator as _;
 
 /// Scenarios checking field numbering and names.

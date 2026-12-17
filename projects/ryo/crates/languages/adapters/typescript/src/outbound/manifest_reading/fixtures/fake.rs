@@ -1,7 +1,7 @@
 //! A manifest reading port fake with the empty and refused contract cases.
 use super::super::errors::ManifestReadingError;
 use super::super::interface::ManifestReadingOutboundPort;
-use crate::domain::catalogs::interface::CatalogEntries;
+use crate::domain::catalogs::interface::CatalogEntriesServicePort;
 use crate::domain::packages::interface::{
     ManifestPathsServicePort, PackageLocationsServicePort, RelativePathsServicePort,
 };
@@ -10,7 +10,9 @@ use crate::domain::packages::types::{
     RepositoryPath, Version,
 };
 use crate::outbound::manifest_reading::types::ManifestRequest;
-use ryo_language::{ManifestFile, ManifestName, ToolMessage};
+use ryo_language::author::types::ManifestName;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 use std::collections::BTreeMap;
 
 /// Manifest claimed by `ManifestReadingFake`.
@@ -78,7 +80,7 @@ impl<P: ManifestPathsServicePort> ManifestPathsServicePort for Relocated<P> {
 
 /// Rewrite a catalog and its override key to make the selected policy observable.
 pub(crate) struct SelectedCatalog;
-impl CatalogEntries for SelectedCatalog {
+impl CatalogEntriesServicePort for SelectedCatalog {
     fn overridden(&self, _: Binding<'_>) -> Option<PackageName> {
         Some(PackageName("selected".into()))
     }

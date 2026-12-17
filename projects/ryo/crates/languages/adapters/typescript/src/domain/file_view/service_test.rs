@@ -1,5 +1,6 @@
 //! Unit cases for `FileViewService`.
 use super::interface::FileViewServicePort;
+use super::interface::SyntaxErrorRowsServicePort as _;
 use super::types::{TokenSpellings, TypeScriptFile};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -10,10 +11,19 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::Written;
-use ryo_language::{
-    ByteSpan, Count, DiagnosticRowsService, Dictionaries, FileId, FileTrees as _, FrozenDictionary,
-    Instruments, NameText, NodeId, Position, Symbol, TreeRead, TreeWrite as _,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as _;
 use ryo_replay::PointProbe;
 use strum::EnumCount as _;
 
@@ -38,16 +48,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 fn subject(scenario: Scenario) -> bool {
     let service = super::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        DiagnosticRowsService::new(
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        ryo_language::author::concepts::diagnostics::factory::new(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_provider_fixtures::cells(QuietKit),
         ),
+        ryo_provider_fixtures::cells(QuietKit),
     );
     match scenario {
         Scenario::IdempotentIntern => {
             let mut words = Dictionaries::layer(
-                &ryo_language::testing::dictionaries::factory::new(QuietKit),
+                &ryo_provider_fixtures::dictionaries(QuietKit),
                 &FrozenDictionary::default(),
             );
             let first = service.word(&mut words, NameText::from("alpha"));
@@ -63,11 +75,13 @@ fn succeeds() {
     check(
         &super::factory::new(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            DiagnosticRowsService::new(
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_language::author::concepts::diagnostics::factory::new(
                 QuietKit,
-                ryo_language::testing::dictionaries::factory::new(QuietKit),
+                ryo_provider_fixtures::dictionaries(QuietKit),
+                ryo_provider_fixtures::cells(QuietKit),
             ),
+            ryo_provider_fixtures::cells(QuietKit),
         ),
         QuietKit,
     );
@@ -80,11 +94,13 @@ fn succeeds() {
             check(
                 &super::factory::new(
                     point.worker(),
-                    ryo_language::testing::dictionaries::factory::new(point.worker()),
-                    DiagnosticRowsService::new(
+                    ryo_provider_fixtures::dictionaries(point.worker()),
+                    ryo_language::author::concepts::diagnostics::factory::new(
                         point.worker(),
-                        ryo_language::testing::dictionaries::factory::new(point.worker()),
+                        ryo_provider_fixtures::dictionaries(point.worker()),
+                        ryo_provider_fixtures::cells(point.worker()),
                     ),
+                    ryo_provider_fixtures::cells(point.worker()),
                 ),
                 point.storage(),
             );
@@ -94,11 +110,12 @@ fn succeeds() {
 }
 
 /// A recovered parse still exposes all spans and preserves the recorded diagnostic.
-fn check<I>(service: &impl FileViewServicePort<Instruments = I>, storage: I)
+fn check<I, Provider>(service: &Provider, storage: I)
 where
     I: Instruments,
+    Provider: FileViewServicePort<Instruments = I>,
 {
-    let mut table = ryo_language::testing::trees::factory::new(storage.clone()).empty();
+    let mut table = ryo_provider_fixtures::trees(storage.clone()).empty();
     let builder = TreeRead::writer(&mut table, Count::from(Node::COUNT + Token::COUNT));
     let kind = Kind::Node(Node::Identifier);
     let start = 1_u32.into();
@@ -113,8 +130,11 @@ where
     builder.diagnose(start, end, NameText::from("unexpected x"));
     builder.leave_node(end);
     builder.leave_node(end);
-    assert_eq!(service.open(builder).elements, Count::from(2_usize));
-    let opened = service.open(builder);
+    assert_eq!(
+        service.open(builder.finished().as_ref()).elements,
+        Count::from(2_usize)
+    );
+    let opened = service.open(builder.finished().as_ref());
     let input = TypeScriptFile {
         table: opened.table,
         source: b" x".as_slice().into(),
@@ -165,6 +185,6 @@ where
         reports: Vec::new(),
     };
     assert_ne!(out, expected);
-    service.syntax_error_rows(&input, &mut words, &mut out);
+    Provider::SyntaxErrorRows::from((service, &mut out)).syntax_error_rows(&input, &mut words);
     assert_eq!(out, expected);
 }

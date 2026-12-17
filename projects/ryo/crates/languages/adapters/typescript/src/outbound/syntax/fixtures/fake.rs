@@ -1,6 +1,5 @@
 //! The fake of the `syntax` port: what tests stand in for it with.
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::{LazyFactsServicePort, ScriptParserServicePort};
 use crate::domain::file_view::types::{
     FlowFacts, FlowInput, FlowScope, ParserScratch, PatternFacts, ScriptInput, SemanticFacts,
     TokenSpellings,
@@ -9,37 +8,38 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Dialect, Kind, ScriptPath};
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{
-    ByteSlice, FieldCode, FileColumns, IdentifierTest, Instruments, NameText, Offset, SourceWords,
-    SyntaxAcceptance, TreeRead, WalkError, WalkRequest, WordForm,
-};
-
-/// Identifier classifier for `SyntaxFake`.
-struct FakeIdentifierTest;
-
-impl IdentifierTest for FakeIdentifierTest {
-    fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
-        for (word, slot) in texts.iter().zip(out.iter_mut()) {
-            let text = <&str>::from(*word);
-            *slot = if !text.is_empty()
-                && text.chars().all(|character| {
-                    character.is_ascii_alphanumeric() || character == '_' || character == '$'
-                }) {
-                WordForm::Identifier
-            } else {
-                WordForm::NotIdentifier
-            };
-        }
-    }
-}
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use ryo_language::FieldCode;
+use ryo_language::FileColumns;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::SyntaxAcceptance;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort as IdentifierTest;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 
 /// A fixture parser for single comments, invalid bytes and simple identifier tokens.
 #[derive(Debug, Default)]
 pub(crate) struct SyntaxFake;
+impl SyntaxFake {
+    /// Supply the deterministic parser to a worker.
+    pub(crate) const fn new() -> Self {
+        Self
+    }
+}
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake {
     type Scratch = ParserScratch<()>;
+    fn scratch(&self) -> Self::Scratch {
+        ParserScratch::default()
+    }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
@@ -67,22 +67,29 @@ impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut ParserScratch<()>)>
     }
 }
 
-impl<I: Instruments> ScriptParserServicePort<I> for SyntaxFake {
-    fn with_dialect<Tree>(
-        reader: Self::Reader<'_, Tree>,
-        dialect: Dialect,
-    ) -> Self::Reader<'_, Tree>
-    where
-        Tree: TreeRead,
-    {
-        SyntaxFakeReader {
+impl<'a, Tree>
+    From<(
+        &'a SyntaxFake,
+        &'a mut Tree,
+        &'a mut ParserScratch<()>,
+        Dialect,
+    )> for SyntaxFakeReader<'a, Tree>
+{
+    fn from(
+        (parser, writer, scratch, dialect): (
+            &'a SyntaxFake,
+            &'a mut Tree,
+            &'a mut ParserScratch<()>,
+            Dialect,
+        ),
+    ) -> Self {
+        Self {
             dialect: Some(dialect),
-            ..reader
+            ..Self::from((parser, writer, scratch))
         }
     }
 }
-
-impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
+impl<Tree: TreeRead> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let _dialect = self
             .dialect
@@ -138,8 +145,38 @@ impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
     }
 }
 
-impl LazyFactsServicePort for SyntaxFake {
+/// Identifier classifier for `SyntaxFake`.
+struct FakeIdentifierTest;
+
+impl IdentifierTest for FakeIdentifierTest {
+    fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (word, slot) in texts.iter().zip(out.iter_mut()) {
+            let text = <&str>::from(*word);
+            *slot = if !text.is_empty()
+                && text.chars().all(|character| {
+                    character.is_ascii_alphanumeric() || character == '_' || character == '$'
+                }) {
+                WordForm::Identifier
+            } else {
+                WordForm::NotIdentifier
+            };
+        }
+    }
+}
+
+impl SyntaxOutboundPort for SyntaxFake {
     type Projection = ();
+    type Script<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree>;
+    fn release(&self) -> fn(&mut Self::Projection) {
+        |()| {}
+    }
+    fn readable<'a>(&self, script: ByteSlice<'a>) -> NameText<'a> {
+        let bytes = <&[u8]>::from(script);
+        let valid = std::str::from_utf8(bytes).unwrap_or_else(|error| {
+            std::str::from_utf8(&bytes[..error.valid_up_to()]).unwrap_or_default()
+        });
+        NameText::from(valid)
+    }
 
     fn read_semantics(
         &self,

@@ -38,3 +38,9 @@ operation = "fill.static_call"
 point = "ryo_typescript::domain::word_assembly::service::WordAssemblyService.selection"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.static_call"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

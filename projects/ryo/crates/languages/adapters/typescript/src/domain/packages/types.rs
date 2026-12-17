@@ -1,7 +1,11 @@
 //! Repository package declarations and the paths they connect.
-use ryo_language::{
-    DependencyKind, DependencyOrigin, FileId, FilePath, Optionality, Refused, ToolMessage,
-};
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::FileId;
+use ryo_language::Optionality;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::Refused;
 use std::collections::BTreeMap;
 
 /// A manifest's path from the repository root, as the rows and the facts name it.
