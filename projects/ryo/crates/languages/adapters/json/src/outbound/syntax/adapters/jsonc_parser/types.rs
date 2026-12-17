@@ -1,6 +1,8 @@
 //! The types of the `jsonc_parser` adapter: plain data, public fields and derives, with no
 //! constructor and no inherent impl.
 
+use ryo_language::Offset;
+
 /// What the adapter reads a part of a file as: the library's own kinds stand here, and the schemas
 /// map each to the language's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,4 +70,15 @@ pub(super) enum Reporting {
     Told,
     /// The library's own diagnostic says it.
     Silent,
+}
+
+/// Per-visit cursor state while streaming `jsonc_parser` tokens and diagnostics into the tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct WriteCursor {
+    /// Where the last token written ends.
+    pub end: Offset,
+    /// Whether text no token spans is told.
+    pub reporting: Reporting,
+    /// How many things have been said of the file.
+    pub said: DiagnosticCount,
 }

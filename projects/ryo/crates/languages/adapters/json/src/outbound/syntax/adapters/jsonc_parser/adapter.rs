@@ -11,14 +11,15 @@
 //!
 //! The library's names stop in the schemas; what leaves is the language's own `Kind`.
 use super::constants::{
-    COMMENT_IN_JSON, CONTROL_IN_STRING, NO_VALUE, NOT_UTF8, TRAILING_COMMA_IN_JSON,
+    COMMENT_IN_JSON, CONTROL_IN_STRING, NO_VALUE, NOT_UTF8, TRAILING_COMMA_IN_JSON, UNREAD_TEXT,
 };
 use super::schemas;
-use super::types::{JsoncText, Piece, Reporting, TokenCursor};
-use super::writer::Numbered;
+use super::types::{DiagnosticCount, JsoncText, Piece, Reporting, TokenCursor, WriteCursor};
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::ParserScratch;
-use crate::domain::syntax::types::{Dialect, Field};
+use crate::domain::file_view::types::{DecodedString, MemberNaming, OpenConstruct, ParserScratch};
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{Dialect, Field, Kind, Valueness};
+use crate::domain::tokens::types::Token;
 
 use jsonc_parser::ast::Value;
 use jsonc_parser::common::Range;
@@ -157,11 +158,9 @@ impl<
 > BoundSyntaxServicePort for SyntaxJsoncParserReader<'_, Tree, I, T, V>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
-        let model = &mut *self.scratch;
-        model.decodings.places.clear();
-        model.decodings.text.0.clear();
+        self.scratch.decodings.places.clear();
+        self.scratch.decodings.text.0.clear();
         let dialect = Dialect::from(request.path);
-        let builder = &mut *self.builder;
         let mark = self.parser.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -169,27 +168,30 @@ impl<
         )));
         let readable = self.parser.source.readable_text(request.source);
         let content = JsoncText(<&str>::from(readable.0));
-        builder.enter_node(
+        self.builder.enter_node(
             KindBits::from(schemas::piece_kind(Piece::File)),
             FieldCode::from(Field::None),
             Offset::from(0_u32),
         );
         let outcome = parsed(content);
-        let mut writer = Numbered::new(
-            &self.parser.view,
-            builder,
-            &mut model.decodings,
-            &mut model.open,
-            content,
-            reporting_of(&outcome),
-        );
-        writer.write(
+        self.scratch.open.clear();
+        self.scratch.open.push(OpenConstruct {
+            kind: schemas::piece_kind(Piece::File),
+            named: MemberNaming::Unnamed,
+        });
+        let mut cursor = WriteCursor {
+            end: Offset::from(0_u32),
+            reporting: reporting_of(&outcome),
+            said: DiagnosticCount(0),
+        };
+        self.write(
+            &mut cursor,
             &outcome,
             content,
             Count::from(<&[u8]>::from(request.source).len()),
             dialect,
         );
-        writer.builder.set_syntax_acceptance(if writer.said.0 == 0 {
+        self.builder.set_syntax_acceptance(if cursor.said.0 == 0 {
             SyntaxAcceptance::Accepted
         } else {
             SyntaxAcceptance::Rejected
@@ -218,47 +220,205 @@ const fn reporting_of(outcome: &Result<ParseResult<'_>, ParseError>) -> Reportin
     }
 }
 
-impl<I, V, Tree: TreeRead> Numbered<'_, '_, '_, '_, Tree, V>
-where
+impl<
+    Tree: TreeRead,
     I: Instruments,
+    T: Trees + Send + Sync,
     V: FileViewServicePort<Instruments = I>,
+> SyntaxJsoncParserReader<'_, Tree, I, T, V>
 {
+    /// The role `kind` has under the construct open: a member's first string is its name and its
+    /// other value its value; each value of an array and the value of the file is a value.
+    fn field(&mut self, kind: Kind) -> FieldCode {
+        let field = match self.scratch.open.last_mut() {
+            Some(parent) if parent.kind == Kind::Node(Node::Member) => {
+                if kind == Kind::Token(Token::String) && parent.named == MemberNaming::Unnamed {
+                    parent.named = MemberNaming::Named;
+                    Field::Name
+                } else if Valueness::from(kind) == Valueness::Value {
+                    Field::Value
+                } else {
+                    Field::None
+                }
+            }
+            Some(parent)
+                if matches!(parent.kind, Kind::Node(Node::Array | Node::JsonText))
+                    && Valueness::from(kind) == Valueness::Value =>
+            {
+                Field::Value
+            }
+            Some(_) | None => Field::None,
+        };
+        FieldCode::from(field)
+    }
+
+    /// Writes the bytes between two tokens: white space, then, if anything is left, text the parser
+    /// could not read.
+    fn fill_to(&mut self, cursor: &mut WriteCursor, text: JsoncText<'_>, to: Offset) {
+        if to <= cursor.end {
+            return;
+        }
+        let from = cursor.end;
+        let start = usize::try_from(u32::from(from)).unwrap_or(usize::MAX);
+        let end = usize::try_from(u32::from(to)).unwrap_or(usize::MAX);
+        let blanks = text.0.get(start..end).map_or(0, |gap| {
+            gap.len() - gap.trim_start_matches([' ', '\t', '\n', '\r']).len()
+        });
+        let middle = Offset::from(u32::try_from(start.saturating_add(blanks)).unwrap_or(u32::MAX));
+        if blanks > 0 {
+            let kind = schemas::piece_kind(Piece::Whitespace);
+            let field = self.field(kind);
+            self.builder
+                .token(KindBits::from(kind), field, from, middle);
+        }
+        if middle < to {
+            let kind = schemas::piece_kind(Piece::Unread);
+            let field = self.field(kind);
+            self.builder.token(KindBits::from(kind), field, middle, to);
+            if cursor.reporting == Reporting::Told && text.0.get(start..end).is_some() {
+                self.diagnose(cursor, NameText::from(UNREAD_TEXT), middle, to);
+            }
+        }
+        cursor.end = to;
+    }
+
+    /// Opens a compound construct (`Object`, `Member`, or `Array`) at `start`.
+    fn enter(
+        &mut self,
+        cursor: &mut WriteCursor,
+        text: JsoncText<'_>,
+        piece: Piece,
+        start: Offset,
+    ) {
+        self.fill_to(cursor, text, start);
+        let kind = schemas::piece_kind(piece);
+        let field = self.field(kind);
+        self.builder
+            .enter_node(KindBits::from(kind), field, start.max(cursor.end));
+        self.scratch.open.push(OpenConstruct {
+            kind,
+            named: MemberNaming::Unnamed,
+        });
+    }
+
+    /// Closes the current compound construct at `end`.
+    fn leave(&mut self, cursor: &mut WriteCursor, text: JsoncText<'_>, end: Offset) {
+        self.fill_to(cursor, text, end);
+        self.builder.leave_node(end.max(cursor.end));
+        let _: Option<OpenConstruct> = self.scratch.open.pop();
+    }
+
+    /// Writes a scanned token and records decoded string text when applicable.
+    fn token(
+        &mut self,
+        cursor: &mut WriteCursor,
+        text: JsoncText<'_>,
+        scanned: &TokenAndRange<'_>,
+    ) {
+        let kind = schemas::piece_kind(schemas::token_piece(&scanned.token));
+        let start = Offset::from(u32::try_from(scanned.range.start).unwrap_or(u32::MAX));
+        let end = Offset::from(u32::try_from(scanned.range.end).unwrap_or(u32::MAX));
+        self.fill_to(cursor, text, start);
+        let start = start.max(cursor.end);
+        let end = end.max(start);
+        let field = self.field(kind);
+        match &scanned.token {
+            Scanned::String(decoded) => {
+                self.builder.token(KindBits::from(kind), field, start, end);
+                self.parser.view.record(
+                    &mut self.scratch.decodings,
+                    start,
+                    end,
+                    DecodedString(decoded),
+                );
+            }
+            Scanned::OpenBrace
+            | Scanned::CloseBrace
+            | Scanned::OpenBracket
+            | Scanned::CloseBracket
+            | Scanned::Comma
+            | Scanned::Colon
+            | Scanned::Word(_)
+            | Scanned::Boolean(_)
+            | Scanned::Number(_)
+            | Scanned::Null
+            | Scanned::CommentLine(_)
+            | Scanned::CommentBlock(_) => {
+                self.builder.token(KindBits::from(kind), field, start, end);
+            }
+        }
+        cursor.end = end;
+    }
+
+    /// Fills any trailing gap up to `length` and closes the root file node.
+    fn close(&mut self, cursor: &mut WriteCursor, text: JsoncText<'_>, length: Offset) {
+        self.fill_to(cursor, text, length);
+        self.builder.leave_node(length);
+        let _: Option<OpenConstruct> = self.scratch.open.pop();
+    }
+
+    /// Records a syntax diagnostic spanning `start..end`.
+    fn diagnose(
+        &mut self,
+        cursor: &mut WriteCursor,
+        message: NameText<'_>,
+        start: Offset,
+        end: Offset,
+    ) {
+        self.builder.diagnose(start, end, message);
+        cursor.said.0 = cursor.said.0.saturating_add(1);
+    }
+
     /// Writes the tokens that start before `before`, in the order of the file: the ones between the constructs.
-    fn drain(&mut self, tokens: &[TokenAndRange<'_>], next: &mut TokenCursor, before: Offset) {
+    fn drain(
+        &mut self,
+        cursor: &mut WriteCursor,
+        text: JsoncText<'_>,
+        tokens: &[TokenAndRange<'_>],
+        next: &mut TokenCursor,
+        before: Offset,
+    ) {
         while let Some(scanned) = tokens
             .get(next.0)
             .filter(|each| start_of(each.range) < before)
         {
-            self.token(scanned);
+            self.token(cursor, text, scanned);
             next.0 = next.0.saturating_add(1);
         }
     }
 
     /// Writes `value` of the library's tree: each object, member and array is opened where it starts
     /// and closed where it ends, and the tokens the library scanned are written between.
-    fn walk(&mut self, value: &Value<'_>, tokens: &[TokenAndRange<'_>], next: &mut TokenCursor) {
+    fn walk(
+        &mut self,
+        cursor: &mut WriteCursor,
+        text: JsoncText<'_>,
+        value: &Value<'_>,
+        tokens: &[TokenAndRange<'_>],
+        next: &mut TokenCursor,
+    ) {
         match value {
             Value::Object(object) => {
-                self.drain(tokens, next, start_of(object.range));
-                self.enter(Piece::Object, start_of(object.range));
+                self.drain(cursor, text, tokens, next, start_of(object.range));
+                self.enter(cursor, text, Piece::Object, start_of(object.range));
                 for property in &object.properties {
-                    self.drain(tokens, next, start_of(property.range));
-                    self.enter(Piece::Member, start_of(property.range));
-                    self.walk(&property.value, tokens, next);
-                    self.drain(tokens, next, end_of(property.range));
-                    self.leave(end_of(property.range));
+                    self.drain(cursor, text, tokens, next, start_of(property.range));
+                    self.enter(cursor, text, Piece::Member, start_of(property.range));
+                    self.walk(cursor, text, &property.value, tokens, next);
+                    self.drain(cursor, text, tokens, next, end_of(property.range));
+                    self.leave(cursor, text, end_of(property.range));
                 }
-                self.drain(tokens, next, end_of(object.range));
-                self.leave(end_of(object.range));
+                self.drain(cursor, text, tokens, next, end_of(object.range));
+                self.leave(cursor, text, end_of(object.range));
             }
             Value::Array(array) => {
-                self.drain(tokens, next, start_of(array.range));
-                self.enter(Piece::Array, start_of(array.range));
+                self.drain(cursor, text, tokens, next, start_of(array.range));
+                self.enter(cursor, text, Piece::Array, start_of(array.range));
                 for element in &array.elements {
-                    self.walk(element, tokens, next);
+                    self.walk(cursor, text, element, tokens, next);
                 }
-                self.drain(tokens, next, end_of(array.range));
-                self.leave(end_of(array.range));
+                self.drain(cursor, text, tokens, next, end_of(array.range));
+                self.leave(cursor, text, end_of(array.range));
             }
             Value::StringLit(_)
             | Value::NumberLit(_)
@@ -269,32 +429,38 @@ where
 
     /// Writes the tokens of a file the library read, opening each construct where it starts and closing
     /// it where it ends.
-    fn structured(&mut self, parsed: &ParseResult<'_>) {
+    fn structured(
+        &mut self,
+        cursor: &mut WriteCursor,
+        text: JsoncText<'_>,
+        parsed: &ParseResult<'_>,
+    ) {
         let tokens = parsed.tokens.as_deref().unwrap_or_default();
         let mut next = TokenCursor(0);
         if let Some(value) = &parsed.value {
-            self.walk(value, tokens, &mut next);
+            self.walk(cursor, text, value, tokens, &mut next);
         }
-        self.drain(tokens, &mut next, Offset::from(u32::MAX));
+        self.drain(cursor, text, tokens, &mut next, Offset::from(u32::MAX));
     }
 
     /// Writes the tokens the library scans before it fails, flat under the root.
-    fn flat(&mut self, text: JsoncText<'_>) {
+    fn flat(&mut self, cursor: &mut WriteCursor, text: JsoncText<'_>) {
         let mut scanner = Scanner::new(text.0, &scanning());
         while let Ok(Some(found)) = scanner.scan() {
             let piece = TokenAndRange {
                 range: Range::new(scanner.token_start(), scanner.token_end()),
                 token: found,
             };
-            self.token(&piece);
+            self.token(cursor, text, &piece);
         }
     }
 
     /// What a file read as json as the standard defines it has that json with comments has not, as
     /// diagnostics: a comment, a comma before a closing brace or bracket, and no value.
-    fn strictness(&mut self, parsed: &ParseResult<'_>) {
+    fn strictness(&mut self, cursor: &mut WriteCursor, parsed: &ParseResult<'_>) {
         if parsed.value.is_none() {
             self.diagnose(
+                cursor,
                 NameText::from(NO_VALUE),
                 Offset::from(0_u32),
                 Offset::from(0_u32),
@@ -305,6 +471,7 @@ where
             match scanned.token {
                 Scanned::CommentLine(_) | Scanned::CommentBlock(_) => {
                     self.diagnose(
+                        cursor,
                         NameText::from(COMMENT_IN_JSON),
                         start_of(scanned.range),
                         end_of(scanned.range),
@@ -314,6 +481,7 @@ where
                 Scanned::CloseBrace | Scanned::CloseBracket => {
                     if let Some(trailing) = comma.take() {
                         self.diagnose(
+                            cursor,
                             NameText::from(TRAILING_COMMA_IN_JSON),
                             start_of(trailing),
                             end_of(trailing),
@@ -335,7 +503,12 @@ where
     /// What a string of the file has that the standard does not allow and the library reads: a control
     /// character written as it is. Both dialects are told, as the configuration files of TypeScript and
     /// VS Code are.
-    fn controls(&mut self, parsed: &ParseResult<'_>, text: JsoncText<'_>) {
+    fn controls(
+        &mut self,
+        cursor: &mut WriteCursor,
+        parsed: &ParseResult<'_>,
+        text: JsoncText<'_>,
+    ) {
         for scanned in parsed.tokens.iter().flatten() {
             if !matches!(scanned.token, Scanned::String(_)) {
                 continue;
@@ -347,6 +520,7 @@ where
             if let Some(found) = inside.bytes().position(|byte| byte < b' ') {
                 let at = offset(Count::from(scanned.range.start + found));
                 self.diagnose(
+                    cursor,
                     NameText::from(CONTROL_IN_STRING),
                     at,
                     offset(Count::from(scanned.range.start + found + 1)),
@@ -356,10 +530,11 @@ where
     }
 
     /// What the library said of a file it could not read, as a diagnostic.
-    fn refusal(&mut self, error: &ParseError) {
+    fn refusal(&mut self, cursor: &mut WriteCursor, error: &ParseError) {
         let message = error.to_string();
         let range = error.range();
         self.diagnose(
+            cursor,
             NameText::from(message.as_str()),
             start_of(range),
             end_of(range),
@@ -369,6 +544,7 @@ where
     /// Writes what the library read of a file under the open file node, followed by its diagnostics.
     fn write(
         &mut self,
+        cursor: &mut WriteCursor,
         outcome: &Result<ParseResult<'_>, ParseError>,
         content: JsoncText<'_>,
         whole: Count,
@@ -376,12 +552,13 @@ where
     ) {
         let length = offset(whole);
         match outcome {
-            Ok(parsed) => self.structured(parsed),
-            Err(_) => self.flat(content),
+            Ok(parsed) => self.structured(cursor, content, parsed),
+            Err(_) => self.flat(cursor, content),
         }
-        self.close(length);
+        self.close(cursor, content, length);
         if content.0.len() < usize::from(whole) {
             self.diagnose(
+                cursor,
                 NameText::from(NOT_UTF8),
                 offset(Count::from(content.0.len())),
                 length,
@@ -389,12 +566,12 @@ where
         }
         match outcome {
             Ok(parsed) => {
-                self.controls(parsed, content);
+                self.controls(cursor, parsed, content);
                 if dialect == Dialect::Strict {
-                    self.strictness(parsed);
+                    self.strictness(cursor, parsed);
                 }
             }
-            Err(error) => self.refusal(error),
+            Err(error) => self.refusal(cursor, error),
         }
     }
 }
