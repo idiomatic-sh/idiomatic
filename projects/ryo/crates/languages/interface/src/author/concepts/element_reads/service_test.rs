@@ -1,4 +1,6 @@
 //! Unit tests for `ElementReadsService`, foreign-position safety, and embedded bisection.
+use ryo_relations::terms::types::Symbol;
+use ryo_tree::tree_read::types::Flags;
 use super::interface::ElementReadsServicePort;
 use crate::author::types_test::author_fixture;
 

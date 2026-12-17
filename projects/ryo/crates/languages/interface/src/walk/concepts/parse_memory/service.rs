@@ -5,6 +5,7 @@ use super::errors::{
     ScratchShrinkError,
 };
 use super::interface::ParseMemoryServicePort;
+use super::types::ParseMemoryMultiplier;
 use super::types::{
     BrokenManifestProbe, HeapBytes, ParseMemoryReport, ParseMemorySample, ScratchShrinkReport,
     ScratchShrinkSample,
@@ -15,18 +16,19 @@ use crate::author::types::{
     ByteSlice, Bytes, FilePath, GivenProjectInventory, ObservedEntries, ProjectSearchScope,
     Repository, RootPath, SourcePath,
 };
-use crate::connection::interface::NumberedReaderServicePort as NumberedReader;
-use crate::connection::types::LanguageConnection;
 use crate::connection::concepts::manifest::types::{
     ManifestFile, ManifestText, PerFileSupport, ProjectRequest,
 };
 use crate::connection::concepts::project_rows::types::{Delivery, ProjectFileRows};
+use crate::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
 use crate::connection::constants::UNRENDERED_LANGUAGE_REASON;
 use crate::connection::errors::{ProjectError, WalkError};
+use crate::connection::types::LanguageConnection;
 use crate::connection::types::{
     FieldRequest, FileCompleteness, FillCompleteness, LanguageNaming, NoteRequest, Recognition,
     RenderSupport, VisitRequest, WalkRequest, WordRequest,
 };
+use core::fmt::{Display, Formatter, Result as FmtResult};
 use core::hint;
 use instrumentation::{Instruments, PointName};
 use ryo_operators::operator_catalog::errors::RenderContext;
@@ -39,11 +41,11 @@ use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::FileSummary;
 
 use crate::connection::concepts::facts::interface::FileFactsServicePort;
-use crate::connection::interface::WalkEngineServicePort;
 use crate::connection::concepts::typed_reader::interface::{
     ConsumeServicePort, NumberedConsumerServicePort, VisitServicePort as _,
 };
 use crate::connection::concepts::typed_reader::types::NumberedFile;
+use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use crate::project::concepts::linked::interface::LinkedServicePort;
 /// Checks syntax-only parse budgets on one registration.
 pub(super) struct ParseMemoryService<'a, I, W, P, H> {
@@ -585,9 +587,14 @@ pub(super) struct ProbeReader<'a, S, F> {
     probe: &'a mut S,
     facts: &'a mut F,
 }
+impl<'a, S, F> ProbeReader<'a, S, F> {
+    pub(super) fn with(probe: &'a mut S, facts: &'a mut F) -> Self {
+        Self { probe, facts }
+    }
+}
 impl<'a, S, F> From<(&'a mut S, &'a mut F)> for ProbeReader<'a, S, F> {
     fn from((probe, facts): (&'a mut S, &'a mut F)) -> Self {
-        Self { probe, facts }
+        Self::with(probe, facts)
     }
 }
 impl<I, W, P, H: FnMut() -> HeapBytes, F: FileFactsServicePort> ConsumeServicePort
@@ -626,4 +633,16 @@ impl<I, W, P, H: FnMut() -> HeapBytes, F: FileFactsServicePort> ConsumeServicePo
 struct RetainedVisit {
     elements: Count,
     heap: HeapBytes,
+}
+
+impl Display for HeapBytes {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        write!(f, "{} bytes", usize::from(*self))
+    }
+}
+
+impl Display for ParseMemoryMultiplier {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        write!(f, "{}x", u32::from(*self))
+    }
 }

@@ -57,14 +57,7 @@ pub(super) struct DecodedService<I: Instruments> {
 impl<I: Instruments> DecodedService<I> {
     /// Bind the recorder once before reading any file.
     pub(super) fn new(instruments: I) -> Self {
-        instruments.clone().measure_leaf(
-            PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(DecodedService.new)
-            )),
-            || Self { instruments },
-        )
+        Self { instruments }
     }
 }
 
@@ -98,9 +91,9 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
         at: Position,
         property: PropertyId,
     ) -> DecodedText<'e> {
-        let table = &elements.inner().engine;
+        let table = &elements.as_ref().engine;
         let properties = &table.decoded;
-        let text = <&[u8]>::from(table.decoded_text.as_slice());
+        let text = table.decoded_text.as_ref();
         let target = ElementPropertyKey {
             element: at,
             property,

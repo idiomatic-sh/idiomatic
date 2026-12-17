@@ -6,7 +6,7 @@ use crate::author::concepts::shapes::types::{ShapeKey, ShapeStep};
 use ryo_table::table::types::Position;
 
 use crate::author::concepts::element_reads::types::Elements;
-use crate::author::concepts::keys::types::{InternedKey, KeyState, RetainedKeyIndex, ShapeWord};
+use crate::author::concepts::keys::types::{InternedKey, KeyState};
 use crate::author::concepts::shapes::types::{
     KeyGrowth, PreparedShapes, ShapeClasses, ShapeExtent, ShapeIndex,
 };

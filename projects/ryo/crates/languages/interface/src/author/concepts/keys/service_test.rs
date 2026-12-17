@@ -180,7 +180,7 @@ fn refused_arena_reservation_cannot_publish_a_fabricated_representative() {
     let at = Position::from(47_u32);
     index.scratch.push(9);
     let representative =
-        super::service::retain_distinct(&mut index, at, KeyDigest(5), Count::from(usize::MAX));
+        super::service::reserve_for_test(&mut index, at, KeyDigest(5), Count::from(usize::MAX));
     assert_eq!(index.state, KeyState::Partial);
     assert_eq!(index.records.len(), 0);
     assert_eq!(index.words.len(), 0);

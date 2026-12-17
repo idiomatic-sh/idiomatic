@@ -37,7 +37,7 @@ where
             .instruments
             .enter(PointName::from(LanguagePoint::VocabularyFreeze));
         let mut words = self.dictionaries.layer(&FrozenDictionary::default());
-        let _empty = self.dictionaries.intern(&mut words, TextBytes::from(&[]));
+        let _empty = self.dictionaries.intern(&mut words, TextBytes::from(&[][..]));
         for &name in names.as_ref() {
             let text: &str = name.into();
             let _id = self

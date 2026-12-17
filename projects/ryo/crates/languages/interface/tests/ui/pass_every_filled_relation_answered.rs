@@ -6,7 +6,7 @@ use ryo_language::author::types::{
     EntryObservation, ManifestName, ObservedEntries, PrimaryFileRole, SourcePath,
     SyntaxCompleteness,
 };
-use ryo_language::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+use ryo_language::connection::concepts::file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort as Fillers, NamedFills,
@@ -25,7 +25,9 @@ use ryo_language::connection::types::{
     WalkRequest,
 };
 use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::project::interface::{NoPerFileProject, PerFileHandle, ProjectEntrySource};
+use ryo_language::project::concepts::provider::types::NoPerFileReader;
+use ryo_language::project::concepts::provider::interface::{PerFileHandle, };
+use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
 use ryo_language::project::service::absent;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
@@ -213,7 +215,7 @@ impl<Tree: TreeRead, V: ParsedVisitServicePort<CompleteLanguage>> WalkServicePor
 impl ProjectUseCase for CompleteLanguage {
     type Derived = ();
 
-    type PerFile = NoPerFileProject;
+    type PerFile = NoPerFileReader;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
         observed.as_slice()

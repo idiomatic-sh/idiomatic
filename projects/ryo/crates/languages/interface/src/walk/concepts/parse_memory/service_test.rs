@@ -1,6 +1,5 @@
 //! Unit tests exercising every passing and failing branch of `check_parse_memory_multiplier`,
 //! `check_scratch_high_water_shrink`, and `check_naming_routing`.
-use crate::walk::concepts::walk_provider::types::EmptyScratchReader;
 use super::constants::MIN_PARSE_MEMORY_SAMPLE_BYTES;
 use super::errors::{
     NamingContractError, ParseMemoryError, ProjectContractError, RenderContractError,
@@ -16,13 +15,11 @@ use crate::author::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
 use crate::author::types::{EntryObservation, ObservedEntries};
 use crate::author::types_test::author_fixture;
-use crate::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
 use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::fillers::interface::{FileNotes, NamedFills};
 use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
-use crate::connection::interface::WalkEngineServicePort;
-use crate::connection::types::LanguageConnection;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
 };
@@ -30,7 +27,9 @@ use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
 };
+use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use crate::connection::errors::{ProjectError, WalkError};
+use crate::connection::types::LanguageConnection;
 use crate::connection::types::{
     Coverage, FileCompleteness, FileRelation, FillCompleteness, ProjectUse, Recognition,
     RenderSupport, WalkRequest,
@@ -38,12 +37,14 @@ use crate::connection::types::{
 use crate::project::concepts::linked::interface::LinkedServicePort;
 use crate::project::concepts::project_entry::interface::ProjectEntrySource;
 use crate::project::concepts::provider::interface::{
-    NoPerFileProject, PerFileHandle, ProviderServicePort as ProjectUseCase,
+    PerFileHandle, ProviderServicePort as ProjectUseCase,
 };
+use crate::project::concepts::provider::types::NoPerFileReader;
+use crate::walk::concepts::walk_provider::types::EmptyScratchReader;
 
-use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use crate::walk::concepts::walk_provider::interface::WalkServicePort;
+use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::service_test::WalkLeafLog;
 use instrumentation::{Instruments, Off, PointName};
 use ryo_operators::run::types::TextCarriage;
@@ -88,7 +89,7 @@ impl<I: Instruments> Fillers for FakeWalk<I> {
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
 
-    fn completeness(&self,file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: file.syntax,
             lexical: SyntaxCompleteness::Complete,
@@ -99,7 +100,7 @@ impl<I: Instruments> Fillers for FakeWalk<I> {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
-    fn fills_are_complete(&self,file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
         file.fills
     }
 
@@ -194,7 +195,7 @@ impl<Tree: TreeRead, I: Instruments, V: ParsedVisitServicePort<FakeWalk<I>>> Wal
     for WalkUseCaseImpl<(&FakeWalk<I>, &mut Tree, &mut EmptyScratchReader, &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
-        let (provider, tree, (), visit) = &mut self.0;
+        let (provider, tree, _, visit) = &mut self.0;
         if provider.fail_walk {
             return Err(WalkError::Library);
         }
@@ -259,10 +260,10 @@ macro_rules! absent_manifests {
 
 impl ProjectUseCase for NoProject {
     type Derived = ();
-    type PerFile = NoPerFileProject;
+    type PerFile = NoPerFileReader;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
-        observed.as_slice()
+        observed.as_ref()
     }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
@@ -301,8 +302,8 @@ where
         walk: move || walk.clone(),
         project: NoProject,
         dictionaries: crate::author::types_test::fixture_symbols::new(instruments.clone()),
-        cells:ryo_relations::cells::factory::new(instrumentation::Off),instruments: instruments.clone(),
-        register: &mut crate::walk::concepts::numbered::types::OrdinaryRegistration(crate::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::author::types_test::fixture_trees::new(instruments.clone())),
+        cells:ryo_relations::cells::factory::new(Off),catalog:crate::author::types_test::fixture_terms::catalog(Off),description:ryo_relations::description::factory::new(Off),instruments: instruments.clone(),
+        register: &mut crate::walk::concepts::registrar::factory::new(crate::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::author::types_test::fixture_trees::new(instruments.clone()),Off),
     )
     .expect("fake walk must link cleanly")
 }

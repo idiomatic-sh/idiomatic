@@ -3,7 +3,7 @@ use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 use crate::recorder::PointLog;
 use crate::subject::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
 use crate::subject::author::types::{FixedNames, SourcePath, SyntaxCompleteness};
-use crate::subject::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+use crate::subject::connection::concepts::file_visit::interface::ParsedVisitServicePort;
 use crate::subject::connection::concepts::file_visit::types::ParsedFile;
 use crate::subject::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::subject::connection::concepts::source_words::types::SourceWords;
@@ -161,7 +161,7 @@ impl<Tree: TreeRead, V: ParsedVisitServicePort<SecondWalk>> WalkServicePort
     for WalkUseCaseImpl<(&SecondWalk, &mut Tree, &mut EmptyScratchReader, &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
-        let (_, tree, (), visit) = &mut self.0;
+        let (_, tree, _, visit) = &mut self.0;
         tree.enter_node(
             KindBits::from(1_u16),
             FieldCode::NO_FIELD,

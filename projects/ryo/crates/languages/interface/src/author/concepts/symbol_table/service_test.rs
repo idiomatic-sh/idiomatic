@@ -13,7 +13,6 @@ use ryo_relations::cells::types::{FileId, Name, NamePlace, Origin, TextHash, Wor
 use ryo_relations::terms::interface::TermsServicePort as _;
 use ryo_relations::terms::types::{DeclarationKind, Symbol};
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
-use ryo_tree::tree_read::types::KindBits;
 
 /// Shared fixture source containing two occurrences of `main`.
 const SOURCE_BYTES: &[u8] = b"mainmain";

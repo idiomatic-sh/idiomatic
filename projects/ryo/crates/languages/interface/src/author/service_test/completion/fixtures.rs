@@ -1,6 +1,5 @@
 //! Private helpers finishing an element table: interning decoded node values and naming kinds/fields.
 use crate::author::concepts::element_reads::interface::ElementReadsServicePort as _;
-use crate::author::concepts::element_reads::service_test as element_reads;
 use crate::author::types_test::author_fixture;
 
 use crate::author::concepts::element_reads::types::{
@@ -10,7 +9,6 @@ use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as 
 use crate::author::concepts::symbol_table::service_test as symbol_table;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
-use instrumentation::Off;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::Symbol;
@@ -68,7 +66,7 @@ fn intern_decoded_from(
         let start = usize::try_from(u32::from(decoded.from)).unwrap_or(usize::MAX);
         let end = usize::try_from(u32::from(decoded.to)).unwrap_or(usize::MAX);
         let Some(bytes) =
-            <&[u8]>::from(elements.as_ref().engine.decoded_text.as_slice()).get(start..end)
+            elements.as_ref().engine.decoded_text.as_ref().get(start..end)
         else {
             continue;
         };

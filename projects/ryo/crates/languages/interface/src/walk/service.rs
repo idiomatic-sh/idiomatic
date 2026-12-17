@@ -28,7 +28,6 @@ impl<'i, I: Instruments> WalkService<'i, I> {
 impl<I: Instruments> WalkServicePort for WalkService<'_, I> {
     /// Return the one-based arm ordinal for this column, or zero for an undeclared column.
     #[inline]
-    #[must_use = "the ordinal selects which provider arm can fill this request"]
     fn key_ordinal(&self, declared: &[Column], requested: Column) -> Count {
         self.instruments.measure_leaf(
             PointName::from(concat!(
@@ -94,12 +93,13 @@ macro_rules! fills {
         impl<'a,Provider,Out> ::core::convert::From<(&'a Provider,&'a mut Out)> for BoundReader<'a,Provider,Out> {
             fn from((provider,output):(&'a Provider,&'a mut Out))->Self { Self { provider,output } }
         }
-        impl<$($borrow,)? $kit: ::instrumentation::Instruments $(, $port: $bound)*> $crate::connection::concepts::fillers::types::FillBindingFactory for $item<$($borrow,)? $kit $(, $port)*> {
+        impl<$($borrow,)? $kit: ::instrumentation::Instruments $(, $port: $bound)*> $crate::connection::concepts::fill_item::interface::FillBindingFactory for $item<$($borrow,)? $kit $(, $port)*> {
             type Reader<'a,Out> = BoundReader<'a,Self,Out> where Self:'a,Out:'a;
         }
         impl<$($borrow,)? $kit: ::instrumentation::Instruments $(, $port: $bound)*, Out: ::ryo_relations::rows::interface::RowsServicePort<<$relation as ::ryo_relations::cells::interface::RelationsItem>::Row>> $crate::connection::concepts::fill_item::interface::FillItemServicePort for BoundReader<'_,$item<$($borrow,)? $kit $(, $port)*>,Out> {
             type Instruments = $kit;
             type File<$lt> = $view;
+            type Provider = $item<$($borrow,)? $kit $(, $port)*>;
             type Relation = $relation;
 
             fn fill(
@@ -123,7 +123,7 @@ macro_rules! fills {
         };
     };
     (@bind $provider:expr, $out:expr) => {{
-        fn bind<'a,B:$crate::connection::concepts::fillers::types::FillBindingFactory,T>(provider:&'a B,out:&'a mut T)-><B as $crate::connection::concepts::fillers::types::FillBindingFactory>::Reader<'a,T>{
+        fn bind<'a,B:$crate::connection::concepts::fill_item::interface::FillBindingFactory,T>(provider:&'a B,out:&'a mut T)-><B as $crate::connection::concepts::fill_item::interface::FillBindingFactory>::Reader<'a,T>{
             ::core::convert::From::from((provider,out))
         }
         bind($provider,$out)

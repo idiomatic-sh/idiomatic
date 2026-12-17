@@ -2,14 +2,14 @@
 use instrumentation::Off;
 use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 use crate::recorder::PointLog;
-use crate::subject::CellsService;
+use crate::subject::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use crate::subject::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
 use crate::subject::author::types::{
     ByteSlice, Bytes, FilePath, FixedNames, FixedWord, ObservedEntries, ObservedEntryState,
     ProjectSearchScope, SourcePath, SyntaxCompleteness, ToolMessage,
 };
 use crate::subject::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
-use crate::subject::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
+use crate::subject::connection::concepts::file_visit::interface::ParsedVisitServicePort;
 use crate::subject::connection::concepts::file_visit::types::ParsedFile;
 use crate::subject::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::subject::connection::concepts::fixed::interface::FixedServicePort as _;
@@ -49,7 +49,7 @@ use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
 use ryo_tree::tree_read::types::KindBits;
 use ryo_tree::tree_read::types::{Element, FieldCode, FileColumns, FileSummary};
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{ OnceLock};
 
 /// Grammar kind for the file root node.
 const KIND_ROOT: u16 = 1;
@@ -135,7 +135,7 @@ impl<D: Dictionaries> FixtureWalk<D, ()> {
     pub(crate) fn factory(
         kit: PointLog,
         dictionaries: D,
-    ) -> impl Fn() -> FixtureWalk<D, impl DiagnosticsServicePort + Clone> {
+    ) -> impl WalkFactoryServicePort<Worker=FixtureWalk<D,impl DiagnosticsServicePort+Clone+Send+Sync+'static>> + Clone {
         move || Self::new(kit.clone(), dictionaries.clone())
     }
 
@@ -163,7 +163,7 @@ impl<D: Dictionaries> FixtureWalk<D, ()> {
         error: WalkError,
         kit: PointLog,
         dictionaries: D,
-    ) -> impl Fn() -> FixtureWalk<D, impl DiagnosticsServicePort + Clone> {
+    ) -> impl WalkFactoryServicePort<Worker=FixtureWalk<D,impl DiagnosticsServicePort+Clone+Send+Sync+'static>> + Clone {
         move || FixtureWalk {
             force_error: Some(error),
             ..Self::new(kit.clone(), dictionaries.clone())
@@ -213,8 +213,8 @@ fn emit_token_links(
             && keep(source_pos, target_pos)
         {
             rows.write(TokenLinkRow {
-                source: CellsService.node_id(file.file, source_pos),
-                target: CellsService.node_id(file.file, target_pos),
+                source: ryo_relations::cells::factory::new(Off).node_id(file.file, source_pos),
+                target: ryo_relations::cells::factory::new(Off).node_id(file.file, target_pos),
                 link_kind,
                 file: file.file,
                 span: Element::from((file.tree, source_pos)).span,
@@ -238,7 +238,7 @@ ryo_language::fills! {
             let start = usize::try_from(u32::from(span.start)).unwrap_or(0_usize);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(0_usize);
             let sym = Symbol::from(u32::from(owner.dictionaries.intern(words,TextBytes::from(raw.get(start..end).unwrap_or(&[])))));
-            rows.write(FunctionRow { id: CellsService.node_id(file.file, at), name: sym, file: file.file, span });
+            rows.write(FunctionRow { id: ryo_relations::cells::factory::new(Off).node_id(file.file, at), name: sym, file: file.file, span });
         }
         if file.mark_partial {
             rows.partial(ReportText::from("incomplete function scan"), Missing::Any);
@@ -247,19 +247,19 @@ ryo_language::fills! {
 }
 
 /// Keyed filler for `TokenLink` keyed by `Source` and `Target`.
-struct FixtureTokenLink<'a, I> {
-    instruments: &'a I,
+struct FixtureTokenLink<I> {
+    instruments: I,
 }
 ryo_language::fills! {
-    FixtureTokenLink<'_, I> => TokenLink, file<'f>(FixtureFile<'f>) |file, _words, rows| {
+    FixtureTokenLink<I> => TokenLink, file<'f>(FixtureFile<'f>) |file, _words, rows| {
         emit_token_links(file, rows, |_, _| true);
     }
     key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, rows| {
-        let wanted = CellsService.node_position(NodeId::from(u64::from(key)));
+        let wanted = ryo_relations::cells::factory::new(Off).node_position(NodeId::from(u64::from(key)));
         emit_token_links(file, rows, |first, _| first == wanted);
     }
     key(Column::TokenLink(TokenLinkColumn::Target)) |file, _words, key, rows| {
-        let wanted = CellsService.node_position(NodeId::from(u64::from(key)));
+        let wanted = ryo_relations::cells::factory::new(Off).node_position(NodeId::from(u64::from(key)));
         emit_token_links(file, rows, |_, second| second == wanted);
     }
 }
@@ -296,10 +296,11 @@ impl<D: Dictionaries, Q: DiagnosticsServicePort + Clone + Send + Sync + 'static>
 
     compact_methods! {
         fn function(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::filled(&self.functions, file, words, demand, rows)
+            ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort::filled(&mut ryo_language::fills!(@bind &self.functions,rows), file, words, demand)
         }
         fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::filled_keyed(&FixtureTokenLink { instruments: &self.kit }, file, words, demand, rows)
+            let link=FixtureTokenLink{instruments:self.kit.clone()};
+            ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::filled_keyed(&mut ryo_language::fills!(@bind &link,rows),file,words,demand)
         }
         fn syntax_error(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
             for row in self.diagnostics.syntax_error_rows(ryo_tree::tree_read::types::DiagnosticRows::from(file.tree), file.file, words){rows.write(row);}
@@ -354,7 +355,7 @@ impl<D: Dictionaries, Q: DiagnosticsServicePort + Clone + Send + Sync + 'static>
                     .intern(request.words, TextBytes::from(&b"tag"[..]));
                 for &at in &tokens {
                     col_nodes.push(CellWord::from(u64::from(
-                        CellsService.node_id(file.file, at),
+                        ryo_relations::cells::factory::new(Off).node_id(file.file, at),
                     )));
                     col_labels.push(CellWord::from(u64::from(u32::from(label))));
                 }
@@ -421,7 +422,7 @@ impl<
 > WalkServicePort for WalkUseCaseImpl<(&FixtureWalk<D, Q>, &mut Tree, &mut EmptyScratchReader, &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
-        let (provider, tree, (), visit) = &mut self.0;
+        let (provider, tree, _, visit) = &mut self.0;
         if let Some(error) = provider.force_error {
             return Err(error);
         }

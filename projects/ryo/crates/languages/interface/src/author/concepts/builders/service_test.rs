@@ -104,7 +104,7 @@ fn failed_scalar_formatter_preserves_old_property_and_retained_bytes() {
         "later property value must be recorded"
     );
     assert_eq!(
-        <&[u8]>::from(elements.as_ref().engine.decoded_text.as_slice()),
+        elements.as_ref().engine.decoded_text.as_ref(),
         b"17:2342",
         "rolled-back bytes must not remain in retained storage"
     );

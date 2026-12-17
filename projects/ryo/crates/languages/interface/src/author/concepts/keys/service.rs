@@ -176,3 +176,9 @@ impl<Class, Word> Default for RetainedKeyIndex<Class, Word> {
         }
     }
 }
+
+/// Exercise an oversized reservation without allocating an impossible scratch vector.
+#[cfg(test)]
+pub(super) fn reserve_for_test(index:&mut RetainedKeyIndex<Position,u32>,at:Position,digest:KeyDigest,words:Count)->InternedKey{
+    retain_distinct(index,at,digest,words)
+}

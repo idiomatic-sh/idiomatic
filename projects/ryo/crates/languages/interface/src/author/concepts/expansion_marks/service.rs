@@ -2,20 +2,10 @@
 use super::interface::ExpansionMarksServicePort;
 use crate::author::concepts::element_reads::interface::ElementReadsServicePort;
 
-#[cfg(test)]
-use crate::author::concepts::element_reads::types::Elements;
-#[cfg(test)]
-use crate::author::concepts::element_reads::types::{BuilderEngine, DecodedRetention};
 use crate::author::concepts::element_reads::types::{OpenElement, TableBuilder, TableWriting};
-#[cfg(test)]
-use crate::author::types::ByteSlice;
 use instrumentation::{Instruments, PointName};
-#[cfg(test)]
-use ryo_table::table::types::Offset;
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::{ChildOrdinal, Expanded, ExpansionId};
-#[cfg(test)]
-use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedSource};
 
 /// Worker-bound expansion_marks operations.
 pub(super) struct ExpansionMarksService<I, R> {

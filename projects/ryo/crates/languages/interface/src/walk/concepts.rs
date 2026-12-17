@@ -9,3 +9,4 @@ pub mod language;
 pub mod syntax;
 pub mod syntax_read;
 pub mod walk_factory;
+pub mod registrar;
