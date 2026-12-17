@@ -2,17 +2,16 @@
 use super::interface::CseServicePort;
 use crate::cases;
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
-use crate::cases_test::graph as setup;
 use crate::cases_test::lower_fixture;
 use crate::cases_test::lower_fixture::pack_rule;
 use crate::cases_test::prepare;
 use crate::expansion::types::RuleEmit;
-use crate::lower::concepts::cse::service as cse;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::BindingNumber;
 use crate::lower::types::BindingSlice;
 use crate::lower::types::LowerRequest;
 use crate::lower::types::PackPrograms;
+use crate::lower::types::Resolution;
 use crate::lower::types::{LogicalInputs, StepNodes};
 use instrumentation::Off;
 use ryo_operators::compare::types::ExpressionColumn;
@@ -188,6 +187,12 @@ fn projection_widening_preserves_distinct_projection_via_wrapper() {
 
 #[test]
 fn wrapper_projection_maps_aliased_columns_onto_widened_scan() {
+    check(&super::factory::new(
+        Off,
+        crate::lower::concepts::canonical::factory::new(Off),
+    ));
+}
+fn check(owner: &impl CseServicePort) {
     let orig = SelectArguments {
         sources: vec![SelectSource {
             step: StepNumber::from(3_usize),
@@ -207,8 +212,7 @@ fn wrapper_projection_maps_aliased_columns_onto_widened_scan() {
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     };
-    let wrapped = super::factory::new(Off, crate::lower::concepts::canonical::factory::new(Off))
-        .build_wrapper_projection(&orig)
+    let wrapped = Option::<OperatorCall>::from(owner.build_wrapper_projection(&orig))
         .expect("items select must build wrapper");
     let OperatorCall::Select(select) = wrapped else {
         panic!("wrapper must be a Select");
@@ -216,6 +220,9 @@ fn wrapper_projection_maps_aliased_columns_onto_widened_scan() {
     assert_eq!(select.sources.len(), 1);
     assert_eq!(select.sources[0].step, StepNumber::from(0_usize));
     assert!(matches!(select.condition, RowCondition::Every));
+    let mut all = orig;
+    all.columns = SelectedColumns::All;
+    assert_eq!(owner.build_wrapper_projection(&all), Resolution::Unresolved);
 }
 
 #[test]

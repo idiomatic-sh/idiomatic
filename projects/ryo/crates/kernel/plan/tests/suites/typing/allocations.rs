@@ -16,7 +16,7 @@ fn typed_projection_retains_no_results() {
     let _prof = Profiler::builder().testing().build();
     let before = crate::blocks();
     let retained = crate::live_bytes();
-    for _ in 0..64 {
+    for _ in 0_usize..64 {
         let typed = service.check(&query).expect("well-typed projection");
         assert_eq!(typed.headings[0].as_ref(), "file");
         assert_eq!(typed.headings[1].as_ref(), "span");

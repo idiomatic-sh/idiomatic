@@ -2,7 +2,9 @@
 use super::interface::UnfoldServicePort;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::types::{Steps, StepsInner};
+use crate::lower::types::MergeKeys;
 use ryo_plan::lower::types::StepNodes;
+use ryo_relations::catalog::types::RelationLookup;
 
 use crate::cases;
 use crate::cases_test::lower_fixture;
@@ -67,6 +69,16 @@ fn unfold_base_projections_merges_helper_projected_and_direct_syntax_scans() {
 
 #[test]
 fn unfold_base_projections_no_ops_on_empty_steps() {
+    let log = TestEventLog::default();
+    check(
+        &super::factory::new(
+            log.clone(),
+            crate::lower::concepts::canonical::factory::new(log.clone()),
+        ),
+        &log,
+    );
+}
+fn check(owner: &impl UnfoldServicePort, log: &TestEventLog) {
     let mut empty = Steps::from(StepsInner {
         calls: Vec::new(),
         inputs: Vec::new(),
@@ -77,16 +89,12 @@ fn unfold_base_projections_no_ops_on_empty_steps() {
         bases: Vec::new(),
         unwritten: RuleEmit::Unwritten,
         empty_shape: Shape::from(Vec::new()),
-        file_inventory: None,
+        file_inventory: RelationLookup::NotARelation,
     });
-    let log = TestEventLog::default();
-    let owner = super::factory::new(
-        log.clone(),
-        crate::lower::concepts::canonical::factory::new(log.clone()),
-    );
+
     let point = "ryo_plan::lower::concepts::unfold::service::unfold_base_projections";
     assert_eq!(count_enters(&log.events(), point), 0);
-    owner.unfold_base_projections(&mut empty, &[], &[]);
+    owner.unfold_base_projections(&mut empty, &[], &MergeKeys::default());
     assert_eq!(count_enters(&log.events(), point), 1);
     assert_eq!(count_leaves(&log.events(), point), 1);
     assert_eq!(empty.as_ref().calls.len(), 0);

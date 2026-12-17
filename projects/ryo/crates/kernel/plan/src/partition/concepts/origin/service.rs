@@ -1,6 +1,9 @@
 //! Backward node-origin tracing and native child-extent recognition for crossing bounds.
-use super::interface::UnresolvedOrigin;
+
+use crate::lower::types::Resolution;
 use crate::partition::concepts::columns::interface::ColumnsServicePort;
+use crate::partition::types::CrossingKey;
+use ryo_table::table::types::ShapeColumn;
 
 use super::interface::OriginServicePort;
 use crate::expansion::types::BaseUses;
@@ -65,91 +68,8 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginService<I, ColumnsOps
             instruments,
         }
     }
-}
-
-impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginServicePort
-    for OriginService<I, ColumnsOps>
-{
-    fn native_child_extent(
-        &self,
-        steps: &Steps,
-        source: StepNumber,
-    ) -> Result<NodeExtent, UnresolvedOrigin> {
-        self.native_child_extent(steps, source)
-            .ok_or(UnresolvedOrigin)
-    }
-    fn axis_orientation(&self, direction: Direction) -> Result<AxisOrientation, UnresolvedOrigin> {
-        axis_orientation(direction).ok_or(UnresolvedOrigin)
-    }
-    fn union_demands(&self, parts: Vec<NodeDemand>) -> NodeDemand {
-        union_demands(parts)
-    }
-
-    /// Trace the requested column back through joins, projections and axes.
-    fn node_origin(
-        &self,
-        steps: &Steps,
-        local: &[Locality],
-        step: StepNumber,
-        col: ColumnNumber,
-    ) -> Option<NodeDemand> {
-        self.instruments.measure(
-            concat!(module_path!(), stringify!(::node_origin)).into(),
-            || {
-                let mut trace = OriginTrace {
-                    steps,
-                    local,
-                    active: Vec::new(),
-                };
-                self.node_origin_inner(&mut trace, step, col, ORIGIN_DEPTH)
-            },
-        )
-    }
-}
-
-/// Map an axis direction to its hierarchical orientation when ancestor or descendant.
-const fn axis_orientation(direction: Direction) -> Option<AxisOrientation> {
-    match direction {
-        Direction::Ancestor | Direction::NearestAncestor | Direction::Parent => {
-            Some(AxisOrientation::Ancestor)
-        }
-        Direction::Descendant | Direction::Child => Some(AxisOrientation::Descendant),
-        Direction::Deep | Direction::PreviousSibling | Direction::NextSibling => None,
-    }
-}
-
-/// Deduplicate and normalize a union of [`NodeDemand`] parts.
-fn union_demands(parts: Vec<NodeDemand>) -> NodeDemand {
-    let mut seen = Vec::new();
-    for part in parts {
-        match part {
-            NodeDemand::Union(inner) => {
-                for each in inner {
-                    if !seen.contains(&each) {
-                        seen.push(each);
-                    }
-                }
-            }
-            other @ (NodeDemand::Column { .. }
-            | NodeDemand::Children(..)
-            | NodeDemand::Below(..)
-            | NodeDemand::Above(..)) => {
-                if !seen.contains(&other) {
-                    seen.push(other);
-                }
-            }
-        }
-    }
-    if seen.len() == 1 {
-        seen.remove(0)
-    } else {
-        NodeDemand::Union(seen)
-    }
-}
-
-impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginService<I, ColumnsOps> {
     /// Return the native child extent when `source` is a catalog node-table `(parent, child)` base.
-    fn native_child_extent(&self, steps: &Steps, source: StepNumber) -> Option<NodeExtent> {
+    fn detect_child_extent(&self, steps: &Steps, source: StepNumber) -> Option<NodeExtent> {
         if !matches!(
             steps[..].get(usize::from(source)),
             Some(OperatorCall::Base(_))
@@ -190,10 +110,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginService<I, ColumnsOps
         depth: OriginDepth,
     ) -> Option<NodeDemand> {
         let next_depth = step_depth(depth)?;
-        if self
-            .columns
-            .shape_column(&trace.steps[step], col)
-            .ok()
+        if Option::<&ShapeColumn>::from(self.columns.shape_column(&trace.steps[step], col))
             .map(|col_item| col_item.kind)
             != Some(CellKind::Node)
         {
@@ -224,12 +141,10 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginService<I, ColumnsOps
                 .columns
                 .get(col_idx)
                 .and_then(|name| {
-                    self.columns
-                        .find_column_index(
-                            &trace.steps[project.from],
-                            NameText::from(name.as_ref()),
-                        )
-                        .ok()
+                    Option::<ColumnNumber>::from(self.columns.find_column_index(
+                        &trace.steps[project.from],
+                        NameText::from(name.as_ref()),
+                    ))
                 })
                 .and_then(|at| self.node_origin_inner(trace, project.from, at, next_depth))
         } else if let OperatorCall::Extend(extend) = call {
@@ -279,10 +194,11 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginService<I, ColumnsOps
         col: ColumnNumber,
         next_depth: OriginDepth,
     ) -> Option<NodeDemand> {
-        let resolved = self
-            .columns
-            .select_output_column(trace.steps, select, col)
-            .ok()?;
+        let resolved = Option::<ResolvedColumn>::from(self.columns.select_output_column(
+            trace.steps,
+            select,
+            col,
+        ))?;
         if resolved.kind != CellKind::Node {
             return None;
         }
@@ -296,7 +212,7 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginService<I, ColumnsOps
             }
             return self.join_equivalence_origin(trace, select, resolved, &terms, next_depth);
         }
-        if let Some(extent) = self.native_child_extent(trace.steps, src_step) {
+        if let Some(extent) = self.detect_child_extent(trace.steps, src_step) {
             if let Some(child_origin) =
                 self.child_join_origin(trace, select, resolved, &terms, extent, next_depth)
             {
@@ -311,11 +227,12 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginService<I, ColumnsOps
         }
         let mut keys = Vec::new();
         for term in &terms {
-            if let Some(key) = self
-                .columns
-                .symbol_literal_equality(trace.steps, select, term, resolved.source)
-                .ok()
-            {
+            if let Some(key) = Option::<CrossingKey>::from(self.columns.symbol_literal_equality(
+                trace.steps,
+                select,
+                term,
+                resolved.source,
+            )) {
                 keys.push(key);
             }
         }
@@ -342,11 +259,9 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginService<I, ColumnsOps
         let src_is_local = self.columns.locality_at(trace.local, src_step) == Locality::Local;
         let mut fallback_local: Option<NodeDemand> = None;
         for term in terms {
-            let Some(EqualityPair { left, right }) = self
-                .columns
-                .equality_columns(trace.steps, select, term)
-                .ok()
-            else {
+            let Some(EqualityPair { left, right }) = Option::<EqualityPair>::from(
+                self.columns.equality_columns(trace.steps, select, term),
+            ) else {
                 continue;
             };
             if left.kind != CellKind::Node || right.kind != CellKind::Node {
@@ -406,11 +321,9 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginService<I, ColumnsOps
             return None;
         }
         for term in terms {
-            let Some(EqualityPair { left, right }) = self
-                .columns
-                .equality_columns(trace.steps, select, term)
-                .ok()
-            else {
+            let Some(EqualityPair { left, right }) = Option::<EqualityPair>::from(
+                self.columns.equality_columns(trace.steps, select, term),
+            ) else {
                 continue;
             };
             if left.kind != CellKind::Node || right.kind != CellKind::Node {
@@ -448,12 +361,90 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginService<I, ColumnsOps
         if col_idx < self.columns.shape_columns(from_shape).len() {
             return self.node_origin_inner(trace, axis.from, col, next_depth);
         }
-        let id_col = self.columns.find_column_index(from_shape, ID_COLUMN).ok()?;
+        let id_col =
+            Option::<ColumnNumber>::from(self.columns.find_column_index(from_shape, ID_COLUMN))?;
         let reach = self.node_origin_inner(trace, axis.from, id_col, next_depth)?;
-        let extent = self.native_child_extent(trace.steps, axis.relation)?;
+        let extent = self.detect_child_extent(trace.steps, axis.relation)?;
         match axis_orientation(axis.direction)? {
             AxisOrientation::Ancestor => Some(NodeDemand::Above(Box::new(reach), extent)),
             AxisOrientation::Descendant => Some(NodeDemand::Below(Box::new(reach), extent)),
         }
+    }
+}
+
+impl<ColumnsOps: ColumnsServicePort, I: Instruments> OriginServicePort
+    for OriginService<I, ColumnsOps>
+{
+    fn native_child_extent(&self, steps: &Steps, source: StepNumber) -> Resolution<NodeExtent> {
+        self.detect_child_extent(steps, source).into()
+    }
+    fn axis_orientation(&self, direction: Direction) -> Resolution<AxisOrientation> {
+        axis_orientation(direction).into()
+    }
+    fn union_demands(&self, parts: Vec<NodeDemand>) -> NodeDemand {
+        union_demands(parts)
+    }
+
+    /// Trace the requested column back through joins, projections and axes.
+    fn node_origin(
+        &self,
+        steps: &Steps,
+        local: &[Locality],
+        step: StepNumber,
+        col: ColumnNumber,
+    ) -> Resolution<NodeDemand> {
+        self.instruments
+            .measure(
+                concat!(module_path!(), stringify!(::node_origin)).into(),
+                || {
+                    let mut trace = OriginTrace {
+                        steps,
+                        local,
+                        active: Vec::new(),
+                    };
+                    self.node_origin_inner(&mut trace, step, col, ORIGIN_DEPTH)
+                },
+            )
+            .into()
+    }
+}
+
+/// Map an axis direction to its hierarchical orientation when ancestor or descendant.
+const fn axis_orientation(direction: Direction) -> Option<AxisOrientation> {
+    match direction {
+        Direction::Ancestor | Direction::NearestAncestor | Direction::Parent => {
+            Some(AxisOrientation::Ancestor)
+        }
+        Direction::Descendant | Direction::Child => Some(AxisOrientation::Descendant),
+        Direction::Deep | Direction::PreviousSibling | Direction::NextSibling => None,
+    }
+}
+
+/// Deduplicate and normalize a union of [`NodeDemand`] parts.
+fn union_demands(parts: Vec<NodeDemand>) -> NodeDemand {
+    let mut seen = Vec::new();
+    for part in parts {
+        match part {
+            NodeDemand::Union(inner) => {
+                for each in inner {
+                    if !seen.contains(&each) {
+                        seen.push(each);
+                    }
+                }
+            }
+            other @ (NodeDemand::Column { .. }
+            | NodeDemand::Children(..)
+            | NodeDemand::Below(..)
+            | NodeDemand::Above(..)) => {
+                if !seen.contains(&other) {
+                    seen.push(other);
+                }
+            }
+        }
+    }
+    if seen.len() == 1 {
+        seen.remove(0)
+    } else {
+        NodeDemand::Union(seen)
     }
 }

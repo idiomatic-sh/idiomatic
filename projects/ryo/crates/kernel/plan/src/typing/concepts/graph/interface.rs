@@ -8,6 +8,9 @@ use ryo_ryoql::query_tokens::types::StepName;
 /// Infer column types for tree axes and graph traversals.
 pub trait GraphServicePort {
     /// Type `axis`.
+    ///
+    /// # Errors
+    /// Returns a refusal when the axis arguments cannot identify compatible node columns.
     fn type_axis(
         &self,
         state: &TypingState<'_>,
@@ -16,6 +19,9 @@ pub trait GraphServicePort {
     ) -> Result<TypedStep, TypingError>;
 
     /// Type `closure`, `follow`, and `cycles`.
+    ///
+    /// # Errors
+    /// Returns a refusal when the traversal keys do not satisfy the edge schema.
     fn type_edge_walk(
         &self,
         state: &TypingState<'_>,
@@ -25,6 +31,9 @@ pub trait GraphServicePort {
     ) -> Result<TypedStep, TypingError>;
 
     /// Type `ordered-dfs`.
+    ///
+    /// # Errors
+    /// Returns a refusal when the graph keys or traversal order are invalid.
     fn type_ordered_dfs(
         &self,
         state: &TypingState<'_>,
@@ -33,6 +42,9 @@ pub trait GraphServicePort {
     ) -> Result<TypedStep, TypingError>;
 
     /// Type `worklist`.
+    ///
+    /// # Errors
+    /// Returns a refusal when the graph, state and lattice columns are incompatible.
     fn type_worklist(
         &self,
         state: &TypingState<'_>,

@@ -119,7 +119,7 @@ impl<I: Instruments> StateServicePort for StateService<I> {
             OperatorCall::GroupCount(args) => args.from = map(args.from),
             OperatorCall::GroupDigest(args) => args.from = map(args.from),
             OperatorCall::GroupMin(args) | OperatorCall::GroupMax(args) => {
-                args.from = map(args.from)
+                args.from = map(args.from);
             }
             OperatorCall::GroupOrdinal(args) => args.from = map(args.from),
             OperatorCall::Order(args) => args.from = map(args.from),
@@ -227,14 +227,14 @@ impl<I: Instruments> StateServicePort for StateService<I> {
         call: OperatorCall,
         step_inputs: StepInputs,
         admitted_shape: Shape,
-        base_use: Option<BaseUse>,
+        bases: Vec<BaseUse>,
     ) -> StepNumber {
         let step_num = StepNumber::from(expander.steps.as_ref().calls.len());
         let inner = expander.steps.as_mut();
         inner.calls.push(call);
         inner.shapes.push(admitted_shape);
         inner.emitted.push(Presence::Absent);
-        inner.bases.push(base_use.into_iter().collect());
+        inner.bases.push(bases);
         inner.readers.push(Vec::new());
         for &src in &step_inputs.0 {
             if let Some(consumers) = inner.readers.get_mut(usize::from(src))

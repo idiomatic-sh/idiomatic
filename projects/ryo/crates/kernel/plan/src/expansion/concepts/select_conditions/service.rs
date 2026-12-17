@@ -179,10 +179,7 @@ fn lower_operand(
             }
         }
         WrittenOperand::Parameter(name) => {
-            let value = lookup_param(
-                &ParameterName::from(<&str>::from(name.as_ref()).to_owned()),
-                parameters,
-            )?;
+            let value = lookup_param(&ParameterName::from(name.as_ref().to_owned()), parameters)?;
             Ok(constant_to_expr(value))
         }
         WrittenOperand::Text(text) => {
@@ -316,10 +313,9 @@ impl<I: Instruments> SelectConditionsServicePort for SelectConditionsService<I> 
                 let text: &str = step.0.as_ref();
                 Ok(PlanConstant::Text(LiteralText::from(text.to_owned())))
             }
-            ArgumentValue::Parameter(name) => lookup_param(
-                &ParameterName::from(<&str>::from(name.as_ref()).to_owned()),
-                parameters,
-            ),
+            ArgumentValue::Parameter(name) => {
+                lookup_param(&ParameterName::from(name.as_ref().to_owned()), parameters)
+            }
             ArgumentValue::List(items) => {
                 let mut values = Vec::with_capacity(items.len());
                 for item in items {

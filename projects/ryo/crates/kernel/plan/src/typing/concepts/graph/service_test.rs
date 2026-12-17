@@ -35,7 +35,7 @@ fn type_axis_produces_related_column_for_ancestor_axis() {
         let Expression::Select(select) = &step.expression else {
             panic!("expected select");
         };
-        let typed = setup::select(Off.clone())
+        let typed = setup::select(Off)
             .type_select(&state, &step.name, select)
             .expect("select");
         state.steps.push(typed);

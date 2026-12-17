@@ -21,6 +21,7 @@ pub struct MergedNodeKey {
 }
 
 /// Mutable accumulator used while merging worker rules into a logical graph.
+#[derive(Debug)]
 pub struct LogicalBuilder<'p> {
     /// Declared external inputs in first-seen order.
     pub declarations: Vec<OwnedDeclaration>,

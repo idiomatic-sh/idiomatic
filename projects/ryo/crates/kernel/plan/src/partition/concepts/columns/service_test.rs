@@ -30,22 +30,22 @@ fn column_lookup_and_shape_matching_resolve_by_name() {
         },
     ]);
     assert_eq!(
-        setup::columns(Off)
-            .find_column_index(&shape, NameText::from("file"))
-            .ok(),
+        Option::<ColumnNumber>::from(
+            setup::columns(Off).find_column_index(&shape, NameText::from("file"))
+        ),
         Some(ColumnNumber::from(1_u32))
     );
     assert_eq!(
-        setup::columns(Off)
-            .find_column_kind(&shape, NameText::from("id"))
-            .ok(),
+        Option::<CellKind>::from(
+            setup::columns(Off).find_column_kind(&shape, NameText::from("id"))
+        ),
         Some(CellKind::Node)
     );
     assert_eq!(
-        setup::columns(Off)
-            .shape_column(&shape, ColumnNumber::from(0_u32))
-            .ok()
-            .map(|col| col.kind),
+        Option::<&ShapeColumn>::from(
+            setup::columns(Off).shape_column(&shape, ColumnNumber::from(0_u32))
+        )
+        .map(|col| col.kind),
         Some(CellKind::Node)
     );
     assert_eq!(

@@ -14,8 +14,8 @@ fn statement_typing_contract() {
     check(&super::factory::new(
         setup::resolve(Off),
         Off,
-        setup::select(Off.clone()),
-        setup::calls(Off.clone()),
+        setup::select(Off),
+        setup::calls(Off),
         setup::checks(Off),
     ));
 }

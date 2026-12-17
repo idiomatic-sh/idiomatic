@@ -28,7 +28,7 @@ fn unrecorded_merge_retains_no_results() {
     let _prof = Profiler::builder().testing().build();
     let before = crate::blocks();
     let retained = crate::live_bytes();
-    for _ in 0..64 {
+    for _ in 0_usize..64 {
         let bindings = StepNodes::from(service.logical(&plan, &[]));
         assert!(bindings.as_ref().is_empty());
     }

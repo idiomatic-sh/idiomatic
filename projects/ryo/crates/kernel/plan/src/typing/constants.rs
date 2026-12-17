@@ -191,3 +191,15 @@ pub(crate) const OP_UNION: &str = "union";
 pub(crate) const OP_WORDS: &str = "words";
 /// `worklist` operator name.
 pub(crate) const OP_WORKLIST: &str = "worklist";
+
+/// Stable recording name for the check conditions operation.
+pub(crate) const CHECK_CONDITIONS_POINT: &str =
+    "ryo_plan::typing::concepts::conditions::service::check_conditions";
+
+/// Stable recording name for the type replace operation.
+pub(crate) const TYPE_REPLACE_POINT: &str =
+    "ryo_plan::typing::concepts::patterns::service::type_replace";
+
+/// Stable recording name for the run typing operation.
+pub(crate) const RUN_TYPING_POINT: &str =
+    "ryo_plan::typing::concepts::statement_typing::service::run_typing";

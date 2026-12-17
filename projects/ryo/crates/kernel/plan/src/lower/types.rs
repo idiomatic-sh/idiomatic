@@ -26,7 +26,6 @@ use ryo_operators::prepare::types::StepScope;
 use ryo_operators::run::types::StepCount;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
-use ryo_operators::steps::types::StepNumber;
 use ryo_relations::description::types::HostedRelation;
 use ryo_relations::description::types::KindVocabularies;
 use ryo_relations::description::types::RelationName;
@@ -304,7 +303,7 @@ pub enum BindingNodes<'a> {
 }
 
 /// Native keys retained between normalization passes for one pack.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Default, Debug, PartialEq, Eq)]
 pub struct MergeKeys(pub(crate) Vec<Option<NameText<'static>>>);
 
 /// Intermediate owned logical graph built inside [`crate::lower::interface::LowerServicePort::logical`]'s frame.
@@ -371,3 +370,12 @@ pub struct LowerParts<S, X, K, T, P, R> {
 /// Ordered input slices borrowing the nodes in one prepared logical graph.
 #[derive(Debug)]
 pub struct LogicalInputs<'a>(pub(crate) Vec<Vec<PlanInput<'a>>>);
+
+/// A fact the planner can infer from the available schema and expressions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resolution<T> {
+    /// The referenced item has a unique meaning in this scope.
+    Resolved(T),
+    /// No binding is established. Conservative passes must keep the original operation.
+    Unresolved,
+}

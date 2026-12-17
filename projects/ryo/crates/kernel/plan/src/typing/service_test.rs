@@ -7,6 +7,7 @@ use crate::lower::errors::PlanError;
 use crate::lower::errors::WrittenText;
 use crate::lower::interface::LowerServicePort as _;
 use crate::typing::errors::TypingError;
+use crate::typing::types::StepLabel;
 use crate::typing::types::{LocatedFault, NativeEdges, TypedQuery, TypedStep, TypingState};
 use instrumentation::Off;
 use ryo_operators::prepare::types::StepScope;
@@ -325,7 +326,7 @@ impl PartialEq for TypedStep {
 /// A local step with an explicit ordered schema and unrestricted vocabulary.
 pub(super) fn local_step(name: &StepName, columns: &[(&str, CellKind)]) -> TypedStep {
     TypedStep {
-        name: Some(name.clone()),
+        name: StepLabel::Named(name.clone()),
         scope: StepScope::PerFile,
         native_edges: NativeEdges::Other,
         fields: columns

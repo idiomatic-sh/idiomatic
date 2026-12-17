@@ -1,7 +1,8 @@
 //! Shared column lookup, step indexing, and select expression resolution helpers.
 
 use super::interface::ColumnsServicePort;
-use super::interface::UnresolvedColumns;
+use crate::lower::types::Resolution;
+
 use crate::expansion::types::RuleEmit;
 use crate::expansion::types::Steps;
 use crate::partition::concepts::columns::types::{
@@ -64,8 +65,8 @@ impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
         &self,
         step_shape: &'v Shape,
         col: ColumnNumber,
-    ) -> Result<&'v ShapeColumn, UnresolvedColumns> {
-        shape_column(step_shape, col).ok_or(UnresolvedColumns)
+    ) -> Resolution<&'v ShapeColumn> {
+        shape_column(step_shape, col).into()
     }
     fn step_inputs_of<'v>(&self, steps: &'v Steps, step: StepNumber) -> &'v [StepNumber] {
         step_inputs_of(steps, step)
@@ -87,8 +88,8 @@ impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
         steps: &Steps,
         select: &SelectArguments,
         term: &PlanExpression,
-    ) -> Result<EqualityPair, UnresolvedColumns> {
-        equality_columns(steps, select, term).ok_or(UnresolvedColumns)
+    ) -> Resolution<EqualityPair> {
+        equality_columns(steps, select, term).into()
     }
     fn symbol_literal_equality(
         &self,
@@ -96,24 +97,24 @@ impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
         select: &SelectArguments,
         term: &PlanExpression,
         target: Count,
-    ) -> Result<CrossingKey, UnresolvedColumns> {
-        symbol_literal_equality(steps, select, term, target).ok_or(UnresolvedColumns)
+    ) -> Resolution<CrossingKey> {
+        symbol_literal_equality(steps, select, term, target).into()
     }
     fn select_output_column(
         &self,
         steps: &Steps,
         select: &SelectArguments,
         col: ColumnNumber,
-    ) -> Result<ResolvedColumn, UnresolvedColumns> {
-        select_output_column(steps, select, col).ok_or(UnresolvedColumns)
+    ) -> Resolution<ResolvedColumn> {
+        select_output_column(steps, select, col).into()
     }
     fn resolve_select_column(
         &self,
         steps: &Steps,
         select: &SelectArguments,
         col_ref: &ExpressionColumn,
-    ) -> Result<ResolvedColumn, UnresolvedColumns> {
-        resolve_select_column(steps, select, col_ref).ok_or(UnresolvedColumns)
+    ) -> Resolution<ResolvedColumn> {
+        resolve_select_column(steps, select, col_ref).into()
     }
     fn same_column_names(&self, left: &Shape, right: &Shape) -> ShapeMatch {
         same_column_names(left, right)
@@ -122,15 +123,11 @@ impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
         &self,
         step_shape: &Shape,
         name: NameText<'_>,
-    ) -> Result<ColumnNumber, UnresolvedColumns> {
-        find_column_index(step_shape, name).ok_or(UnresolvedColumns)
+    ) -> Resolution<ColumnNumber> {
+        find_column_index(step_shape, name).into()
     }
-    fn find_column_kind(
-        &self,
-        step_shape: &Shape,
-        name: NameText<'_>,
-    ) -> Result<CellKind, UnresolvedColumns> {
-        find_column_kind(step_shape, name).ok_or(UnresolvedColumns)
+    fn find_column_kind(&self, step_shape: &Shape, name: NameText<'_>) -> Resolution<CellKind> {
+        find_column_kind(step_shape, name).into()
     }
 
     /// Propagate final file-subject column backward to crossing inputs.

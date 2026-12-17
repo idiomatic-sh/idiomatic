@@ -20,7 +20,6 @@ use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::prepare::types::StepScope;
 use ryo_operators::prepare::types::SubjectScope;
 use ryo_plan::expansion::types::Steps;
-use ryo_plan::lower::concepts::merge::interface::MergeServicePort;
 use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::LowerRequest;
 use ryo_plan::lower::types::Plan;

@@ -1,5 +1,6 @@
 //! Filter conditions, scalar operand typing, function arity, and closed vocabulary checks.
 use crate::typing::concepts::checks::interface::ChecksServicePort;
+use crate::typing::constants::CHECK_CONDITIONS_POINT;
 
 use super::interface::ConditionTypingServicePort;
 use crate::expansion::constants::TRUTH_WORDS;
@@ -155,6 +156,55 @@ impl<ChecksOps: ChecksServicePort, I: Instruments> ConditionTypingService<I, Che
         }
         Ok(())
     }
+    /// Check closed vocabulary membership for `col = "word"` or `"word" = col`.
+    fn check_closed_word(
+        &self,
+        state: &TypingState<'_>,
+        filter: &Filter,
+        fields: &[ColumnDescription],
+        sides: &[SideColumn<'_>],
+        known_aliases: &[JoinSideAlias<'_>],
+    ) -> Result<(), TypingError> {
+        let (col_ref, word) = match (&filter.left, &filter.right) {
+            (WrittenOperand::Column(col_item), WrittenOperand::Text(text_lit))
+            | (WrittenOperand::Text(text_lit), WrittenOperand::Column(col_item)) => {
+                let text: &str = text_lit.as_ref();
+                (col_item, text)
+            }
+            _ => return Ok(()),
+        };
+        let Ok(column) =
+            self.checks
+                .resolve_col_ref(state.span, col_ref, fields, sides, known_aliases)
+        else {
+            return Ok(());
+        };
+        let Vocabulary::Closed(block) = column.words else {
+            return Ok(());
+        };
+        let Some(closed) = state.closed_words.get(&block) else {
+            return Ok(());
+        };
+        if closed.words.iter().any(|&each| <&str>::from(each) == word) {
+            return Ok(());
+        }
+        let owner: &str = closed.owner.into();
+        let words = closed
+            .words
+            .iter()
+            .map(|&each| <&str>::from(each))
+            .collect::<Vec<_>>()
+            .join(SEP_COMMA_SPACE);
+        let col_name = column.name.as_ref();
+        let article = indefinite_article(ColumnKey(col_name));
+        Err(TypingError::UnknownWord {
+            message: WrittenText::from(format!(
+                "`{word}` is not {} {col_name} of {owner}; the {col_name}s are {words}",
+                article.0
+            )),
+            span: filter.span,
+        })
+    }
 }
 
 impl<ChecksOps: ChecksServicePort, I: Instruments> ConditionTypingServicePort
@@ -172,7 +222,7 @@ impl<ChecksOps: ChecksServicePort, I: Instruments> ConditionTypingServicePort
         if conditions.is_empty() {
             return Ok(());
         }
-        let point = concat!(module_path!(), stringify!(::check_conditions)).into();
+        let point = CHECK_CONDITIONS_POINT.into();
         self.instruments.measure(point, || {
             self.check_branch(state, conditions, fields, sides, known_aliases)
         })
@@ -365,57 +415,5 @@ fn indefinite_article(word: ColumnKey<'_>) -> Article {
         Article(ARTICLE_AN)
     } else {
         Article(ARTICLE_A)
-    }
-}
-
-impl<ChecksOps: ChecksServicePort, I: Instruments> ConditionTypingService<I, ChecksOps> {
-    /// Check closed vocabulary membership for `col = "word"` or `"word" = col`.
-    fn check_closed_word(
-        &self,
-        state: &TypingState<'_>,
-        filter: &Filter,
-        fields: &[ColumnDescription],
-        sides: &[SideColumn<'_>],
-        known_aliases: &[JoinSideAlias<'_>],
-    ) -> Result<(), TypingError> {
-        let (col_ref, word) = match (&filter.left, &filter.right) {
-            (WrittenOperand::Column(col_item), WrittenOperand::Text(text_lit))
-            | (WrittenOperand::Text(text_lit), WrittenOperand::Column(col_item)) => {
-                let text: &str = text_lit.as_ref();
-                (col_item, text)
-            }
-            _ => return Ok(()),
-        };
-        let Ok(column) =
-            self.checks
-                .resolve_col_ref(state.span, col_ref, fields, sides, known_aliases)
-        else {
-            return Ok(());
-        };
-        let Vocabulary::Closed(block) = column.words else {
-            return Ok(());
-        };
-        let Some(closed) = state.closed_words.get(&block) else {
-            return Ok(());
-        };
-        if closed.words.iter().any(|&each| <&str>::from(each) == word) {
-            return Ok(());
-        }
-        let owner: &str = closed.owner.into();
-        let words = closed
-            .words
-            .iter()
-            .map(|&each| <&str>::from(each))
-            .collect::<Vec<_>>()
-            .join(SEP_COMMA_SPACE);
-        let col_name = column.name.as_ref();
-        let article = indefinite_article(ColumnKey(col_name));
-        Err(TypingError::UnknownWord {
-            message: WrittenText::from(format!(
-                "`{word}` is not {} {col_name} of {owner}; the {col_name}s are {words}",
-                article.0
-            )),
-            span: filter.span,
-        })
     }
 }

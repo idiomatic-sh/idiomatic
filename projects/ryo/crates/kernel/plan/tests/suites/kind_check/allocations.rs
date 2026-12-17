@@ -18,9 +18,9 @@ fn no_kind_predicates_retains_no_results() {
     let _prof = Profiler::builder().testing().build();
     let before = crate::blocks();
     let retained = crate::live_bytes();
-    for _ in 0..64 {
+    for _ in 0_usize..64 {
         assert_eq!(service.check(&[], &[], &kinds), KindVerdict::Known);
     }
     assert_eq!(crate::live_bytes(), retained);
-    assert!(crate::blocks() <= before + 64 * 0);
+    assert!(crate::blocks() <= before);
 }

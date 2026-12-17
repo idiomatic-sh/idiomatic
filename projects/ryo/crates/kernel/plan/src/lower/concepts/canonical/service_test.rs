@@ -1,9 +1,8 @@
 //! Unit tests for predicate canonicalization and alpha-equivalence.
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::lower::concepts::canonical::interface::CanonicalServicePort;
-use crate::lower::concepts::canonical::interface::ProjectionColumnsServicePort;
-use crate::lower::concepts::canonical::interface::ScanConditionServicePort;
-use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
+use crate::lower::concepts::canonical::interface::ProjectionColumnsServicePort as _;
+use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort as _;
 use crate::lower::types::ProjectedColumns;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
@@ -241,14 +240,7 @@ fn canonical_contract() {
     check(&super::factory::new(Off));
 }
 
-fn check(
-    service: &(
-         impl SelectNormalizationServicePort
-         + CanonicalServicePort
-         + ProjectionColumnsServicePort
-         + ScanConditionServicePort
-     ),
-) {
+fn check(service: &impl CanonicalServicePort) {
     let alias = SourceAlias::Written(AliasName::from("s".to_owned()));
     let zero = SourceAlias::Written(AliasName::from("$0".to_owned()));
     let step = StepNumber::from(0_usize);

@@ -1,5 +1,7 @@
 //! Resolution of steps, catalog/named/hosted/observation relations, and relation-valued call inputs.
-use super::interface::UnresolvedResolve;
+use crate::lower::types::Resolution;
+use crate::typing::types::StepLabel;
+
 use crate::typing::concepts::checks::interface::ChecksServicePort;
 
 use super::interface::ResolveServicePort;
@@ -67,10 +69,61 @@ impl<ChecksOps: ChecksServicePort, I: Instruments> ResolveServicePort
         call: &Call,
         slot: SlotName,
     ) -> Result<TypedStep, TypingError> {
-        self.call_input(state, call, slot)
+        let arg = self.checks.find_arg(call, slot)?;
+        match &arg.value {
+            ArgumentValue::Text(rel) => {
+                let rel_name: &str = rel.as_ref();
+                resolve_relation_step(state, RelationLookupKey(rel_name), call.span)
+            }
+            ArgumentValue::Step(step) => {
+                if let Ok(found) = find_step(state, step) {
+                    return Ok(found.clone());
+                }
+                let spelling: &str = step.0.as_ref();
+                if state.query.observations.iter().any(|obs| {
+                    let obs_name: &str = obs.name.as_ref();
+                    obs_name == spelling
+                }) {
+                    return resolve_relation_step(state, RelationLookupKey(spelling), call.span);
+                }
+                Err(TypingError::UnknownStep {
+                    name: WrittenText::from(spelling.to_owned()),
+                    span: state.span,
+                })
+            }
+            ArgumentValue::Word(word) => {
+                let spelling: &str = word.as_ref();
+                if let Some(found) = state.steps.iter().rev().find(|step| {
+                    Option::<&StepName>::from(&step.name).is_some_and(|step_name| {
+                        let candidate: &str = step_name.0.as_ref();
+                        candidate == spelling
+                    })
+                }) {
+                    return Ok(found.clone());
+                }
+                if state.query.observations.iter().any(|obs| {
+                    let obs_name: &str = obs.name.as_ref();
+                    obs_name == spelling
+                }) {
+                    return resolve_relation_step(state, RelationLookupKey(spelling), call.span);
+                }
+                Err(TypingError::UnknownStep {
+                    name: WrittenText::from(spelling.to_owned()),
+                    span: state.span,
+                })
+            }
+            ArgumentValue::Number(_)
+            | ArgumentValue::Parameter(_)
+            | ArgumentValue::List(_)
+            | ArgumentValue::Map(_) => {
+                Err(self
+                    .checks
+                    .bad_arg(call, slot, ArgumentFault::ExpectedInput))
+            }
+        }
     }
-    fn step_identity(&self, name: &StepName) -> Result<StepIdentity, UnresolvedResolve> {
-        step_identity(name).ok_or(UnresolvedResolve)
+    fn step_identity(&self, name: &StepName) -> Resolution<StepIdentity> {
+        step_identity(name).into()
     }
 
     /// Resolve a [`QuerySource`] into a [`TypedStep`].
@@ -111,11 +164,10 @@ fn find_step<'s>(
     name: &StepName,
 ) -> Result<&'s TypedStep, TypingError> {
     if let Some(id) = step_identity(name)
-        && let Some(step) = state
-            .steps
-            .iter()
-            .rev()
-            .find(|step| step.name.as_ref().and_then(step_identity) == Some(id))
+        && let Some(step) =
+            state.steps.iter().rev().find(|step| {
+                Option::<&StepName>::from(&step.name).and_then(step_identity) == Some(id)
+            })
     {
         return Ok(step);
     }
@@ -125,7 +177,7 @@ fn find_step<'s>(
         .iter()
         .rev()
         .find(|step| {
-            step.name.as_ref().is_some_and(|step_name| {
+            Option::<&StepName>::from(&step.name).is_some_and(|step_name| {
                 let candidate: &str = step_name.0.as_ref();
                 candidate == spelling
             })
@@ -162,7 +214,7 @@ fn resolve_relation_step(
             })
             .collect();
         return Ok(TypedStep {
-            name: None,
+            name: StepLabel::Input,
             fields,
             scope: StepScope::PerFile,
             native_edges: NativeEdges::Other,
@@ -191,7 +243,7 @@ fn resolve_relation_step(
             })
             .collect();
         return Ok(TypedStep {
-            name: None,
+            name: StepLabel::Input,
             fields,
             scope: obs.scope,
             native_edges: NativeEdges::Other,
@@ -208,68 +260,5 @@ const fn step_identity(name: &StepName) -> Option<StepIdentity> {
     match name.1 {
         StepIdentified::Assigned(id) => Some(id),
         StepIdentified::Unassigned => None,
-    }
-}
-
-impl<ChecksOps: ChecksServicePort, I: Instruments> ResolveService<I, ChecksOps> {
-    /// Resolve a relation-valued call argument into its [`TypedStep`].
-    fn call_input(
-        &self,
-        state: &TypingState<'_>,
-        call: &Call,
-        slot: SlotName,
-    ) -> Result<TypedStep, TypingError> {
-        let arg = self.checks.find_arg(call, slot)?;
-        match &arg.value {
-            ArgumentValue::Text(rel) => {
-                let rel_name: &str = rel.as_ref();
-                resolve_relation_step(state, RelationLookupKey(rel_name), call.span)
-            }
-            ArgumentValue::Step(step) => {
-                if let Ok(found) = find_step(state, step) {
-                    return Ok(found.clone());
-                }
-                let spelling: &str = step.0.as_ref();
-                if state.query.observations.iter().any(|obs| {
-                    let obs_name: &str = obs.name.as_ref();
-                    obs_name == spelling
-                }) {
-                    return resolve_relation_step(state, RelationLookupKey(spelling), call.span);
-                }
-                Err(TypingError::UnknownStep {
-                    name: WrittenText::from(spelling.to_owned()),
-                    span: state.span,
-                })
-            }
-            ArgumentValue::Word(word) => {
-                let spelling: &str = word.as_ref();
-                if let Some(found) = state.steps.iter().rev().find(|step| {
-                    step.name.as_ref().is_some_and(|step_name| {
-                        let candidate: &str = step_name.0.as_ref();
-                        candidate == spelling
-                    })
-                }) {
-                    return Ok(found.clone());
-                }
-                if state.query.observations.iter().any(|obs| {
-                    let obs_name: &str = obs.name.as_ref();
-                    obs_name == spelling
-                }) {
-                    return resolve_relation_step(state, RelationLookupKey(spelling), call.span);
-                }
-                Err(TypingError::UnknownStep {
-                    name: WrittenText::from(spelling.to_owned()),
-                    span: state.span,
-                })
-            }
-            ArgumentValue::Number(_)
-            | ArgumentValue::Parameter(_)
-            | ArgumentValue::List(_)
-            | ArgumentValue::Map(_) => {
-                Err(self
-                    .checks
-                    .bad_arg(call, slot, ArgumentFault::ExpectedInput))
-            }
-        }
     }
 }

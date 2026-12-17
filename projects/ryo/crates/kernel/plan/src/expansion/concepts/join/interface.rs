@@ -9,6 +9,9 @@ use ryo_ryoql::query_syntax::types::Argument;
 /// Pure construction of two-source `Select` calls from `join(...)` sugar arguments.
 pub trait JoinServicePort: Send + Sync {
     /// Construct the two-source [`OperatorCall::Select`] for `join(...)` from lowered step inputs and raw arguments.
+    ///
+    /// # Errors
+    /// Returns a refusal when the join sources, predicates or projection cannot be lowered.
     fn lower_join_select(
         &self,
         join_word: OperatorSpelling<'_>,

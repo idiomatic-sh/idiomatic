@@ -38,7 +38,7 @@ fn check(
     expected: &TestEventLog,
     previous: usize,
 ) {
-    let run = "ryo_plan::statement_typing::service::run_typing";
+    let run = "ryo_plan::typing::concepts::statement_typing::service::run_typing";
     assert_eq!(service.instruments(), expected);
     assert_eq!(count_enters(&expected.events(), run), previous);
     assert_eq!(count_leaves(&expected.events(), run), previous);

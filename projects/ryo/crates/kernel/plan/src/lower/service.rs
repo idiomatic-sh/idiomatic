@@ -5,6 +5,7 @@ use crate::expansion::interface::ExpansionServicePort;
 use crate::expansion::types::ExpandedPack;
 use crate::expansion::types::RuleEmit;
 use crate::expansion::types::RuleRole;
+use crate::expansion::types::Steps;
 use crate::expansion::types::StepsInner;
 use crate::kind_check::interface::KindCheckServicePort;
 use crate::kind_check::types::KindVerdict;
@@ -31,6 +32,7 @@ use crate::lower::types::PackPrograms;
 use crate::lower::types::Plan;
 use crate::lower::types::PlannedRule;
 use crate::lower::types::PreparedLogical;
+use crate::lower::types::Resolution;
 use crate::lower::types::SharedPlanData;
 use crate::lower::types::SplitRuleSteps;
 use crate::lower::types::StepNodes;
@@ -50,6 +52,7 @@ use ryo_operators::prepare::types::LogicalNode;
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
 use ryo_operators::steps::types::StepNumber;
@@ -82,6 +85,7 @@ struct PackFinishInput<'a> {
 pub(super) struct LowerService<S, X, K, T, P, R, I, F, H, J, A, L> {
     /// Collaborators shared throughout a load.
     instruments: I,
+    /// Lowering policies selected by the caller.
     parts: LowerParts<S, X, K, T, P, R>,
     /// Graph rewrites and final assembly.
     stages: LowerStages<F, H, J, A, L>,
@@ -129,16 +133,10 @@ where
             unique_keys,
             skip_observing,
         } = input;
-        let is_observing = |ordinal| {
-            pack.rules.iter().any(|rule| {
-                rule.ordinal == ordinal
-                    && rule.role == RuleRole::Emits
-                    && !rule.context.observations.is_empty()
-            })
-        };
         for failed in &expanded.unplanned {
             if failed.role != RuleRole::Emits
-                || (skip_observing == Presence::Present && is_observing(failed.ordinal))
+                || (skip_observing == Presence::Present
+                    && observation_use(pack, failed.ordinal) == Presence::Present)
             {
                 continue;
             }
@@ -154,7 +152,8 @@ where
 
         for rule in &expanded.rules {
             if rule.role != RuleRole::Emits
-                || (skip_observing == Presence::Present && is_observing(rule.ordinal))
+                || (skip_observing == Presence::Present
+                    && observation_use(pack, rule.ordinal) == Presence::Present)
             {
                 continue;
             }
@@ -329,17 +328,7 @@ where
             );
             self.parts.passes.mark(&mut expanded.steps);
             let unique_keys = merge.normalize_pack(&mut expanded.steps, &plan, &mut shared_data);
-            {
-                let inner = expanded.steps.as_mut();
-                inner.calls.shrink_to_fit();
-                inner.inputs.shrink_to_fit();
-                inner.shapes.shrink_to_fit();
-                inner.bases.shrink_to_fit();
-                if emitting_in_pack > 1_usize {
-                    inner.readers = Vec::new();
-                    inner.emitted = Vec::new();
-                }
-            }
+            compact_pack_storage(&mut expanded.steps, Count::from(emitting_in_pack));
             if request.packs.len() == 1_usize {
                 shared_data = SharedPlanData::default();
             }
@@ -456,12 +445,12 @@ where
                 decl.shape.clone(),
             );
         }
-        for (merged, inputs) in nodes.iter().zip(borrowed_lists) {
+        for (merged, node_inputs) in nodes.iter().zip(borrowed_lists) {
             let _id = self.stages.programs.node(
                 &mut program,
                 LogicalNode {
                     call: merged.call.as_ref(),
-                    inputs: PlanInputList(inputs.as_slice()),
+                    inputs: PlanInputList(node_inputs.as_slice()),
                     scope: merged.scope,
                 },
             );
@@ -552,5 +541,48 @@ impl<'a> From<&'a PreparedLogical<'_>> for LogicalInputs<'a> {
 impl From<PreparedLogical<'_>> for StepNodes {
     fn from(plan: PreparedLogical<'_>) -> Self {
         Self::from(plan.bindings)
+    }
+}
+
+impl<T> From<Option<T>> for Resolution<T> {
+    fn from(value: Option<T>) -> Self {
+        match value {
+            Some(item) => Self::Resolved(item),
+            None => Self::Unresolved,
+        }
+    }
+}
+impl<T> From<Resolution<T>> for Option<T> {
+    fn from(value: Resolution<T>) -> Self {
+        match value {
+            Resolution::Resolved(item) => Some(item),
+            Resolution::Unresolved => None,
+        }
+    }
+}
+
+/// Trim the expanded graph once all pack-wide passes have run.
+fn compact_pack_storage(steps: &mut Steps, emitting_in_pack: Count) {
+    let inner = steps.as_mut();
+    inner.calls.shrink_to_fit();
+    inner.inputs.shrink_to_fit();
+    inner.shapes.shrink_to_fit();
+    inner.bases.shrink_to_fit();
+    if usize::from(emitting_in_pack) > 1_usize {
+        inner.readers = Vec::new();
+        inner.emitted = Vec::new();
+    }
+}
+
+/// Only rules that emit an observation can depend on a refused producer.
+fn observation_use(pack: &PackPrograms, ordinal: RuleOrdinal) -> Presence {
+    if pack.rules.iter().any(|rule| {
+        rule.ordinal == ordinal
+            && rule.role == RuleRole::Emits
+            && !rule.context.observations.is_empty()
+    }) {
+        Presence::Present
+    } else {
+        Presence::Absent
     }
 }

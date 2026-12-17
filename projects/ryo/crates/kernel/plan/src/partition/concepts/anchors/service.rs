@@ -1,5 +1,6 @@
 //! File-anchoring rules and base relation scope checks for rule partitioning.
 use crate::partition::concepts::columns::interface::ColumnsServicePort;
+use ryo_relations::catalog::types::RelationLookup;
 
 use super::interface::AnchorsServicePort;
 use crate::expansion::types::BaseUses;
@@ -66,7 +67,19 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> AnchorsServicePort
         keys: &[ColumnName],
         mode: AnchorMode,
     ) -> AnchorStatus {
-        self.keys_hold(steps, step, keys, mode)
+        let step_shape = &steps[step];
+        let held = keys.iter().any(|name| {
+            Option::<CellKind>::from(
+                self.columns
+                    .find_column_kind(step_shape, NameText::from(name.as_ref())),
+            )
+            .is_some_and(|kind| anchors(mode, kind) == AnchorStatus::Anchored)
+        });
+        if held {
+            AnchorStatus::Anchored
+        } else {
+            AnchorStatus::Free
+        }
     }
     fn edge_keys_hold(
         &self,
@@ -75,7 +88,10 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> AnchorsServicePort
         keys: &EdgeKeys,
         mode: AnchorMode,
     ) -> AnchorStatus {
-        self.edge_keys_hold(steps, step, keys, mode)
+        match keys {
+            EdgeKeys::Unwritten => AnchorStatus::Free,
+            EdgeKeys::Written(names) => self.keys_hold(steps, step, names, mode),
+        }
     }
     fn column_anchored(
         &self,
@@ -84,10 +100,25 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> AnchorsServicePort
         name: NameText<'_>,
         mode: AnchorMode,
     ) -> AnchorStatus {
-        self.column_anchored(steps, step, name, mode)
+        let held = Option::<CellKind>::from(self.columns.find_column_kind(&steps[step], name))
+            .is_some_and(|kind| anchors(mode, kind) == AnchorStatus::Anchored);
+        if held {
+            AnchorStatus::Anchored
+        } else {
+            AnchorStatus::Free
+        }
     }
     fn shape_has_anchor(&self, step_shape: &Shape, mode: AnchorMode) -> AnchorStatus {
-        self.shape_has_anchor(step_shape, mode)
+        let has = self
+            .columns
+            .shape_columns(step_shape)
+            .iter()
+            .any(|col| anchors(mode, col.kind) == AnchorStatus::Anchored);
+        if has {
+            AnchorStatus::Anchored
+        } else {
+            AnchorStatus::Free
+        }
     }
 
     /// Collect distinct project-scoped catalog relations in step encounter order.
@@ -177,7 +208,9 @@ fn all_bases_scope_only(steps: &Steps) -> ScopeOnly {
                     scope: RowScope::Project,
                     ..
                 } => true,
-                BaseUse::Catalog { relation, .. } => file_inventory == Some(*relation),
+                BaseUse::Catalog { relation, .. } => {
+                    file_inventory == RelationLookup::Found(*relation)
+                }
                 BaseUse::Declared(_) | BaseUse::Observation(_) => false,
             };
             if !scope_base {
@@ -202,74 +235,5 @@ fn has_unsliced_host(steps: &Steps, local: &[Locality]) -> UnslicedHost {
         UnslicedHost::Present
     } else {
         UnslicedHost::Absent
-    }
-}
-
-impl<ColumnsOps: ColumnsServicePort, I: Instruments> AnchorsService<I, ColumnsOps> {
-    /// Report whether any named key column on `step` is file-anchored under `mode`.
-    fn keys_hold(
-        &self,
-        steps: &Steps,
-        step: StepNumber,
-        keys: &[ColumnName],
-        mode: AnchorMode,
-    ) -> AnchorStatus {
-        let step_shape = &steps[step];
-        let held = keys.iter().any(|name| {
-            self.columns
-                .find_column_kind(step_shape, NameText::from(name.as_ref()))
-                .ok()
-                .is_some_and(|kind| anchors(mode, kind) == AnchorStatus::Anchored)
-        });
-        if held {
-            AnchorStatus::Anchored
-        } else {
-            AnchorStatus::Free
-        }
-    }
-    /// Report whether written `EdgeKeys` hold a file-anchored column on `step`.
-    fn edge_keys_hold(
-        &self,
-        steps: &Steps,
-        step: StepNumber,
-        keys: &EdgeKeys,
-        mode: AnchorMode,
-    ) -> AnchorStatus {
-        match keys {
-            EdgeKeys::Unwritten => AnchorStatus::Free,
-            EdgeKeys::Written(names) => self.keys_hold(steps, step, names, mode),
-        }
-    }
-    /// Report whether a single named column on `step` is file-anchored under `mode`.
-    fn column_anchored(
-        &self,
-        steps: &Steps,
-        step: StepNumber,
-        name: NameText<'_>,
-        mode: AnchorMode,
-    ) -> AnchorStatus {
-        let held = self
-            .columns
-            .find_column_kind(&steps[step], name)
-            .ok()
-            .is_some_and(|kind| anchors(mode, kind) == AnchorStatus::Anchored);
-        if held {
-            AnchorStatus::Anchored
-        } else {
-            AnchorStatus::Free
-        }
-    }
-    /// Report whether any column in `step_shape` is file-anchored under `mode`.
-    fn shape_has_anchor(&self, step_shape: &Shape, mode: AnchorMode) -> AnchorStatus {
-        let has = self
-            .columns
-            .shape_columns(step_shape)
-            .iter()
-            .any(|col| anchors(mode, col.kind) == AnchorStatus::Anchored);
-        if has {
-            AnchorStatus::Anchored
-        } else {
-            AnchorStatus::Free
-        }
     }
 }

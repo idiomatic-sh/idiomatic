@@ -7,12 +7,13 @@ use ryo_plan::{
     expansion::interface::{ExpandRequest, ExpansionServicePort as _},
     partition::interface::PartitionServicePort as _,
 };
+use ryo_ryoql::parse::types::ParsedModules;
 #[test]
 fn empty_steps() {
     let service = setup::partition(Off);
     let pack = PackPrograms {
         rules: Vec::new(),
-        fragments: Default::default(),
+        fragments: ParsedModules::default(),
     };
     let steps = setup::expansion(setup::relations(Off), setup::operators(Off), Off)
         .expand(ExpandRequest {
@@ -23,5 +24,5 @@ fn empty_steps() {
         })
         .steps;
     let partition = service.cut(&steps, RuleOrdinal::from(0_u32));
-    assert!(partition.as_ref().scopes.is_empty());
+    assert_eq!(partition.as_ref().scopes.len(), 0);
 }

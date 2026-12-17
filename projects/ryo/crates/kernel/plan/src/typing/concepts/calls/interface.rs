@@ -8,6 +8,9 @@ use ryo_ryoql::query_tokens::types::StepName;
 /// Dispatch operator calls and report their output columns.
 pub trait CallsServicePort {
     /// Type an operator [`Call`] statement.
+    ///
+    /// # Errors
+    /// Returns a refusal when the operation or its arguments do not satisfy the input schema.
     fn type_call(
         &self,
         state: &TypingState<'_>,

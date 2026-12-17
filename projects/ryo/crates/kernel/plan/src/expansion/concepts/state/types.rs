@@ -109,7 +109,8 @@ pub struct ProgramScope<'p> {
     pub parameters: HashMap<ParameterName, PlanConstant>,
 }
 
-/// CatalogServicePort, declared, hosted, or bound observation descriptor resolved for a base name.
+/// `CatalogServicePort`, declared, hosted, or bound observation descriptor resolved for a base name.
+#[derive(Debug)]
 pub struct RelationDescriptor {
     /// Relation provenance recorded in `PlanRelation`.
     pub source: RelationSource,
@@ -131,6 +132,7 @@ pub struct ResolvedRelation {
 }
 
 /// Mutable state threaded across one pack expansion.
+#[derive(Debug)]
 pub struct PackExpander<'a> {
     /// Accumulated steps and metadata.
     pub steps: Steps,
@@ -170,6 +172,7 @@ pub enum UnboundStepKind<'a> {
 }
 
 /// Snapshot point for rolling back a deferred observer rule's tentative steps.
+#[derive(Clone, Copy, Debug)]
 pub struct RollbackMark {
     /// Number of steps present before the tentative rule began.
     pub step_count: StepLen,

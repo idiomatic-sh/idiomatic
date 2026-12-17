@@ -4,11 +4,9 @@ use instrumentation::Instruments;
 use instrumentation::Off;
 use ryo_operators::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use ryo_operators::compare::interface::CompareServicePort;
-use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::scalar_bindings::interface::ScalarBindingsServicePort;
-use ryo_operators::scalar_selection;
 use ryo_operators::scalar_selection::interface::ScalarSelectionServicePort;
 use ryo_plan::arguments::interface::ArgumentsServicePort;
 use ryo_plan::deduplication::interface::DeduplicationServicePort;
@@ -166,6 +164,7 @@ pub(crate) fn reader(kit: impl Instruments) -> impl RyoQlSyntaxServicePort {
     ryo_ryoql::ryo_ql_syntax::factory::new(grammar(kit.clone()), kit)
 }
 
+/// Assemble the comparison worker with the selected scalar vocabulary.
 pub(crate) fn compare(
     kit: impl Instruments,
 ) -> impl CompareServicePort
@@ -189,6 +188,7 @@ pub(crate) fn compare(
         kit,
     )
 }
+/// Assemble the calls worker.
 pub(crate) fn calls(kit: impl Instruments) -> impl CallsServicePort {
     ty::calls::factory::new(
         checks(kit.clone()),
@@ -197,113 +197,141 @@ pub(crate) fn calls(kit: impl Instruments) -> impl CallsServicePort {
         graph(kit.clone()),
         grouping(kit.clone()),
         pattern_typing(kit.clone()),
-        reshape(kit.clone()),
+        reshape(kit),
     )
 }
+/// Assemble the checks worker.
 pub(crate) fn checks(kit: impl Instruments) -> impl ChecksServicePort {
-    ty::checks::factory::new(kit.clone())
+    ty::checks::factory::new(kit)
 }
+/// Assemble the condition typing worker.
 pub(crate) fn condition_typing(kit: impl Instruments) -> impl ConditionTypingServicePort {
-    ty::condition_typing::factory::new(checks(kit.clone()), kit.clone())
+    ty::condition_typing::factory::new(checks(kit.clone()), kit)
 }
+/// Assemble the graph traversal checks.
 pub(crate) fn graph(kit: impl Instruments) -> impl GraphServicePort {
-    ty::graph::factory::new(checks(kit.clone()), resolve(kit.clone()), kit.clone())
+    ty::graph::factory::new(checks(kit.clone()), resolve(kit.clone()), kit)
 }
+/// Assemble the grouping worker.
 pub(crate) fn grouping(kit: impl Instruments) -> impl GroupingServicePort {
-    ty::grouping::factory::new(checks(kit.clone()), resolve(kit.clone()), kit.clone())
+    ty::grouping::factory::new(checks(kit.clone()), resolve(kit.clone()), kit)
 }
+/// Assemble the pattern typing worker.
 pub(crate) fn pattern_typing(kit: impl Instruments) -> impl PatternTypingServicePort {
-    ty::pattern_typing::factory::new(checks(kit.clone()), resolve(kit.clone()), kit.clone())
+    ty::pattern_typing::factory::new(checks(kit.clone()), resolve(kit.clone()), kit)
 }
+/// Assemble the reshape worker.
 pub(crate) fn reshape(kit: impl Instruments) -> impl ReshapeServicePort {
-    ty::reshape::factory::new(checks(kit.clone()), resolve(kit.clone()), kit.clone())
+    ty::reshape::factory::new(checks(kit.clone()), resolve(kit.clone()), kit)
 }
+/// Assemble the resolve worker.
 pub(crate) fn resolve(kit: impl Instruments) -> impl ResolveServicePort {
-    ty::resolve::factory::new(checks(kit.clone()), kit.clone())
+    ty::resolve::factory::new(checks(kit.clone()), kit)
 }
+/// Assemble the select worker.
 pub(crate) fn select(kit: impl Instruments) -> impl SelectServicePort {
     ty::select::factory::new(
         checks(kit.clone()),
         kit.clone(),
         resolve(kit.clone()),
-        condition_typing(kit.clone()),
+        condition_typing(kit),
     )
 }
+/// Assemble the statement typing worker.
 pub(crate) fn statement_typing(kit: impl Instruments) -> impl StatementTypingServicePort {
     ryo_plan::statement_typing::factory::new(
         resolve(kit.clone()),
         kit.clone(),
         select(kit.clone()),
         calls(kit.clone()),
-        checks(kit.clone()),
+        checks(kit),
     )
 }
+/// Assemble the anchors worker.
 pub(crate) fn anchors(kit: impl Instruments) -> impl AnchorsServicePort {
-    cut::anchors::factory::new(columns(kit.clone()), kit.clone())
+    cut::anchors::factory::new(columns(kit.clone()), kit)
 }
+/// Assemble the classify worker.
 pub(crate) fn classify(kit: impl Instruments) -> impl ClassifyServicePort {
     cut::classify::factory::new(
         anchors(kit.clone()),
         columns(kit.clone()),
         subtree(kit.clone()),
-        kit.clone(),
+        kit,
     )
 }
+/// Assemble the columns worker.
 pub(crate) fn columns(kit: impl Instruments) -> impl ColumnsServicePort {
-    cut::columns::factory::new(kit.clone())
+    cut::columns::factory::new(kit)
 }
+/// Assemble the crossings worker.
 pub(crate) fn crossings(kit: impl Instruments) -> impl CrossingsServicePort {
     cut::crossings::factory::new(
         anchors(kit.clone()),
         kit.clone(),
         partition_demand(kit.clone()),
         columns(kit.clone()),
-        filters(kit.clone()),
+        filters(kit),
     )
 }
+/// Assemble the filters worker.
 pub(crate) fn filters(kit: impl Instruments) -> impl FiltersServicePort {
-    cut::filters::factory::new(columns(kit.clone()), kit.clone())
+    cut::filters::factory::new(columns(kit.clone()), kit)
 }
+/// Assemble the locality worker.
 pub(crate) fn locality(kit: impl Instruments) -> impl LocalityServicePort {
     cut::locality::factory::new(
         anchors(kit.clone()),
         columns(kit.clone()),
         kit.clone(),
         subtree(kit.clone()),
-        classify(kit.clone()),
+        classify(kit),
     )
 }
+/// Assemble the origin worker.
 pub(crate) fn origin(kit: impl Instruments) -> impl OriginServicePort {
-    cut::origin::factory::new(columns(kit.clone()), kit.clone())
+    cut::origin::factory::new(columns(kit.clone()), kit)
 }
+/// Assemble the partition demand worker.
 pub(crate) fn partition_demand(kit: impl Instruments) -> impl PartitionDemandServicePort {
-    cut::partition_demand::factory::new(columns(kit.clone()), kit.clone(), origin(kit.clone()))
+    cut::partition_demand::factory::new(columns(kit.clone()), kit.clone(), origin(kit))
 }
+/// Assemble the pushdown worker.
 pub(crate) fn pushdown(kit: impl Instruments) -> impl PushdownServicePort {
     cut::pushdown::factory::new(
         ex::state::factory::new(kit.clone()),
         columns(kit.clone()),
         origin(kit.clone()),
         kit.clone(),
-        locality(kit.clone()),
+        locality(kit),
     )
 }
+/// Assemble the subtree worker.
 pub(crate) fn subtree(kit: impl Instruments) -> impl SubtreeServicePort {
-    cut::subtree::factory::new(columns(kit.clone()), kit.clone())
+    cut::subtree::factory::new(columns(kit.clone()), kit)
 }
 
-pub(crate) fn sessions<I: Instruments>(kit: I) -> impl TypingSessionsServicePort<Instruments = I> {
+/// Assemble the sessions worker.
+pub(crate) fn sessions<I>(kit: I) -> impl TypingSessionsServicePort<Instruments = I>
+where
+    I: Instruments,
+{
     ryo_plan::typing_sessions::factory::new(kit.clone(), move || statement_typing(kit.clone()))
 }
-pub(crate) fn typing<I: Instruments>(
+/// Assemble the typing worker.
+pub(crate) fn typing<I>(
     catalog: impl CatalogServicePort + Send + Sync,
     sessions: impl TypingSessionsServicePort<Instruments = I>,
-) -> impl TypingServicePort {
+) -> impl TypingServicePort
+where
+    I: Instruments,
+{
     let description = catalog.description();
     let terms = catalog.terms();
     let kit = sessions.instruments().clone();
     ryo_plan::factory::new(catalog, description, terms, sessions, kit)
 }
+/// Assemble the partition worker.
 pub(crate) fn partition(kit: impl Instruments) -> impl PartitionServicePort {
     ryo_plan::partition::factory::new(
         columns(kit.clone()),
@@ -313,6 +341,7 @@ pub(crate) fn partition(kit: impl Instruments) -> impl PartitionServicePort {
         crossings(kit),
     )
 }
+/// Assemble the axis and select marking passes.
 pub(crate) fn passes(kit: impl Instruments) -> impl PassesServicePort {
     let expressions = plan_expressions::factory::new(kit.clone());
     let analysis = reachability::factory::new(kit.clone(), expressions.clone());
@@ -320,6 +349,7 @@ pub(crate) fn passes(kit: impl Instruments) -> impl PassesServicePort {
     let selects = select_marks::factory::new(kit.clone(), analysis);
     ryo_plan::passes::factory::new(kit, expressions, axes, selects)
 }
+/// Assemble the operator calls worker.
 pub(crate) fn operator_calls(
     arguments: impl ArgumentsServicePort + Clone,
     kit: impl Instruments,
@@ -328,6 +358,7 @@ pub(crate) fn operator_calls(
     let text = ryo_plan::text_ops::factory::new(arguments.clone(), parsers.clone(), kit.clone());
     ryo_plan::operators::factory::new(arguments, parsers, text, kit)
 }
+/// Assemble the expansion worker.
 pub(crate) fn expansion(
     catalog: impl CatalogServicePort + Send + Sync,
     operators: impl OperatorCatalogServicePort + Send + Sync,
@@ -337,6 +368,7 @@ pub(crate) fn expansion(
     let calls = operator_calls(arguments.clone(), kit.clone());
     expand(catalog, operators, arguments, calls, kit)
 }
+/// Assemble the expansion graph with the supplied call builders.
 pub(crate) fn expand(
     catalog: impl CatalogServicePort + Send + Sync,
     operators: impl OperatorCatalogServicePort + Send + Sync,
@@ -358,9 +390,11 @@ pub(crate) fn expand(
     };
     ryo_plan::expansion::factory::new(parts, operators, arguments, calls, kit)
 }
+/// Assemble the reachable-step compactor.
 pub(crate) fn split(kit: impl Instruments) -> impl SplitServicePort + Send + Sync {
     low::split::factory::new(ex::state::factory::new(kit.clone()), kit)
 }
+/// Assemble the worker graph merger.
 pub(crate) fn merge(
     catalog: impl CatalogServicePort + Send + Sync,
     operators: impl OperatorCatalogServicePort + Send + Sync,
@@ -383,6 +417,7 @@ pub(crate) fn merge(
         keys,
     )
 }
+/// Assemble the per-rule rewrite and logical program stages.
 pub(crate) fn stages(
     kit: impl Instruments,
     normalization: impl CanonicalServicePort + Send + Sync,
@@ -401,7 +436,8 @@ pub(crate) fn stages(
         programs: ryo_operators::prepare::concepts::logical_program::factory::new(kit),
     }
 }
-pub(crate) fn lower_parts<P: PassesServicePort, R: PartitionServicePort>(
+/// Assemble the shared lowering policies.
+pub(crate) fn lower_parts<P, R>(
     kit: impl Instruments,
     merge: impl MergeServicePort + Send + Sync,
     passes: P,
@@ -413,7 +449,11 @@ pub(crate) fn lower_parts<P: PassesServicePort, R: PartitionServicePort>(
     impl TypingServicePort,
     P,
     R,
-> {
+>
+where
+    P: PassesServicePort,
+    R: PartitionServicePort,
+{
     LowerParts {
         merge,
         expand: expansion(relations(Off), operators(Off), kit.clone()),
@@ -423,6 +463,7 @@ pub(crate) fn lower_parts<P: PassesServicePort, R: PartitionServicePort>(
         partition,
     }
 }
+/// Assemble the lowerer using the selected policies.
 pub(crate) fn lower_with(
     kit: impl Instruments,
     normalization: impl CanonicalServicePort + Send + Sync + Clone,

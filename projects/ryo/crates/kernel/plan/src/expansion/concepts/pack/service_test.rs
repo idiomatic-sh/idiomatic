@@ -24,6 +24,7 @@ use crate::lower::types::RuleContext;
 use instrumentation::Off;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::steps::types::StepNumber;
+use ryo_relations::catalog::types::RelationLookup;
 
 use ryo_ryoql::parse::types::RuleProgram;
 use ryo_ryoql::query_tokens::types::ObservationName;
@@ -40,7 +41,8 @@ fn expand_pack_inner_expands_rule_and_records_emitted_step() {
         declared: &[],
         bound_observations: &[],
     };
-    let empty = super::factory::new(Off, state::factory::new(Off)).begin_pack(&request, None);
+    let empty = super::factory::new(Off, state::factory::new(Off))
+        .begin_pack(&request, RelationLookup::NotARelation);
     assert_eq!(&empty.steps[..], []);
 
     let ops = setup::operators(Off);
@@ -100,10 +102,12 @@ fn check(service: &impl PackServicePort) {
         bound_observations: &[],
     };
     assert_eq!(
-        service.begin_pack(&request, None).observations_open,
+        service
+            .begin_pack(&request, RelationLookup::NotARelation)
+            .observations_open,
         ObservationVisibility::Closed
     );
-    let mut graph = service.begin_pack(&request, None);
+    let mut graph = service.begin_pack(&request, RelationLookup::NotARelation);
     let mut scope = ProgramScope::default();
     let error = ExpandedFailure::Lowering(PlanLoweringError::UnknownStep(WrittenText::from(
         String::from("n"),
@@ -228,7 +232,7 @@ fn a_refused_producer_cannot_publish_a_resolved_observation() {
             declared: &[],
             bound_observations: &[],
         };
-        let mut graph = service.begin_pack(&request, None);
+        let mut graph = service.begin_pack(&request, RelationLookup::NotARelation);
         let earlier = ObservedOutputKey {
             rule: RuleOrdinal::from(7_u32),
             output: ObservationName::from(String::from("seen-roots")),

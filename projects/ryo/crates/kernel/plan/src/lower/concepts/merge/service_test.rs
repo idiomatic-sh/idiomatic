@@ -68,7 +68,7 @@ fn build_logical_plan_merges_equal_steps_across_bindings() {
                 "equal steps across bindings must share one merged logical node"
             );
         }
-    };
+    }
     assert_eq!(count_enters(&log.events(), point), 1);
     assert_eq!(count_leaves(&log.events(), point), 1);
 }

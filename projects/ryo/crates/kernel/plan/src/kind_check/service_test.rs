@@ -1,10 +1,15 @@
 //! Unit tests for syntax kind vocabulary validation (`domain/plan/tests.tsv` `kind_check` rows).
+use super::interface::KindCheckServicePort;
+use super::types::KindVerdict;
 use crate::cases;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph;
 use crate::cases_test::lower_fixture;
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort;
 use crate::lower::types::LowerRequest;
+use instrumentation::Off;
 use ryo_relations::description::types::KindVocabularies;
 
 #[test]
@@ -166,4 +171,36 @@ fn kind_check_reports_the_first_unrecognized_word_with_one_balanced_entry() {
     assert_eq!(count_enters(&events, "plan.kind_check"), 1);
     assert_eq!(count_leaves(&events, "plan.kind_check"), 1);
     assert_eq!(count_enters(&events, "plan.partition"), 0);
+}
+
+#[test]
+fn vocabulary_controls_acceptance() {
+    check(&super::factory::new(
+        graph::relations(Off),
+        graph::compare(Off),
+        Off,
+    ));
+}
+fn check(service: &impl KindCheckServicePort) {
+    let pack = lower_fixture::single_pack("example", cases::ALPHA_ROOT_QUERY);
+    let expanded =
+        graph::expansion(graph::relations(Off), graph::operators(Off), Off).expand(ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        });
+    let steps = &expanded.steps[..];
+    let mut vocab = cases::sample_kinds();
+    assert_eq!(
+        service.check(steps, &expanded.relations, &vocab),
+        KindVerdict::Known
+    );
+    for language in &mut vocab.0 {
+        language.kinds.clear();
+    }
+    let KindVerdict::Unknown(missing) = service.check(steps, &expanded.relations, &vocab) else {
+        panic!("an empty vocabulary must reject the asked kind")
+    };
+    assert_eq!(missing.word.as_ref(), "alpha-root");
 }

@@ -21,7 +21,7 @@ fn type_replace_accepts_valid_regex_and_refuses_invalid_regex() {
         setup::resolve(log.clone()),
         log.clone(),
     );
-    let point = "ryo_plan::typing::concepts::pattern_typing::service::type_replace";
+    let point = "ryo_plan::typing::concepts::patterns::service::type_replace";
     let ok = cases::check_query(
         "let n = select id, text, file, span from \"syntax-tree\";\n\
          let r = replace(from=n, text=\"text\", pattern=\"a+\", replacement=\"b\", output=\"out\");\n\
@@ -31,7 +31,7 @@ fn type_replace_accepts_valid_regex_and_refuses_invalid_regex() {
     let Expression::Select(select) = &ok.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let first = setup::select(Off.clone())
+    let first = setup::select(Off)
         .type_select(&ok_state, &ok.linked.steps[0].name, select)
         .expect("select");
     ok_state.steps.push(first);
@@ -51,7 +51,7 @@ fn type_replace_accepts_valid_regex_and_refuses_invalid_regex() {
     let Expression::Select(bad_select) = &bad.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let bad_first = setup::select(Off.clone())
+    let bad_first = setup::select(Off)
         .type_select(&bad_state, &bad.linked.steps[0].name, bad_select)
         .expect("select");
     bad_state.steps.push(bad_first);

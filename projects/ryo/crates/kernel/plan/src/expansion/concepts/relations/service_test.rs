@@ -44,6 +44,7 @@ use ryo_operators::operator_catalog::types::SharedRows;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::steps::types::RelationInput;
 use ryo_operators::steps::types::StepNumber;
+use ryo_relations::catalog::types::RelationLookup;
 
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::RelationName;
@@ -113,7 +114,7 @@ fn declared_sources_are_interned_and_unknown_sources_refused() {
     check(&super::factory::new(setup::relations(Off), Off));
 }
 fn check(service: &impl RelationsServicePort) {
-    assert_eq!(service.file_inventory(), Some(Relation::FilesystemFile));
+    check_inventory(service);
     let pack = lower_fixture::single_pack("declared", ALPHA_ROOT_QUERY);
     let declared = DeclaredShape {
         name: RelationName::from(String::from("declared")),
@@ -125,7 +126,8 @@ fn check(service: &impl RelationsServicePort) {
         declared: &[declared],
         bound_observations: &[],
     };
-    let mut graph = pack::factory::new(Off, state::factory::new(Off)).begin_pack(&request, None);
+    let mut graph = pack::factory::new(Off, state::factory::new(Off))
+        .begin_pack(&request, RelationLookup::NotARelation);
     let expected = ResolvedRelation {
         input: RelationInput::from(0_u32),
         base_use: BaseUse::Declared(RelationName::from(String::from("declared"))),
@@ -212,4 +214,10 @@ fn check(service: &impl RelationsServicePort) {
         count: CountMark::Unmarked,
     });
     assert_eq!(service.producer_select(step, &observation.columns), select);
+}
+fn check_inventory(service: &impl RelationsServicePort) {
+    assert_eq!(
+        service.file_inventory(),
+        RelationLookup::Found(Relation::FilesystemFile)
+    );
 }

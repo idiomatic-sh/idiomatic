@@ -1,5 +1,7 @@
 //! Typing for `select`, two-source `join`, and fragment relation contracts.
 use crate::typing::concepts::checks::interface::ChecksServicePort;
+use crate::typing::types::StepLabel;
+use ryo_ryoql::query_tokens::types::StepIdentity;
 
 use super::interface::SelectServicePort;
 use crate::lower::errors::WrittenText;
@@ -84,7 +86,7 @@ impl<
             NativeEdges::Other
         };
         Ok(TypedStep {
-            name: Some(name.clone()),
+            name: StepLabel::Named(name.clone()),
             fields,
             scope: left.scope,
             native_edges,
@@ -186,8 +188,12 @@ impl<
                 Joining::Alone => self.type_single_source(state, name, select, &left),
                 Joining::Joined(join) => {
                     let right = self.sources.resolve_source(state, &join.source)?;
-                    let left_alias = self.checks.alias_text(&select.from.alias).ok();
-                    let right_alias = self.checks.alias_text(&join.source.alias).ok();
+                    let left_alias = Option::<JoinSideAlias<'_>>::from(
+                        self.checks.alias_text(&select.from.alias),
+                    );
+                    let right_alias = Option::<JoinSideAlias<'_>>::from(
+                        self.checks.alias_text(&join.source.alias),
+                    );
                     let mut combined = left.fields.clone();
                     let left_len = combined.len();
                     combined.extend(right.fields.iter().cloned());
@@ -262,7 +268,7 @@ impl<
                         StepScope::CrossFile
                     };
                     Ok(TypedStep {
-                        name: Some(name.clone()),
+                        name: StepLabel::Named(name.clone()),
                         fields,
                         scope,
                         native_edges: NativeEdges::Other,
@@ -336,9 +342,10 @@ impl<
             .steps
             .iter()
             .find_map(|step| {
-                let name = step.name.as_ref()?;
-                (self.sources.step_identity(name).ok() == Some(contract.result))
-                    .then_some(step.fields.as_slice())
+                let name = Option::<&StepName>::from(&step.name)?;
+                (Option::<StepIdentity>::from(self.sources.step_identity(name))
+                    == Some(contract.result))
+                .then_some(step.fields.as_slice())
             })
             .ok_or_else(|| TypingError::FragmentContract {
                 message: WrittenText::from(MSG_RETURNED_STEP_MISSING.to_owned()),

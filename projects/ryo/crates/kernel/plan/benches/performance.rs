@@ -1,5 +1,6 @@
 //! Replay multi-corpus plan lowering and measure each public operation at two input sizes.
 use crate::graph as setup;
+use suites::statement_typing::StatementTypesReplay;
 
 use divan::Divan;
 use ryo_replay::{RecordingKit, ReplayError, Suite};
@@ -42,7 +43,7 @@ use suites::text_ops::TextCallsReplay;
 use suites::typing::{
     AxisTypesReplay, BoundsTypesReplay, CallTypesReplay, CheckTypingReplay, ConditionTypesReplay,
     OutputChecksReplay, ReplaceTypesReplay, ReshapeTypesReplay, SelectTypesReplay,
-    SourceTypesReplay, StatementTypesReplay, TypingReplay,
+    SourceTypesReplay, TypingReplay,
 };
 use suites::typing_sessions::StatementSessionReplay;
 #[path = "../tests/support/typing/builder.rs"]
@@ -165,9 +166,9 @@ fn replay_partition_and_merge(suite: &mut Suite, subject_dir: &Path) -> Result<(
         )
     })?;
     suite.run_corpus_matrix_with::<KeyedDemandReplay, _>(subject_dir, |kit| {
-        fixtures::service(kit.at_point(
-            "ryo_plan::partition::concepts::partition_demand::service::collect_keyed_domains",
-        ))
+        fixtures::service(
+            kit.at_point("ryo_plan::partition::concepts::demand::service::collect_keyed_domains"),
+        )
     })?;
     suite.run_corpus_matrix_with::<NodeOriginReplay, _>(subject_dir, |kit| {
         fixtures::service(
@@ -247,7 +248,7 @@ fn replay_passes_and_typing(suite: &mut Suite, subject_dir: &Path) -> Result<(),
     })?;
     suite.run_corpus_matrix_with::<StatementTypesReplay, _>(subject_dir, |kit| {
         suites::typing::typing_service(
-            kit.at_point("ryo_plan::statement_typing::service::run_typing"),
+            kit.at_point("ryo_plan::typing::concepts::statement_typing::service::run_typing"),
         )
     })?;
     suite.run_corpus_matrix_with::<CallTypesReplay, _>(subject_dir, |kit| {
@@ -257,7 +258,7 @@ fn replay_passes_and_typing(suite: &mut Suite, subject_dir: &Path) -> Result<(),
     })?;
     suite.run_corpus_matrix_with::<ConditionTypesReplay, _>(subject_dir, |kit| {
         suites::typing::typing_service(
-            kit.at_point("ryo_plan::typing::concepts::condition_typing::service::check_conditions"),
+            kit.at_point("ryo_plan::typing::concepts::conditions::service::check_conditions"),
         )
     })?;
     suite.run_corpus_matrix_with::<SourceTypesReplay, _>(subject_dir, |kit| {
@@ -287,7 +288,7 @@ fn replay_passes_and_typing(suite: &mut Suite, subject_dir: &Path) -> Result<(),
     })?;
     suite.run_corpus_matrix_with::<ReplaceTypesReplay, _>(subject_dir, |kit| {
         suites::typing::typing_service(
-            kit.at_point("ryo_plan::typing::concepts::pattern_typing::service::type_replace"),
+            kit.at_point("ryo_plan::typing::concepts::patterns::service::type_replace"),
         )
     })?;
     Ok(())

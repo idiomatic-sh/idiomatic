@@ -11,6 +11,7 @@ use crate::lower::concepts::bases::types::WorkerBaseLookup;
 use crate::lower::constants::EDGES_COLUMNS;
 use crate::lower::constants::PLACES_COLUMNS;
 use crate::lower::constants::TOKEN_LINKS_COLUMNS;
+use crate::lower::types::MergeKeys;
 use crate::lower::types::Plan;
 use crate::lower::types::WorkerRule;
 use instrumentation::Instruments;
@@ -206,7 +207,7 @@ impl AsRef<OperatorCall> for NodeCall<'_> {
 /// Resolve native relation keys and inputs using the injected catalog.
 #[derive(Debug)]
 pub(super) struct BasesService<C, I> {
-    /// CatalogServicePort describing the physical representation of relations.
+    /// `CatalogServicePort` describing the physical representation of relations.
     catalog: C,
     /// Shared with the lowering service.
     instruments: I,
@@ -243,9 +244,9 @@ impl<C: CatalogServicePort, I: Instruments> BasesService<C, I> {
 
 impl<C: CatalogServicePort, I: Instruments> BasesServicePort for BasesService<C, I> {
     /// Look up native unique key column names for each relation in `relations`.
-    fn collect_unique_keys(&self, relations: &[PlanRelation]) -> Vec<Option<NameText<'static>>> {
+    fn collect_unique_keys(&self, relations: &[PlanRelation]) -> MergeKeys {
         let point = concat!(module_path!(), stringify!(::collect_unique_keys)).into();
-        self.instruments.measure(point, || {
+        MergeKeys(self.instruments.measure(point, || {
             relations
                 .iter()
                 .map(|relation| match relation.source {
@@ -263,7 +264,7 @@ impl<C: CatalogServicePort, I: Instruments> BasesServicePort for BasesService<C,
                     | RelationSource::Observation(_) => None,
                 })
                 .collect()
-        })
+        }))
     }
     /// Resolve one `Base(rel_input)` for `worker_rule` into its [`ResolvedWorkerBase`].
     fn resolve_worker_base(

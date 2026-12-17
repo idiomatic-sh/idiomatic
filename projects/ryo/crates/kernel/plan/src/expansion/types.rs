@@ -10,9 +10,9 @@ use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::ObservationBindingId;
 use ryo_operators::prepare::types::RuleOrdinal;
-use ryo_operators::steps::types::RelationInput;
 use ryo_operators::steps::types::StepNumber;
 use ryo_relations::catalog::types::Relation;
+use ryo_relations::catalog::types::RelationLookup;
 use ryo_relations::description::types::RelationName;
 use ryo_ryoql::query_tokens::types::Attribution;
 use ryo_ryoql::query_tokens::types::QuerySpan;
@@ -44,7 +44,7 @@ pub struct StepsInner {
     /// Fallback empty shape returned for an out-of-range step.
     pub empty_shape: Shape,
     /// File-inventory relation resolved through the injected `CatalogServicePort`, if declared.
-    pub file_inventory: Option<Relation>,
+    pub file_inventory: RelationLookup,
 }
 
 /// One pack's expanded steps and the facts read by passes and partition.
@@ -230,14 +230,18 @@ impl AsRef<str> for EmitSubject {
 }
 
 /// Index a step to inspect readers metadata.
+#[derive(Clone, Copy, Debug)]
 pub struct Readers(pub StepNumber);
 
 /// Index a step to inspect emitted metadata.
+#[derive(Clone, Copy, Debug)]
 pub struct Emitted(pub StepNumber);
 
 /// Index a step to inspect bases metadata.
+#[derive(Clone, Copy, Debug)]
 pub struct BaseUses(pub StepNumber);
 /// A shape-preserving update to one step and its input edges.
+#[derive(Debug)]
 pub struct StepReplacement {
     /// Position in the current graph.
     pub step: StepNumber,

@@ -11,3 +11,5 @@ pub(crate) mod passes;
 pub(crate) mod text_ops;
 pub(crate) mod typing;
 pub(crate) mod typing_sessions;
+
+pub(crate) mod statement_typing;

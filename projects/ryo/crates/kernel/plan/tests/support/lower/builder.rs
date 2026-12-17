@@ -1,5 +1,4 @@
 //! Construct worker bindings and comparison rows from lowered plans and intermediate graph steps.
-use crate::graph as setup;
 use crate::prepare;
 use instrumentation::Off;
 use ryo_operators::compare::types::Comparator;

@@ -16,6 +16,7 @@ use ryo_operators::operands::types::StepInputs;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::steps::types::RelationInput;
 use ryo_operators::steps::types::StepNumber;
+use ryo_relations::catalog::types::RelationLookup;
 use ryo_ryoql::parse::types::RuleProgram;
 use ryo_table::table::schema::Shape;
 use std::hash::BuildHasher as _;
@@ -83,7 +84,8 @@ fn check(service: &(impl StateServicePort + Clone)) {
         declared: &[],
         bound_observations: &[],
     };
-    let mut graph = pack::factory::new(Off, service.clone()).begin_pack(&request, None);
+    let mut graph =
+        pack::factory::new(Off, service.clone()).begin_pack(&request, RelationLookup::NotARelation);
     let call = OperatorCall::Base(RelationInput::from(0_u32));
     let hash = StepHash(graph.hasher.hash_one(&call));
     assert_eq!(
@@ -97,7 +99,7 @@ fn check(service: &(impl StateServicePort + Clone)) {
             call.clone(),
             StepInputs(Vec::new()),
             Shape::from(Vec::new()),
-            None
+            Vec::new()
         ),
         StepNumber::from(0_usize)
     );

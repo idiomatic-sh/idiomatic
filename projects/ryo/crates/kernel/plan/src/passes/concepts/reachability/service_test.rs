@@ -64,7 +64,7 @@ fn check(owner: &impl ReachabilityServicePort, log: &TestEventLog) {
     assert_eq!(count_enters(&log.events(), point), 1);
     assert_eq!(count_leaves(&log.events(), point), 1);
     assert_eq!(
-        owner.kept_source(select, JoinTestPolicy::Required),
+        Option::<KeptSource>::from(owner.kept_source(select, JoinTestPolicy::Required)),
         Some(KeptSource::First)
     );
     assert_eq!(

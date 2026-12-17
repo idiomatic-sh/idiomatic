@@ -1,6 +1,7 @@
 //! Crossing column projection and literal-key filter extraction across cross-file readers.
 
 use crate::partition::concepts::columns::interface::ColumnsServicePort;
+use crate::partition::concepts::columns::types::ResolvedColumn;
 
 use super::interface::FiltersServicePort;
 use super::types::CrossingProjection;
@@ -69,38 +70,6 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> FiltersService<I, ColumnsOp
             instruments,
         }
     }
-}
-
-impl<ColumnsOps: ColumnsServicePort, I: Instruments> FiltersServicePort
-    for FiltersService<I, ColumnsOps>
-{
-    /// Inspect the same set of cross-file consumers for projection and literal filters.
-    fn project_crossing(
-        &self,
-        steps: &Steps,
-        rule: RuleOrdinal,
-        source: StepNumber,
-        readers: &[StepNumber],
-    ) -> CrossingProjection {
-        self.instruments.measure(
-            concat!(module_path!(), stringify!(::project_crossing)).into(),
-            || CrossingProjection {
-                columns: self.crossing_columns(steps, rule, source, readers),
-                keys: self.crossing_keys(steps, rule, source, readers),
-            },
-        )
-    }
-}
-
-/// Mark one column slot as used if in bounds.
-fn mark_column(used: &mut [ColumnUsage], col: ColumnNumber) {
-    let idx = usize::try_from(u32::from(col)).unwrap_or(usize::MAX);
-    if let Some(slot) = used.get_mut(idx) {
-        *slot = ColumnUsage::Used;
-    }
-}
-
-impl<ColumnsOps: ColumnsServicePort, I: Instruments> FiltersService<I, ColumnsOps> {
     /// Collect the normalized set of columns cross-file readers inspect on `source`.
     fn crossing_columns(
         &self,
@@ -175,7 +144,9 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> FiltersService<I, ColumnsOp
         used: &mut [ColumnUsage],
     ) -> ReaderColumns {
         for &name in names {
-            let Some(col) = self.columns.find_column_index(source_shape, name).ok() else {
+            let Some(col) =
+                Option::<ColumnNumber>::from(self.columns.find_column_index(source_shape, name))
+            else {
                 return ReaderColumns::RequiresAll;
             };
             mark_column(used, col);
@@ -221,11 +192,9 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> FiltersService<I, ColumnsOp
         while let Some(node) = stack.pop() {
             match node {
                 PlanExpression::Column(col_ref) => {
-                    if let Some(resolved) = self
-                        .columns
-                        .resolve_select_column(steps, select, col_ref)
-                        .ok()
-                        && resolved.source == target
+                    if let Some(resolved) = Option::<ResolvedColumn>::from(
+                        self.columns.resolve_select_column(steps, select, col_ref),
+                    ) && resolved.source == target
                     {
                         mark_column(used, resolved.column);
                     }
@@ -275,9 +244,10 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> FiltersService<I, ColumnsOp
                 }
                 let target = Count::from(alias);
                 let found = terms.iter().find_map(|term| {
-                    self.columns
-                        .symbol_literal_equality(steps, select, term, target)
-                        .ok()
+                    Option::<CrossingKey>::from(
+                        self.columns
+                            .symbol_literal_equality(steps, select, term, target),
+                    )
                 });
                 match found {
                     Some(key) => {
@@ -297,5 +267,34 @@ impl<ColumnsOps: ColumnsServicePort, I: Instruments> FiltersService<I, ColumnsOp
                 text: entry.text,
             })
             .collect()
+    }
+}
+
+impl<ColumnsOps: ColumnsServicePort, I: Instruments> FiltersServicePort
+    for FiltersService<I, ColumnsOps>
+{
+    /// Inspect the same set of cross-file consumers for projection and literal filters.
+    fn project_crossing(
+        &self,
+        steps: &Steps,
+        rule: RuleOrdinal,
+        source: StepNumber,
+        readers: &[StepNumber],
+    ) -> CrossingProjection {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::project_crossing)).into(),
+            || CrossingProjection {
+                columns: self.crossing_columns(steps, rule, source, readers),
+                keys: self.crossing_keys(steps, rule, source, readers),
+            },
+        )
+    }
+}
+
+/// Mark one column slot as used if in bounds.
+fn mark_column(used: &mut [ColumnUsage], col: ColumnNumber) {
+    let idx = usize::try_from(u32::from(col)).unwrap_or(usize::MAX);
+    if let Some(slot) = used.get_mut(idx) {
+        *slot = ColumnUsage::Used;
     }
 }

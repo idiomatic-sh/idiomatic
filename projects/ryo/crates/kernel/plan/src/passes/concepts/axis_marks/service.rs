@@ -375,7 +375,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort> 
                 steps.extend([StepReplacement {
                     step: axis_step,
                     call: OperatorCall::Axis(next),
-                    inputs: inputs,
+                    inputs,
                 }]);
             }
         }
@@ -428,7 +428,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort> 
                     let next_inputs = self.expressions.step_inputs(steps, step_number);
                     steps.extend([StepReplacement {
                         step: step_number,
-                        call: call,
+                        call,
                         inputs: next_inputs,
                     }]);
                 }

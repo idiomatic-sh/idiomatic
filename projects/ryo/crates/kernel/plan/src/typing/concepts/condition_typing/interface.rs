@@ -10,6 +10,9 @@ use ryo_ryoql::query_syntax::types::WrittenOperand;
 /// Validate filters and infer scalar operand kinds.
 pub trait ConditionTypingServicePort {
     /// Type every condition in a `where` clause (preserving `NegatedCondition` on judge).
+    ///
+    /// # Errors
+    /// Returns a refusal when a predicate references an unknown operand or compares incompatible kinds.
     fn check_conditions(
         &self,
         state: &TypingState<'_>,
@@ -20,6 +23,9 @@ pub trait ConditionTypingServicePort {
     ) -> Result<(), TypingError>;
 
     /// Resolve an operand's kind.
+    ///
+    /// # Errors
+    /// Returns a refusal when the operand has no valid type in this scope.
     fn type_operand(
         &self,
         state: &TypingState<'_>,
@@ -30,6 +36,9 @@ pub trait ConditionTypingServicePort {
     ) -> Result<OperandKind, TypingError>;
 
     /// Validate function arity and text-typed arguments.
+    ///
+    /// # Errors
+    /// Returns a refusal when a function or one of its arguments is invalid.
     fn type_applied(
         &self,
         state: &TypingState<'_>,

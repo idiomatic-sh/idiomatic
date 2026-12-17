@@ -20,9 +20,12 @@ use ryo_table::table::types::ShapeColumn;
 
 #[test]
 fn judge_query_accepts_valid_query_and_validates_rule_ids() {
-    let checked = cases::check_query(ALPHA_ROOT_QUERY);
     let log = TestEventLog::default();
-    let owner = super::factory::new(log.clone());
+    check(&super::factory::new(log.clone()), &log);
+}
+fn check(owner: &impl JudgeServicePort, log: &TestEventLog) {
+    let checked = cases::check_query(ALPHA_ROOT_QUERY);
+
     let point = "ryo_plan::lower::concepts::judge::service::build_judge_pack";
     assert_eq!(count_enters(&log.events(), point), 0);
     let judge_pack = owner.build_judge_pack(&checked);

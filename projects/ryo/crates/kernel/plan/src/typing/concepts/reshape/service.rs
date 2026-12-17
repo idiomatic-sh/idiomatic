@@ -1,5 +1,7 @@
 //! Typing for table reshaping operators: `project`, `extend`, `rows`, `rank`, `words`, `prefixes`, `capture`, `subtree-class`.
 use crate::typing::concepts::resolve::interface::ResolveServicePort;
+use crate::typing::types::CallInputs;
+use crate::typing::types::StepLabel;
 
 use crate::typing::concepts::checks::interface::ChecksServicePort;
 
@@ -29,10 +31,8 @@ use ryo_table::table::types::Count;
 /// Derive the output schema for a table reshaping call.
 #[derive(Debug)]
 pub(super) struct ReshapeService<I, ChecksOps, ResolveOps> {
-    /// Selected checks operations.
-    checks: ChecksOps,
-    /// Selected resolve operations.
-    resolve: ResolveOps,
+    /// Shared reference and argument policies.
+    inputs: CallInputs<ChecksOps, ResolveOps>,
 
     /// Shared with the typing service.
     instruments: I,
@@ -44,117 +44,10 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
     /// Bind the query's recorder and direct dependencies.
     pub(super) const fn new(checks: ChecksOps, resolve: ResolveOps, instruments: I) -> Self {
         Self {
-            checks,
-            resolve,
+            inputs: CallInputs { checks, resolve },
             instruments,
         }
     }
-}
-
-impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instruments>
-    ReshapeServicePort for ReshapeService<I, ChecksOps, ResolveOps>
-{
-    /// Type `project`, `extend`, `rows`, `rank`, `words`, `prefixes`, `capture`, `subtree-class`.
-    fn type_reshape(
-        &self,
-        state: &TypingState<'_>,
-        name: &StepName,
-        op: OpName<'_>,
-        call: &Call,
-    ) -> Result<TypedStep, TypingError> {
-        let point = concat!(module_path!(), stringify!(::type_reshape)).into();
-        self.instruments.measure(point, || match op.0 {
-            OP_PROJECT => {
-                let from = self.resolve.call_input(state, call, SlotName(ARG_FROM))?;
-                let col_names = self.checks.arg_words(call, SlotName(ARG_COLUMNS))?;
-                let mut fields = Vec::with_capacity(col_names.len());
-                for col in &col_names {
-                    fields.push(
-                        self.checks
-                            .find_column(&from.fields, ColumnKey(&col.0), call.span)?
-                            .clone(),
-                    );
-                }
-                self.checks
-                    .check_span_only_key(from.scope, &fields, state.span)?;
-                let scope = if from.scope == StepScope::PerFile
-                    && (self.checks.has_file_or_node(&fields) == ColumnPresence::Present
-                        || self.checks.has_span(&fields) == ColumnPresence::Present
-                        || self.checks.has_file_or_node(&from.fields) == ColumnPresence::Absent)
-                {
-                    StepScope::PerFile
-                } else {
-                    StepScope::CrossFile
-                };
-                Ok(TypedStep {
-                    name: Some(name.clone()),
-                    fields,
-                    scope,
-                    native_edges: NativeEdges::Other,
-                })
-            }
-            OP_EXTEND => self.type_extend(state, name, call),
-            OP_ROWS => self.type_rows(state, name, call),
-            OP_RANK => self.type_rank(state, name, call),
-            OP_WORDS => {
-                self.type_text_append(state, name, call, SlotName(ARG_TEXT), SlotName(ARG_WORD))
-            }
-            OP_PREFIXES => {
-                self.type_text_append(state, name, call, SlotName(ARG_TEXT), SlotName(ARG_OUTPUT))
-            }
-            OP_CAPTURE => {
-                let mut from = self.resolve.call_input(state, call, SlotName(ARG_FROM))?;
-                let path_name = self.checks.arg_word(call, SlotName(ARG_PATH))?;
-                let path_col =
-                    self.checks
-                        .find_column(&from.fields, ColumnKey(&path_name.0), call.span)?;
-                if !matches!(path_col.kind, CellKind::Symbol | CellKind::File) {
-                    return Err(self.checks.bad_arg(
-                        call,
-                        SlotName(ARG_PATH),
-                        ArgumentFault::ExpectedTextColumn,
-                    ));
-                }
-                let _pattern = self.checks.arg_word(call, SlotName(ARG_PATTERN))?;
-                for cap in self.checks.arg_words(call, SlotName(ARG_CAPTURES))? {
-                    self.checks
-                        .ensure_new_column(&from.fields, ColumnKey(&cap.0), call.span)?;
-                    from.fields
-                        .push(self.checks.open_col(cap, CellKind::Symbol));
-                }
-                Ok(TypedStep {
-                    name: Some(name.clone()),
-                    fields: from.fields,
-                    scope: from.scope,
-                    native_edges: NativeEdges::Other,
-                })
-            }
-            _ => {
-                let mut from = self.resolve.call_input(state, call, SlotName(ARG_FROM))?;
-                let _rel = self
-                    .resolve
-                    .call_input(state, call, SlotName(ARG_RELATION))?;
-                let _labels = self.resolve.call_input(state, call, SlotName(ARG_LABELS))?;
-                let _leaves = self.resolve.call_input(state, call, SlotName(ARG_LEAVES))?;
-                let output = self.checks.arg_word(call, SlotName(ARG_OUTPUT))?;
-                self.checks
-                    .ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
-                from.fields
-                    .push(self.checks.open_col(output, CellKind::Number));
-                Ok(TypedStep {
-                    name: Some(name.clone()),
-                    fields: from.fields,
-                    scope: StepScope::CrossFile,
-                    native_edges: NativeEdges::Other,
-                })
-            }
-        })
-    }
-}
-
-impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instruments>
-    ReshapeService<I, ChecksOps, ResolveOps>
-{
     /// Type `extend`.
     fn type_extend(
         &self,
@@ -162,10 +55,17 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
         name: &StepName,
         call: &Call,
     ) -> Result<TypedStep, TypingError> {
-        let mut from = self.resolve.call_input(state, call, SlotName(ARG_FROM))?;
-        let ArgumentValue::Map(entries) = &self.checks.find_arg(call, SlotName(ARG_VALUES))?.value
+        let mut from = self
+            .inputs
+            .resolve
+            .call_input(state, call, SlotName(ARG_FROM))?;
+        let ArgumentValue::Map(entries) = &self
+            .inputs
+            .checks
+            .find_arg(call, SlotName(ARG_VALUES))?
+            .value
         else {
-            return Err(self.checks.bad_arg(
+            return Err(self.inputs.checks.bad_arg(
                 call,
                 SlotName(ARG_VALUES),
                 ArgumentFault::ExpectedMap,
@@ -174,8 +74,11 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
         for entry in entries {
             let col_name_str: &str = entry.name.as_ref();
             let col_name = ArgWord(col_name_str.to_owned());
-            self.checks
-                .ensure_new_column(&from.fields, ColumnKey(&col_name.0), call.span)?;
+            self.inputs.checks.ensure_new_column(
+                &from.fields,
+                ColumnKey(&col_name.0),
+                call.span,
+            )?;
             let kind = match &entry.value {
                 ArgumentValue::Number(_) => CellKind::Number,
                 ArgumentValue::Text(_) | ArgumentValue::Word(_) => CellKind::Symbol,
@@ -187,7 +90,7 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
                         .iter()
                         .find(|decl| decl.name.as_ref() == param_name)
                         .ok_or_else(|| {
-                            self.checks.bad_arg(
+                            self.inputs.checks.bad_arg(
                                 call,
                                 SlotName(ARG_VALUES),
                                 ArgumentFault::Undeclared,
@@ -204,17 +107,18 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
                     }
                 }
                 ArgumentValue::Step(_) | ArgumentValue::List(_) | ArgumentValue::Map(_) => {
-                    return Err(self.checks.bad_arg(
+                    return Err(self.inputs.checks.bad_arg(
                         call,
                         SlotName(ARG_VALUES),
                         ArgumentFault::NumbersAndParametersOnly,
                     ));
                 }
             };
-            from.fields.push(self.checks.open_col(col_name, kind));
+            from.fields
+                .push(self.inputs.checks.open_col(col_name, kind));
         }
         Ok(TypedStep {
-            name: Some(name.clone()),
+            name: StepLabel::Named(name.clone()),
             fields: from.fields,
             scope: from.scope,
             native_edges: NativeEdges::Other,
@@ -227,8 +131,8 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
         name: &StepName,
         call: &Call,
     ) -> Result<TypedStep, TypingError> {
-        let col_names = self.checks.arg_words(call, SlotName(ARG_COLUMNS))?;
-        let from_arg = self.checks.find_arg(call, SlotName(ARG_FROM))?;
+        let col_names = self.inputs.checks.arg_words(call, SlotName(ARG_COLUMNS))?;
+        let from_arg = self.inputs.checks.find_arg(call, SlotName(ARG_FROM))?;
         match &from_arg.value {
             ArgumentValue::List(rows) => {
                 for (idx, row) in rows.iter().enumerate() {
@@ -252,11 +156,14 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
                     .iter()
                     .find(|decl| decl.name.as_ref() == param_name)
                     .ok_or_else(|| {
-                        self.checks
-                            .bad_arg(call, SlotName(ARG_FROM), ArgumentFault::Undeclared)
+                        self.inputs.checks.bad_arg(
+                            call,
+                            SlotName(ARG_FROM),
+                            ArgumentFault::Undeclared,
+                        )
                     })?;
                 if declared.kind != ParameterType::Tables {
-                    return Err(self.checks.bad_arg(
+                    return Err(self.inputs.checks.bad_arg(
                         call,
                         SlotName(ARG_FROM),
                         ArgumentFault::ExpectedTables,
@@ -268,7 +175,7 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
             | ArgumentValue::Word(_)
             | ArgumentValue::Step(_)
             | ArgumentValue::Map(_) => {
-                return Err(self.checks.bad_arg(
+                return Err(self.inputs.checks.bad_arg(
                     call,
                     SlotName(ARG_FROM),
                     ArgumentFault::ExpectedRows,
@@ -277,10 +184,10 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
         }
         let fields = col_names
             .into_iter()
-            .map(|col| self.checks.open_col(col, CellKind::Symbol))
+            .map(|col| self.inputs.checks.open_col(col, CellKind::Symbol))
             .collect();
         Ok(TypedStep {
-            name: Some(name.clone()),
+            name: StepLabel::Named(name.clone()),
             fields,
             scope: StepScope::CrossFile,
             native_edges: NativeEdges::Other,
@@ -293,20 +200,24 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
         name: &StepName,
         call: &Call,
     ) -> Result<TypedStep, TypingError> {
-        let mut from = self.resolve.call_input(state, call, SlotName(ARG_FROM))?;
-        let col_name = self.checks.arg_word(call, SlotName(ARG_COLUMN))?;
-        let col = self
-            .checks
-            .find_column(&from.fields, ColumnKey(&col_name.0), call.span)?;
+        let mut from = self
+            .inputs
+            .resolve
+            .call_input(state, call, SlotName(ARG_FROM))?;
+        let col_name = self.inputs.checks.arg_word(call, SlotName(ARG_COLUMN))?;
+        let col =
+            self.inputs
+                .checks
+                .find_column(&from.fields, ColumnKey(&col_name.0), call.span)?;
         if !matches!(col.kind, CellKind::Symbol | CellKind::File) {
-            return Err(self.checks.bad_arg(
+            return Err(self.inputs.checks.bad_arg(
                 call,
                 SlotName(ARG_COLUMN),
                 ArgumentFault::ExpectedTextColumn,
             ));
         }
         if let ArgumentValue::Parameter(param) =
-            &self.checks.find_arg(call, SlotName(ARG_SETS))?.value
+            &self.inputs.checks.find_arg(call, SlotName(ARG_SETS))?.value
         {
             let param_name: &str = param.as_ref();
             let declared = state
@@ -315,24 +226,26 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
                 .iter()
                 .find(|decl| decl.name.as_ref() == param_name)
                 .ok_or_else(|| {
-                    self.checks
+                    self.inputs
+                        .checks
                         .bad_arg(call, SlotName(ARG_SETS), ArgumentFault::Undeclared)
                 })?;
             if declared.kind != ParameterType::TextSets {
-                return Err(self.checks.bad_arg(
+                return Err(self.inputs.checks.bad_arg(
                     call,
                     SlotName(ARG_SETS),
                     ArgumentFault::ExpectedTextSets,
                 ));
             }
         }
-        let output = self.checks.arg_word(call, SlotName(ARG_OUTPUT))?;
-        self.checks
+        let output = self.inputs.checks.arg_word(call, SlotName(ARG_OUTPUT))?;
+        self.inputs
+            .checks
             .ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
         from.fields
-            .push(self.checks.open_col(output, CellKind::Number));
+            .push(self.inputs.checks.open_col(output, CellKind::Number));
         Ok(TypedStep {
-            name: Some(name.clone()),
+            name: StepLabel::Named(name.clone()),
             fields: from.fields,
             scope: from.scope,
             native_edges: NativeEdges::Other,
@@ -347,26 +260,145 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
         input_slot: SlotName,
         output_slot: SlotName,
     ) -> Result<TypedStep, TypingError> {
-        let mut from = self.resolve.call_input(state, call, SlotName(ARG_FROM))?;
-        let text_name = self.checks.arg_word(call, input_slot)?;
-        let text_col = self
-            .checks
-            .find_column(&from.fields, ColumnKey(&text_name.0), call.span)?;
-        if !matches!(text_col.kind, CellKind::Symbol | CellKind::File) {
-            return Err(self
+        let mut from = self
+            .inputs
+            .resolve
+            .call_input(state, call, SlotName(ARG_FROM))?;
+        let text_name = self.inputs.checks.arg_word(call, input_slot)?;
+        let text_col =
+            self.inputs
                 .checks
-                .bad_arg(call, input_slot, ArgumentFault::ExpectedTextColumn));
+                .find_column(&from.fields, ColumnKey(&text_name.0), call.span)?;
+        if !matches!(text_col.kind, CellKind::Symbol | CellKind::File) {
+            return Err(self.inputs.checks.bad_arg(
+                call,
+                input_slot,
+                ArgumentFault::ExpectedTextColumn,
+            ));
         }
-        let output = self.checks.arg_word(call, output_slot)?;
-        self.checks
+        let output = self.inputs.checks.arg_word(call, output_slot)?;
+        self.inputs
+            .checks
             .ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
         from.fields
-            .push(self.checks.open_col(output, CellKind::Symbol));
+            .push(self.inputs.checks.open_col(output, CellKind::Symbol));
         Ok(TypedStep {
-            name: Some(name.clone()),
+            name: StepLabel::Named(name.clone()),
             fields: from.fields,
             scope: from.scope,
             native_edges: NativeEdges::Other,
+        })
+    }
+}
+
+impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instruments>
+    ReshapeServicePort for ReshapeService<I, ChecksOps, ResolveOps>
+{
+    /// Type `project`, `extend`, `rows`, `rank`, `words`, `prefixes`, `capture`, `subtree-class`.
+    fn type_reshape(
+        &self,
+        state: &TypingState<'_>,
+        name: &StepName,
+        op: OpName<'_>,
+        call: &Call,
+    ) -> Result<TypedStep, TypingError> {
+        let checks = &self.inputs.checks;
+        let point = concat!(module_path!(), stringify!(::type_reshape)).into();
+        self.instruments.measure(point, || match op.0 {
+            OP_PROJECT => {
+                let from = self
+                    .inputs
+                    .resolve
+                    .call_input(state, call, SlotName(ARG_FROM))?;
+                let col_names = checks.arg_words(call, SlotName(ARG_COLUMNS))?;
+                let mut fields = Vec::with_capacity(col_names.len());
+                for col in &col_names {
+                    fields.push(
+                        checks
+                            .find_column(&from.fields, ColumnKey(&col.0), call.span)?
+                            .clone(),
+                    );
+                }
+                checks.check_span_only_key(from.scope, &fields, state.span)?;
+                let scope = if from.scope == StepScope::PerFile
+                    && (checks.has_file_or_node(&fields) == ColumnPresence::Present
+                        || checks.has_span(&fields) == ColumnPresence::Present
+                        || checks.has_file_or_node(&from.fields) == ColumnPresence::Absent)
+                {
+                    StepScope::PerFile
+                } else {
+                    StepScope::CrossFile
+                };
+                Ok(TypedStep {
+                    name: StepLabel::Named(name.clone()),
+                    fields,
+                    scope,
+                    native_edges: NativeEdges::Other,
+                })
+            }
+            OP_EXTEND => self.type_extend(state, name, call),
+            OP_ROWS => self.type_rows(state, name, call),
+            OP_RANK => self.type_rank(state, name, call),
+            OP_WORDS => {
+                self.type_text_append(state, name, call, SlotName(ARG_TEXT), SlotName(ARG_WORD))
+            }
+            OP_PREFIXES => {
+                self.type_text_append(state, name, call, SlotName(ARG_TEXT), SlotName(ARG_OUTPUT))
+            }
+            OP_CAPTURE => {
+                let mut from = self
+                    .inputs
+                    .resolve
+                    .call_input(state, call, SlotName(ARG_FROM))?;
+                let path_name = checks.arg_word(call, SlotName(ARG_PATH))?;
+                let path_col =
+                    checks.find_column(&from.fields, ColumnKey(&path_name.0), call.span)?;
+                if !matches!(path_col.kind, CellKind::Symbol | CellKind::File) {
+                    return Err(checks.bad_arg(
+                        call,
+                        SlotName(ARG_PATH),
+                        ArgumentFault::ExpectedTextColumn,
+                    ));
+                }
+                let _pattern = checks.arg_word(call, SlotName(ARG_PATTERN))?;
+                for cap in checks.arg_words(call, SlotName(ARG_CAPTURES))? {
+                    checks.ensure_new_column(&from.fields, ColumnKey(&cap.0), call.span)?;
+                    from.fields.push(checks.open_col(cap, CellKind::Symbol));
+                }
+                Ok(TypedStep {
+                    name: StepLabel::Named(name.clone()),
+                    fields: from.fields,
+                    scope: from.scope,
+                    native_edges: NativeEdges::Other,
+                })
+            }
+            _ => {
+                let mut from = self
+                    .inputs
+                    .resolve
+                    .call_input(state, call, SlotName(ARG_FROM))?;
+                let _rel = self
+                    .inputs
+                    .resolve
+                    .call_input(state, call, SlotName(ARG_RELATION))?;
+                let _labels = self
+                    .inputs
+                    .resolve
+                    .call_input(state, call, SlotName(ARG_LABELS))?;
+                let _leaves = self
+                    .inputs
+                    .resolve
+                    .call_input(state, call, SlotName(ARG_LEAVES))?;
+                let output = checks.arg_word(call, SlotName(ARG_OUTPUT))?;
+                checks.ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
+                from.fields.push(checks.open_col(output, CellKind::Number));
+                Ok(TypedStep {
+                    name: StepLabel::Named(name.clone()),
+                    fields: from.fields,
+                    scope: StepScope::CrossFile,
+                    native_edges: NativeEdges::Other,
+                })
+            }
         })
     }
 }

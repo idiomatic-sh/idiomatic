@@ -1,10 +1,12 @@
 //! Predicate canonicalization and source-alias alpha-normalization for cross-rule CSE.
-use super::types::{
-    ColTextDisjunct, ColTextGroup, ColumnRewrite, ColumnScope, ConstantRank, ExpressionRank,
-    UnwrittenMode,
-};
-use crate::lower::concepts::canonical::interface::CanonicalServicePort;
 
+use super::types::ColTextDisjunct;
+use super::types::ColTextGroup;
+use super::types::ColumnRewrite;
+use super::types::ColumnScope;
+use super::types::UnwrittenMode;
+use super::types::{ConstantRank, ExpressionRank};
+use crate::lower::concepts::canonical::interface::CanonicalServicePort;
 use crate::lower::concepts::canonical::interface::ProjectionColumnsServicePort;
 use crate::lower::concepts::canonical::interface::ScanConditionServicePort;
 use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
@@ -13,7 +15,6 @@ use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_operators::compare::types::AliasName;
 use ryo_operators::compare::types::Comparator;
-use ryo_operators::compare::types::ConstantEntry;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::ExpressionPair;
 use ryo_operators::compare::types::FunctionCall;
@@ -34,6 +35,7 @@ use ryo_table::table::types::Count;
 use ryo_table::table::types::ShapeColumn;
 use ryo_tree::tree_read::types::Presence;
 use std::cmp::Ordering;
+mod ordering;
 
 /// Canonical alias string assigned to source `index` during alpha-normalization.
 fn canonical_alias(index: Count) -> SourceAlias {
@@ -98,101 +100,6 @@ fn is_pure_expr(expr: &PlanExpression) -> Presence {
     }
 }
 
-/// Deterministic total ordering over [`SourceAlias`].
-fn cmp_alias(left: &SourceAlias, right: &SourceAlias) -> Ordering {
-    match (left, right) {
-        (SourceAlias::Unwritten, SourceAlias::Unwritten) => Ordering::Equal,
-        (SourceAlias::Unwritten, SourceAlias::Written(_)) => Ordering::Less,
-        (SourceAlias::Written(_), SourceAlias::Unwritten) => Ordering::Greater,
-        (SourceAlias::Written(lhs), SourceAlias::Written(rhs)) => lhs.as_ref().cmp(rhs.as_ref()),
-    }
-}
-
-/// Deterministic total ordering over [`ExpressionColumn`].
-fn cmp_col(left: &ExpressionColumn, right: &ExpressionColumn) -> Ordering {
-    cmp_alias(&left.alias, &right.alias)
-        .then_with(|| left.column.as_ref().cmp(right.column.as_ref()))
-}
-
-/// Deterministic total ordering over [`PlanNumber`].
-fn cmp_number(left: PlanNumber, right: PlanNumber) -> Ordering {
-    match (left, right) {
-        (PlanNumber::Whole(lhs), PlanNumber::Whole(rhs)) => lhs.cmp(&rhs),
-        (PlanNumber::Whole(_), PlanNumber::Fraction(_)) => Ordering::Less,
-        (PlanNumber::Fraction(_), PlanNumber::Whole(_)) => Ordering::Greater,
-        (PlanNumber::Fraction(lhs), PlanNumber::Fraction(rhs)) => lhs.cmp(&rhs),
-    }
-}
-
-/// Deterministic total ordering over [`ConstantEntry`].
-fn cmp_const_entry(left: &ConstantEntry, right: &ConstantEntry) -> Ordering {
-    left.key
-        .as_ref()
-        .cmp(right.key.as_ref())
-        .then_with(|| cmp_constant(&left.value, &right.value))
-}
-
-/// Deterministic total ordering over [`PlanConstant`].
-fn cmp_constant(left: &PlanConstant, right: &PlanConstant) -> Ordering {
-    ConstantRank::from(left)
-        .cmp(&ConstantRank::from(right))
-        .then_with(|| match (left, right) {
-            (PlanConstant::Number(lhs), PlanConstant::Number(rhs)) => cmp_number(*lhs, *rhs),
-            (PlanConstant::Text(lhs), PlanConstant::Text(rhs)) => lhs.as_ref().cmp(rhs.as_ref()),
-            (PlanConstant::List(lhs), PlanConstant::List(rhs)) => lhs
-                .iter()
-                .zip(rhs.iter())
-                .map(|(first, second)| cmp_constant(first, second))
-                .find(|ord| *ord != Ordering::Equal)
-                .unwrap_or_else(|| lhs.len().cmp(&rhs.len())),
-            (PlanConstant::Map(lhs), PlanConstant::Map(rhs)) => lhs
-                .iter()
-                .zip(rhs.iter())
-                .map(|(first, second)| cmp_const_entry(first, second))
-                .find(|ord| *ord != Ordering::Equal)
-                .unwrap_or_else(|| lhs.len().cmp(&rhs.len())),
-            _ => Ordering::Equal,
-        })
-}
-
-/// Compare expression lists by their first difference, then by length.
-fn cmp_exprs(left: &[PlanExpression], right: &[PlanExpression]) -> Ordering {
-    left.iter()
-        .zip(right)
-        .map(|(lhs, rhs)| cmp_expr(lhs, rhs))
-        .find(|ord| *ord != Ordering::Equal)
-        .unwrap_or_else(|| left.len().cmp(&right.len()))
-}
-
-/// Deterministic total ordering over [`PlanExpression`].
-fn cmp_expr(left: &PlanExpression, right: &PlanExpression) -> Ordering {
-    ExpressionRank::from(left)
-        .cmp(&ExpressionRank::from(right))
-        .then_with(|| match (left, right) {
-            (PlanExpression::Column(lhs), PlanExpression::Column(rhs)) => cmp_col(lhs, rhs),
-            (PlanExpression::Literal(lhs), PlanExpression::Literal(rhs)) => cmp_constant(lhs, rhs),
-            (PlanExpression::Number(lhs), PlanExpression::Number(rhs)) => cmp_number(*lhs, *rhs),
-            (PlanExpression::List(lhs), PlanExpression::List(rhs)) => cmp_exprs(lhs, rhs),
-            (PlanExpression::Compare(lhs), PlanExpression::Compare(rhs)) => lhs
-                .comparator
-                .cmp(&rhs.comparator)
-                .then_with(|| cmp_expr(&lhs.left, &rhs.left))
-                .then_with(|| cmp_expr(&lhs.right, &rhs.right)),
-            (PlanExpression::In(lhs), PlanExpression::In(rhs))
-            | (PlanExpression::NotIn(lhs), PlanExpression::NotIn(rhs))
-            | (PlanExpression::And(lhs), PlanExpression::And(rhs))
-            | (PlanExpression::Or(lhs), PlanExpression::Or(rhs)) => {
-                cmp_expr(&lhs.left, &rhs.left).then_with(|| cmp_expr(&lhs.right, &rhs.right))
-            }
-            (PlanExpression::Call(lhs), PlanExpression::Call(rhs)) => lhs
-                .function
-                .cmp(&rhs.function)
-                .then_with(|| cmp_exprs(&lhs.arguments, &rhs.arguments)),
-            (PlanExpression::Not(lhs), PlanExpression::Not(rhs)) => cmp_expr(lhs, rhs),
-            _ => Ordering::Equal,
-        })
-}
-
 /// Sort only homogeneous text and whole-number memberships.
 fn canonicalize_membership_list(mut items: Vec<PlanExpression>) -> Vec<PlanExpression> {
     if items
@@ -202,7 +109,7 @@ fn canonicalize_membership_list(mut items: Vec<PlanExpression>) -> Vec<PlanExpre
             .iter()
             .all(|item| matches!(item, PlanExpression::Number(PlanNumber::Whole(_))))
     {
-        items.sort_by(cmp_expr);
+        items.sort_by(ordering::cmp_expr);
         items.dedup();
     }
     items
@@ -338,7 +245,7 @@ fn canonicalize_pure_or(disjuncts: Vec<PlanExpression>) -> PlanExpression {
         }
     }
 
-    rebuilt.sort_by(cmp_expr);
+    rebuilt.sort_by(ordering::cmp_expr);
     rebuilt.dedup();
     fold_left_or(rebuilt)
 }
@@ -403,7 +310,7 @@ fn canonicalize_expr(expr: &PlanExpression) -> PlanExpression {
                     && is_constant_expr(&right) == Presence::Absent)
                     || (matches!(left, PlanExpression::Column(_))
                         && matches!(right, PlanExpression::Column(_))
-                        && cmp_expr(&left, &right) == Ordering::Greater);
+                        && ordering::cmp_expr(&left, &right) == Ordering::Greater);
                 if swap {
                     std::mem::swap(&mut left, &mut right);
                 }
@@ -450,7 +357,7 @@ fn canonicalize_expr(expr: &PlanExpression) -> PlanExpression {
                     pure_run.push(item);
                 } else {
                     if !pure_run.is_empty() {
-                        pure_run.sort_by(cmp_expr);
+                        pure_run.sort_by(ordering::cmp_expr);
                         pure_run.dedup();
                         out.append(&mut pure_run);
                     }
@@ -458,7 +365,7 @@ fn canonicalize_expr(expr: &PlanExpression) -> PlanExpression {
                 }
             }
             if !pure_run.is_empty() {
-                pure_run.sort_by(cmp_expr);
+                pure_run.sort_by(ordering::cmp_expr);
                 pure_run.dedup();
                 out.append(&mut pure_run);
             }
@@ -795,5 +702,35 @@ impl<I: Instruments> ScanConditionServicePort for CanonicalService<I> {
                 &ColumnRewrite::Single(alias, canonical, UnwrittenMode::NormalizeForKey),
             ))
         }
+    }
+}
+
+impl From<&PlanConstant> for ConstantRank {
+    fn from(constant: &PlanConstant) -> Self {
+        ConstantRank(match constant {
+            PlanConstant::Absent => 0_u8,
+            PlanConstant::Number(_) => 1_u8,
+            PlanConstant::Text(_) => 2_u8,
+            PlanConstant::List(_) => 3_u8,
+            PlanConstant::Map(_) => 4_u8,
+        })
+    }
+}
+
+impl From<&PlanExpression> for ExpressionRank {
+    fn from(expr: &PlanExpression) -> Self {
+        ExpressionRank(match expr {
+            PlanExpression::Column(_) => 0_u8,
+            PlanExpression::Literal(_) => 1_u8,
+            PlanExpression::Number(_) => 2_u8,
+            PlanExpression::List(_) => 3_u8,
+            PlanExpression::Compare(_) => 4_u8,
+            PlanExpression::In(_) => 5_u8,
+            PlanExpression::NotIn(_) => 6_u8,
+            PlanExpression::Call(_) => 7_u8,
+            PlanExpression::Not(_) => 8_u8,
+            PlanExpression::And(_) => 9_u8,
+            PlanExpression::Or(_) => 10_u8,
+        })
     }
 }

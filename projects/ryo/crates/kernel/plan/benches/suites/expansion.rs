@@ -254,7 +254,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for PackOutp
         let mut found = Vec::new();
         if let ([rule], []) = (actual.rules.as_slice(), actual.unplanned.as_slice())
             && let RuleEmit::Written(emit) = &rule.emit
-            && &actual.steps[rule.ordinal] == &rule.emit
+            && actual.steps[rule.ordinal] == rule.emit
         {
             let keys = emit
                 .key

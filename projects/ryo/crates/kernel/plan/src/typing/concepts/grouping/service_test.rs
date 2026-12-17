@@ -35,7 +35,7 @@ fn typing_operators_validates_group_count_and_span_bounds() {
     let Expression::Select(select) = &checked.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let first = setup::select(Off.clone())
+    let first = setup::select(Off)
         .type_select(&state, &checked.linked.steps[0].name, select)
         .expect("select");
     state.steps.push(first);

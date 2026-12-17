@@ -26,7 +26,6 @@ use ryo_plan::arguments::types::OperatorSpelling;
 use ryo_plan::captures::interface::CapturesServicePort;
 use ryo_plan::deduplication::interface::DeduplicationServicePort;
 use ryo_plan::expansion::interface::ExpansionServicePort;
-use ryo_plan::lower::concepts::merge::interface::MergeServicePort;
 use ryo_plan::lower::errors::PlanLoweringError;
 use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::operators::interface::OperatorsServicePort;
@@ -95,6 +94,7 @@ pub(crate) struct PackInput<X> {
     pub(crate) inputs: CorpusInputs,
 }
 
+/// Assemble the production lowering graph for replay.
 pub(crate) fn service(kit: impl Instruments) -> impl LowerServicePort {
     setup::lower_with(
         kit.clone(),

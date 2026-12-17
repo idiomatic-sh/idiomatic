@@ -295,14 +295,10 @@ impl<C: CatalogServicePort + Send + Sync, I: Instruments> RelationsServicePort
             count: CountMark::Unmarked,
         })
     }
-    fn file_inventory(&self) -> Option<Relation> {
-        if let RelationLookup::Found(rel) = self.catalog.relation_named(NameRef::from(
+    fn file_inventory(&self) -> RelationLookup {
+        self.catalog.relation_named(NameRef::from(
             crate::partition::constants::FILE_INVENTORY_NAME,
-        )) {
-            Some(rel)
-        } else {
-            None
-        }
+        ))
     }
     fn resolve_relation(
         &self,

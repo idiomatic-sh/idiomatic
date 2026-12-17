@@ -97,7 +97,10 @@ fn plan_error_formats_and_matches_every_variant() {
             }
         }
     }
+}
 
+#[test]
+fn lowering_errors_preserve_names_and_display_messages() {
     let lowering_variants = [
         (
             PlanLoweringError::UnknownParameter(WrittenText::from(String::from("p"))),
@@ -120,6 +123,14 @@ fn plan_error_formats_and_matches_every_variant() {
             "unplanned query computed column without a name",
         ),
     ];
+    let PlanLoweringError::UnknownParameter(parameter) = &lowering_variants[0].0 else {
+        panic!("expected parameter fault")
+    };
+    assert_eq!(parameter.as_ref(), "p");
+    let PlanLoweringError::UnknownFragment(fragment) = &lowering_variants[2].0 else {
+        panic!("expected fragment fault")
+    };
+    assert_eq!(fragment.as_ref(), "f");
     for (reason, expected) in lowering_variants {
         assert_eq!(PlanError::Unplanned(reason).to_string(), expected);
     }

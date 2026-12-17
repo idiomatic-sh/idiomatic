@@ -4,7 +4,6 @@ use super::interface::SplitServicePort;
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::cases_test::graph as setup;
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
-use crate::lower::concepts::split::service as split;
 
 use crate::cases_test::lower_fixture;
 use crate::cases_test::lower_fixture::pack_rule;
@@ -16,6 +15,16 @@ use ryo_operators::steps::types::StepNumber;
 
 #[test]
 fn split_extracts_only_reachable_steps_for_target_rule() {
+    let log = TestEventLog::default();
+    check(
+        &super::factory::new(
+            crate::expansion::concepts::state::factory::new(log.clone()),
+            log.clone(),
+        ),
+        &log,
+    );
+}
+fn check(owner: &impl SplitServicePort, log: &TestEventLog) {
     let pack = PackPrograms {
         rules: vec![
             pack_rule(0, "rule-a", ALPHA_ROOT_QUERY),
@@ -35,17 +44,12 @@ fn split_extracts_only_reachable_steps_for_target_rule() {
         bound_observations: &[],
     });
     let rule_b = &expanded.rules[1];
-    let split =
-        setup::split(Off).split_rule_steps(&expanded.steps, RuleOrdinal::from(1_u32), &rule_b.emit);
+    let split = owner.split_rule_steps(&expanded.steps, RuleOrdinal::from(1_u32), &rule_b.emit);
     assert!(split.steps[..].len() < expanded.steps[..].len());
     let RuleEmit::Written(written) = split.emit else {
         panic!("expected written emit");
     };
-    let log = TestEventLog::default();
-    let owner = super::factory::new(
-        crate::expansion::concepts::state::factory::new(log.clone()),
-        log.clone(),
-    );
+
     let point = "ryo_plan::lower::concepts::split::service::count_reachable_steps";
     assert_eq!(count_enters(&log.events(), point), 0);
     let count = owner.count_reachable_steps(&split.steps, written.step);

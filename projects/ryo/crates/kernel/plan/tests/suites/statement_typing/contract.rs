@@ -2,7 +2,6 @@
 use crate::graph;
 use instrumentation::Off;
 use ryo_plan::typing::interface::TypingServicePort as _;
-use ryo_plan::typing_sessions::interface::TypingSessionsServicePort as _;
 #[test]
 fn selected_statements() {
     let query = crate::inputs::sample_query();

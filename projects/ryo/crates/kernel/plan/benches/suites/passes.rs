@@ -19,7 +19,6 @@ use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::expansion::types::Readers;
 use ryo_plan::expansion::types::Steps;
-use ryo_plan::lower::concepts::merge::interface::MergeServicePort;
 use ryo_plan::lower::interface::LowerServicePort as _;
 use ryo_plan::lower::types::LowerRequest;
 use ryo_plan::partition::interface::PartitionServicePort;

@@ -1,6 +1,7 @@
 //! Shared column lookup, step indexing, and select expression resolution helpers.
 
 use crate::expansion::types::Steps;
+use crate::lower::types::Resolution;
 use crate::partition::concepts::columns::types::Constantness;
 use crate::partition::concepts::columns::types::EqualityPair;
 use crate::partition::concepts::columns::types::Locality;
@@ -32,7 +33,7 @@ pub trait ColumnsServicePort: Send + Sync {
         &self,
         step_shape: &'v Shape,
         col: ColumnNumber,
-    ) -> Result<&'v ShapeColumn, UnresolvedColumns>;
+    ) -> Resolution<&'v ShapeColumn>;
     /// Borrow the direct input steps of `step`.
     fn step_inputs_of<'v>(&self, steps: &'v Steps, step: StepNumber) -> &'v [StepNumber];
     /// Read a step's locality classification without indexing panic.
@@ -49,7 +50,7 @@ pub trait ColumnsServicePort: Send + Sync {
         steps: &Steps,
         select: &SelectArguments,
         term: &PlanExpression,
-    ) -> Result<EqualityPair, UnresolvedColumns>;
+    ) -> Resolution<EqualityPair>;
     /// Match `col = "text"` or `"text" = col` for a symbol column on source slot `target`.
     fn symbol_literal_equality(
         &self,
@@ -57,35 +58,28 @@ pub trait ColumnsServicePort: Send + Sync {
         select: &SelectArguments,
         term: &PlanExpression,
         target: Count,
-    ) -> Result<CrossingKey, UnresolvedColumns>;
+    ) -> Resolution<CrossingKey>;
     /// Resolve a select's `col` output column if it directly copies a source column.
     fn select_output_column(
         &self,
         steps: &Steps,
         select: &SelectArguments,
         col: ColumnNumber,
-    ) -> Result<ResolvedColumn, UnresolvedColumns>;
+    ) -> Resolution<ResolvedColumn>;
     /// Resolve an [`ExpressionColumn`] against `select.sources` and their admitted shapes.
     fn resolve_select_column(
         &self,
         steps: &Steps,
         select: &SelectArguments,
         col_ref: &ExpressionColumn,
-    ) -> Result<ResolvedColumn, UnresolvedColumns>;
+    ) -> Resolution<ResolvedColumn>;
     /// Report whether two shapes declare the exact same column names in order.
     fn same_column_names(&self, left: &Shape, right: &Shape) -> ShapeMatch;
     /// Find the column ordinal of `name` in `step_shape`.
-    fn find_column_index(
-        &self,
-        step_shape: &Shape,
-        name: NameText<'_>,
-    ) -> Result<ColumnNumber, UnresolvedColumns>;
+    fn find_column_index(&self, step_shape: &Shape, name: NameText<'_>)
+    -> Resolution<ColumnNumber>;
     /// Find the cell kind of `name` in `step_shape`.
-    fn find_column_kind(
-        &self,
-        step_shape: &Shape,
-        name: NameText<'_>,
-    ) -> Result<CellKind, UnresolvedColumns>;
+    fn find_column_kind(&self, step_shape: &Shape, name: NameText<'_>) -> Resolution<CellKind>;
 
     /// Propagate final file-subject column backward to crossing inputs.
     fn compute_subject_scopes(
@@ -95,7 +89,3 @@ pub trait ColumnsServicePort: Send + Sync {
         cut: &BTreeSet<StepNumber>,
     ) -> Vec<SubjectUse>;
 }
-
-/// The requested columns fact could not be established.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct UnresolvedColumns;

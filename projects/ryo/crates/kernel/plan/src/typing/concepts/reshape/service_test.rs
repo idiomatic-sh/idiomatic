@@ -33,7 +33,7 @@ fn type_reshape_validates_extend_and_project_columns() {
     let Expression::Select(select) = &checked.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let first = setup::select(Off.clone())
+    let first = setup::select(Off)
         .type_select(&state, &checked.linked.steps[0].name, select)
         .expect("select");
     state.steps.push(first);

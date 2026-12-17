@@ -2,6 +2,7 @@
 use super::interface::ReachabilityServicePort;
 use crate::expansion::types::Readers;
 use crate::expansion::types::Steps;
+use crate::lower::types::Resolution;
 use crate::passes::concepts::plan_expressions::interface::PlanExpressionsServicePort;
 use crate::passes::concepts::plan_expressions::types::ReadAlias;
 use crate::passes::concepts::reachability::types::{
@@ -294,12 +295,16 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
     }
 
     /// Return the kept source side of a two-source semijoin candidate.
-    fn kept_source(&self, select: &SelectArguments, policy: JoinTestPolicy) -> Option<KeptSource> {
+    fn kept_source(
+        &self,
+        select: &SelectArguments,
+        policy: JoinTestPolicy,
+    ) -> Resolution<KeptSource> {
         let SelectedColumns::Items(items) = &select.columns else {
-            return None;
+            return Resolution::Unresolved;
         };
         let [first, second] = select.sources.as_slice() else {
-            return None;
+            return Resolution::Unresolved;
         };
         let aliases = [
             ReadAlias::from(&first.alias),
@@ -307,7 +312,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
         ];
         let [first_alias, second_alias] = &aliases;
         if aliases.contains(&ReadAlias::Unaliased) || first_alias == second_alias {
-            return None;
+            return Resolution::Unresolved;
         }
         let mut read: HashSet<ReadAlias> = HashSet::new();
         for item in items.as_ref() {
@@ -326,14 +331,16 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
                     }),
             };
             if !both {
-                return None;
+                return Resolution::Unresolved;
             }
         }
         let mut only = read.into_iter();
         match (only.next(), only.next()) {
-            (Some(alias), None) if &alias == first_alias => Some(KeptSource::First),
-            (Some(alias), None) if &alias == second_alias => Some(KeptSource::Second),
-            (Some(_) | None, Some(_) | None) => None,
+            (Some(alias), None) if &alias == first_alias => Resolution::Resolved(KeptSource::First),
+            (Some(alias), None) if &alias == second_alias => {
+                Resolution::Resolved(KeptSource::Second)
+            }
+            (Some(_) | None, Some(_) | None) => Resolution::Unresolved,
         }
     }
     /// Follow readers once per pack and return only eligible probe sides.
@@ -350,7 +357,9 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
                         return None;
                     };
                     let step_number = StepNumber::from(place);
-                    let kept = self.kept_source(select, JoinTestPolicy::Required)?;
+                    let kept = Option::<KeptSource>::from(
+                        self.kept_source(select, JoinTestPolicy::Required),
+                    )?;
                     if self.multiplicity_view(steps, &mut memo, step_number)
                         != MultiplicityView::Blind
                     {

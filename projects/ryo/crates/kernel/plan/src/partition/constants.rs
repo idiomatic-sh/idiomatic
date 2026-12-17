@@ -16,3 +16,7 @@ pub(crate) const ID_COLUMN: NameText<'static> = NameText("id");
 /// Matches `canonical_alias(0)` in `lower::concepts::canonical`; `intern_steps` also re-normalizes
 /// every pushed single-source select immediately after pushdown.
 pub(crate) const PUSHED_SOURCE_ALIAS: &str = "$0";
+
+/// Stable recording name for the collect keyed domains operation.
+pub(crate) const COLLECT_KEYED_DOMAINS_POINT: &str =
+    "ryo_plan::partition::concepts::demand::service::collect_keyed_domains";

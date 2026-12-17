@@ -4,6 +4,7 @@ use crate::expansion::types::PlanRelation;
 use crate::expansion::types::Steps;
 use crate::lower::concepts::canonical::interface::ProjectionColumnsServicePort;
 use crate::lower::concepts::unfold::types::BaseProj;
+use crate::lower::types::MergeKeys;
 use crate::lower::types::ProjectedColumns;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -18,14 +19,13 @@ use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::steps::types::StepNumber;
 use ryo_table::table::types::ColumnName;
 use ryo_table::table::types::Count;
-use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::Presence;
 
 /// Collect all 1-to-1 unfiltered `Select(Base, ..., Every)` projections eligible for unfolding.
 fn collect_base_projections(
     steps: &Steps,
     relations: &[PlanRelation],
-    unique_keys: &[Option<NameText<'static>>],
+    unique_keys: &MergeKeys,
 ) -> FxHashMap<StepNumber, BaseProj> {
     let mut base_projs: FxHashMap<StepNumber, BaseProj> = FxHashMap::default();
     for (step_idx, call) in steps.as_ref().calls.iter().enumerate() {
@@ -87,7 +87,7 @@ fn collect_base_projections(
         } else {
             Presence::Absent
         };
-        let unique_key = unique_keys.get(rel_idx).copied().flatten();
+        let unique_key = unique_keys.0.get(rel_idx).copied().flatten();
         let preserves_key = unique_key.is_some_and(|key| {
             let key_str: &str = key.into();
             items.iter().any(|item| {
@@ -141,7 +141,7 @@ impl<I: Instruments, N: ProjectionColumnsServicePort> UnfoldServicePort for Unfo
         &self,
         steps: &mut Steps,
         relations: &[PlanRelation],
-        unique_keys: &[Option<NameText<'static>>],
+        unique_keys: &MergeKeys,
     ) {
         let point = concat!(module_path!(), stringify!(::unfold_base_projections)).into();
         self.instruments.measure(point, || {

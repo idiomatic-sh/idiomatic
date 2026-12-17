@@ -7,7 +7,6 @@ use crate::partition::concepts::subtree::types::NodeKeys;
 use ryo_operators::operator_catalog::types::SubtreeClassArguments;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::steps::types::StepNumber;
-use ryo_table::table::types::CellKind;
 
 /// Local `subtree-class` verification: ensures class values stay within file-local selects and are dropped before emit.
 pub trait SubtreeServicePort: Send + Sync {

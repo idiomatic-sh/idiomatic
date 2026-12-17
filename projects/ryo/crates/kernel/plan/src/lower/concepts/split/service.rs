@@ -13,6 +13,7 @@ use instrumentation::Instruments;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::run::types::StepCount;
 use ryo_operators::steps::types::StepNumber;
+use ryo_relations::catalog::types::RelationLookup;
 use ryo_table::table::schema::Shape;
 use ryo_tree::tree_read::types::Presence;
 use std::collections::HashMap;
@@ -29,7 +30,7 @@ fn empty_steps() -> Steps {
         bases: Vec::new(),
         unwritten: RuleEmit::Unwritten,
         empty_shape: Shape::from(Vec::new()),
-        file_inventory: None,
+        file_inventory: RelationLookup::NotARelation,
     })
 }
 

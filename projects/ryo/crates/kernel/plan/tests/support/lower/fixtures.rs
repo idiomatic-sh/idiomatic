@@ -9,6 +9,7 @@ use crate::lower::types::PackRule;
 use crate::lower::types::RuleContext;
 use crate::typing::types::ClosedWordSet;
 use crate::typing::types::NativeEdges;
+use crate::typing::types::StepLabel;
 use crate::typing::types::TypedStep;
 use crate::typing::types::TypingState;
 use instrumentation::Off;
@@ -69,18 +70,18 @@ fn query_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
         match &step.expression {
             Expression::Select(select) => {
                 if let SourceReference::Relation(rel) = &select.from.reference {
-                    names.push(NameRef::from(<&str>::from(rel.as_ref())));
+                    names.push(NameRef::from(rel.as_ref()));
                 }
                 if let Joining::Joined(join) = &select.join
                     && let SourceReference::Relation(rel) = &join.source.reference
                 {
-                    names.push(NameRef::from(<&str>::from(rel.as_ref())));
+                    names.push(NameRef::from(rel.as_ref()));
                 }
             }
             Expression::Call(call) => {
                 for arg in &call.arguments {
                     if let ArgumentValue::Text(rel) = &arg.value {
-                        names.push(NameRef::from(<&str>::from(rel.as_ref())));
+                        names.push(NameRef::from(rel.as_ref()));
                     }
                 }
             }
@@ -89,12 +90,12 @@ fn query_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
     for contract in &query.linked.fragment_contracts {
         for input in &contract.inputs {
             if let ArgumentValue::Text(rel) = &input.value {
-                names.push(NameRef::from(<&str>::from(rel.as_ref())));
+                names.push(NameRef::from(rel.as_ref()));
             }
         }
     }
     for obs in &query.observations {
-        names.push(NameRef::from(<&str>::from(obs.name.as_ref())));
+        names.push(NameRef::from(obs.name.as_ref()));
     }
     names
 }
@@ -116,7 +117,7 @@ pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
             })
             .collect();
         steps.push(TypedStep {
-            name: None,
+            name: StepLabel::Input,
             fields,
             scope: StepScope::CrossFile,
             native_edges: NativeEdges::Other,
@@ -163,7 +164,7 @@ pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
         let _prev = catalog_steps.insert(
             key,
             TypedStep {
-                name: None,
+                name: StepLabel::Input,
                 fields,
                 scope,
                 native_edges,

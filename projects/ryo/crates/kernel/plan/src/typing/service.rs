@@ -4,12 +4,13 @@ use crate::lower::constants::PlanPoint;
 use crate::statement_typing::interface::StatementTypingServicePort as _;
 use crate::typing::errors::TypingError;
 use crate::typing::interface::TypingServicePort;
+use crate::typing::types::StepLabel;
 use crate::typing::types::{
     ClosedWordSet, LocatedFault, NativeEdges, PreparedTyping, TypedQuery, TypedStep,
 };
 use crate::typing_sessions::interface::TypingSessionsServicePort;
 use instrumentation::Instruments;
-use instrumentation::{Instruments as _, MeasurementCount};
+use instrumentation::MeasurementCount;
 use ryo_operators::prepare::types::StepScope;
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::NameRef;
@@ -30,6 +31,7 @@ use ryo_ryoql::query_syntax::types::Joining;
 use ryo_ryoql::query_syntax::types::SourceReference;
 use ryo_ryoql::query_tokens::types::Attribution;
 use ryo_ryoql::query_tokens::types::RefusalMessage;
+use ryo_ryoql::query_tokens::types::StepName;
 use ryo_table::table::types::ColumnName;
 use std::collections::HashMap;
 
@@ -144,7 +146,7 @@ where
                 })
                 .collect();
             steps.push(TypedStep {
-                name: None,
+                name: StepLabel::Input,
                 fields,
                 scope: StepScope::CrossFile,
                 native_edges: NativeEdges::Other,
@@ -203,7 +205,7 @@ where
         let _prev = catalog_steps.insert(
             key,
             TypedStep {
-                name: None,
+                name: StepLabel::Input,
                 fields,
                 scope,
                 native_edges,
@@ -247,18 +249,18 @@ fn referenced_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
         match &step.expression {
             Expression::Select(select) => {
                 if let SourceReference::Relation(rel) = &select.from.reference {
-                    names.push(NameRef::from(<&str>::from(rel.as_ref())));
+                    names.push(NameRef::from(rel.as_ref()));
                 }
                 if let Joining::Joined(join) = &select.join
                     && let SourceReference::Relation(rel) = &join.source.reference
                 {
-                    names.push(NameRef::from(<&str>::from(rel.as_ref())));
+                    names.push(NameRef::from(rel.as_ref()));
                 }
             }
             Expression::Call(call) => {
                 for arg in &call.arguments {
                     if let ArgumentValue::Text(rel) = &arg.value {
-                        names.push(NameRef::from(<&str>::from(rel.as_ref())));
+                        names.push(NameRef::from(rel.as_ref()));
                     }
                 }
             }
@@ -267,12 +269,27 @@ fn referenced_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
     for contract in &query.linked.fragment_contracts {
         for input in &contract.inputs {
             if let ArgumentValue::Text(rel) = &input.value {
-                names.push(NameRef::from(<&str>::from(rel.as_ref())));
+                names.push(NameRef::from(rel.as_ref()));
             }
         }
     }
     for obs in &query.observations {
-        names.push(NameRef::from(<&str>::from(obs.name.as_ref())));
+        names.push(NameRef::from(obs.name.as_ref()));
     }
     names
+}
+
+impl<'a> From<&'a StepLabel> for Option<&'a StepName> {
+    fn from(label: &'a StepLabel) -> Self {
+        match label {
+            StepLabel::Input => None,
+            StepLabel::Named(name) => Some(name),
+        }
+    }
+}
+
+impl AsRef<CheckedQuery> for PreparedTyping<'_> {
+    fn as_ref(&self) -> &CheckedQuery {
+        self.query
+    }
 }

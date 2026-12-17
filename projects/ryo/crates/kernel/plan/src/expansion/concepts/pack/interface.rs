@@ -8,7 +8,7 @@ use crate::expansion::types::{ExpandedRule, ExpandedUnplanned};
 use crate::lower::errors::WrittenText;
 use crate::lower::types::PackRule;
 use crate::lower::types::RuleContext;
-use ryo_relations::catalog::types::Relation;
+use ryo_relations::catalog::types::RelationLookup;
 use ryo_ryoql::program::types::WrittenProgram;
 /// Action after the first attempt to lower an observer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,9 +25,12 @@ pub trait PackServicePort: Send + Sync {
     fn begin_pack<'a>(
         &self,
         request: &ExpandRequest<'a>,
-        file_inventory: Option<Relation>,
+        file_inventory: RelationLookup,
     ) -> PackExpander<'a>;
     /// Record emit use for planned rules and preserve refusal identity otherwise.
+    ///
+    /// # Errors
+    /// Returns a refusal when the rule was refused during expansion.
     fn record_rule(
         &self,
         expander: &mut PackExpander<'_>,
@@ -43,6 +46,9 @@ pub trait PackServicePort: Send + Sync {
         missing: &WrittenText,
     ) -> ObserverAction;
     /// Record a rule's declared observation outputs and resolve its final [`RuleEmit`].
+    ///
+    /// # Errors
+    /// Returns a refusal when the output statement cannot be resolved.
     fn finish_written_program(
         &self,
         expander: &mut PackExpander<'_>,

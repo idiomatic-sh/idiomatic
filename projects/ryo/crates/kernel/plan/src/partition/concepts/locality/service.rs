@@ -120,6 +120,82 @@ impl<
             LocalClassCandidate::Absent,
         )
     }
+    /// Verify every reader of a file-hosted base binds it by `File` to a file-local side.
+    fn slice_readers_bind_file(
+        &self,
+        steps: &Steps,
+        rule: RuleOrdinal,
+        base: StepNumber,
+        local: &[Locality],
+    ) -> FileBinding {
+        if matches!(&steps[rule], RuleEmit::Written(written) if written.step == base) {
+            return FileBinding::Unbound;
+        }
+        for &reader in &steps[Readers(base)] {
+            if self.columns.locality_at(local, reader) != Locality::Local {
+                return FileBinding::Unbound;
+            }
+            let Some(call) = steps[..].get(usize::from(reader)) else {
+                return FileBinding::Unbound;
+            };
+            if let OperatorCall::Antijoin(anti) = call {
+                if anti.right != base || anti.left == base {
+                    return FileBinding::Unbound;
+                }
+                let base_shape = &steps[base];
+                let keyed = anti.right_on.iter().any(|name| {
+                    Option::<CellKind>::from(
+                        self.columns
+                            .find_column_kind(base_shape, NameText::from(name.as_ref())),
+                    ) == Some(CellKind::File)
+                });
+                if !keyed {
+                    return FileBinding::Unbound;
+                }
+            } else if let OperatorCall::Select(select) = call {
+                if self.select_binds_base_by_file(steps, select, base) == FileBinding::Unbound {
+                    return FileBinding::Unbound;
+                }
+            } else {
+                return FileBinding::Unbound;
+            }
+        }
+        FileBinding::Bound
+    }
+    /// Report whether every occurrence of `base` in `select` participates in a `File = File` join.
+    fn select_binds_base_by_file(
+        &self,
+        steps: &Steps,
+        select: &SelectArguments,
+        base: StepNumber,
+    ) -> FileBinding {
+        if select.sources.len() < 2 {
+            return FileBinding::Unbound;
+        }
+        let terms = self.columns.flattened_condition(&select.condition);
+        let bound = select.sources.iter().enumerate().all(|(alias, source)| {
+            if source.step != base {
+                return true;
+            }
+            let target = Count::from(alias);
+            terms.iter().any(|term| {
+                let Some(EqualityPair { left, right }) = Option::<EqualityPair>::from(
+                    self.columns.equality_columns(steps, select, term),
+                ) else {
+                    return false;
+                };
+                left.kind == CellKind::File
+                    && right.kind == CellKind::File
+                    && left.source != right.source
+                    && (left.source == target || right.source == target)
+            })
+        });
+        if bound {
+            FileBinding::Bound
+        } else {
+            FileBinding::Unbound
+        }
+    }
 }
 
 impl<
@@ -176,92 +252,6 @@ impl<
                 return local;
             }
             excluded.extend(loose);
-        }
-    }
-}
-
-impl<
-    AnchorsOps: AnchorsServicePort,
-    ColumnsOps: ColumnsServicePort,
-    I: Instruments,
-    Classes: SubtreeServicePort,
-    Classifier: ClassifyServicePort,
-> LocalityService<I, Classes, Classifier, AnchorsOps, ColumnsOps>
-{
-    /// Verify every reader of a file-hosted base binds it by `File` to a file-local side.
-    fn slice_readers_bind_file(
-        &self,
-        steps: &Steps,
-        rule: RuleOrdinal,
-        base: StepNumber,
-        local: &[Locality],
-    ) -> FileBinding {
-        if matches!(&steps[rule], RuleEmit::Written(written) if written.step == base) {
-            return FileBinding::Unbound;
-        }
-        for &reader in &steps[Readers(base)] {
-            if self.columns.locality_at(local, reader) != Locality::Local {
-                return FileBinding::Unbound;
-            }
-            let Some(call) = steps[..].get(usize::from(reader)) else {
-                return FileBinding::Unbound;
-            };
-            if let OperatorCall::Antijoin(anti) = call {
-                if anti.right != base || anti.left == base {
-                    return FileBinding::Unbound;
-                }
-                let base_shape = &steps[base];
-                let keyed = anti.right_on.iter().any(|name| {
-                    self.columns
-                        .find_column_kind(base_shape, NameText::from(name.as_ref()))
-                        .ok()
-                        == Some(CellKind::File)
-                });
-                if !keyed {
-                    return FileBinding::Unbound;
-                }
-            } else if let OperatorCall::Select(select) = call {
-                if self.select_binds_base_by_file(steps, select, base) == FileBinding::Unbound {
-                    return FileBinding::Unbound;
-                }
-            } else {
-                return FileBinding::Unbound;
-            }
-        }
-        FileBinding::Bound
-    }
-    /// Report whether every occurrence of `base` in `select` participates in a `File = File` join.
-    fn select_binds_base_by_file(
-        &self,
-        steps: &Steps,
-        select: &SelectArguments,
-        base: StepNumber,
-    ) -> FileBinding {
-        if select.sources.len() < 2 {
-            return FileBinding::Unbound;
-        }
-        let terms = self.columns.flattened_condition(&select.condition);
-        let bound = select.sources.iter().enumerate().all(|(alias, source)| {
-            if source.step != base {
-                return true;
-            }
-            let target = Count::from(alias);
-            terms.iter().any(|term| {
-                let Some(EqualityPair { left, right }) =
-                    self.columns.equality_columns(steps, select, term).ok()
-                else {
-                    return false;
-                };
-                left.kind == CellKind::File
-                    && right.kind == CellKind::File
-                    && left.source != right.source
-                    && (left.source == target || right.source == target)
-            })
-        });
-        if bound {
-            FileBinding::Bound
-        } else {
-            FileBinding::Unbound
         }
     }
 }

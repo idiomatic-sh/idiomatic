@@ -26,6 +26,7 @@ pub enum LocalClassCandidate {
 }
 
 /// Shared classification state for `classify_step`.
+#[derive(Debug)]
 pub struct ClassifyContext<'a> {
     /// Expanded step table.
     pub steps: &'a Steps,

@@ -63,120 +63,6 @@ impl<
             instruments,
         }
     }
-}
-
-impl<
-    AnchorsOps: AnchorsServicePort,
-    ColumnsOps: ColumnsServicePort,
-    SubtreeOps: SubtreeServicePort,
-    I: Instruments,
-> ClassifyServicePort for ClassifyService<I, AnchorsOps, ColumnsOps, SubtreeOps>
-{
-    /// Classify every step in topological order as [`Locality::Local`] or [`Locality::Wide`].
-    fn classify(
-        &self,
-        steps: &Steps,
-        mode: AnchorMode,
-        sliced_held: &[Relation],
-        excluded: &BTreeSet<StepNumber>,
-        local_class: LocalClassCandidate,
-    ) -> Vec<Locality> {
-        let point = concat!(module_path!(), stringify!(::classify)).into();
-        self.instruments.measure(point, || {
-            let count = steps[..].len();
-            let mut local = Vec::with_capacity(count);
-            let mut literal = Vec::with_capacity(count);
-            for (place, call) in steps[..].iter().enumerate() {
-                let step_num = StepNumber::from(place);
-                let step_inputs = self.columns.step_inputs_of(steps, step_num);
-                let constant_base = self.is_constant_host_base(steps, step_num, mode);
-                let constant = if matches!(call, OperatorCall::Rows(_))
-                    || constant_base == Constantness::Constant
-                    || (!step_inputs.is_empty()
-                        && step_inputs.iter().all(|&src| {
-                            self.columns.constant_at(&literal, src) == Constantness::Constant
-                        })
-                        && is_literal_preserving_op(call) == Constantness::Constant)
-                {
-                    Constantness::Constant
-                } else {
-                    Constantness::Varied
-                };
-                literal.push(constant);
-                let local_inputs = step_inputs
-                    .iter()
-                    .all(|&src| self.columns.locality_at(&local, src) == Locality::Local);
-                let with_literals =
-                    self.is_local_with_literals(call, step_inputs, &local, &literal);
-                let here = if constant == Constantness::Constant
-                    || !(local_inputs || with_literals == LiteralMix::LocalWithLiterals)
-                {
-                    Locality::Wide
-                } else {
-                    let ctx = ClassifyContext {
-                        steps,
-                        mode,
-                        sliced_held,
-                        excluded,
-                        local_class,
-                        local: &local,
-                    };
-                    self.classify_step(&ctx, step_num, call, with_literals)
-                };
-                local.push(here);
-            }
-            local
-        })
-    }
-}
-
-/// Report whether an operator preserves source-independent literal status.
-const fn is_literal_preserving_op(call: &OperatorCall) -> Constantness {
-    match call {
-        OperatorCall::Select(_)
-        | OperatorCall::Project(_)
-        | OperatorCall::Extend(_)
-        | OperatorCall::Union(_)
-        | OperatorCall::Difference(_)
-        | OperatorCall::Intersection(_) => Constantness::Constant,
-        OperatorCall::Antijoin(_)
-        | OperatorCall::AsOf(_)
-        | OperatorCall::Axis(_)
-        | OperatorCall::Base(_)
-        | OperatorCall::Capture(_)
-        | OperatorCall::Closure(_)
-        | OperatorCall::Cycles(_)
-        | OperatorCall::FitsRendered(_)
-        | OperatorCall::Follow(_)
-        | OperatorCall::GroupCount(_)
-        | OperatorCall::GroupDigest(_)
-        | OperatorCall::GroupMax(_)
-        | OperatorCall::GroupMin(_)
-        | OperatorCall::GroupOrdinal(_)
-        | OperatorCall::Order(_)
-        | OperatorCall::OrderedDfs(_)
-        | OperatorCall::OrderedMatch(_)
-        | OperatorCall::Prefixes(_)
-        | OperatorCall::Rank(_)
-        | OperatorCall::RenderSyntax(_)
-        | OperatorCall::Replace(_)
-        | OperatorCall::Rows(_)
-        | OperatorCall::SourceMatches(_)
-        | OperatorCall::SpanBetween(_)
-        | OperatorCall::SpanBounds(_)
-        | OperatorCall::SubtreeClass(_)
-        | OperatorCall::Words(_)
-        | OperatorCall::Worklist(_) => Constantness::Varied,
-    }
-}
-
-impl<
-    AnchorsOps: AnchorsServicePort,
-    ColumnsOps: ColumnsServicePort,
-    SubtreeOps: SubtreeServicePort,
-    I: Instruments,
-> ClassifyService<I, AnchorsOps, ColumnsOps, SubtreeOps>
-{
     /// Decide locality for one step whose inputs are already classified.
     fn classify_step(
         &self,
@@ -417,7 +303,7 @@ impl<
         let mut components: Vec<usize> = (0..select.sources.len()).collect();
         for term in self.columns.flattened_condition(&select.condition) {
             let Some(EqualityPair { left, right }) =
-                self.columns.equality_columns(steps, select, term).ok()
+                Option::<EqualityPair>::from(self.columns.equality_columns(steps, select, term))
             else {
                 continue;
             };
@@ -503,5 +389,110 @@ impl<
         } else {
             LiteralMix::Other
         }
+    }
+}
+
+impl<
+    AnchorsOps: AnchorsServicePort,
+    ColumnsOps: ColumnsServicePort,
+    SubtreeOps: SubtreeServicePort,
+    I: Instruments,
+> ClassifyServicePort for ClassifyService<I, AnchorsOps, ColumnsOps, SubtreeOps>
+{
+    /// Classify every step in topological order as [`Locality::Local`] or [`Locality::Wide`].
+    fn classify(
+        &self,
+        steps: &Steps,
+        mode: AnchorMode,
+        sliced_held: &[Relation],
+        excluded: &BTreeSet<StepNumber>,
+        local_class: LocalClassCandidate,
+    ) -> Vec<Locality> {
+        let point = concat!(module_path!(), stringify!(::classify)).into();
+        self.instruments.measure(point, || {
+            let count = steps[..].len();
+            let mut local = Vec::with_capacity(count);
+            let mut literal = Vec::with_capacity(count);
+            for (place, call) in steps[..].iter().enumerate() {
+                let step_num = StepNumber::from(place);
+                let step_inputs = self.columns.step_inputs_of(steps, step_num);
+                let constant_base = self.is_constant_host_base(steps, step_num, mode);
+                let constant = if matches!(call, OperatorCall::Rows(_))
+                    || constant_base == Constantness::Constant
+                    || (!step_inputs.is_empty()
+                        && step_inputs.iter().all(|&src| {
+                            self.columns.constant_at(&literal, src) == Constantness::Constant
+                        })
+                        && is_literal_preserving_op(call) == Constantness::Constant)
+                {
+                    Constantness::Constant
+                } else {
+                    Constantness::Varied
+                };
+                literal.push(constant);
+                let local_inputs = step_inputs
+                    .iter()
+                    .all(|&src| self.columns.locality_at(&local, src) == Locality::Local);
+                let with_literals =
+                    self.is_local_with_literals(call, step_inputs, &local, &literal);
+                let here = if constant == Constantness::Constant
+                    || !(local_inputs || with_literals == LiteralMix::LocalWithLiterals)
+                {
+                    Locality::Wide
+                } else {
+                    let ctx = ClassifyContext {
+                        steps,
+                        mode,
+                        sliced_held,
+                        excluded,
+                        local_class,
+                        local: &local,
+                    };
+                    self.classify_step(&ctx, step_num, call, with_literals)
+                };
+                local.push(here);
+            }
+            local
+        })
+    }
+}
+
+/// Report whether an operator preserves source-independent literal status.
+const fn is_literal_preserving_op(call: &OperatorCall) -> Constantness {
+    match call {
+        OperatorCall::Select(_)
+        | OperatorCall::Project(_)
+        | OperatorCall::Extend(_)
+        | OperatorCall::Union(_)
+        | OperatorCall::Difference(_)
+        | OperatorCall::Intersection(_) => Constantness::Constant,
+        OperatorCall::Antijoin(_)
+        | OperatorCall::AsOf(_)
+        | OperatorCall::Axis(_)
+        | OperatorCall::Base(_)
+        | OperatorCall::Capture(_)
+        | OperatorCall::Closure(_)
+        | OperatorCall::Cycles(_)
+        | OperatorCall::FitsRendered(_)
+        | OperatorCall::Follow(_)
+        | OperatorCall::GroupCount(_)
+        | OperatorCall::GroupDigest(_)
+        | OperatorCall::GroupMax(_)
+        | OperatorCall::GroupMin(_)
+        | OperatorCall::GroupOrdinal(_)
+        | OperatorCall::Order(_)
+        | OperatorCall::OrderedDfs(_)
+        | OperatorCall::OrderedMatch(_)
+        | OperatorCall::Prefixes(_)
+        | OperatorCall::Rank(_)
+        | OperatorCall::RenderSyntax(_)
+        | OperatorCall::Replace(_)
+        | OperatorCall::Rows(_)
+        | OperatorCall::SourceMatches(_)
+        | OperatorCall::SpanBetween(_)
+        | OperatorCall::SpanBounds(_)
+        | OperatorCall::SubtreeClass(_)
+        | OperatorCall::Words(_)
+        | OperatorCall::Worklist(_) => Constantness::Varied,
     }
 }

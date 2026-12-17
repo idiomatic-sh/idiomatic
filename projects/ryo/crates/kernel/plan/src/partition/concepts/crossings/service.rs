@@ -61,6 +61,58 @@ impl<
             instruments,
         }
     }
+    /// Collect the sorted set of file-local steps consumed across the cut.
+    fn collect_crossing_inputs(
+        &self,
+        steps: &Steps,
+        local: &[Locality],
+        reached: &[StepReach],
+        emit_step: StepNumber,
+    ) -> BTreeSet<StepNumber> {
+        let mut input_set = BTreeSet::new();
+        for place in 0..steps[..].len() {
+            let step_num = StepNumber::from(place);
+            if self.subjects.reach_at(reached, step_num) == StepReach::Reached
+                && self.subjects.locality_at(local, step_num) != Locality::Local
+            {
+                for &src in self.subjects.step_inputs_of(steps, step_num) {
+                    if self.subjects.locality_at(local, src) == Locality::Local {
+                        let _inserted = input_set.insert(src);
+                    }
+                }
+            }
+        }
+        if self.subjects.locality_at(local, emit_step) == Locality::Local {
+            let _inserted = input_set.insert(emit_step);
+        }
+        input_set
+    }
+    /// Build per-source list of reached cross-file reader steps in step order.
+    fn collect_cross_readers(
+        &self,
+        steps: &Steps,
+        local: &[Locality],
+        reached: &[StepReach],
+    ) -> Vec<Vec<StepNumber>> {
+        let count = steps[..].len();
+        let mut out = vec![Vec::new(); count];
+        for place in 0..count {
+            let step_num = StepNumber::from(place);
+            if self.subjects.reach_at(reached, step_num) != StepReach::Reached
+                || self.subjects.locality_at(local, step_num) == Locality::Local
+            {
+                continue;
+            }
+            for &src in self.subjects.step_inputs_of(steps, step_num) {
+                if let Some(list) = out.get_mut(usize::from(src))
+                    && list.last() != Some(&step_num)
+                {
+                    list.push(step_num);
+                }
+            }
+        }
+        out
+    }
 }
 
 impl<
@@ -178,67 +230,5 @@ impl<
                 })
             },
         )
-    }
-}
-
-impl<
-    AnchorsOps: AnchorsServicePort,
-    I: Instruments,
-    Demand: PartitionDemandServicePort,
-    Subjects: ColumnsServicePort,
-    Filters: FiltersServicePort,
-> CrossingsService<I, Demand, Subjects, Filters, AnchorsOps>
-{
-    /// Collect the sorted set of file-local steps consumed across the cut.
-    fn collect_crossing_inputs(
-        &self,
-        steps: &Steps,
-        local: &[Locality],
-        reached: &[StepReach],
-        emit_step: StepNumber,
-    ) -> BTreeSet<StepNumber> {
-        let mut input_set = BTreeSet::new();
-        for place in 0..steps[..].len() {
-            let step_num = StepNumber::from(place);
-            if self.subjects.reach_at(reached, step_num) == StepReach::Reached
-                && self.subjects.locality_at(local, step_num) != Locality::Local
-            {
-                for &src in self.subjects.step_inputs_of(steps, step_num) {
-                    if self.subjects.locality_at(local, src) == Locality::Local {
-                        let _inserted = input_set.insert(src);
-                    }
-                }
-            }
-        }
-        if self.subjects.locality_at(local, emit_step) == Locality::Local {
-            let _inserted = input_set.insert(emit_step);
-        }
-        input_set
-    }
-    /// Build per-source list of reached cross-file reader steps in step order.
-    fn collect_cross_readers(
-        &self,
-        steps: &Steps,
-        local: &[Locality],
-        reached: &[StepReach],
-    ) -> Vec<Vec<StepNumber>> {
-        let count = steps[..].len();
-        let mut out = vec![Vec::new(); count];
-        for place in 0..count {
-            let step_num = StepNumber::from(place);
-            if self.subjects.reach_at(reached, step_num) != StepReach::Reached
-                || self.subjects.locality_at(local, step_num) == Locality::Local
-            {
-                continue;
-            }
-            for &src in self.subjects.step_inputs_of(steps, step_num) {
-                if let Some(list) = out.get_mut(usize::from(src))
-                    && list.last() != Some(&step_num)
-                {
-                    list.push(step_num);
-                }
-            }
-        }
-        out
     }
 }

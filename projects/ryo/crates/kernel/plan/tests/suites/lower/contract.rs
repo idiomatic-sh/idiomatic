@@ -19,5 +19,5 @@ fn empty_load() {
         kinds: &kinds,
     });
     assert!(plan.rules.is_empty());
-    assert!(plan.relations.is_empty());
+    assert_eq!(plan.relations.len(), 0);
 }

@@ -5,7 +5,6 @@ use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::cases_test::graph as setup;
 use crate::cases_test::lower_fixture;
 use crate::typing::concepts::select::interface::SelectServicePort as _;
-use crate::typing::concepts::{graph, grouping, pattern_typing, reshape};
 use crate::typing::service_test;
 use crate::typing::service_test::missing_input;
 use instrumentation::Off;
@@ -30,7 +29,7 @@ fn type_call_validates_union_and_antijoin_calls() {
     for step in &checked.linked.steps {
         let typed = match &step.expression {
             Expression::Select(select) => {
-                setup::select(Off.clone()).type_select(&state, &step.name, select)
+                setup::select(Off).type_select(&state, &step.name, select)
             }
             Expression::Call(call) => owner.type_call(&state, &step.name, call),
         }
@@ -54,7 +53,7 @@ fn project_uses_the_injected_reshape_recorder() {
     let Expression::Select(select) = &source.expression else {
         panic!("expected select");
     };
-    let first = setup::select(Off.clone())
+    let first = setup::select(Off)
         .type_select(&state, &source.name, select)
         .expect("typed source");
     state.steps.push(first);
@@ -99,13 +98,13 @@ fn project_uses_the_injected_reshape_recorder() {
 fn calls_contract() {
     let kit = &Off;
     check(&super::factory::new(
-        setup::checks(kit.clone()),
-        setup::resolve(kit.clone()),
-        kit.clone(),
-        setup::graph(kit.clone()),
-        setup::grouping(kit.clone()),
-        setup::pattern_typing(kit.clone()),
-        setup::reshape(kit.clone()),
+        setup::checks(*kit),
+        setup::resolve(*kit),
+        *kit,
+        setup::graph(*kit),
+        setup::grouping(*kit),
+        setup::pattern_typing(*kit),
+        setup::reshape(*kit),
     ));
 }
 

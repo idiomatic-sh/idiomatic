@@ -22,7 +22,6 @@ use ops::prepare::concepts::stop_meta;
 use ops::prepare::concepts::subgraph;
 use ryo_operators as ops;
 use ryo_operators::kernels::types::SelectionPolicies;
-use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::prepare::interface::PrepareServicePort;
@@ -34,6 +33,7 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
 
+/// Bind recipes without instantiating execution tables.
 #[derive(Clone)]
 struct Recipes<R>(R);
 impl<R: RecipeBindingServicePort> OperatorShapeServicePort<OperatorCall> for Recipes<R> {
@@ -53,6 +53,7 @@ impl<R: RecipeBindingServicePort> KernelPrepareServicePort for Recipes<R> {
         self.0.bind(program, node, inputs, kind_words, symbols)
     }
 }
+/// Assemble the operator preparation graph.
 pub(crate) fn preparation(kit: impl Instruments) -> impl PrepareServicePort {
     let words = symbols(kit.clone());
     let catalog = ops::operator_catalog::factory::new(
@@ -120,6 +121,7 @@ pub(crate) fn planner(
         kit,
     )
 }
+/// Assemble the dictionary and its lookup history.
 pub(crate) fn symbols(kit: impl Instruments) -> impl SymbolIntern {
     ryo_symbols::factory::new(
         kit.clone(),

@@ -17,7 +17,7 @@ use crate::lower::types::PackRule;
 use crate::lower::types::RuleContext;
 use hashbrown::{DefaultHashBuilder, HashMap as HashbrownHashMap, HashTable};
 use instrumentation::Instruments;
-use ryo_relations::catalog::types::Relation;
+use ryo_relations::catalog::types::RelationLookup;
 use ryo_ryoql::program::types::WrittenProgram;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
@@ -77,7 +77,7 @@ impl<I: Instruments, S: StateServicePort> PackServicePort for PackService<I, S> 
     fn begin_pack<'a>(
         &self,
         request: &ExpandRequest<'a>,
-        file_inventory: Option<Relation>,
+        file_inventory: RelationLookup,
     ) -> PackExpander<'a> {
         PackExpander {
             steps: Steps::from(StepsInner {

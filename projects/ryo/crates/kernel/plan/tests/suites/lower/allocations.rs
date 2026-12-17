@@ -19,7 +19,7 @@ fn empty_load_retains_no_results() {
     let _prof = Profiler::builder().testing().build();
     let before = crate::blocks();
     let retained = crate::live_bytes();
-    for _ in 0..64 {
+    for _ in 0_usize..64 {
         let plan = service.lower(LowerRequest {
             packs: &[],
             hosted: &[],
@@ -27,7 +27,7 @@ fn empty_load_retains_no_results() {
             kinds: &kinds,
         });
         assert!(plan.rules.is_empty());
-        assert!(plan.relations.is_empty());
+        assert_eq!(plan.relations.len(), 0);
     }
     assert_eq!(crate::live_bytes(), retained);
     assert!(crate::blocks() <= before + 64 * 2);

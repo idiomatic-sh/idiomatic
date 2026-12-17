@@ -19,7 +19,7 @@ use ryo_table::table::types::CellKind;
 fn check_conditions_accepts_text_equality_and_refuses_kind_mismatch() {
     let log = TestEventLog::default();
     let owner = super::factory::new(setup::checks(log.clone()), log.clone());
-    let point = "ryo_plan::typing::concepts::condition_typing::service::check_conditions";
+    let point = "ryo_plan::typing::concepts::conditions::service::check_conditions";
     let fields = vec![setup::checks(Off).open_col(ArgWord(String::from("kind")), CellKind::Symbol)];
     let ok = cases::check_query(
         "let n = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";\n\

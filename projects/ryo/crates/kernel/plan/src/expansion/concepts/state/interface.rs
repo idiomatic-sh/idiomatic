@@ -34,6 +34,9 @@ pub trait StateServicePort: Send + Sync {
     /// Build an import alias -> module id map from a document's imports.
     fn import_scope<'p>(&self, imports: &'p [ImportDeclaration]) -> ProgramScope<'p>;
     /// Look up a local step name in `scope`.
+    ///
+    /// # Errors
+    /// Returns a refusal when no step has the requested name.
     fn lookup_step(
         &self,
         scope: &ProgramScope<'_>,
@@ -49,9 +52,12 @@ pub trait StateServicePort: Send + Sync {
         call: OperatorCall,
         step_inputs: StepInputs,
         admitted_shape: Shape,
-        base_use: Option<BaseUse>,
+        bases: Vec<BaseUse>,
     ) -> StepNumber;
     /// Bind a rule's imports and declared parameter values into a fresh [`ProgramScope`].
+    ///
+    /// # Errors
+    /// Returns a refusal when the rule cannot bind its declared inputs.
     fn prepare_rule_scope<'p>(
         &self,
         rule: &PackRule,

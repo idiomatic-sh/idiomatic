@@ -1,7 +1,7 @@
 //! Unfold operations for the selected lowering graph.
 use crate::expansion::types::PlanRelation;
 use crate::expansion::types::Steps;
-use ryo_table::table::types::NameText;
+use crate::lower::types::MergeKeys;
 
 /// enabling cross-rule CSE across direct-base and helper-projected queries).
 pub trait UnfoldServicePort {
@@ -12,6 +12,6 @@ pub trait UnfoldServicePort {
         &self,
         steps: &mut Steps,
         relations: &[PlanRelation],
-        unique_keys: &[Option<NameText<'static>>],
+        unique_keys: &MergeKeys,
     );
 }

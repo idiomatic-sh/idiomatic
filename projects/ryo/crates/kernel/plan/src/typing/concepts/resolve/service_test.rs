@@ -4,6 +4,7 @@ use crate::cases;
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog};
 use crate::cases_test::graph as setup;
 use crate::cases_test::lower_fixture;
+use ryo_ryoql::query_tokens::types::StepIdentity;
 
 use crate::typing::service_test;
 use crate::typing::types::RelationLookupKey;
@@ -31,10 +32,10 @@ fn typing_resolve_initializes_state_and_resolves_catalog_relation() {
         ["id", "kind", "text", "file", "span"]
     );
     assert!(
-        setup::resolve(Off)
-            .step_identity(&checked.linked.steps[0].name)
-            .ok()
-            .is_some()
+        Option::<StepIdentity>::from(
+            setup::resolve(Off).step_identity(&checked.linked.steps[0].name)
+        )
+        .is_some()
     );
 }
 

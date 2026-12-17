@@ -17,7 +17,8 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::Count;
 
-/// CatalogServicePort metadata needed to resolve a catalog base relation into a logical input.
+/// `CatalogServicePort` metadata needed to resolve a catalog base relation into a logical input.
+#[derive(Debug)]
 pub struct CatalogBaseInfo {
     /// Slot index in the caller's catalog set.
     pub slot: Count,
@@ -52,11 +53,11 @@ pub enum OwnedInput {
     },
     /// Declared non-catalog relation input.
     Relation(RelationInput),
-    /// CatalogServicePort relation filled per file or project.
+    /// `CatalogServicePort` relation filled per file or project.
     Catalog {
         /// Plan relation input ordinal.
         input: RelationInput,
-        /// CatalogServicePort relation identity.
+        /// `CatalogServicePort` relation identity.
         relation: Relation,
         /// Slot index in caller's catalog set.
         slot: Count,
@@ -65,7 +66,7 @@ pub enum OwnedInput {
     Tree {
         /// Plan relation input ordinal.
         relation: RelationInput,
-        /// CatalogServicePort relation identity.
+        /// `CatalogServicePort` relation identity.
         catalog: Relation,
         /// Slot index in caller's catalog set.
         slot: Count,
@@ -135,6 +136,7 @@ pub struct ResolvedWorkerBase {
 }
 
 /// Outcome of resolving a worker base before catalog metadata lookup.
+#[derive(Debug)]
 pub enum WorkerBaseLookup {
     /// Non-catalog or supplied base already fully resolved.
     Resolved(ResolvedWorkerBase),

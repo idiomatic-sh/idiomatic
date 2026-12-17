@@ -28,7 +28,7 @@ use std::collections::BTreeSet;
 #[test]
 fn demand_collectors_return_empty_when_no_crossing_inputs_exist() {
     let log = TestEventLog::default();
-    let point = "ryo_plan::partition::concepts::partition_demand::service::collect_keyed_domains";
+    let point = "ryo_plan::partition::concepts::demand::service::collect_keyed_domains";
     assert_eq!(count_enters(&log.events(), point), 0);
     check(&super::factory::new(
         setup::columns(log.clone()),

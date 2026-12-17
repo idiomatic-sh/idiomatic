@@ -1,5 +1,7 @@
 //! Check statement dependencies, fragment contracts and output columns in source order.
 use crate::typing::concepts::resolve::interface::ResolveServicePort;
+use crate::typing::constants::RUN_TYPING_POINT;
+use ryo_ryoql::query_tokens::types::StepIdentity;
 
 use crate::typing::concepts::calls::interface::CallsServicePort;
 use crate::typing::concepts::checks::interface::ChecksServicePort;
@@ -62,7 +64,7 @@ impl<
     ) -> Result<Vec<ColumnName>, Box<LocatedFault>> {
         let program = &state.query.linked;
         for let_step in &program.steps {
-            let identity = self.resolve.step_identity(&let_step.name).ok();
+            let identity = Option::<StepIdentity>::from(self.resolve.step_identity(&let_step.name));
             for contract in program
                 .fragment_contracts
                 .iter()
@@ -127,7 +129,7 @@ impl<
 > StatementTypingServicePort for StatementTypingService<I, S, C, H, ResolveOps>
 {
     fn run_typing(&self, prepared: PreparedTyping<'_>) -> Result<TypedQuery, TypingRefusal> {
-        let point = concat!(module_path!(), stringify!(::), stringify!(run_typing)).into();
+        let point = RUN_TYPING_POINT.into();
         self.instruments.measure(point, || {
             let mut state = TypingState {
                 query: prepared.query,

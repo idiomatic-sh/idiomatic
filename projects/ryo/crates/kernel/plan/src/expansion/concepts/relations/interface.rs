@@ -7,7 +7,7 @@ use crate::lower::types::ContextTable;
 use crate::lower::types::RuleContext;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::steps::types::StepNumber;
-use ryo_relations::catalog::types::Relation;
+use ryo_relations::catalog::types::RelationLookup;
 use ryo_table::table::types::ColumnName;
 
 /// Relation lowering: context table calls, declared/bound descriptions, and interning.
@@ -30,8 +30,11 @@ pub trait RelationsServicePort: Send + Sync {
     /// Build the projection `Select` keeping an observation's declared columns from one producer output.
     fn producer_select(&self, output: StepNumber, columns: &[ColumnName]) -> OperatorCall;
     /// Return the catalog's file inventory if available.
-    fn file_inventory(&self) -> Option<Relation>;
+    fn file_inventory(&self) -> RelationLookup;
     /// Resolve a relation name against catalog, declared, hosted, or bound observations.
+    ///
+    /// # Errors
+    /// Returns a refusal when the referenced relation is unavailable.
     fn resolve_relation(
         &self,
         expander: &mut PackExpander<'_>,

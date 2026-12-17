@@ -120,67 +120,6 @@ impl<
             steps: sliced_scopes,
         })
     }
-}
-
-/// Construct a [`PartitionedRule`] from its cut, slice, and per-step ordinary scopes.
-#[must_use = "Constructing PartitionedRule has no effect unless returned from PartitionServicePort::cut."]
-fn partitioned_rule(cut: RuleCut, slice: RuleSlice, scopes: Vec<StepScope>) -> PartitionedRule {
-    PartitionedRule::from(PartitionedRuleData { cut, slice, scopes })
-}
-
-impl<'a> From<&'a KeyBytes> for TextBytes<'a> {
-    fn from(key: &'a KeyBytes) -> Self {
-        Self::from(key.as_ref().as_ref())
-    }
-}
-
-impl<'a> From<TextBytes<'a>> for KeyBytes {
-    fn from(value: TextBytes<'a>) -> Self {
-        let raw: &[u8] = value.into();
-        Self::from(KeyStorage::from(Box::from(raw)))
-    }
-}
-
-impl<
-    ColumnsOps: ColumnsServicePort,
-    I: Instruments,
-    Policy: LocalityServicePort,
-    Relations: AnchorsServicePort,
-    Cuts: CrossingsServicePort,
-> PartitionServicePort for PartitionService<I, Policy, Relations, Cuts, ColumnsOps>
-{
-    fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
-        let start = self.instruments.enter(PlanPoint::Partition.into());
-        let answer = self.partition_rule(steps, rule);
-        let crossing_count = match &answer.as_ref().cut {
-            RuleCut::FileLocal | RuleCut::ProjectOnly => 0_usize,
-            RuleCut::Split(cut) => cut.crossing.len(),
-        };
-        self.instruments.leave(
-            start,
-            &[
-                MeasurementCount {
-                    name: PlanCount::RowsIn.into(),
-                    value: u64::try_from(steps[..].len()).unwrap_or(u64::MAX).into(),
-                },
-                MeasurementCount {
-                    name: PlanCount::RowsOut.into(),
-                    value: u64::try_from(crossing_count).unwrap_or(u64::MAX).into(),
-                },
-            ],
-        );
-        answer
-    }
-}
-
-impl<
-    ColumnsOps: ColumnsServicePort,
-    I: Instruments,
-    Policy: LocalityServicePort,
-    Relations: AnchorsServicePort,
-    Cuts: CrossingsServicePort,
-> PartitionService<I, Policy, Relations, Cuts, ColumnsOps>
-{
     /// Verify every held project relation has exactly one File column and no Node or Span column.
     fn all_held_are_file_keyed(&self, steps: &Steps, held: &[Relation]) -> HeldShape {
         for &relation in held {
@@ -242,5 +181,56 @@ impl<
             reads_slice.push(status);
         }
         HeldRead::Independent
+    }
+}
+
+/// Construct a [`PartitionedRule`] from its cut, slice, and per-step ordinary scopes.
+#[must_use = "Constructing PartitionedRule has no effect unless returned from PartitionServicePort::cut."]
+fn partitioned_rule(cut: RuleCut, slice: RuleSlice, scopes: Vec<StepScope>) -> PartitionedRule {
+    PartitionedRule::from(PartitionedRuleData { cut, slice, scopes })
+}
+
+impl<'a> From<&'a KeyBytes> for TextBytes<'a> {
+    fn from(key: &'a KeyBytes) -> Self {
+        Self::from(key.as_ref().as_ref())
+    }
+}
+
+impl<'a> From<TextBytes<'a>> for KeyBytes {
+    fn from(value: TextBytes<'a>) -> Self {
+        let raw: &[u8] = value.into();
+        Self::from(KeyStorage::from(Box::from(raw)))
+    }
+}
+
+impl<
+    ColumnsOps: ColumnsServicePort,
+    I: Instruments,
+    Policy: LocalityServicePort,
+    Relations: AnchorsServicePort,
+    Cuts: CrossingsServicePort,
+> PartitionServicePort for PartitionService<I, Policy, Relations, Cuts, ColumnsOps>
+{
+    fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
+        let start = self.instruments.enter(PlanPoint::Partition.into());
+        let answer = self.partition_rule(steps, rule);
+        let crossing_count = match &answer.as_ref().cut {
+            RuleCut::FileLocal | RuleCut::ProjectOnly => 0_usize,
+            RuleCut::Split(cut) => cut.crossing.len(),
+        };
+        self.instruments.leave(
+            start,
+            &[
+                MeasurementCount {
+                    name: PlanCount::RowsIn.into(),
+                    value: u64::try_from(steps[..].len()).unwrap_or(u64::MAX).into(),
+                },
+                MeasurementCount {
+                    name: PlanCount::RowsOut.into(),
+                    value: u64::try_from(crossing_count).unwrap_or(u64::MAX).into(),
+                },
+            ],
+        );
+        answer
     }
 }

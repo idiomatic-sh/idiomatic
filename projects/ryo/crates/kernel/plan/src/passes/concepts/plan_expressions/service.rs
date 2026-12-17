@@ -482,7 +482,7 @@ impl<I: Instruments> PlanExpressionsServicePort for PlanExpressionsService<I> {
                     let next_inputs = self.step_inputs(steps, patch.step);
                     steps.extend([StepReplacement {
                         step: patch.step,
-                        call: call,
+                        call,
                         inputs: next_inputs,
                     }]);
                 }

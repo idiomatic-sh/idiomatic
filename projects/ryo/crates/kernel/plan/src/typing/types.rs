@@ -197,7 +197,7 @@ pub struct CaptureGroup<'a>(pub &'a str);
 #[derive(Clone, Debug)]
 pub struct TypedStep {
     /// Optional local step name and identity.
-    pub name: Option<StepName>,
+    pub name: StepLabel,
     /// Output columns in order.
     pub fields: Vec<ColumnDescription>,
     /// Whether the step is per-file or cross-file.
@@ -220,6 +220,7 @@ pub enum OperandKind {
 }
 
 /// One addressable join side column entry.
+#[derive(Debug)]
 pub struct SideColumn<'a> {
     /// Side alias.
     pub alias: JoinSideAlias<'a>,
@@ -252,18 +253,12 @@ pub struct TypingRefusal {
 pub struct PreparedTyping<'a> {
     /// Checked query supplied to the typing service.
     pub(crate) query: &'a CheckedQuery,
-    /// CatalogServicePort relations referenced by the query.
+    /// `CatalogServicePort` relations referenced by the query.
     pub(crate) catalog_steps: HashMap<RelationName, TypedStep>,
     /// Closed vocabulary sets referenced by the resolved relations.
     pub(crate) closed_words: HashMap<WordBlock, ClosedWordSet>,
     /// Typed hosted declarations in input order.
     pub(crate) hosted: Vec<TypedStep>,
-}
-
-impl AsRef<CheckedQuery> for PreparedTyping<'_> {
-    fn as_ref(&self) -> &CheckedQuery {
-        self.query
-    }
 }
 
 /// Mutable state for typing one [`CheckedQuery`].
@@ -279,4 +274,21 @@ pub struct TypingState<'a> {
     pub(crate) steps: Vec<TypedStep>,
     /// Current statement span.
     pub(crate) span: QuerySpan,
+}
+
+/// A query statement has a name, while a relation input is addressed by its source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepLabel {
+    /// The source has no statement binding.
+    Input,
+    /// An explicit statement binding.
+    Named(StepName),
+}
+/// Policies shared by the operator-specific typing workers.
+#[derive(Debug)]
+pub(crate) struct CallInputs<C, R> {
+    /// Validate arguments and column constraints.
+    pub(crate) checks: C,
+    /// Resolve references to prior statements.
+    pub(crate) resolve: R,
 }

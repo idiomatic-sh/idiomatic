@@ -82,3 +82,12 @@ pub(super) struct PushdownConfig {
     /// Canonical alias assigned to pushed single-source selects.
     pub canon_alias: SourceAlias,
 }
+
+/// Destinations for predicates moved to a source or retained on the outer select.
+#[derive(Debug)]
+pub(super) struct ConjunctPartition<'a> {
+    /// Predicates eligible for pushdown, indexed by source slot.
+    pub(super) pushed_by_slot: &'a mut [Vec<PlanExpression>],
+    /// Predicates that still require evaluation on the outer select.
+    pub(super) kept: &'a mut Vec<PlanExpression>,
+}

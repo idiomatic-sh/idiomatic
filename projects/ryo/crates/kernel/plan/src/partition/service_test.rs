@@ -15,7 +15,6 @@ use crate::expansion::types::Steps;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::LowerRequest;
 use crate::partition::interface::PartitionServicePort;
-use crate::partition::service as partition;
 use crate::partition::types::BaseUse;
 use crate::partition::types::CrossingBound;
 use crate::partition::types::PartitionedRule;
@@ -318,7 +317,7 @@ impl PartitionServicePort for ProvenanceCheck {
         let emit_info = &steps[rule];
         if let RuleEmit::Written(entry) = emit_info {
             assert!(matches!(steps[Emitted(entry.step)], Presence::Present));
-            let _readers = &steps[Readers(entry.step)];
+            assert_eq!(steps[Readers(entry.step)].len(), 0);
             let base_uses = &steps[BaseUses(StepNumber::from(0_usize))];
             assert!(base_uses.iter().any(|base| matches!(
                 base,

@@ -16,10 +16,16 @@ use crate::lower::types::BindingSlice;
 use crate::lower::types::LowerRequest;
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::steps::types::RelationInput;
-use ryo_relations::catalog::interface::CatalogServicePort as _;
 
 #[test]
 fn resolve_worker_base_projects_native_tree_and_supplied_aliases() {
+    let log = TestEventLog::default();
+    check(
+        &super::factory::new(setup::relations(Off), log.clone()),
+        &log,
+    );
+}
+fn check(owner: &impl BasesServicePort, log: &TestEventLog) {
     let pack = lower_fixture::single_pack("r0", ALPHA_ROOT_QUERY);
     let plan = lower_fixture::lower_service().lower(LowerRequest {
         packs: &[pack],
@@ -27,12 +33,11 @@ fn resolve_worker_base_projects_native_tree_and_supplied_aliases() {
         declared: &[],
         kinds: &cases::sample_kinds(),
     });
-    let log = TestEventLog::default();
-    let owner = super::factory::new(setup::relations(Off), log.clone());
+
     let point = "ryo_plan::lower::concepts::bases::service::collect_unique_keys";
     assert_eq!(count_enters(&log.events(), point), 0);
     assert_eq!(
-        owner.collect_unique_keys(&plan.relations),
+        owner.collect_unique_keys(&plan.relations).0,
         [Some(ryo_table::table::types::NameText::from("id"))]
     );
     assert_eq!(count_enters(&log.events(), point), 1);

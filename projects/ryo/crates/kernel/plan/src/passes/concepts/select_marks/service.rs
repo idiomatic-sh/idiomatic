@@ -8,6 +8,7 @@ use crate::lower::constants::PlanCount;
 use crate::lower::constants::PlanPoint;
 use crate::passes::concepts::plan_expressions::types::MarkCount;
 use crate::passes::concepts::reachability::interface::ReachabilityServicePort;
+use crate::passes::concepts::reachability::types::KeptSource;
 use crate::passes::concepts::reachability::types::{JoinTestPolicy, ProbePatch};
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashSet;
@@ -74,7 +75,7 @@ impl<I: Instruments, R: ReachabilityServicePort> SelectMarksServicePort
                     steps[..].get(usize::from(src)),
                     Some(OperatorCall::Union(_))
                 ) && steps[Emitted(src)] == Presence::Absent
-                    && &steps[Readers(src)] == [step_number];
+                    && steps[Readers(src)] == [step_number];
                 if can_flatten
                     && let Some(OperatorCall::Union(child)) = steps[..].get(usize::from(src))
                 {
@@ -117,8 +118,8 @@ impl<I: Instruments, R: ReachabilityServicePort> SelectMarksServicePort
             };
             steps.extend([StepReplacement {
                 step: step_number,
-                call: call,
-                inputs: inputs,
+                call,
+                inputs,
             }]);
             flattened += 1;
         }
@@ -156,9 +157,9 @@ impl<I: Instruments, R: ReachabilityServicePort> SelectMarksServicePort
                         CountedRows::Distinct(column) if !column.as_ref().is_empty()
                     )
                 {
-                    let kept = self
-                        .analysis
-                        .kept_source(select, JoinTestPolicy::Optional)?;
+                    let kept = Option::<KeptSource>::from(
+                        self.analysis.kept_source(select, JoinTestPolicy::Optional),
+                    )?;
                     Some(ProbePatch {
                         step: step_number,
                         probed: self.analysis.probed_source(kept),
@@ -193,7 +194,7 @@ fn apply_probes(steps: &mut Steps, patches: &[ProbePatch], count: CountMark) {
             );
             steps.extend([StepReplacement {
                 step: patch.step,
-                call: call,
+                call,
                 inputs: next_inputs,
             }]);
         }

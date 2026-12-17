@@ -6,7 +6,6 @@ use crate::cases::count_enters;
 use crate::cases::count_leaves;
 use crate::expansion::types::ExpandedFailure;
 use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
-use crate::lower::concepts::intern::service as intern;
 use crate::lower::errors::PlanError;
 use crate::lower::errors::PlanLoweringError;
 use crate::lower::errors::WrittenText;
@@ -28,6 +27,16 @@ use ryo_table::table::types::ColumnName;
 
 #[test]
 fn intern_steps_fills_default_capture_separator_and_placeholders() {
+    let log = TestEventLog::default();
+    check(
+        &super::factory::new(
+            log.clone(),
+            crate::lower::concepts::canonical::factory::new(log.clone()),
+        ),
+        &log,
+    );
+}
+fn check(owner: &impl InternServicePort, log: &TestEventLog) {
     let mut shared = SharedPlanData::default();
     let mut calls = vec![OperatorCall::Capture(CaptureArguments {
         from: StepNumber::from(0_usize),
@@ -36,11 +45,7 @@ fn intern_steps_fills_default_capture_separator_and_placeholders() {
         captures: vec![ColumnName::from(String::from("a"))],
         separator: CaptureSeparator::Unwritten,
     })];
-    let log = TestEventLog::default();
-    let owner = super::factory::new(
-        log.clone(),
-        crate::lower::concepts::canonical::factory::new(log.clone()),
-    );
+
     let point = "ryo_plan::lower::concepts::intern::service::intern_steps";
     assert_eq!(count_enters(&log.events(), point), 0);
     owner.intern_steps(&mut shared, &mut calls, &[]);

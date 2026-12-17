@@ -1,6 +1,7 @@
 //! Argument extraction, schema lookup, scope guards, and argument-fault builders for typing.
 use super::interface::ChecksServicePort;
-use super::interface::UnresolvedChecks;
+use crate::lower::types::Resolution;
+
 use crate::lower::errors::WrittenText;
 use crate::typing::constants::{
     FAULT_EXPECTED_BOUND, FAULT_EXPECTED_DIRECTION, FAULT_EXPECTED_INPUT, FAULT_EXPECTED_MAP,
@@ -80,11 +81,8 @@ impl<I: Instruments> ChecksServicePort for ChecksService<I> {
     fn open_col(&self, name: ArgWord, kind: CellKind) -> ColumnDescription {
         open_col(name, kind)
     }
-    fn alias_text<'v>(
-        &self,
-        alias: &'v SourceAlias,
-    ) -> Result<JoinSideAlias<'v>, UnresolvedChecks> {
-        alias_text(alias).ok_or(UnresolvedChecks)
+    fn alias_text<'v>(&self, alias: &'v SourceAlias) -> Resolution<JoinSideAlias<'v>> {
+        alias_text(alias).into()
     }
     fn find_column<'f>(
         &self,
@@ -116,8 +114,8 @@ impl<I: Instruments> ChecksServicePort for ChecksService<I> {
     fn find_arg<'v>(&self, call: &'v Call, slot: SlotName) -> Result<&'v Argument, TypingError> {
         find_arg(call, slot)
     }
-    fn value_word(&self, value: &ArgumentValue) -> Result<ArgWord, UnresolvedChecks> {
-        value_word(value).ok_or(UnresolvedChecks)
+    fn value_word(&self, value: &ArgumentValue) -> Resolution<ArgWord> {
+        value_word(value).into()
     }
     fn arg_word(&self, call: &Call, slot: SlotName) -> Result<ArgWord, TypingError> {
         arg_word(call, slot)
@@ -129,7 +127,7 @@ impl<I: Instruments> ChecksServicePort for ChecksService<I> {
         bad_arg(call, slot, reason)
     }
     fn bad_op_arg(&self, call: &Call, op: OpName<'_>, reason: ArgumentFault) -> TypingError {
-        self.bad_op_arg(call, op, reason)
+        build_bad_argument(call, op, reason)
     }
 
     /// Return headings in declaration order after all referenced columns resolve.
@@ -444,11 +442,4 @@ fn arg_words(call: &Call, slot: SlotName) -> Result<Vec<ArgWord>, TypingError> {
 /// Build [`TypingError::BadArgument`] for `call` and `slot`.
 fn bad_arg(call: &Call, slot: SlotName, reason: ArgumentFault) -> TypingError {
     build_bad_argument(call, OpName(slot.0), reason)
-}
-
-impl<I: Instruments> ChecksService<I> {
-    /// Build [`TypingError::BadArgument`] when the argument name is the operator name itself.
-    fn bad_op_arg(&self, call: &Call, op: OpName<'_>, reason: ArgumentFault) -> TypingError {
-        build_bad_argument(call, op, reason)
-    }
 }

@@ -7,10 +7,9 @@ use crate::cases::TestEventLog;
 use crate::cases_test::graph as setup;
 use crate::cases_test::lower_fixture;
 use crate::lower::errors::WrittenText;
-use crate::typing::concepts::condition_typing;
-use crate::typing::concepts::resolve;
+use crate::lower::types::Resolution;
 use crate::typing::concepts::resolve::interface::ResolveServicePort;
-use crate::typing::concepts::resolve::interface::UnresolvedResolve;
+
 use crate::typing::errors::TypingError;
 use crate::typing::service_test;
 use crate::typing::types::RelationLookupKey;
@@ -76,7 +75,7 @@ impl ResolveServicePort for RefusingResolver {
         setup::resolve(Off).call_input(state, call, slot)
     }
     /// Extract a step's assigned [`StepIdentity`], if any.
-    fn step_identity(&self, name: &StepName) -> Result<StepIdentity, UnresolvedResolve> {
+    fn step_identity(&self, name: &StepName) -> Resolution<StepIdentity> {
         setup::resolve(Off).step_identity(name)
     }
 
@@ -122,7 +121,7 @@ fn select_propagates_a_replacement_resolvers_refusal_before_checking_filters() {
     assert_eq!(
         cases::count_enters(
             &log.events(),
-            "ryo_plan::typing::concepts::condition_typing::service::check_conditions"
+            "ryo_plan::typing::concepts::conditions::service::check_conditions"
         ),
         0
     );
@@ -132,10 +131,10 @@ fn select_propagates_a_replacement_resolvers_refusal_before_checking_filters() {
 fn select_contract() {
     let kit = &Off;
     check(&super::factory::new(
-        setup::checks(kit.clone()),
-        kit.clone(),
-        setup::resolve(kit.clone()),
-        setup::condition_typing(kit.clone()),
+        setup::checks(*kit),
+        *kit,
+        setup::resolve(*kit),
+        setup::condition_typing(*kit),
     ));
 }
 

@@ -1,5 +1,8 @@
 //! Typing for regex-backed source occurrence (`source-matches`) and text replacement (`replace`) calls.
 use crate::typing::concepts::resolve::interface::ResolveServicePort;
+use crate::typing::constants::TYPE_REPLACE_POINT;
+use crate::typing::types::CallInputs;
+use crate::typing::types::StepLabel;
 
 use crate::typing::concepts::checks::interface::ChecksServicePort;
 
@@ -42,10 +45,8 @@ struct SourceMatchesOutputs {
 /// Validate patterns and infer the columns produced by matching and replacement.
 #[derive(Debug)]
 pub(super) struct PatternTypingService<I, ChecksOps, ResolveOps> {
-    /// Selected checks operations.
-    checks: ChecksOps,
-    /// Selected resolve operations.
-    resolve: ResolveOps,
+    /// Shared reference and argument policies.
+    inputs: CallInputs<ChecksOps, ResolveOps>,
 
     /// Shared with the typing service.
     instruments: I,
@@ -57,10 +58,70 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
     /// Bind the query's recorder and direct dependencies.
     pub(super) const fn new(checks: ChecksOps, resolve: ResolveOps, instruments: I) -> Self {
         Self {
-            checks,
-            resolve,
+            inputs: CallInputs { checks, resolve },
             instruments,
         }
+    }
+    /// Validate uniqueness and append output columns for `source-matches`.
+    fn append_source_matches_outputs(
+        &self,
+        fields: &mut Vec<ColumnDescription>,
+        call: &Call,
+        outputs: SourceMatchesOutputs,
+    ) -> Result<(), TypingError> {
+        let mut added_names: Vec<&str> = Vec::new();
+        for out_name in [
+            Some(outputs.output.0.as_str()),
+            outputs.line_output.as_ref().map(|col| col.0.as_str()),
+            outputs.cap_span.as_ref().map(|col| col.0.as_str()),
+            outputs.cap_text.as_ref().map(|col| col.0.as_str()),
+            outputs.cap_line.as_ref().map(|col| col.0.as_str()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            self.inputs
+                .checks
+                .ensure_new_column(fields, ColumnKey(out_name), call.span)?;
+            if added_names.contains(&out_name) {
+                return Err(TypingError::DuplicateOutput {
+                    name: WrittenText::from(out_name.to_owned()),
+                    span: call.span,
+                });
+            }
+            added_names.push(out_name);
+        }
+        fields.push(self.inputs.checks.open_col(outputs.output, CellKind::Span));
+        if let Some(col) = outputs.line_output {
+            fields.push(self.inputs.checks.open_col(col, CellKind::Number));
+        }
+        if let Some(col) = outputs.cap_span {
+            fields.push(self.inputs.checks.open_col(col, CellKind::Span));
+        }
+        if let Some(col) = outputs.cap_text {
+            fields.push(self.inputs.checks.open_col(col, CellKind::Symbol));
+        }
+        if let Some(col) = outputs.cap_line {
+            fields.push(self.inputs.checks.open_col(col, CellKind::Number));
+        }
+        if let Ok(arg) = self
+            .inputs
+            .checks
+            .find_arg(call, SlotName(ARG_CAPTURE_TEXTS))
+            && let ArgumentValue::Map(entries) = &arg.value
+        {
+            for entry in entries {
+                if let ArgumentValue::Text(col) = &entry.value {
+                    let col_text: &str = col.as_ref();
+                    fields.push(
+                        self.inputs
+                            .checks
+                            .open_col(ArgWord(col_text.to_owned()), CellKind::Symbol),
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -74,20 +135,28 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
         name: &StepName,
         call: &Call,
     ) -> Result<TypedStep, TypingError> {
-        let point = concat!(module_path!(), stringify!(::type_replace)).into();
+        let point = TYPE_REPLACE_POINT.into();
         self.instruments.measure(point, || {
-            let mut from = self.resolve.call_input(state, call, SlotName(ARG_FROM))?;
-            let text_name = self.checks.arg_word(call, SlotName(ARG_TEXT))?;
-            let text = self
-                .checks
-                .find_column(&from.fields, ColumnKey(&text_name.0), call.span)?;
+            let mut from = self
+                .inputs
+                .resolve
+                .call_input(state, call, SlotName(ARG_FROM))?;
+            let text_name = self.inputs.checks.arg_word(call, SlotName(ARG_TEXT))?;
+            let text =
+                self.inputs
+                    .checks
+                    .find_column(&from.fields, ColumnKey(&text_name.0), call.span)?;
             if !matches!(text.kind, CellKind::Symbol | CellKind::File) {
                 return Err(TypingError::KindMismatch { span: call.span });
             }
-            let pattern = self.checks.arg_word(call, SlotName(ARG_PATTERN))?;
-            let _replacement = self.checks.arg_word(call, SlotName(ARG_REPLACEMENT))?;
-            let output = self.checks.arg_word(call, SlotName(ARG_OUTPUT))?;
-            self.checks
+            let pattern = self.inputs.checks.arg_word(call, SlotName(ARG_PATTERN))?;
+            let _replacement = self
+                .inputs
+                .checks
+                .arg_word(call, SlotName(ARG_REPLACEMENT))?;
+            let output = self.inputs.checks.arg_word(call, SlotName(ARG_OUTPUT))?;
+            self.inputs
+                .checks
                 .ensure_new_column(&from.fields, ColumnKey(&output.0), call.span)?;
             drop(
                 regex_automata::util::syntax::parse(&pattern.0).map_err(|err| {
@@ -98,9 +167,9 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
                 })?,
             );
             from.fields
-                .push(self.checks.open_col(output, CellKind::Symbol));
+                .push(self.inputs.checks.open_col(output, CellKind::Symbol));
             Ok(TypedStep {
-                name: Some(name.clone()),
+                name: StepLabel::Named(name.clone()),
                 fields: from.fields,
                 scope: from.scope,
                 native_edges: NativeEdges::Other,
@@ -115,7 +184,8 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
         name: &StepName,
         call: &Call,
     ) -> Result<TypedStep, TypingError> {
-        self.checks.check_unique_args(
+        let checks = &self.inputs.checks;
+        checks.check_unique_args(
             call,
             &[
                 SlotName(ARG_FROM),
@@ -132,46 +202,39 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
             ],
             UniqueArgError::SourceMatches,
         )?;
-        let mut from = self.resolve.call_input(state, call, SlotName(ARG_FROM))?;
+        let mut from = self
+            .inputs
+            .resolve
+            .call_input(state, call, SlotName(ARG_FROM))?;
         if from.scope != StepScope::PerFile {
             return Err(TypingError::CrossFileSourceMatches { span: call.span });
         }
-        let span_name = self.checks.arg_word(call, SlotName(ARG_SPAN))?;
-        let span_col = self
-            .checks
-            .find_column(&from.fields, ColumnKey(&span_name.0), call.span)?;
+        let span_name = checks.arg_word(call, SlotName(ARG_SPAN))?;
+        let span_col = checks.find_column(&from.fields, ColumnKey(&span_name.0), call.span)?;
         if span_col.kind != CellKind::Span {
             return Err(TypingError::KindMismatch { span: call.span });
         }
-        let pattern = self.checks.arg_word(call, SlotName(ARG_PATTERN))?;
-        let output = self.checks.arg_word(call, SlotName(ARG_OUTPUT))?;
-        let has_base_line = self.checks.has_call_arg(call, SlotName(ARG_BASE_LINE)) == Present;
-        let has_line_output = self.checks.has_call_arg(call, SlotName(ARG_LINE_OUTPUT)) == Present;
+        let pattern = checks.arg_word(call, SlotName(ARG_PATTERN))?;
+        let output = checks.arg_word(call, SlotName(ARG_OUTPUT))?;
+        let has_base_line = checks.has_call_arg(call, SlotName(ARG_BASE_LINE)) == Present;
+        let has_line_output = checks.has_call_arg(call, SlotName(ARG_LINE_OUTPUT)) == Present;
         if has_base_line != has_line_output {
             return Err(TypingError::SourceMatchesLinePair { span: call.span });
         }
         if has_base_line {
-            let base_name = self.checks.arg_word(call, SlotName(ARG_BASE_LINE))?;
-            let base_line =
-                self.checks
-                    .find_column(&from.fields, ColumnKey(&base_name.0), call.span)?;
+            let base_name = checks.arg_word(call, SlotName(ARG_BASE_LINE))?;
+            let base_line = checks.find_column(&from.fields, ColumnKey(&base_name.0), call.span)?;
             if base_line.kind != CellKind::Number {
                 return Err(TypingError::KindMismatch { span: call.span });
             }
         }
         let line_output = has_line_output
-            .then(|| self.checks.arg_word(call, SlotName(ARG_LINE_OUTPUT)))
+            .then(|| checks.arg_word(call, SlotName(ARG_LINE_OUTPUT)))
             .transpose()?;
-        let has_cap = self.checks.has_call_arg(call, SlotName(ARG_CAPTURE)) == Present;
-        let has_cap_out = self.checks.has_call_arg(call, SlotName(ARG_CAPTURE_OUTPUT)) == Present;
-        let has_cap_text = self
-            .checks
-            .has_call_arg(call, SlotName(ARG_CAPTURE_TEXT_OUTPUT))
-            == Present;
-        let has_cap_line = self
-            .checks
-            .has_call_arg(call, SlotName(ARG_CAPTURE_LINE_OUTPUT))
-            == Present;
+        let has_cap = checks.has_call_arg(call, SlotName(ARG_CAPTURE)) == Present;
+        let has_cap_out = checks.has_call_arg(call, SlotName(ARG_CAPTURE_OUTPUT)) == Present;
+        let has_cap_text = checks.has_call_arg(call, SlotName(ARG_CAPTURE_TEXT_OUTPUT)) == Present;
+        let has_cap_line = checks.has_call_arg(call, SlotName(ARG_CAPTURE_LINE_OUTPUT)) == Present;
         if has_cap != has_cap_out
             || (has_cap_text || has_cap_line) && !has_cap
             || has_cap_line && !has_base_line
@@ -179,22 +242,16 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
             return Err(TypingError::SourceMatchesCapturePair { span: call.span });
         }
         let cap_name = has_cap
-            .then(|| self.checks.arg_word(call, SlotName(ARG_CAPTURE)))
+            .then(|| checks.arg_word(call, SlotName(ARG_CAPTURE)))
             .transpose()?;
         let cap_span = has_cap_out
-            .then(|| self.checks.arg_word(call, SlotName(ARG_CAPTURE_OUTPUT)))
+            .then(|| checks.arg_word(call, SlotName(ARG_CAPTURE_OUTPUT)))
             .transpose()?;
         let cap_text = has_cap_text
-            .then(|| {
-                self.checks
-                    .arg_word(call, SlotName(ARG_CAPTURE_TEXT_OUTPUT))
-            })
+            .then(|| checks.arg_word(call, SlotName(ARG_CAPTURE_TEXT_OUTPUT)))
             .transpose()?;
         let cap_line = has_cap_line
-            .then(|| {
-                self.checks
-                    .arg_word(call, SlotName(ARG_CAPTURE_LINE_OUTPUT))
-            })
+            .then(|| checks.arg_word(call, SlotName(ARG_CAPTURE_LINE_OUTPUT)))
             .transpose()?;
         let parsed = regex_automata::util::syntax::parse(&pattern.0).map_err(|err| {
             TypingError::InvalidRegex {
@@ -222,7 +279,7 @@ impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instrument
             },
         )?;
         Ok(TypedStep {
-            name: Some(name.clone()),
+            name: StepLabel::Named(name.clone()),
             fields: from.fields,
             scope: from.scope,
             native_edges: NativeEdges::Other,
@@ -247,65 +304,4 @@ fn names_capture(pattern: &Hir, target: CaptureGroup<'_>) -> CapturePresence {
         }
     }
     CapturePresence::Missing
-}
-
-impl<ChecksOps: ChecksServicePort, ResolveOps: ResolveServicePort, I: Instruments>
-    PatternTypingService<I, ChecksOps, ResolveOps>
-{
-    /// Validate uniqueness and append output columns for `source-matches`.
-    fn append_source_matches_outputs(
-        &self,
-        fields: &mut Vec<ColumnDescription>,
-        call: &Call,
-        outputs: SourceMatchesOutputs,
-    ) -> Result<(), TypingError> {
-        let mut added_names: Vec<&str> = Vec::new();
-        for out_name in [
-            Some(outputs.output.0.as_str()),
-            outputs.line_output.as_ref().map(|col| col.0.as_str()),
-            outputs.cap_span.as_ref().map(|col| col.0.as_str()),
-            outputs.cap_text.as_ref().map(|col| col.0.as_str()),
-            outputs.cap_line.as_ref().map(|col| col.0.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            self.checks
-                .ensure_new_column(fields, ColumnKey(out_name), call.span)?;
-            if added_names.contains(&out_name) {
-                return Err(TypingError::DuplicateOutput {
-                    name: WrittenText::from(out_name.to_owned()),
-                    span: call.span,
-                });
-            }
-            added_names.push(out_name);
-        }
-        fields.push(self.checks.open_col(outputs.output, CellKind::Span));
-        if let Some(col) = outputs.line_output {
-            fields.push(self.checks.open_col(col, CellKind::Number));
-        }
-        if let Some(col) = outputs.cap_span {
-            fields.push(self.checks.open_col(col, CellKind::Span));
-        }
-        if let Some(col) = outputs.cap_text {
-            fields.push(self.checks.open_col(col, CellKind::Symbol));
-        }
-        if let Some(col) = outputs.cap_line {
-            fields.push(self.checks.open_col(col, CellKind::Number));
-        }
-        if let Ok(arg) = self.checks.find_arg(call, SlotName(ARG_CAPTURE_TEXTS))
-            && let ArgumentValue::Map(entries) = &arg.value
-        {
-            for entry in entries {
-                if let ArgumentValue::Text(col) = &entry.value {
-                    let col_text: &str = col.as_ref();
-                    fields.push(
-                        self.checks
-                            .open_col(ArgWord(col_text.to_owned()), CellKind::Symbol),
-                    );
-                }
-            }
-        }
-        Ok(())
-    }
 }

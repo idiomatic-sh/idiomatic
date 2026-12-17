@@ -33,7 +33,6 @@ use instrumentation::{Instruments, MeasurementCount};
 use ryo_operators::operands::types::CountMark;
 use ryo_operators::operands::types::ProbeMark;
 use ryo_operators::operands::types::SelectSource;
-use ryo_operators::operands::types::StepInputs;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OperatorLookup;
@@ -83,14 +82,15 @@ impl Index<RangeFull> for Steps {
 }
 impl Index<RuleOrdinal> for Steps {
     type Output = RuleEmit;
-    fn index(&self, rule: RuleOrdinal) -> &Self::Output {
+    fn index(&self, index: RuleOrdinal) -> &Self::Output {
         let inner = self.as_ref();
-        inner.emits.get(&rule).unwrap_or(&inner.unwritten)
+        inner.emits.get(&index).unwrap_or(&inner.unwritten)
     }
 }
 impl Index<StepNumber> for Steps {
     type Output = Shape;
-    fn index(&self, step: StepNumber) -> &Self::Output {
+    fn index(&self, index: StepNumber) -> &Self::Output {
+        let step = index;
         let inner = self.as_ref();
         inner
             .shapes
@@ -126,8 +126,11 @@ impl Index<BaseUses> for Steps {
     }
 }
 impl Extend<StepReplacement> for Steps {
-    fn extend<T: IntoIterator<Item = StepReplacement>>(&mut self, updates: T) {
-        for StepReplacement { step, call, inputs } in updates {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = StepReplacement>,
+    {
+        for StepReplacement { step, call, inputs } in iter {
             let inner = self.as_mut();
             let place = usize::from(step);
             let Some(slot) = inner.calls.get_mut(place) else {
@@ -325,7 +328,7 @@ where
             call,
             step_inputs,
             admitted_shape,
-            base_use,
+            base_use.into_iter().collect(),
         ))
     }
 

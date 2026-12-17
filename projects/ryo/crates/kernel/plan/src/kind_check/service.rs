@@ -43,7 +43,7 @@ enum VocabularyMatch {
 /// Default [`KindCheckServicePort`] implementation backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
 pub(super) struct KindCheckService<C, M, I> {
-    /// CatalogServicePort lookup for built-in relation tree readings.
+    /// `CatalogServicePort` lookup for built-in relation tree readings.
     catalog: C,
     /// Comparison binder for pattern kind checks.
     compare: M,

@@ -47,7 +47,6 @@ use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::prepare::types::StepScope;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::StepNumber;
-use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
 
@@ -164,8 +163,8 @@ where
             state,
             passes,
             operators,
-            instruments,
             normalization,
+            instruments,
         }
     }
     /// Intern one borrowed merged node into `builder`, upgrading its scope to `PerFile` if any binding needs it.
@@ -244,7 +243,7 @@ where
         &self,
         steps: &mut Steps,
         plan: &Plan,
-        keys: &[Option<NameText<'static>>],
+        keys: &MergeKeys,
         shared: &mut SharedPlanData,
     ) {
         self.passes
@@ -360,8 +359,9 @@ where
                     WidenReuse::Direct => widened_id,
                     WidenReuse::Project => {
                         if let OperatorCall::Select(orig_select) = call
-                            && let Some(wrapper) =
-                                self.passes.widening.build_wrapper_projection(orig_select)
+                            && let Some(wrapper) = Option::<OperatorCall>::from(
+                                self.passes.widening.build_wrapper_projection(orig_select),
+                            )
                         {
                             self.intern_merged_node_owned(
                                 builder,
@@ -466,7 +466,7 @@ where
     ) -> MergeKeys {
         let keys = self.passes.bases.collect_unique_keys(&plan.relations);
         self.normalize_steps(steps, plan, &keys, shared);
-        MergeKeys(keys)
+        keys
     }
 
     fn normalize_rewritten_rule(
@@ -478,7 +478,7 @@ where
         ordinal: RuleOrdinal,
         emit: &RuleEmit,
     ) -> SplitRuleSteps {
-        self.normalize_steps(steps, plan, &keys.0, shared);
+        self.normalize_steps(steps, plan, keys, shared);
         self.passes.split.split_rule_steps(steps, ordinal, emit)
     }
 

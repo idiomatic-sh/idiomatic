@@ -27,6 +27,7 @@ use crate::lower::constants::TREE_ID_KEY_ORDINAL;
 use crate::lower::constants::TREE_PLACES_LINE_COL_ORDINALS;
 use crate::lower::types::Plan;
 use crate::lower::types::PlannedRule;
+use crate::lower::types::Resolution;
 use crate::lower::types::WorkerRule;
 use crate::partition::types::RuleCut;
 use instrumentation::Instruments;
@@ -42,6 +43,7 @@ use ryo_operators::operands::types::RowCondition;
 use ryo_operators::operands::types::SelectItem;
 use ryo_operators::operands::types::SelectSource;
 use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operands::types::SharedItems;
 use ryo_operators::operands::types::Side;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::SelectArguments;
@@ -200,9 +202,10 @@ fn record_widen_candidate(
 
 /// Extract distinct base column names and authored projection signature from `items`.
 fn extract_projection_columns(
-    items: &[SelectItem],
+    projection: &SharedItems,
     orig_alias: &SourceAlias,
 ) -> Option<ExtractedProjection> {
+    let items = projection.as_ref();
     let mut sources = Vec::with_capacity(items.len());
     let mut pairs = Vec::with_capacity(items.len());
     let mut seen_src_cols: FxHashSet<ColumnName> = FxHashSet::default();
@@ -412,7 +415,7 @@ impl<I: Instruments, N: ScanConditionServicePort> CseService<I, N> {
         consumers_of: &[Vec<StepNumber>],
         planned: &PlannedRule,
         step_num: StepNumber,
-        items: &[SelectItem],
+        projection: &SharedItems,
         resolved: &ResolvedWorkerBase,
         projected_sources: &[ColumnName],
     ) -> Presence {
@@ -428,7 +431,8 @@ impl<I: Instruments, N: ScanConditionServicePort> CseService<I, N> {
         {
             return Presence::Absent;
         }
-        let keeps_original_names = items
+        let keeps_original_names = projection
+            .as_ref()
             .iter()
             .zip(projected_sources.iter())
             .all(|(item, src)| item.name == *src);
@@ -507,7 +511,7 @@ impl<I: Instruments, N: ScanConditionServicePort> CseService<I, N> {
             let Some(ExtractedProjection {
                 sources: projected_sources,
                 signature,
-            }) = extract_projection_columns(items, orig_alias)
+            }) = extract_projection_columns(shared_items, orig_alias)
             else {
                 continue;
             };
@@ -531,7 +535,7 @@ impl<I: Instruments, N: ScanConditionServicePort> CseService<I, N> {
                 &meta.consumers,
                 planned,
                 step_num,
-                items,
+                shared_items,
                 resolved,
                 &projected_sources,
             ) == Presence::Present
@@ -682,9 +686,9 @@ impl<I: Instruments, N: ScanConditionServicePort> CseServicePort for CseService<
         })
     }
     /// Build a lightweight `Select(widened, orig_items, Every)` projection over a widened scan node.
-    fn build_wrapper_projection(&self, orig_select: &SelectArguments) -> Option<OperatorCall> {
+    fn build_wrapper_projection(&self, orig_select: &SelectArguments) -> Resolution<OperatorCall> {
         let SelectedColumns::Items(shared) = &orig_select.columns else {
-            return None;
+            return Resolution::Unresolved;
         };
         let items: Vec<SelectItem> = shared
             .as_ref()
@@ -704,7 +708,7 @@ impl<I: Instruments, N: ScanConditionServicePort> CseServicePort for CseService<
                 }
             })
             .collect();
-        Some(OperatorCall::Select(SelectArguments {
+        Resolution::Resolved(OperatorCall::Select(SelectArguments {
             sources: vec![SelectSource {
                 step: StepNumber::from(0_usize),
                 alias: SourceAlias::Unwritten,

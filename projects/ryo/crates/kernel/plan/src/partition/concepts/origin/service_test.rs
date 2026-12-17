@@ -11,6 +11,8 @@ use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::LowerRequest;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::origin::interface::OriginServicePort;
+use ryo_relations::catalog::types::NodeExtent;
+use ryo_relations::catalog::types::RelationLookup;
 
 use crate::partition::concepts::origin::types::AxisOrientation;
 use crate::partition::types::{CrossingBound, NodeDemand, RuleCut};
@@ -42,15 +44,11 @@ use std::collections::HashMap;
 #[test]
 fn node_origin_and_axis_orientation_classify_directions_and_demands() {
     assert_eq!(
-        setup::origin(Off)
-            .axis_orientation(Direction::Ancestor)
-            .ok(),
+        Option::<AxisOrientation>::from(setup::origin(Off).axis_orientation(Direction::Ancestor)),
         Some(AxisOrientation::Ancestor)
     );
     assert_eq!(
-        setup::origin(Off)
-            .axis_orientation(Direction::Descendant)
-            .ok(),
+        Option::<AxisOrientation>::from(setup::origin(Off).axis_orientation(Direction::Descendant)),
         Some(AxisOrientation::Descendant)
     );
     let single = NodeDemand::Column {
@@ -75,18 +73,18 @@ fn node_origin_and_axis_orientation_classify_directions_and_demands() {
         bound_observations: &[],
     });
     assert_eq!(
-        setup::origin(Off)
-            .native_child_extent(&expanded.steps, StepNumber::from(0_usize))
-            .ok(),
-        Some(ryo_relations::catalog::types::NodeExtent::Own)
+        Option::<NodeExtent>::from(
+            setup::origin(Off).native_child_extent(&expanded.steps, StepNumber::from(0_usize))
+        ),
+        Some(NodeExtent::Own)
     );
     let local = vec![Locality::Local; expanded.steps[..].len()];
-    let origin = setup::origin(Off).node_origin(
+    let origin = Option::<NodeDemand>::from(setup::origin(Off).node_origin(
         &expanded.steps,
         &local,
         StepNumber::from(0_usize),
         ColumnNumber::from(0_u32),
-    );
+    ));
     assert!(origin.is_some());
 }
 
@@ -217,16 +215,16 @@ fn check(service: &impl OriginServicePort) {
         bases: vec![Vec::new()],
         unwritten: RuleEmit::Unwritten,
         empty_shape: Shape::from(Vec::new()),
-        file_inventory: None,
+        file_inventory: RelationLookup::NotARelation,
     });
     let local = vec![Locality::Wide];
     assert_eq!(
-        service.node_origin(
+        Option::<NodeDemand>::from(service.node_origin(
             &steps,
             &local,
             StepNumber::from(0_usize),
-            ColumnNumber::from(0_u32),
-        ),
+            ColumnNumber::from(0_u32)
+        )),
         None
     );
 }
