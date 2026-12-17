@@ -14,6 +14,7 @@ use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServ
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
+use crate::kernels::concepts::step_policies::interface::StepPoliciesServicePort;
 
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
@@ -248,32 +249,6 @@ where
     }
 }
 
-impl<I, Recipes, Policies: ExecutionPoliciesServicePort> ExecutionBindingServicePort
-    for KernelsService<KernelPolicies<I, Recipes, Policies>>
-where
-    Self: ObservationServicePort
-        + KernelPrepareServicePort
-        + OrderedSetsBindingServicePort
-        + PairedBindingServicePort
-        + SelectionWorkerServicePort,
-{
-    fn execution<'scope, 'r, D, Store, P, R>(
-        &'scope self,
-        run: &'scope mut Evaluation<'r, D, Store, P, R>,
-    ) -> impl KernelExecutionServicePort<'scope, 'r, Store = Store> + 'scope
-    where
-        Store: Tables + 'r,
-        D: RunDriverServicePort<Store>,
-        P: PlanInputsServicePort<Store>,
-        R: FileResourcesServicePort,
-    {
-        self.operation_observer().measure_leaf(
-            concat!(module_path!(), stringify!(::execution)).into(),
-            || crate::kernels::concepts::kernel_execution::factory::new(self, run),
-        )
-    }
-}
-
 impl<Policies, Recipes: EvaluationBindingServicePort, I> EvaluationBindingServicePort
     for KernelsService<KernelPolicies<I, Recipes, Policies>>
 {
@@ -298,7 +273,11 @@ impl<I, Recipes, Policies: ExecutionPoliciesServicePort> GroupWorkerServicePort
 impl<'a, K, D, S, P, R> ActiveKernelSessionServicePort<'a, S>
     for KernelsService<&'a K, DispatchFrame<'a, D, S, P, R>>
 where
-    K: ExecutionBindingServicePort + ObservationServicePort,
+    K: KernelPrepareServicePort
+        + WorkerPoliciesServicePort
+        + OrderedSetsBindingServicePort
+        + SelectionWorkerServicePort,
+    K::Policies: ExecutionPoliciesServicePort,
     D: RunDriverServicePort<S>,
     S: Tables + 'a,
     P: PlanInputsServicePort<S>,
@@ -323,14 +302,20 @@ where
         };
         let policy = worker.policies().activation();
         let operation = move |request: &PreparedStep| {
-            let answer = worker.execution(&mut frame).execute(request);
+            let binding = worker.policies().execution();
+            let execution = binding.observer().measure_leaf(
+                concat!(module_path!(), stringify!(::execution)).into(),
+                || <<K::Policies as ExecutionPoliciesServicePort>::Execution as ExecutionBindingServicePort>::Session::from((binding,worker,&mut frame)),
+            );
+            let answer = execution.execute(request);
             KernelOutcome {
                 answer,
                 rows_in: frame.rows_in,
                 output: frame.output,
             }
         };
-        type Activation<K> = <<K as WorkerPoliciesServicePort>::Policies as ExecutionPoliciesServicePort>::Activation;
+        type Activation<K> =
+            <<K as WorkerPoliciesServicePort>::Policies as StepPoliciesServicePort>::Activation;
         <Activation<K> as ActiveKernelServicePort>::Session::<'_, S, _>::from((policy, operation))
             .kernel(step)
     }

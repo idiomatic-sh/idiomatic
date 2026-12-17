@@ -1,7 +1,13 @@
 //! A declined pair leaves the same writer and projection state ready for a general scan.
 use super::interface::SelectionPathsServicePort;
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::types::Scalar;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::schema::{BandHandled, PairPhase};
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use crate::kernels::concepts::selection_paths_binding::interface::SelectionPathsBindingServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
 use crate::kernels::types::SelectScratch;
@@ -15,6 +21,7 @@ use crate::test_tables::{TestTable, TestWriter};
 use crate::{test_dispatch, test_kernels, test_operations};
 use instrumentation::Off;
 use ryo_table::table::types::{CellKind, KeyReach};
+use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::ops::Index;
 
@@ -78,7 +85,8 @@ fn a_declined_pair_and_failed_projection_do_not_publish_extra_rows() {
     let state = &mut work.worker.frame_mut().scratch;
     let other = &mut invalid.worker.frame_mut().scratch;
     check_single(
-        &mut super::factory::new(
+        &mut open(
+            &crate::kernels::concepts::selection_paths::factory::new(Off),
             &worker,
             worker.selection(),
             &[table.reader()],
@@ -86,7 +94,8 @@ fn a_declined_pair_and_failed_projection_do_not_publish_extra_rows() {
             &mut writer,
             SelectScratch::from(&mut *state),
         ),
-        &mut super::factory::new(
+        &mut open(
+            &crate::kernels::concepts::selection_paths::factory::new(Off),
             &worker,
             worker.selection(),
             &[table.reader()],
@@ -142,7 +151,8 @@ fn a_rejected_pair_emits_nothing_before_a_valid_cartesian_scan() {
     let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let state = &mut work.worker.frame_mut().scratch;
     check(
-        &mut super::factory::new(
+        &mut open(
+            &crate::kernels::concepts::selection_paths::factory::new(Off),
             &worker,
             worker.selection(),
             &[left.reader(), right.reader()],
@@ -188,7 +198,8 @@ fn distinct_pairs_keep_the_first_projected_row_even_with_no_output_columns() {
         let mut writer = TestWriter::new(&test_dispatch::numeric_shape(width));
         let state = &mut work.worker.frame_mut().scratch;
         assert_eq!(
-            super::factory::new(
+            open(
+                &crate::kernels::concepts::selection_paths::factory::new(Off),
                 &worker,
                 worker.selection(),
                 &readers,
@@ -228,7 +239,8 @@ fn missing_second_projection_discards_the_partial_pair_in_both_modes() {
         let mut writer = TestWriter::new(&test_dispatch::numeric_shape(2));
         let state = &mut work.worker.frame_mut().scratch;
         assert_eq!(
-            super::factory::new(
+            open(
+                &crate::kernels::concepts::selection_paths::factory::new(Off),
                 &worker,
                 worker.selection(),
                 &readers,
@@ -241,4 +253,24 @@ fn missing_second_projection_discards_the_partial_pair_in_both_modes() {
         );
         assert_eq!(writer.finish().rows_as_words(), Vec::<Vec<u64>>::new());
     }
+}
+
+/// Exercise the same selected session constructor as the kernel worker.
+pub(crate) fn open<'a, O, B, S, W, R, T: SelectionPathsBindingServicePort>(
+    policy: &'a T,
+    owner: &'a O,
+    policies: &'a B,
+    inputs: &'a [S],
+    resources: &'a mut R,
+    writer: &'a mut W,
+    scratch: SelectScratch<'a>,
+) -> T::Session<'a, O, B, S, W, R>
+where
+    O: EvaluationBindingServicePort + GroupWorkerServicePort + 'a,
+    B: SelectionBindingServicePort + 'a,
+    S: TableRead + 'a,
+    W: ProjectionWriterServicePort + 'a,
+    R: FileResourcesServicePort + 'a,
+{
+    T::Session::from((policy, owner, policies, inputs, resources, writer, scratch))
 }

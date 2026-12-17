@@ -5,7 +5,6 @@ use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
-use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::types::Evaluation;
 use crate::kernels::types_test;
 use crate::operator_catalog::errors::OperatorFault;
@@ -56,8 +55,7 @@ fn check_step_ready_rejects_unprepared_worker_shape() {
         output: NodeTable::Absent,
     };
     assert_eq!(
-        kernels
-            .execution(&mut frame)
+        crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut frame)
             .standard(None, [None; 3])
             .check_step_ready(&prepared_step)
             .err(),
@@ -96,7 +94,8 @@ fn standard_dispatch_uses_the_bound_recorder_and_preserves_a_missing_primary() {
         output: NodeTable::Absent,
     };
     {
-        let mut execution = kernels.execution(&mut frame);
+        let mut execution =
+            crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut frame);
         check_missing_primary(&mut execution.standard(None, [None; 3]), node, &step);
     }
     assert!(matches!(frame.output, NodeTable::Absent));
@@ -149,7 +148,8 @@ fn intersection_advances_from_primary_to_secondary_then_stops_pulling() {
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     };
-    let mut execution = kernels.execution(&mut frame);
+    let mut execution =
+        crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut frame);
     let malformed = malformed_intersection();
     let mut extras = [None; 3];
     assert_eq!(
@@ -453,8 +453,7 @@ fn render_preserves_only_rows_with_a_spelling() {
         panic!("expected render")
     };
     assert_eq!(
-        kernels
-            .execution(&mut frame)
+        crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut frame)
             .standard(Some(&source.reader()), [None; 3])
             .run_render(node, args),
         Ok(())
@@ -483,8 +482,7 @@ fn filled_axis_appends_each_child_in_source_order() {
         panic!("expected axis")
     };
     assert_eq!(
-        kernels
-            .execution(&mut frame)
+        crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut frame)
             .standard(
                 Some(&tables[0].reader()),
                 [Some(tables[2].reader()), Some(tables[1].reader()), None]

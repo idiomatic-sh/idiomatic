@@ -22,7 +22,7 @@ pub(crate) mod cycles_kernel;
 pub(crate) mod difference_kernel;
 pub mod execute;
 pub(crate) mod execute_binding;
-pub(crate) mod execution_binding;
+pub mod execution_binding;
 pub mod execution_policies;
 pub(crate) mod extend_kernel;
 pub(crate) mod fits_rendered_kernel;
@@ -41,7 +41,7 @@ pub(crate) mod group_ordinal_kernel;
 pub mod group_worker;
 pub(crate) mod intersection_kernel;
 pub(in crate::kernels) mod kernel_dispatch;
-pub(crate) mod kernel_execution;
+pub mod kernel_execution;
 pub(in crate::kernels) mod kernel_inputs;
 pub(crate) mod kernel_projection;
 pub mod keyed;
@@ -66,11 +66,14 @@ pub(crate) mod recipe;
 pub mod recipe_binding;
 pub(crate) mod render_syntax_kernel;
 pub(crate) mod replace_kernel;
-pub(crate) mod restricted;
+pub mod restricted;
+pub mod restricted_binding;
+pub mod restricted_worker;
 pub mod rows_kernel;
 /// Caller-selected physical scan services.
 pub mod scan_bindings;
 pub mod seeded_projection;
+pub mod seeded_projection_binding;
 pub(crate) mod select_kernel;
 pub mod select_order;
 /// Select the select uniqueness policy.
@@ -82,12 +85,14 @@ pub mod selection_binding;
 pub(crate) mod selection_compiler;
 /// Candidate operations available to a selection.
 pub mod selection_paths;
+pub mod selection_paths_binding;
 /// Project rows from the selected candidate path.
 pub mod selection_scan;
-pub(crate) mod selection_worker;
+pub mod selection_worker;
 pub(crate) mod source_matches_kernel;
 pub(crate) mod span_between_kernel;
 pub(crate) mod span_bounds_kernel;
+pub mod step_policies;
 pub mod storage;
 pub(crate) mod subtree_class_kernel;
 pub(crate) mod subtree_signatures;
@@ -104,4 +109,4 @@ pub(crate) mod words_kernel;
 pub mod worklist_kernel;
 
 /// Retained worker policies.
-pub(crate) mod worker_policies;
+pub mod worker_policies;

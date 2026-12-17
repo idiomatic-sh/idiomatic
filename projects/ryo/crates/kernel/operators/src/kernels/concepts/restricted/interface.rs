@@ -10,7 +10,7 @@ use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Execute restricted producers using the bound worker's table store.
-pub(crate) trait RestrictedServicePort<S: Tables> {
+pub trait RestrictedServicePort<S: Tables> {
     /// Complete one nested antijoin probe step and return the next `AntiPhase`.
     fn apply_anti_probe<'r>(
         &mut self,

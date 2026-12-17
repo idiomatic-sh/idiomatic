@@ -29,7 +29,6 @@ use crate::run::types::{NativeExtent, RunPhase};
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::{RelationInput, SourceOrdinal};
 use instrumentation::Instruments;
-use rustc_hash::FxHasher;
 use ryo_relations::catalog::types::NameRef;
 use ryo_relations::cells::types::NodeId;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -42,16 +41,6 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::{Element, FileSummary};
 use std::collections::VecDeque;
-use std::hash::Hasher as _;
-
-/// Hash a `NodeId` into a power-of-two slot index without lossy casts.
-#[inline]
-fn visited_index(node: NodeId, mask: VisitedMask) -> VisitedIndex {
-    let mut hasher = FxHasher::default();
-    hasher.write_u64(u64::from(node));
-    let mask_u64 = u64::try_from(mask.0).unwrap_or(0);
-    VisitedIndex(usize::try_from(hasher.finish() & mask_u64).unwrap_or(0))
-}
 
 /// Reset the visited set in O(1) by advancing its epoch, shrinking only after oversized walks.
 fn visited_clear(seen: &mut VisitedNodes) {
@@ -93,7 +82,7 @@ fn visited_grow(seen: &mut VisitedNodes) {
         if slot.visit_epoch != epoch {
             continue;
         }
-        let mut idx = visited_index(slot.node, VisitedMask(mask)).0;
+        let mut idx = VisitedIndex::from((slot.node, VisitedMask(mask))).0;
         while let Some(target) = next.get_mut(idx) {
             if target.visit_epoch != epoch {
                 *target = *slot;
@@ -116,7 +105,7 @@ fn visited_insert(seen: &mut VisitedNodes, node: NodeId) -> NodeEncounter {
     }
     let mask = seen.node_slots.len() - 1;
     let epoch = seen.visit_epoch;
-    let mut idx = visited_index(node, VisitedMask(mask)).0;
+    let mut idx = VisitedIndex::from((node, VisitedMask(mask))).0;
     while let Some(slot) = seen.node_slots.get_mut(idx) {
         if slot.visit_epoch != epoch {
             *slot = VisitedSlot {

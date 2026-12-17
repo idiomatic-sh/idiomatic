@@ -16,6 +16,7 @@ use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::execute::interface::ExecuteSessionServicePort as _;
 use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort as _;
 use crate::kernels::concepts::keyed::schema::{SelectProbe, SelectedKey};
@@ -26,6 +27,7 @@ use crate::kernels::concepts::selection_binding::interface::SelectionBindingServ
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::traversal_binding::types::OrderedLoan;
 use crate::kernels::concepts::traversal_binding::types::QueueLoan;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
@@ -96,8 +98,9 @@ pub(crate) fn worker<I, Words>(
 + KernelsServicePort<Store<true>>
 + PairedBindingServicePort
 + OrderedSetsBindingServicePort
-+ ExecutionBindingServicePort
-+ SelectionWorkerServicePort<Kit = I>
++ WorkerPoliciesServicePort<
+    Policies: ExecutionPoliciesServicePort<Execution: ExecutionBindingServicePort<Kit = I>>,
+> + SelectionWorkerServicePort<Kit = I>
 where
     I: Instruments,
     Words: InternServicePort,
@@ -532,18 +535,14 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
                 output: NodeTable::Absent,
             };
             let result = if let OperatorCall::AsOf(args) = &node.call {
-                kernels.execution(&mut run).ordered_sets().as_of(
-                    node,
-                    args,
-                    &left.reader(),
-                    &right.reader(),
-                )
+                crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut run)
+                    .ordered_sets()
+                    .as_of(node, args, &left.reader(), &right.reader())
             } else {
                 let OperatorCall::OrderedDfs(_) = &node.call else {
                     panic!("unexpected paired operation")
                 };
-                kernels
-                    .execution(&mut run)
+                crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut run)
                     .standard(Some(&left.reader()), [Some(right.reader()), None, None])
                     .run_standard(
                         AxisPlan::Empty,
@@ -602,7 +601,7 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
     let kit = Recorder::default();
     let worker = worker(ryo_symbols::factory::new(Off), kit.clone());
     check(
-        worker.execution(&mut frame),
+        crate::kernels::concepts::kernel_execution::interface_test::open(&worker, &mut frame),
         step,
         &Err(OperatorFault::NotRun),
     );
@@ -612,7 +611,11 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
         WriterSlot::Output(frame.node),
         &shape,
     );
-    check(worker.execution(&mut frame), step, &Ok(()));
+    check(
+        crate::kernels::concepts::kernel_execution::interface_test::open(&worker, &mut frame),
+        step,
+        &Ok(()),
+    );
     let NodeTable::Materialized(TableHandle::Owned(result)) = frame.output else {
         panic!("the projection must own its prepared output")
     };
@@ -731,7 +734,8 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
     };
     let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
     let (result, calls) = {
-        let mut execution = super::concepts::kernel_execution::factory::new(&owner, &mut frame);
+        let mut execution =
+            super::concepts::kernel_execution::interface_test::open(&owner, &mut frame);
         let result = execution.finish_restricted_select(probe, &[reader], &[OnceCell::new()]);
         // The failed loan must still belong to the worker selected by the caller.
         assert!(ptr::eq(execution.worker(), &raw const owner));

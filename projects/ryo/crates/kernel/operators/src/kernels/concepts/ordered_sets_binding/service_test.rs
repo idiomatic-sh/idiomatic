@@ -3,7 +3,6 @@ use super::interface::{OrderedSetsBindingServicePort, OrderedUnionServicePort as
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernel_prepare::types::PreparedStep;
-use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::execution_policies::service_test::{Loans, TracePolicy};
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
@@ -196,10 +195,10 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
         let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
         let mark = frame.buffers.scratch.temporaries.len();
         let _prior = PORTS.replace(Some(Vec::new()));
-        let result = worker
-            .execution(&mut frame)
-            .ordered_sets()
-            .finish_anti_owned(node, args, &source, right);
+        let result =
+            crate::kernels::concepts::kernel_execution::interface_test::open(&worker, &mut frame)
+                .ordered_sets()
+                .finish_anti_owned(node, args, &source, right);
         let trace = PORTS.take().unwrap();
         assert_eq!(trace.first(), Some(&PortCall::Read(address)));
         assert_eq!(trace.last(), Some(&PortCall::Release(address)));
@@ -252,7 +251,14 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
     let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let mark = frame.buffers.scratch.temporaries.len();
     assert_eq!(
-        union(&mut worker.execution(&mut frame), node, step, &sources),
+        union(
+            &mut crate::kernels::concepts::kernel_execution::interface_test::open(
+                &worker, &mut frame
+            ),
+            node,
+            step,
+            &sources
+        ),
         Err(OperatorFault::NotRun)
     );
     assert!(matches!(frame.output, NodeTable::Absent));
@@ -263,7 +269,14 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
         &node.shape,
     );
     assert_eq!(
-        union(&mut worker.execution(&mut frame), node, step, &sources),
+        union(
+            &mut crate::kernels::concepts::kernel_execution::interface_test::open(
+                &worker, &mut frame
+            ),
+            node,
+            step,
+            &sources
+        ),
         Ok(())
     );
     let NodeTable::Materialized(TableHandle::Owned(output)) = &frame.output else {
@@ -370,7 +383,9 @@ fn ordered_operations_require_their_output_slot() {
             output: NodeTable::Absent,
         };
         check_output_slot(
-            &mut worker.execution(&mut frame),
+            &mut crate::kernels::concepts::kernel_execution::interface_test::open(
+                &worker, &mut frame,
+            ),
             node,
             &step,
             &tables,
@@ -383,7 +398,9 @@ fn ordered_operations_require_their_output_slot() {
             &node.shape,
         );
         check_output_slot(
-            &mut worker.execution(&mut frame),
+            &mut crate::kernels::concepts::kernel_execution::interface_test::open(
+                &worker, &mut frame,
+            ),
             node,
             &step,
             &tables,
@@ -524,7 +541,10 @@ fn rows_recover_after_an_unrelated_recipe_is_rejected() {
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = prepared_frame(&mut work, &slots);
     let mark = frame.buffers.scratch.temporaries.len();
-    check_publication(&mut worker.execution(&mut frame), &step);
+    check_publication(
+        &mut crate::kernels::concepts::kernel_execution::interface_test::open(&worker, &mut frame),
+        &step,
+    );
     let NodeTable::Materialized(TableHandle::Owned(output)) = &frame.output else {
         panic!("missing recovered rows")
     };
@@ -619,7 +639,8 @@ fn compatible_text_operations_recover_on_one_prepared_slot() {
             input: input.into(),
             reader: text.reader(),
         });
-        let mut execution = worker.execution(&mut frame);
+        let mut execution =
+            crate::kernels::concepts::kernel_execution::interface_test::open(&worker, &mut frame);
         assert_eq!(
             union(&mut execution, combined, &step, &sources),
             Err(OperatorFault::Unbound)
@@ -627,7 +648,8 @@ fn compatible_text_operations_recover_on_one_prepared_slot() {
         assert_eq!(union(&mut execution, combined, merged, &sources), Ok(()));
     }
     check_session(
-        &mut worker.execution(&mut frame).ordered_sets(),
+        &mut crate::kernels::concepts::kernel_execution::interface_test::open(&worker, &mut frame)
+            .ordered_sets(),
         literal,
         &step,
     );

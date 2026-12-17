@@ -13,7 +13,7 @@ use crate::run_driver::interface::RunDriverServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// A single execution retains exclusive access to the worker up to publication or rollback.
-pub(crate) trait KernelExecutionServicePort<'scope, 'frame> {
+pub trait KernelExecutionServicePort<'scope, 'frame> {
     /// Active store for this execution.
     type Store: Tables + 'frame;
     /// Driver for recursively requested nodes.

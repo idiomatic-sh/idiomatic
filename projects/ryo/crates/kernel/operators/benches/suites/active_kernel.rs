@@ -1,9 +1,9 @@
 //! Replay active kernel entry and the policy loans used to dispatch captured operations.
-use super::run_driver::{DirectKernel, PartitionCase};
+use super::run_driver::DirectKernel;
 use super::stops;
 use super::worker::{self, Scan};
 use crate::builder::{self, Work};
-use crate::fixtures::{self, Oracle, PartitionGraph, Services};
+use crate::fixtures::{self, Oracle, Services};
 use crate::tables::{Store, TestTable};
 use instrumentation::{Instruments, Off};
 use op::compare::concepts::binding::interface::BindingServicePort;
@@ -32,6 +32,7 @@ use op::kernels::concepts::selection_access::interface::SelectionAccessServicePo
 use op::kernels::concepts::selection_access::types::{
     AccessPath, CandidateSource, PredicateAdmission,
 };
+use op::kernels::concepts::step_policies::interface::StepPoliciesServicePort;
 use op::kernels::concepts::{axis, band};
 use op::kernels::interface::KernelsServicePort;
 use op::kernels::types::{BoundCondition, Evaluation};
@@ -120,6 +121,12 @@ fn kernels(
     )
 }
 impl<P: ExecutionPoliciesServicePort> ExecutionPoliciesServicePort for Trace<P> {
+    type Execution = P::Execution;
+    fn execution(&self) -> &Self::Execution {
+        self.inner.execution()
+    }
+}
+impl<P: ExecutionPoliciesServicePort> StepPoliciesServicePort for Trace<P> {
     type Evaluator = P::Evaluator;
     fn evaluator(&self) -> &Self::Evaluator {
         self.inner.evaluator()
@@ -143,6 +150,18 @@ impl<P: ExecutionPoliciesServicePort> ExecutionPoliciesServicePort for Trace<P> 
     type Standard = P::Standard;
     fn standard_dispatch(&self) -> &Self::Standard {
         self.inner.standard_dispatch()
+    }
+    type Restricted = P::Restricted;
+    fn restricted(&self) -> &Self::Restricted {
+        self.inner.restricted()
+    }
+    type Paths = P::Paths;
+    fn paths(&self) -> &Self::Paths {
+        self.inner.paths()
+    }
+    type Seeded = P::Seeded;
+    fn seeded(&self) -> &Self::Seeded {
+        self.inner.seeded()
     }
 }
 impl<P: ExecutionPoliciesServicePort> PhysicalBindingsServicePort for Trace<P> {
@@ -537,26 +556,6 @@ where
         kit.clone(),
     );
     fixtures::with_stops(Off, DirectKernel(kernels, kit), stops)
-}
-/// Trace the probe and twelve set operations in the heavy graph.
-pub(crate) struct OrderedPolicies;
-impl PartitionCase for OrderedPolicies {
-    const OPERATION: OperationId = OperationId::new("policy.ordered");
-    type Observer = RecordingKit;
-    fn observer(kit: RecordingKit) -> RecordingKit {
-        kit
-    }
-    const GRAPH: PartitionGraph = PartitionGraph::Ordered;
-}
-/// Trace the owned and borrowed relations used during antijoin unwinding.
-pub(crate) struct NestedPolicies;
-impl PartitionCase for NestedPolicies {
-    const OPERATION: OperationId = OperationId::new("policy.nested");
-    type Observer = RecordingKit;
-    fn observer(kit: RecordingKit) -> RecordingKit {
-        kit
-    }
-    const GRAPH: PartitionGraph = PartitionGraph::Nested;
 }
 /// Restore the captured input, worker and independent row oracle for this service.
 pub(crate) struct ActiveKernelReplay;

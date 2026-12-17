@@ -105,7 +105,7 @@ pub(crate) enum PrimaryCount {
 }
 
 /// Current stage of an antijoin's iterative keyed right-producer probe.
-pub(crate) enum AntiPhase<'a, S>
+pub enum AntiPhase<'a, S>
 where
     S: Tables,
 {
@@ -263,5 +263,21 @@ impl<D, S: Tables, P, R> Debug for Evaluation<'_, D, S, P, R> {
         f.debug_struct(stringify!(Evaluation))
             .field(stringify!(node), &self.node)
             .finish_non_exhaustive()
+    }
+}
+
+impl<S: Tables> Debug for AntiPhase<'_, S>
+where
+    S::Table: Debug,
+{
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        match self {
+            Self::Probe { owner, args } => f
+                .debug_struct("Probe")
+                .field("owner", owner)
+                .field("args", &std::ptr::from_ref(*args))
+                .finish(),
+            Self::Unwind { current } => f.debug_tuple("Unwind").field(current).finish(),
+        }
     }
 }

@@ -241,8 +241,8 @@ fn successful_custom_index_ignores_previous_adjacency_and_cached_rows() {
     let mut store = Store::<false>::default();
     let out = store.write(&shape, 2.into());
     let terms = [0_u32, 1].map(|col| Scalar::Column(1.into(), col.into(), Number));
-    let rows = projection::new(
-        &Off,
+    let rows = crate::kernels::concepts::seeded_projection::service_test::open(
+        &projection::new(Off),
         &driver,
         &binding,
         &columns,

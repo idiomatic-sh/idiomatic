@@ -1,5 +1,5 @@
 //! Prepare shared typed nodes over immutable source shapes.
-use super::kernels::SelectGraph;
+use super::scalar_selection::SelectGraph;
 use crate::fixtures::Services;
 use crate::fixtures::{Invocation, Oracle};
 use crate::tables::{Store, TestTable};

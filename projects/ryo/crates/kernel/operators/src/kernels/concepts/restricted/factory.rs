@@ -1,24 +1,9 @@
-//! Bind keyed probes to a worker's table storage.
-use super::interface::RestrictedServicePort;
+//! Select the worker policy for a bounded probe.
 use super::service::RestrictedService;
-use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
-use crate::observation::interface::ObservationServicePort;
-use crate::run::types::FileBuffers;
+use crate::kernels::concepts::restricted_binding::interface::RestrictedBindingServicePort;
 use instrumentation::Instruments;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
-/// Construct a scoped keyed worker using the selected pair implementation.
-pub(crate) fn new<'work, 'input, I, O, S>(
-    kit: &'work I,
-    owner: &'work O,
-    buffers: &'work mut FileBuffers<S>,
-    inputs: &'work [S::Reader<'input>],
-) -> impl RestrictedServicePort<S> + 'work
-where
-    I: Instruments,
-    O: WorkerPoliciesServicePort + ObservationServicePort,
-    S: WorkerTablesServicePort + 'input,
-    'input: 'work,
-{
-    RestrictedService::new(kit, owner, buffers, inputs)
+/// Supply the recorder before any file or table is borrowed.
+pub fn new<I: Instruments>(kit: I) -> impl RestrictedBindingServicePort<Kit = I> {
+    RestrictedService::new(kit)
 }

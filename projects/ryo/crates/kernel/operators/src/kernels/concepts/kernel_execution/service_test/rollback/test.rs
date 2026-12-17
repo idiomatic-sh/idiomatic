@@ -19,7 +19,7 @@ fn close_the_selected_workers_probes() {
         service_test::worker(ryo_symbols::factory::new(Off), observed.0.clone())
     };
     check(
-        &mut super::super::super::factory::new(&recorded_worker(&probes), &mut frame),
+        &mut super::super::super::interface_test::open(&recorded_worker(&probes), &mut frame),
         &probes,
     );
 }

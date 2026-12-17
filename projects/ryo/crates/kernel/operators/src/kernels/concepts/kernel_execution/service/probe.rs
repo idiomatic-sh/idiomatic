@@ -1,0 +1,562 @@
+//! Select a probe strategy and resolve missing partners.
+use super::KernelExecutionService;
+use super::Keyed;
+use super::Partitions;
+use crate::frame_owner::types::FrameLoan;
+use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::kernels::concepts::band::schema::PairPhase;
+use crate::kernels::concepts::execute::schema::{
+    KernelProgress, KernelState, PairDescent, PairPartner, PairProbeOutcome, PairProbeState,
+    RestrictedSelectFrame, SubgraphDescent,
+};
+use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
+use crate::kernels::concepts::partner_descent::interface::PartnerDescentServicePort;
+use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort;
+use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
+use crate::kernels::concepts::restricted_binding::interface::RestrictedBindingServicePort;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
+use crate::kernels::concepts::selection_paths_binding::interface::SelectionPathsBindingServicePort;
+use crate::kernels::concepts::step_policies::interface::StepPoliciesServicePort;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
+use crate::observation::interface::ObservationServicePort;
+use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
+use crate::run::concepts::recipe_session::schema::RecipeLookup;
+use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
+use crate::run::types::Publication;
+use crate::run_driver::interface::RunDriverServicePort;
+use crate::steps::schema::NodeAddress;
+
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::keyed::interface::{KeyedProbeServicePort as _, KeyedServicePort};
+use crate::kernels::concepts::keyed::schema::{Form, PairProbePhase, ProbeEligibility, ProbePlan};
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
+use crate::kernels::concepts::partition_binding::schema::{
+    PartitionEntry, PartitionLookup, SlotAvailability,
+};
+use crate::kernels::concepts::partition_filter::interface::PartitionFilterServicePort;
+use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort as _;
+use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::kernels::concepts::restricted::interface::RestrictedServicePort as _;
+use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
+use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use crate::kernels::concepts::selection_scan::types::SelectSpec;
+use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
+use crate::kernels::types::Evaluation;
+use crate::kernels::types::SelectScratch;
+use crate::operands::types::NullKeyPolicy;
+use crate::operator_catalog::collections::operators::select::types::Selection;
+
+use crate::operator_catalog::errors::OperatorFault;
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prepare::types::{BoundNode, Producer, StepScope};
+use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
+use crate::run::concepts::inputs::interface::InputsServicePort;
+use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
+use crate::run::concepts::native_keyed::schema::BucketedScan;
+use crate::run::concepts::native_keyed::schema::NativePartner;
+use crate::run::concepts::native_probe::interface::NativeProbeServicePort as _;
+use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
+use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
+use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
+use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
+use crate::run::types::{NodeRows, NodeTable, TableHandle, WriterSlot};
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use instrumentation::Instruments;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::types::{KeyReach, RowCount};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::cell::OnceCell;
+
+impl<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
+    PartnerProbeServicePort<'r, Store, I>
+    for KernelExecutionService<
+        &'scope I,
+        &'scope O,
+        &'scope Eval,
+        &'scope Resolver,
+        &'scope Native,
+        &'scope Order,
+        &'scope mut Evaluation<'r, D, Store, P, R>,
+    >
+where
+    D: RunDriverServicePort<Store>,
+    Eval: NodePublicationServicePort,
+    Resolver: InputsServicePort,
+    Native: NativeKeyedServicePort,
+    Order: SelectOrderServicePort,
+    I: Instruments,
+    O: ObservationServicePort
+        + KernelPrepareServicePort
+        + WorkerPoliciesServicePort
+        + OrderedSetsBindingServicePort
+        + PairedBindingServicePort
+        + SelectionWorkerServicePort,
+    Store: Tables + 'r,
+    P: PlanInputsServicePort<Store>,
+    R: FileResourcesServicePort,
+{
+    /// Execute the restricted boundary `Select` of a closed partition-keyed subgraph.
+    fn run_partition_entry_select(
+        &mut self,
+        entry: &PartitionEntry<'_>,
+        filtered_source: &Store::Table,
+    ) -> Result<Option<Store::Table>, OperatorFault> {
+        let step = {
+            let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
+                self.evaluator.recipes(),
+                FrameLoan(&mut *self.run.buffers),
+            ));
+            if let RecipeLookup::Hit(found) =
+                recipes.cached_recipe(entry.entry_id, entry.entry_node)
+            {
+                found
+            } else {
+                let shapes = entry.entry_node.source_shapes.iter().collect::<Vec<_>>();
+                let built = self.owner.prepare(
+                    self.run.program,
+                    entry.entry_id,
+                    &shapes,
+                    self.run.inputs.kind_words(),
+                    self.run.resources.symbols(),
+                )?;
+                recipes.store_recipe(entry.entry_id, entry.entry_node, built)?
+            }
+        };
+        let BoundOperation::Select(selection) = &step.as_ref().as_ref().data else {
+            return Err(OperatorFault::WrongOperation);
+        };
+        let spec = SelectSpec {
+            select: selection,
+            args: entry.entry_args,
+            bucketed: [None, None],
+            phase: PairPhase::SingleFileClean,
+            reaches: [KeyReach::EveryPiece; 2],
+        };
+        if entry.entry_node.producers.len() == 2 {
+            let other_source = self.order.kept_ordinal(entry.keyed_source);
+            let other_slot = OnceCell::new();
+            let other_read = self.pull_ready(entry.entry_id, other_source, &other_slot)?;
+            let frame = RestrictedSelectFrame {
+                id: entry.entry_id,
+                node: entry.entry_node,
+                args: entry.entry_args,
+                other_source,
+            };
+            self.run_restricted_pair_table(frame, spec, filtered_source, other_read)
+                .map(Some)
+        } else {
+            let writers = self.owner.policies().writers();
+            let slot = <O::Writers as WritersServicePort>::Session::from((
+                writers,
+                FrameLoan(&mut *self.run.buffers),
+            ))
+            .ensure_output_slot(WriterSlot::Output(entry.entry_id), &entry.entry_node.shape);
+            let st = &mut self.run.buffers.scratch;
+            let Some(prepared) = st.prepared_shapes.get(slot.0) else {
+                return Err(OperatorFault::NotRun);
+            };
+            let filtered_read = self.run.buffers.store.read(filtered_source);
+            let mut out = <O::Writers as WritersServicePort>::Writer::from((
+                writers,
+                &mut self.run.buffers.store,
+                prepared,
+                0.into(),
+            ));
+            let scratch = SelectScratch {
+                seen: &mut st.projected,
+                answers: &mut st.answers,
+            };
+            let policy = self.owner.selection();
+            let paths = <<O::Policies as StepPoliciesServicePort>::Paths as SelectionPathsBindingServicePort>::Session::from((self.owner.policies().paths(), self.owner,
+                policy,
+                std::slice::from_ref(&filtered_read),
+                self.run.resources,
+                &mut out,
+                scratch));
+            let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((policy, paths))
+                .select_rows(spec);
+            out.finish_lazy(outcome).map(Into::into)
+        }
+    }
+
+    /// Restrict and install the boundary `Select` entry of a closed partition-keyed subgraph.
+    fn descend_partition_subgraph(
+        &mut self,
+        probe: &mut PairProbeState<'r, Store>,
+        descent: SubgraphDescent<Store>,
+        entry: PartitionEntry<'r>,
+    ) -> Result<Option<PlanNodeId>, OperatorFault> {
+        let SubgraphDescent {
+            target_id,
+            target_col,
+            keys,
+            policy,
+        } = descent;
+        for ext_id in entry.external_nodes {
+            if matches!(
+                NodeRows::from((&*self.run.buffers, *ext_id)),
+                NodeRows::Absent
+            ) {
+                probe.phase = Some(PairProbePhase::Descend {
+                    target_id,
+                    target_col,
+                    keys,
+                    policy,
+                });
+                return Ok(Some(*ext_id));
+            }
+        }
+        if <Partitions<O> as PartitionBindingServicePort>::Probe::from((
+            self.owner.policies().scans().partitions(),
+            &*self.run.buffers,
+        ))
+        .slots(entry.subgraph_nodes)
+            != SlotAvailability::Vacant
+        {
+            probe.phase = Some(PairProbePhase::Unwind { current: None });
+            return Ok(None);
+        }
+        let keyed_slot = OnceCell::new();
+        let keyed_reader = self.pull_ready(entry.entry_id, entry.keyed_source, &keyed_slot)?;
+        let mut filter = <Partitions<O> as PartitionBindingServicePort>::Filter::from((
+            self.owner.policies().scans().partitions(),
+            FrameLoan(&mut *self.run.buffers),
+        ));
+        let filtered = PartitionFilterServicePort::restrict_source(
+            &mut filter,
+            &entry,
+            &keyed_reader,
+            keys,
+            policy,
+        )?;
+        drop(filter);
+        let filtered_source = match filtered {
+            NodeTable::Absent => {
+                probe.phase = Some(PairProbePhase::Unwind { current: None });
+                return Ok(None);
+            }
+            NodeTable::Materialized(table) => table,
+            NodeTable::Empty => {
+                Eval::Session::from((self.evaluator, FrameLoan(&mut *self.run.buffers))).install(
+                    entry.entry_id,
+                    Publication(NodeTable::Empty),
+                    StepScope::PerFile,
+                );
+                self.count_run(entry.entry_id);
+                probe.phase = Some(PairProbePhase::RunSubgraph {
+                    target_id,
+                    subgraph_nodes: entry.subgraph_nodes,
+                });
+                return Ok(Some(target_id));
+            }
+        };
+        let built_table = self.run_partition_entry_select(&entry, &filtered_source);
+        self.run.buffers.store.release(filtered_source);
+        let installed = match built_table? {
+            None => NodeTable::Empty,
+            Some(table) => {
+                if usize::from(self.run.buffers.store.read(&table).rows()) == 0 {
+                    self.run.buffers.store.release(table);
+                    NodeTable::Empty
+                } else {
+                    NodeTable::Materialized(TableHandle::Owned(table))
+                }
+            }
+        };
+        Eval::Session::from((self.evaluator, FrameLoan(&mut *self.run.buffers))).install(
+            entry.entry_id,
+            Publication(installed),
+            StepScope::PerFile,
+        );
+        self.count_run(entry.entry_id);
+        probe.phase = Some(PairProbePhase::RunSubgraph {
+            target_id,
+            subgraph_nodes: entry.subgraph_nodes,
+        });
+        Ok(Some(target_id))
+    }
+
+    /// Advance iterative keyed partner restriction for a two-source `Call::Select`.
+    #[cold]
+    #[inline(never)]
+    fn advance_pair_probe(
+        &mut self,
+        probe: &mut PairProbeState<'r, Store>,
+    ) -> Result<PairProbeOutcome<Store::Table>, OperatorFault> {
+        loop {
+            match probe.phase.take() {
+                Some(PairProbePhase::Descend {
+                    target_id,
+                    target_col,
+                    keys,
+                    policy,
+                }) => {
+                    if probe.stack.len() >= 8 {
+                        probe.phase = Some(PairProbePhase::Unwind { current: None });
+                        continue;
+                    }
+                    let key_rows = RowCount::from(keys.len());
+                    let partitions = self.owner.policies().scans().partitions();
+                    let program = self.run.program;
+                    let phase = self.run.inputs.phase();
+                    let ProbePlan::Keyed(target) = <Keyed<O> as KeyedServicePort>::Probe::from((
+                        self.owner.policies().scans().keyed(),
+                        &*self.run.buffers,
+                        partitions,
+                    ))
+                    .pair_probe_target(program, &phase, target_id, target_col, key_rows)?
+                    else {
+                        let partition =
+                            <Partitions<O> as PartitionBindingServicePort>::Probe::from((
+                                partitions,
+                                &*self.run.buffers,
+                            ))
+                            .lookup(program, &phase, target_id, target_col, key_rows);
+                        if let PartitionLookup::Ready(entry) = partition {
+                            let sub = SubgraphDescent {
+                                target_id,
+                                target_col,
+                                keys,
+                                policy,
+                            };
+                            if let Some(missing) =
+                                self.descend_partition_subgraph(probe, sub, entry)?
+                            {
+                                return Ok(PairProbeOutcome::NeedNode(missing));
+                            }
+                            continue;
+                        }
+                        probe.phase = Some(PairProbePhase::Unwind { current: None });
+                        continue;
+                    };
+                    let descent = PairDescent {
+                        target_id: target.id,
+                        target_node: target.node,
+                        target_col,
+                        keys,
+                        policy,
+                    };
+                    let suspended = match target.form {
+                        Form::Anti(anti_args) => {
+                            self.descend_pair_anti(probe, descent, anti_args)?
+                        }
+                        Form::Select(sel_key) => {
+                            self.descend_pair_select(probe, descent, sel_key)?
+                        }
+                        Form::Union(_) => {
+                            probe.phase = Some(PairProbePhase::Unwind { current: None });
+                            None
+                        }
+                    };
+                    if let Some(missing) = suspended {
+                        return Ok(PairProbeOutcome::NeedNode(missing));
+                    }
+                }
+                Some(PairProbePhase::RunSubgraph {
+                    target_id,
+                    subgraph_nodes,
+                }) => {
+                    let buffers = &mut *self.run.buffers;
+                    let owned = match NodeTable::from((&*buffers, target_id)) {
+                        NodeTable::Materialized(tbl) => Some(tbl),
+                        NodeTable::Empty => {
+                            let shape = &<&BoundNode>::try_from((
+                                self.run.program,
+                                NodeAddress::from(target_id),
+                            ))?
+                            .shape;
+                            Some(
+                                <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.owner.policies().restricted(), self.owner, buffers, &[]))
+                                    .empty_table_of(target_id, shape)?,
+                            )
+                        }
+                        NodeTable::Absent => None,
+                    };
+                    self.clear_temporary_subgraph(subgraph_nodes);
+                    probe.phase = Some(PairProbePhase::Unwind { current: owned });
+                }
+                Some(PairProbePhase::Unwind { current }) => {
+                    if let Some(outcome) = self.unwind_one_pair_frame(probe, current)? {
+                        return Ok(outcome);
+                    }
+                }
+                None => return Ok(PairProbeOutcome::Fallback),
+            }
+        }
+    }
+
+    /// Attempt or resume keyed restriction of a derived partner node for a two-source `Select`.
+    #[cold]
+    #[inline(never)]
+    fn try_select_pair_probe(
+        &mut self,
+        node: &'r BoundNode,
+        select: &Selection,
+        partner: SourceOrdinal,
+        kept_ord: SourceOrdinal,
+        state: &mut KernelState<'r, Store, I::Start>,
+    ) -> Result<PairProbeOutcome<Store::Table>, OperatorFault> {
+        if let Some(probe) = state.pair_probe.as_deref_mut() {
+            let outcome = self.advance_pair_probe(probe)?;
+            if !matches!(outcome, PairProbeOutcome::NeedNode(_)) {
+                state.pair_probe = None;
+            }
+            return Ok(outcome);
+        }
+        let Some(Producer::Node(partner_id)) = node.producers.get(usize::from(partner)) else {
+            return Ok(PairProbeOutcome::Fallback);
+        };
+        if !matches!(
+            NodeRows::from((&*self.run.buffers, *partner_id)),
+            NodeRows::Absent
+        ) {
+            return Ok(PairProbeOutcome::Fallback);
+        }
+        let ProbePlan::Keyed(eq_cols) = <Keyed<O> as KeyedServicePort>::Probe::from((
+            self.owner.policies().scans().keyed(),
+            &*self.run.buffers,
+            self.owner.policies().scans().partitions(),
+        ))
+        .pair_equijoin_columns(&select.candidates, partner, &node.source_shapes) else {
+            return Ok(PairProbeOutcome::Fallback);
+        };
+        let Some(kept_table) = self.primary_table(node, kept_ord) else {
+            return Ok(PairProbeOutcome::Fallback);
+        };
+        let kept_rows = self.run.buffers.store.read(kept_table).rows();
+        if <Keyed<O> as KeyedServicePort>::Probe::from((
+            self.owner.policies().scans().keyed(),
+            &*self.run.buffers,
+            self.owner.policies().scans().partitions(),
+        ))
+        .pair_probe_eligibility(
+            self.run.program,
+            &self.run.inputs.phase(),
+            *partner_id,
+            eq_cols.partner,
+            kept_rows,
+        )? != ProbeEligibility::Eligible
+        {
+            return Ok(PairProbeOutcome::Fallback);
+        }
+        let keys = self.run.buffers.store.each_key(kept_table, eq_cols.kept);
+        let probe = state.pair_probe.insert(Box::new(PairProbeState {
+            phase: Some(PairProbePhase::Descend {
+                target_id: *partner_id,
+                target_col: eq_cols.partner,
+                keys,
+                policy: NullKeyPolicy::SkipNull,
+            }),
+            stack: Vec::new(),
+        }));
+        let outcome = self.advance_pair_probe(probe)?;
+        if !matches!(outcome, PairProbeOutcome::NeedNode(_)) {
+            state.pair_probe = None;
+        }
+        Ok(outcome)
+    }
+
+    /// Resolve the non-native pair partner reader via bucket scan, heavy partition probe, or pull.
+    fn resolve_pair_partner(
+        &mut self,
+        node: &'r BoundNode,
+        select: &Selection,
+        partner: SourceOrdinal,
+        kept: &Store::Reader<'r>,
+        state: &mut KernelState<'r, Store, I::Start>,
+    ) -> Result<PairPartner<'r, Store>, OperatorFault> {
+        let kept_ord = self.order.kept_ordinal(partner);
+        let owner = self.run.node;
+        let condition = &select.condition;
+        let partner_slot = &self.run.frame_slots[1];
+        let native = if state.pair_probe.is_none() {
+            Native::Probe::from((self.native, &mut *self.run)).partner(
+                condition.into(),
+                partner,
+                kept,
+                partner_slot,
+            )?
+        } else {
+            NativePartner::Declined
+        };
+        match native {
+            NativePartner::Matched(reader) => {
+                return Ok(PairPartner::Ready {
+                    reader,
+                    bucket: None,
+                });
+            }
+            NativePartner::Empty => {
+                self.run.output = NodeTable::Empty;
+                return Ok(PairPartner::Suspend(KernelProgress::Done));
+            }
+            NativePartner::Declined => {}
+        }
+        let bucket = if state.pair_probe.is_none() {
+            Native::Probe::from((self.native, &mut *self.run)).select_bucket(
+                partner,
+                condition.into(),
+                partner_slot,
+            )?
+        } else {
+            BucketedScan::Declined
+        };
+        match bucket {
+            BucketedScan::Matched(bucketed) => {
+                return Ok(PairPartner::Ready {
+                    reader: bucketed.reader,
+                    bucket: Some(bucketed.column),
+                });
+            }
+            BucketedScan::Empty => {
+                self.run.output = NodeTable::Empty;
+                return Ok(PairPartner::Suspend(KernelProgress::Done));
+            }
+            BucketedScan::Declined => {}
+        }
+        let probe_candidate = state.pair_probe.is_some()
+            || matches!(
+                node.producers.get(usize::from(partner)),
+                Some(Producer::Node(partner_id))
+                    if self.run
+                        .program
+                        .as_ref()
+                        .nodes
+                        .get(NodeAddress::from(*partner_id).0)
+                        .is_some_and(|target| {
+                            target.profile.probe_reachable
+                                == crate::prepare::types::ProbeReachability::HeavyPartition
+                        })
+            );
+        let outcome = if probe_candidate {
+            self.try_select_pair_probe(node, select, partner, kept_ord, state)?
+        } else {
+            PairProbeOutcome::Fallback
+        };
+        match outcome {
+            PairProbeOutcome::NeedNode(id) => {
+                Ok(PairPartner::Suspend(KernelProgress::NeedNode(id)))
+            }
+            PairProbeOutcome::Restricted(restricted) => {
+                let table = partner_slot.get_or_init(|| restricted);
+                self.run.buffers.scratch.temporaries.push(table.clone());
+                Ok(PairPartner::Ready {
+                    reader: self.run.buffers.store.read(table),
+                    bucket: None,
+                })
+            }
+            PairProbeOutcome::Fallback => {
+                if let Some(id) = self.missing_node(owner, partner)? {
+                    return Ok(PairPartner::Suspend(KernelProgress::NeedNode(id)));
+                }
+                Ok(PairPartner::Ready {
+                    reader: self.pull_ready(owner, partner, partner_slot)?,
+                    bucket: None,
+                })
+            }
+        }
+    }
+}

@@ -283,6 +283,7 @@ fn membership(binding: &impl PairedBindingServicePort, hit: RowHit) -> Vec<Vec<u
 fn selected_rows(binding: &impl SelectionBindingServicePort) -> Vec<Vec<u64>> {
     let shape = crate::test_dispatch::numeric_shape(1);
     let left = TestTable::from_rows(&shape, &[&[1], &[7], &[7], &[3]]);
+    let paths_policy = crate::kernels::concepts::selection_paths::factory::new(Off);
     let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let mut work = test_operations::workload(OperatorName::Select, 4, Off).unwrap();
     let bound = &work.plan.as_ref()[work.node];
@@ -292,7 +293,8 @@ fn selected_rows(binding: &impl SelectionBindingServicePort) -> Vec<Vec<u64>> {
     let readers = [left.reader()];
     let mut writer = TestWriter::new(&shape);
     let state = &mut work.worker.frame_mut().scratch;
-    let paths = crate::kernels::concepts::selection_paths::factory::new(
+    let paths = crate::kernels::concepts::selection_paths::service_test::open(
+        &paths_policy,
         &worker,
         worker.selection(),
         &readers,

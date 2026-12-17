@@ -18,18 +18,21 @@ use std::io;
 use std::io::{Error as IoError, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use suites::active_kernel::{self, ActiveKernelReplay, NestedPolicies, OrderedPolicies};
+use suites::active_kernel::{self, ActiveKernelReplay};
 use suites::compare::CompareReplay;
 use suites::file_run::{
     KindBucketReplay, KindReplay, NativeAxisReplay, ProjectReplay, RowGroupsReplay,
 };
-use suites::frame_owner::{WorkerFrameReplay, WorkerWordsReplay};
+use suites::frame_owner::{
+    self, OutputReplay, WorkerFrameReplay, WorkerWordsReplay, WorkerWriteReplay,
+};
 use suites::kernel_prepare::{self, ReplacementReplay};
 use suites::kernels::{
     AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, FirstRows, Install,
     IsolatedReplay, OpenCandidates, Pair, PhysicalOperation, Projection, PushedPair, ResolveInput,
-    SelectReplay, SelectionPair, SelectionScan, SortedBand,
+    SelectionPair, SelectionScan, SortedBand,
 };
+use suites::kernels::{NestedPolicies, OrderedPolicies};
 use suites::operator_catalog::{BindingsReplay, CatalogReplay, ScanIntervals, SourceIntervals};
 use suites::prefix::{HitReplay, PrefixMatchReplay, PrefixReplay, PrefixTarget, StagesReplay};
 use suites::prepare::{
@@ -37,15 +40,13 @@ use suites::prepare::{
     Graph, Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay,
     StopMetadata,
 };
-use suites::run::{
-    BoundItemReplay, HistoricalWorkerReplay, NestedAnti, OutputReplay, PlacesReplay, Probe,
-    Restrict, RestrictedRunReplay, UnionReplay, WorkerWriteReplay,
-};
+use suites::run::{BoundItemReplay, NestedAnti, Probe, Restrict, RestrictedRunReplay, UnionReplay};
 use suites::run_driver::{
     self, AsOfPolicy, DifferencePolicy, DirectKernel, Lookup, OrderedMatchPolicy, PartitionReplay,
     RunDriverReplay, Vacancy,
 };
-use suites::snapshot::SnapshotReplay;
+use suites::scalar_selection::SelectReplay;
+use suites::snapshot::{HistoricalWorkerReplay, PlacesReplay, SnapshotReplay};
 use suites::stops::FileGateReplay;
 use suites::stops::{StopBindingReplay, StopsReplay};
 use suites::worker::{GatherPolicy, RenderPolicy, WorkerReplay};
@@ -388,7 +389,7 @@ benchmarks!(
     stops::stops_proceed,
     run::run_project,
     run::run_as_of_excluding,
-    run::worker_write_answers,
+    frame_owner::worker_write_answers,
 );
 /// Collect all required native Divan observations and verify their roster.
 fn growth(count: u32) -> IoResult<()> {

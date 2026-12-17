@@ -132,8 +132,8 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         )?;
         let writer = store.write(&node.shape, 1.into());
         let _old = PORTS.replace(Some(vec![]));
-        let result = crate::kernels::concepts::seeded_projection::factory::new(
-            &Off,
+        let result = crate::kernels::concepts::seeded_projection::service_test::open(
+            &crate::kernels::concepts::seeded_projection::factory::new(Off),
             &driver,
             &graph_reads::worker(),
             &columns,

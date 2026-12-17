@@ -1,6 +1,6 @@
 //! Evaluate worker cells with a borrowed file dictionary and the selected scalar dispatch.
 use super::interface::{RowConstructorServicePort, ScalarEvaluationServicePort};
-use super::schema::EvaluationScope;
+use super::schema::{EvaluationScope, OrderedComparison, RowScan};
 use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::row_evaluation::interface::RowEvaluationServicePort;
@@ -8,22 +8,18 @@ use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServiceP
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
-use crate::compare::constants::DYNAMIC_PATTERN_CACHE_CAP;
-use crate::compare::constants::{FALSE, TRUE};
 use crate::compare::constants::{
-    SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS, SOFT_CAP_TESTED_PAGES,
+    DYNAMIC_PATTERN_CACHE_CAP, FALSE, SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS,
+    SOFT_CAP_TESTED_PAGES, TRUE,
 };
-use crate::compare::schema::FileDecision;
-use crate::compare::schema::MembershipHit;
-use crate::compare::schema::{CachedVerdict, SymbolAddress};
 use crate::compare::schema::{
-    DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell, WordSpelling,
+    CachedVerdict, DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, FileDecision,
+    MembershipHit, ScalarCell, SymbolAddress, WordSpelling,
 };
-use crate::compare::types::CachedDynamicPattern;
 use crate::compare::types::{
-    AnswerBank, AnswerScope, BaseSymbolCount, BoundComparison, BoundPredicate, Comparator,
-    DynamicPatternKey, FileVerdict, Function, Membership, PageBits, PageSlab, PageSlot,
-    PredicateOutcome, Scalar, SymbolSet, TestedPage,
+    AnswerBank, AnswerScope, BaseSymbolCount, BoundComparison, BoundPredicate,
+    CachedDynamicPattern, Comparator, DynamicPatternKey, FileVerdict, Function, Membership,
+    PageBits, PageSlab, PageSlot, PredicateOutcome, Scalar, SymbolSet, TestedPage,
 };
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::FileDomain;
@@ -347,17 +343,8 @@ impl<
                 return ScalarCell::from(present && (equal == (op == Comparator::Equal)));
             }
         }
-        ScalarCell::from(
-            self.order_cells(left_value, right_value)
-                .is_some_and(|order| match op {
-                    Comparator::Equal => order.is_eq(),
-                    Comparator::NotEqual => order.is_ne(),
-                    Comparator::Less => order.is_lt(),
-                    Comparator::LessOrEqual => order.is_le(),
-                    Comparator::Greater => order.is_gt(),
-                    Comparator::GreaterOrEqual => order.is_ge(),
-                }),
-        )
+        let order = self.order_cells(left_value, right_value);
+        ScalarCell::from(OrderedComparison(op, order))
     }
     fn evaluate_member_set(
         &mut self,
@@ -453,22 +440,8 @@ impl<
     ) -> Option<DynamicPatternSlot> {
         let symbol = Option::<TextId>::from(right)?;
         sync_base(answers, self.state.symbols());
-        let scope = if u32::from(symbol) < answers.base_count.0 {
-            DynamicPatternScope::Base
-        } else {
-            DynamicPatternScope::Local
-        };
         let key = DynamicPatternKey { function, symbol };
-        let present = match scope {
-            DynamicPatternScope::Base => answers.dynamic_base.contains_key(&key),
-            DynamicPatternScope::Local => answers.dynamic_local.contains_key(&key),
-        };
-        let state = if present {
-            DynamicPatternState::Cached
-        } else {
-            DynamicPatternState::Missing
-        };
-        Some(DynamicPatternSlot { key, scope, state })
+        Some(DynamicPatternSlot::from((&*answers, key)))
     }
     fn eval_cached_dynamic_pattern(
         &mut self,
@@ -628,15 +601,6 @@ impl<
     }
 }
 
-/// Retain the open readers and cache for all expressions on a scan.
-struct RowScan<'a, S, C> {
-    /// Worker holding the file dictionary and scalar choices.
-    scan: &'a mut S,
-    /// Source cursors in plan order.
-    columns: &'a [Vec<C>],
-    /// Shared predicate results for this worker.
-    answers: &'a mut AnswerBank,
-}
 impl<I, F, B, S, C: ColumnRead> ScalarEvaluationService<I, F, B, RowScan<'_, S, C>> {
     /// Resolve the selected source and column before reading the supplied position.
     fn column(

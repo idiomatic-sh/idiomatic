@@ -9,12 +9,12 @@ use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort as _;
 use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort;
-use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
+use crate::kernels::concepts::step_policies::interface::StepPoliciesServicePort;
 use crate::kernels::concepts::traversal::interface::{
     TraversalServicePort, TraversalSessionServicePort as _,
 };
@@ -447,11 +447,10 @@ where
         let source = self.primary.ok_or(OperatorFault::MissingInput)?;
         let [domain, edge_rows, _] = self.extras;
         let result = {
-            let slot = <T::Writers as Writers>::Session::from((
-                worker.writers(),
-                FrameLoan(&mut *run.buffers),
-            ))
-            .prepared_shape(run.node)?;
+            let writers = worker.writers();
+            let slot =
+                <T::Writers as Writers>::Session::from((writers, FrameLoan(&mut *run.buffers)))
+                    .prepared_shape(run.node)?;
             let prepared = run
                 .buffers
                 .scratch
@@ -459,12 +458,8 @@ where
                 .get(slot.0)
                 .ok_or(OperatorFault::NotRun)?;
             let store = &mut run.buffers.store;
-            let mut out = <T::Writers as Writers>::Writer::from((
-                worker.writers(),
-                store,
-                prepared,
-                0.into(),
-            ));
+            let mut out =
+                <T::Writers as Writers>::Writer::from((writers, store, prepared, 0.into()));
             let outcome =
                 <Hierarchy<T> as AxisBindingServicePort>::Walk::<'_, '_, '_, S, _, _>::from((
                     worker.scans().hierarchy(),
@@ -656,7 +651,7 @@ where
 
 /// Selection available for the invocation's full lifetime.
 type Standard<W> =
-    <<W as WorkerPoliciesServicePort>::Policies as ExecutionPoliciesServicePort>::Standard;
+    <<W as WorkerPoliciesServicePort>::Policies as StepPoliciesServicePort>::Standard;
 impl<'scope, 'frame, T> ExecuteBindingServicePort<'scope, 'frame> for T
 where
     T: KernelExecutionServicePort<'scope, 'frame>,
@@ -673,7 +668,7 @@ where
         Self::Store: 'p + 'r,
         'frame: 'a,
     {
-        let worker = self.worker().policies();
+        let worker = KernelExecutionServicePort::worker(self).policies();
         <Standard<T::Worker> as ExecuteServicePort>::Session::from((
             worker.standard_dispatch().step_policy(),
             worker,

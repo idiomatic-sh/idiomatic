@@ -55,7 +55,8 @@ where
 }
 
 /// Common metadata identifying one restricted probe target.
-pub(crate) struct RestrictedTarget<'a, S>
+#[derive(Debug)]
+pub struct RestrictedTarget<'a, S>
 where
     S: Tables,
 {
@@ -70,7 +71,8 @@ where
 }
 
 /// Pending outer antijoin frame while resolving a nested `Form::Anti` producer.
-pub(crate) struct PendingAnti<'a, S>
+#[derive(Debug)]
+pub struct PendingAnti<'a, S>
 where
     S: Tables,
 {

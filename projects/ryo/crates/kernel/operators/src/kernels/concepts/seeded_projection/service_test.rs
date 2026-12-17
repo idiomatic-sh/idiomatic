@@ -1,18 +1,23 @@
 //! Exercise driver values, both endpoints, residual filtering and a refused partition.
 use super::interface::SeededProjectionServicePort;
 use crate::compare::types::Scalar;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_read_binding::{
     factory as bindings, interface_test as graph_reads,
 };
+use crate::kernels::concepts::partitions::schema::GraphColumns;
+use crate::kernels::concepts::seeded_projection_binding::interface::SeededProjectionBindingServicePort;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_dispatch;
 use crate::test_tables::{Store, TestTable};
 use instrumentation::recording::Recorder;
+use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::types::CellKind;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 #[test]
 fn only_reachable_residuals_preserve_the_driving_value() {
@@ -51,11 +56,17 @@ fn only_reachable_residuals_preserve_the_driving_value() {
     let output = store.write(&shape, 1.into());
     let other = refused.write(&shape, 1.into());
     check(
-        super::factory::new(
-            &kit, &driver, &selected, &columns, &mut graph, &mut store, output,
+        open(
+            &crate::kernels::concepts::seeded_projection::factory::new(kit.clone()),
+            &driver,
+            &selected,
+            &columns,
+            &mut graph,
+            &mut store,
+            output,
         ),
-        super::factory::new(
-            &kit,
+        open(
+            &crate::kernels::concepts::seeded_projection::factory::new(kit.clone()),
             &driver,
             &graph_reads::worker(),
             &keyed,
@@ -96,4 +107,23 @@ fn check(
         refused.project_seed(&projection),
         Err(OperatorFault::ShapeMismatch)
     );
+}
+
+/// Exercise the same selected session constructor as the kernel worker.
+pub(crate) fn open<'a, D, G, C, S, T: SeededProjectionBindingServicePort>(
+    policy: &'a T,
+    driver: &'a D,
+    graph: &'a G,
+    columns: &'a GraphColumns<C, G::State>,
+    scratch: &'a mut GraphScratch,
+    store: &'a mut S,
+    writer: S::Writer,
+) -> T::Session<'a, D, G, C, S>
+where
+    D: TableColumnsServicePort + 'a,
+    G: GraphIndexBindingServicePort + 'a,
+    C: ColumnReadServicePort + 'a,
+    S: Tables + 'a,
+{
+    T::Session::from((policy, driver, graph, columns, scratch, store, writer))
 }

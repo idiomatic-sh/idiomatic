@@ -45,6 +45,10 @@ fn independent_policy_sets_keep_their_own_installations_and_probes() {
         inputs::factory::new(Off, tables.clone(), writers::factory::new(Off)),
         native_keyed::factory::new(Off, tables.clone()),
         DispatchPolicies {
+            execution: crate::kernels::concepts::kernel_execution::factory::new(Off),
+            restricted: crate::kernels::concepts::restricted::factory::new(Off),
+            paths: crate::kernels::concepts::selection_paths::factory::new(Off),
+            seeded: crate::kernels::concepts::seeded_projection::factory::new(Off),
             activation: crate::active_kernel::factory::new(Off),
             order: select_order::factory::new(Off),
             standard: crate::kernels::concepts::execute::factory::new(
@@ -61,6 +65,10 @@ fn independent_policy_sets_keep_their_own_installations_and_probes() {
         inputs::factory::new(Off, tables.clone(), writers::factory::new(Off)),
         native_keyed::factory::new(Off, tables),
         DispatchPolicies {
+            execution: crate::kernels::concepts::kernel_execution::factory::new(Off),
+            restricted: crate::kernels::concepts::restricted::factory::new(Off),
+            paths: crate::kernels::concepts::selection_paths::factory::new(Off),
+            seeded: crate::kernels::concepts::seeded_projection::factory::new(Off),
             activation: crate::active_kernel::factory::new(Off),
             order: select_order::factory::new(Off),
             standard: crate::kernels::concepts::execute::factory::new(

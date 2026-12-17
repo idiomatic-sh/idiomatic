@@ -2,7 +2,12 @@
 use super::interface::RestrictedServicePort;
 use crate::kernels::concepts::execute::schema::AntiPhase;
 use crate::kernels::concepts::keyed::schema::{PendingAnti, RestrictedTarget};
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::restricted_binding::interface::RestrictedBindingServicePort;
+use crate::kernels::concepts::restricted_worker::interface::RestrictedWorkerServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::FileDomain;
+use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::run::types::FileBuffers;
@@ -12,8 +17,7 @@ use crate::{test_kernels, test_operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-use std::fmt::{Debug, Formatter, Result as FmtResult};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::ops::Index;
 use std::sync::Arc;
 use std::thread;
@@ -58,7 +62,12 @@ fn refusing_an_unavailable_right_releases_the_left_and_keeps_the_worker_usable()
     let owner = test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let mut buffers = FileBuffers::from(Store::<true>::default());
     check_missing_right(
-        super::factory::new(&kit, &owner, &mut buffers, &[]),
+        open(
+            &crate::kernels::concepts::restricted::factory::new(kit.clone()),
+            &owner,
+            &mut buffers,
+            &[],
+        ),
         &node.shape,
         frame,
     );
@@ -86,19 +95,6 @@ impl PartialEq for AntiPhase<'_, Store> {
     }
 }
 
-impl Debug for AntiPhase<'_, Store> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        match self {
-            Self::Probe { owner, args } => f
-                .debug_struct("Probe")
-                .field("owner", owner)
-                .field("args", &std::ptr::from_ref(*args))
-                .finish(),
-            Self::Unwind { current } => f.debug_tuple("Unwind").field(current).finish(),
-        }
-    }
-}
-
 const FIRST: &[u64] = &[10, 0, 1, 3, 0, 1, 7, 0, 0, 10];
 const SECOND: &[u64] = &[11, 0, 1, 4, 1, 1, 7, 0, 0, 11];
 const THIRD: &[u64] = &[12, 0, 1, 5, 2, 1, 7, 0, 0, 12];
@@ -108,8 +104,8 @@ fn probe_descends_only_for_a_nonempty_proper_subset() {
     let owner = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let right = TestTable::from_rows(&test_operations::schema(), &[FIRST, SECOND]);
-    check(&mut super::factory::new(
-        &Off,
+    check(&mut open(
+        &crate::kernels::concepts::restricted::factory::new(Off),
         &owner,
         &mut buffers,
         &[right.reader()],
@@ -188,3 +184,22 @@ fn check(service: &mut impl RestrictedServicePort<Store>) {
 }
 
 mod union;
+
+/// Exercise the same selected session constructor as the kernel worker.
+pub(crate) fn open<'a, 'input, O, S, T: RestrictedBindingServicePort>(
+    policy: &'a T,
+    owner: &'a O,
+    buffers: &'a mut FileBuffers<S>,
+    inputs: &'a [S::Reader<'input>],
+) -> T::Session<'a, 'input, O, S>
+where
+    'input: 'a,
+    O: PairedBindingServicePort
+        + OutputBindingServicePort
+        + ObservationServicePort
+        + RestrictedWorkerServicePort
+        + 'a,
+    S: Tables + 'input,
+{
+    T::Session::from((policy, owner, buffers, inputs))
+}

@@ -326,7 +326,8 @@ fn scan_rows(
     let policy = worker.selection();
     crate::test_kernels::selection(
         policy,
-        crate::kernels::concepts::selection_paths::factory::new(
+        crate::kernels::concepts::selection_paths::service_test::open(
+            &crate::kernels::concepts::selection_paths::factory::new(Off),
             &worker,
             policy,
             selected_readers,

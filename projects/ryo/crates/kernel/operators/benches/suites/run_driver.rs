@@ -313,8 +313,13 @@ impl<
         let observer = P::observer(kit);
         let services = bind(observer.clone(), &file, dictionaries.clone());
         let file_tree = (file, services);
-        let prepared =
-            fixtures::partition_work(file_tree, dictionaries.clone(), input, P::GRAPH, observer)?;
+        let prepared = super::scalar_selection::partition_work(
+            file_tree,
+            dictionaries.clone(),
+            input,
+            P::GRAPH,
+            observer,
+        )?;
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {

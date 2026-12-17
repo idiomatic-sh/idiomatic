@@ -504,6 +504,10 @@ pub(crate) fn run_configured(
         ),
         native,
         DispatchPolicies {
+            execution: crate::kernels::concepts::kernel_execution::factory::new(Off),
+            restricted: crate::kernels::concepts::restricted::factory::new(Off),
+            paths: crate::kernels::concepts::selection_paths::factory::new(Off),
+            seeded: crate::kernels::concepts::seeded_projection::factory::new(Off),
             activation: crate::active_kernel::factory::new(Off),
             order: crate::kernels::concepts::select_order::factory::new(Off),
             standard: crate::kernels::concepts::execute::factory::new(
@@ -594,6 +598,10 @@ fn policies(
         ),
         native,
         DispatchPolicies {
+            execution: crate::kernels::concepts::kernel_execution::factory::new(Off),
+            restricted: crate::kernels::concepts::restricted::factory::new(Off),
+            paths: crate::kernels::concepts::selection_paths::factory::new(Off),
+            seeded: crate::kernels::concepts::seeded_projection::factory::new(Off),
             activation: crate::active_kernel::factory::new(Off),
             order: crate::kernels::concepts::select_order::factory::new(Off),
             standard: crate::kernels::concepts::execute::factory::new(
@@ -968,6 +976,10 @@ fn selected_order_changes_the_default_and_respects_explicit_probe_sides() {
             ),
         ),
         DispatchPolicies {
+            execution: crate::kernels::concepts::kernel_execution::factory::new(Off),
+            restricted: crate::kernels::concepts::restricted::factory::new(Off),
+            paths: crate::kernels::concepts::selection_paths::factory::new(Off),
+            seeded: crate::kernels::concepts::seeded_projection::factory::new(Off),
             activation: crate::active_kernel::factory::new(Off),
             order: LeftDefault {
                 inner,
