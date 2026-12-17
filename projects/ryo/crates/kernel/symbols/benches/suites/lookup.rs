@@ -39,7 +39,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for LookupReplay {
         capture: &Capture,
         kit: D,
     ) -> Result<Preparation<Input<D>, Vec<TextLookup>>, ReplayError> {
-        let symbols = ryo_symbols::factory::new(Off);
+        let symbols = builder::symbols(Off);
         let mut captured = builder::restore(capture)?;
         let mut all = captured.calls.into_iter();
         for call in all.by_ref().take(captured.hits.start) {
@@ -91,7 +91,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for LookupReplay {
 
 /// Measure count at the supplied workload size.
 pub(crate) fn count(bench: Bencher<'_, '_>, size: u32) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let dict = intern::populated(&intern::growth_words(size));
     bench.bench_local(|| {
         for _ in 0..size {
@@ -102,7 +102,7 @@ pub(crate) fn count(bench: Bencher<'_, '_>, size: u32) {
 
 /// Measure find at the supplied workload size.
 pub(crate) fn find(bench: Bencher<'_, '_>, size: u32) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let words = intern::growth_words(size);
     let dict = intern::populated(&words);
     bench.bench_local(|| {
@@ -114,7 +114,7 @@ pub(crate) fn find(bench: Bencher<'_, '_>, size: u32) {
 
 /// Measure text at the supplied workload size.
 pub(crate) fn text(bench: Bencher<'_, '_>, size: u32) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let words = intern::growth_words(size);
     let mut dict = intern::populated(&words);
     let ids: Vec<TextId> = words
@@ -130,7 +130,7 @@ pub(crate) fn text(bench: Bencher<'_, '_>, size: u32) {
 
 /// Measure same at the supplied workload size.
 pub(crate) fn same(bench: Bencher<'_, '_>, size: u32) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let frozen = symbols.freeze(intern::populated(&intern::growth_words(size)));
     let cloned = frozen.clone();
     bench.bench_local(|| {
@@ -154,7 +154,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for FindReplay {
         capture: &Capture,
         kit: D,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let symbols = ryo_symbols::factory::new(Off);
+        let symbols = builder::symbols(Off);
         if capture.operation_count(<Self as ReplayCase<RecordingKit, D>>::OPERATION)? != 1 {
             return Err(ReplayError::new("expected one lookup"));
         }
@@ -182,7 +182,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for FindReplay {
     where
         Self::Prepared: 'a,
     {
-        let symbols = ryo_symbols::factory::new(Off);
+        let symbols = builder::symbols(Off);
         checks.check(
             "found-id",
             (actual.1 == TextLookup::Found(expected.expected))

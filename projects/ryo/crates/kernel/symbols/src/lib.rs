@@ -2,7 +2,7 @@
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
 pub mod factory;
-mod history;
+pub mod history;
 pub mod intern;
 pub mod lookup;
-mod probe;
+pub mod probe;

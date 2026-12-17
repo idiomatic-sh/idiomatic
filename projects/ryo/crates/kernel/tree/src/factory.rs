@@ -1,32 +1,20 @@
-//! Bind a worker's tree storage, postings and coordinates once.
+//! Bundle a pair of statically selected worker constructors.
+use crate::locate::interface::LocateServicePort;
+use crate::tree_lookup::interface::TreeLookupServicePort;
+use crate::tree_read::interface::TreeReadServicePort;
 use crate::trees::interface::TreesServicePort;
-use crate::{locate, numbering, tree_read, tree_text, tree_write};
 use instrumentation::Instruments;
-use ryo_table::row_lookup::interface::RowLookupServicePort;
-/// Configure independently reusable trees and coordinate cursors for one worker.
-pub fn new(
+/// Forward the selected file queries, tree constructor and cursor constructor unchanged.
+pub fn new<T, L, Q>(
     instruments: impl Instruments,
-    indexes: impl RowLookupServicePort + 'static,
-) -> impl TreesServicePort {
-    let kit = instruments.clone();
-    let lookup = crate::tree_lookup::factory::new(
-        kit.clone(),
-        indexes.clone(),
-        numbering::factory::new(kit.clone()),
-        tree_text::factory::new(kit.clone()),
-    );
-    crate::trees::factory::new(
-        instruments.clone(),
-        lookup.clone(),
-        move || {
-            tree_read::factory::new(
-                kit.clone(),
-                indexes.clone(),
-                numbering::factory::new(kit.clone()),
-                lookup.clone(),
-                tree_write::factory::new(kit.clone()),
-            )
-        },
-        move || locate::factory::new(instruments.clone()),
-    )
+    lookup: Q,
+    read: impl Fn() -> T + Clone + Send + Sync + 'static,
+    locate: impl Fn() -> L + Clone + Send + Sync + 'static,
+) -> impl TreesServicePort
+where
+    T: TreeReadServicePort<Lookup = Q>,
+    Q: TreeLookupServicePort,
+    L: LocateServicePort,
+{
+    crate::trees::factory::new(instruments, lookup, read, locate)
 }

@@ -6,7 +6,6 @@ use crate::tree_read::types::{ElementForm, KindBits, Presence, PropertyText, Tok
 use crate::trees::interface::TreesServicePort as _;
 use instrumentation::Off;
 use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort as _;
 fn check(service: &impl TreeLookupServicePort) {
     let mut file = crate::tree_write::service_test::trees(Off).empty();
     let writer = file.writer(4.into());
@@ -58,7 +57,7 @@ fn check(service: &impl TreeLookupServicePort) {
 fn another_worker_reads_and_releases_the_published_file() {
     check(&super::factory::new(
         Off,
-        ryo_table::factory::new(Off, IndexSpare::default()).row_lookup(),
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
         crate::numbering::factory::new(Off),
         crate::tree_text::factory::new(Off),
     ));

@@ -152,7 +152,13 @@ pub(crate) struct PackedSpellings(pub Vec<u8>);
 
 /// Hash a spelling once and reuse the result for probing and insertion.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SpellingHash(pub u64);
+pub struct SpellingHash(pub(crate) u64);
+
+impl From<SpellingHash> for u64 {
+    fn from(value: SpellingHash) -> Self {
+        value.0
+    }
+}
 
 /// Number of ordinary spellings in one local membership index, excluding reservations.
 #[derive(Clone, Copy, Debug)]
@@ -226,32 +232,44 @@ pub(crate) enum SlotBounds {
 #[derive(Debug, Clone)]
 pub(crate) struct SymbolSlots {
     /// The writer releases this strong view on resume, clear, freeze or drop.
-    pub view: PublishedView,
+    pub(crate) view: PublishedView,
     /// Global ID of the first local spelling, ordinary or reserved.
-    pub first: TextId,
+    pub(crate) first: TextId,
     /// All spellings appended in local ID order.
-    pub bytes: PackedSpellings,
+    pub(crate) bytes: PackedSpellings,
     /// One start per slot plus its terminal byte offset, initially zero.
-    pub boundaries: SlotBounds,
+    pub(crate) boundaries: SlotBounds,
     /// IDs visible to find by spelling.
-    pub ordinary: OrdinaryIndex,
+    pub(crate) ordinary: OrdinaryIndex,
     /// Fingerprint of local ordinary slot zero when that slot is indexed.
-    pub first_hash: SpellingHash,
+    pub(crate) first_hash: SpellingHash,
+}
+
+/// Membership representation of a frozen history, retained across worker changes.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum HistoryCoverage {
+    /// Every published ordinary spelling has a corresponding membership entry.
+    #[default]
+    Indexed,
+    /// A publisher retained the segments without building membership pages.
+    Segments,
 }
 
 /// A snapshot's bounded membership roots and addressable spelling segments.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct FragmentHistory {
+pub struct FragmentHistory {
+    /// A worker may read a snapshot published with a different index policy.
+    pub(crate) coverage: HistoryCoverage,
     /// Local index; descendants share fully written nodes.
-    pub members: MembershipEdge,
+    pub(crate) members: MembershipEdge,
     /// Protected membership index inherited from another writer family.
-    pub common: Option<MembershipEdge>,
+    pub(crate) common: Option<MembershipEdge>,
     /// Identity shared only by the unique continuing writer.
-    pub family: Option<WriterFamily>,
+    pub(crate) family: Option<WriterFamily>,
     /// Up to seven most recent parts waiting to form an ID tree.
-    pub pending: Option<Arc<PendingSegment>>,
+    pub(crate) pending: Option<Arc<PendingSegment>>,
     /// Completed ID trees in descending order of their first slot.
-    pub segments: Option<Arc<SegmentList>>,
+    pub(crate) segments: Option<Arc<SegmentList>>,
 }
 
 /// A tree and the preceding disjoint trees in the retained ID forest.
@@ -306,7 +324,19 @@ pub(crate) struct PendingSegment {
 
 /// Exclusive visibility limit for IDs in a shared page. Empty edges contain no IDs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct VisibleSlots(pub u64);
+pub struct VisibleSlots(pub(crate) u64);
+
+impl From<TextCount> for VisibleSlots {
+    fn from(count: TextCount) -> Self {
+        Self(count.0)
+    }
+}
+
+impl From<VisibleSlots> for u64 {
+    fn from(value: VisibleSlots) -> Self {
+        value.0
+    }
+}
 
 /// A page and the exclusive membership bound visible through this snapshot.
 #[derive(Debug, Clone, Default)]

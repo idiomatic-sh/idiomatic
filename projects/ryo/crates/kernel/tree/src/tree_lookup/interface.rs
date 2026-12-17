@@ -2,9 +2,12 @@
 use crate::tree_read::types::{
     ElementForm, FileColumns, KindBits, KindsPresent, Presence, PropertyId, PropertyText, TokenText,
 };
+use ryo_table::row_lookup::types::ColumnIndex;
 use ryo_table::table::types::{Offset, Position};
 /// Operations on passive file data, bound to the worker’s indexes and measurement kit.
 pub trait TreeLookupServicePort: Clone + Send + Sync + 'static {
+    /// Receive detached postings for reuse after the tree has invalidated all derived data.
+    fn recycle(&self, columns: &mut FileColumns, index: ColumnIndex);
     /// Yield populated kinds in vocabulary order.
     fn kinds<'a>(&self, columns: &'a FileColumns) -> impl Iterator<Item = KindBits> + 'a;
     /// Test whether this grammar kind occurs.

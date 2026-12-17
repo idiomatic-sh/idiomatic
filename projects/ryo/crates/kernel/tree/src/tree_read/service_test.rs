@@ -10,7 +10,6 @@ use crate::trees::interface::TreesServicePort;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::{ByteSpan, Count, Position};
 use std::panic::AssertUnwindSafe;
 
@@ -490,8 +489,19 @@ fn cloned_factories_keep_tree_state_separate_and_report_to_the_same_worker() {
 #[test]
 fn lazy_indexes_keep_their_own_measurements_across_file_reuse() {
     let recorder = Recorder::default();
-    let lookup = ryo_table::factory::new(recorder.clone(), IndexSpare::default()).row_lookup();
-    let mut tree = crate::factory::new(Off, lookup).empty();
+    let lookup = ryo_table::row_lookup::factory::new(recorder.clone(), IndexSpare::default());
+    let queries = crate::tree_lookup::factory::new(
+        Off,
+        lookup,
+        crate::numbering::factory::new(Off),
+        crate::tree_text::factory::new(Off),
+    );
+    let mut tree = super::factory::new(
+        Off,
+        crate::numbering::factory::new(Off),
+        queries,
+        crate::tree_write::factory::new(Off),
+    );
     let worker = std::thread::current().id();
     for start in [0_u32, 4] {
         let sink = tree.writer(2.into());
@@ -624,11 +634,10 @@ fn check(service: &mut impl TreeReadServicePort) {
 fn new_writer_reclaims_interrupted_staging_and_rebuilds_only_current_rows() {
     check(&mut super::factory::new(
         Off,
-        ryo_table::factory::new(Off, IndexSpare::default()).row_lookup(),
         crate::numbering::factory::new(Off),
         crate::tree_lookup::factory::new(
             Off,
-            ryo_table::factory::new(Off, IndexSpare::default()).row_lookup(),
+            ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
             crate::numbering::factory::new(Off),
             crate::tree_text::factory::new(Off),
         ),
@@ -704,4 +713,51 @@ fn lookup_uses_supplied_columns_when_the_worker_holds_a_different_file() {
         read.lookup().presence_of(&empty, 0.into()),
         Presence::Absent
     );
+}
+
+#[test]
+fn a_reused_writer_cannot_see_any_cached_positions_from_the_previous_file() {
+    let mut tree = service_test::trees(Off).empty();
+    let first = tree.writer(4.into());
+    first.enter_node(1.into(), 0.into(), 0.into());
+    first.leave_node(1.into());
+    first.enter_node(2.into(), 0.into(), 1.into());
+    first.leave_node(2.into());
+    let root = first.embed(
+        0.into(),
+        EmbeddedText {
+            text: "x".into(),
+            mapping: EmbeddedMapping::WholeHost,
+        },
+    );
+    first.enter_node(3.into(), 0.into(), 0.into());
+    first.leave_node(1.into());
+    let read = first.finished();
+    assert!(read.child_rows(0.into()).any(|id| id == root.0));
+    assert!(
+        read.attached_roots()
+            .iter()
+            .any(|item| item.root == 1.into())
+    );
+    assert!(read.starting_at(0.into()).next().is_some());
+    assert!(read.ending_at(1.into()).next().is_some());
+    let original = read.as_ref();
+    assert!(original.topology.attached.get().is_some());
+    assert!(original.roots.get().is_some());
+    assert!(original.topology.by_start.get().is_some());
+    assert!(original.topology.by_end.get().is_some());
+
+    let next = tree.writer(2.into());
+    next.enter_node(1.into(), 0.into(), 5.into());
+    next.leave_node(6.into());
+    let second = next.finished();
+    let columns = second.as_ref();
+    assert!(columns.topology.attached.get().is_none());
+    assert!(columns.roots.get().is_none());
+    assert!(columns.topology.by_start.get().is_none());
+    assert!(columns.topology.by_end.get().is_none());
+    assert!(second.starting_at(0.into()).next().is_none());
+    assert!(second.ending_at(1.into()).next().is_none());
+    assert!(second.child_rows(0.into()).next().is_none());
+    assert_eq!(second.attached_roots(), &[]);
 }

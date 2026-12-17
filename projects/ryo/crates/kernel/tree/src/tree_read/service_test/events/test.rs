@@ -7,7 +7,6 @@ use crate::tree_read::types::*;
 use crate::trees::interface::TreesServicePort as _;
 use instrumentation::Off;
 use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::{ByteSpan, Count, Offset, Position};
 use std::fmt::{Display, Error, Formatter, Result as FmtResult};
 use std::sync::{Arc, Mutex};
@@ -112,11 +111,10 @@ fn unlocated_and_implied_nodes_retain_distinct_spans() {
     check(
         &mut super::super::super::factory::new(
             Off,
-            ryo_table::factory::new(Off, IndexSpare::default()).row_lookup(),
             RecordingNumbering::new(&staged, crate::numbering::factory::new(Off)),
             crate::tree_lookup::factory::new(
                 Off,
-                ryo_table::factory::new(Off, IndexSpare::default()).row_lookup(),
+                ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
                 crate::numbering::factory::new(Off),
                 crate::tree_text::factory::new(Off),
             ),

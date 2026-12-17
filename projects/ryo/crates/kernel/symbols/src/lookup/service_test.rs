@@ -13,7 +13,7 @@ use std::sync::{Arc, Barrier};
 
 #[test]
 fn same_is_shared_for_clones_and_separate_for_equal_freezes() {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
     let make = || {
         let mut words = symbols.layer(&FrozenDictionary::default());
         let _id = symbols.intern(&mut words, b"text".as_slice().into());
@@ -29,7 +29,7 @@ fn same_is_shared_for_clones_and_separate_for_equal_freezes() {
 
 #[test]
 fn text_at_or_above_count_is_the_empty_text() {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
     let empty = symbols.intern(&mut words, b"".as_slice().into());
     assert_eq!(
@@ -44,7 +44,7 @@ fn text_at_or_above_count_is_the_empty_text() {
 
 #[test]
 fn find_never_adds() {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
     let dict = symbols.layer(&FrozenDictionary::default());
     assert_eq!(
         symbols.find(&dict, b"missing".as_slice().into()),
@@ -55,7 +55,7 @@ fn find_never_adds() {
 
 #[test]
 fn a_file_word_reads_back_as_its_text() {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
     let mut file = symbols.layer(&FrozenDictionary::default());
     let text = b"local".as_slice().into();
     let id = symbols.intern(&mut file, text);
@@ -83,7 +83,7 @@ fn a_file_word_reads_back_as_its_text() {
 
 #[test]
 fn retained_old_page_releases_future_spelling_storage() {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
     let mut worker = symbols.layer(&FrozenDictionary::default());
     for ordinal in 0_u32..5 {
         let _id = symbols.intern(&mut worker, ordinal.to_le_bytes().as_slice().into());
@@ -112,7 +112,7 @@ fn retained_old_page_releases_future_spelling_storage() {
 }
 #[test]
 fn concurrent_children_of_same_frontier_do_not_leak_words() {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
     let mut initial = symbols.layer(&FrozenDictionary::default());
     for ordinal in 0_u32..75 {
         let _id = symbols.intern(&mut initial, ordinal.to_le_bytes().as_slice().into());
@@ -168,7 +168,7 @@ fn concurrent_children_of_same_frontier_do_not_leak_words() {
 /// Every retained branch has an independent ordinary-membership history, including nested forks.
 #[test]
 fn nested_branches_match_a_plain_reference_for_every_visible_word() {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
     let mut base = symbols.layer(&FrozenDictionary::default());
     for number in 0_u32..80 {
         let _id = symbols.intern(&mut base, number.to_le_bytes().as_slice().into());
@@ -241,7 +241,7 @@ fn nested_branches_match_a_plain_reference_for_every_visible_word() {
 
 #[test]
 fn descendants_keep_both_initial_packed_indexes_without_indexing_parent_words() {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
 
     let mut base = symbols.layer(&FrozenDictionary::default());
     let first = symbols.intern(&mut base, b"first".as_slice().into());
@@ -290,7 +290,7 @@ fn descendants_keep_both_initial_packed_indexes_without_indexing_parent_words() 
 
 #[test]
 fn ordinary_locators_promote_without_aliasing_bytes_or_reserved_ids() {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
     let mut dict = symbols.layer(&FrozenDictionary::default());
     let reserved = symbols.reserve(&mut dict, b"reserved".as_slice().into());
     let mut values: Vec<Vec<u8>> = (0_u32..254)
@@ -358,7 +358,7 @@ fn ordinary_locators_promote_without_aliasing_bytes_or_reserved_ids() {
 #[test]
 fn equal_lookup_hash_still_checks_every_byte_before_and_after_promotion() {
     let lookup = super::factory::new(Off, crate::history::factory::new(Off));
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
     let spellings = [
         b"".as_slice(),
@@ -397,7 +397,7 @@ fn equal_lookup_hash_still_checks_every_byte_before_and_after_promotion() {
 #[test]
 fn wide_membership_compares_every_position_through_and_beyond_the_two_chunk_ranges() {
     let lookup = super::factory::new(Off, crate::history::factory::new(Off));
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
     let _padding = symbols.reserve(&mut words, vec![0x80; 65_536].as_slice().into());
     for length in 0..=66 {
@@ -426,7 +426,7 @@ fn wide_membership_compares_every_position_through_and_beyond_the_two_chunk_rang
 
 #[test]
 fn compact_growth_widens_once_before_relocating_unaddressable_slots() {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
     for n in 0..=u8::MAX {
         let id = symbols.intern(&mut words, [n, 0xff].as_slice().into());
@@ -446,7 +446,7 @@ fn compact_growth_widens_once_before_relocating_unaddressable_slots() {
 }
 
 fn check(service: &(impl LookupServicePort + ProbeServicePort)) {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
     let red = TextBytes::from(&b"red"[..]);
     let fox = TextBytes::from(&b"fox"[..]);

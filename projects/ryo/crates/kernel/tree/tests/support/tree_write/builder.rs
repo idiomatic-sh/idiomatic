@@ -3,7 +3,6 @@
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OracleChecks, ReplayError};
 use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_events::interface::TreeEventsServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
@@ -197,6 +196,25 @@ pub(crate) fn trees<I>(kit: I) -> impl TreesServicePort
 where
     I: Instruments,
 {
-    let service = ryo_table::factory::new(kit.clone(), IndexSpare::default());
-    ryo_tree::factory::new(kit, service.row_lookup())
+    let indexes = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default());
+    let lookup = ryo_tree::tree_lookup::factory::new(
+        kit.clone(),
+        indexes,
+        ryo_tree::numbering::factory::new(kit.clone()),
+        ryo_tree::tree_text::factory::new(kit.clone()),
+    );
+    let cursor = kit.clone();
+    ryo_tree::factory::new(
+        kit.clone(),
+        lookup.clone(),
+        move || {
+            ryo_tree::tree_read::factory::new(
+                kit.clone(),
+                ryo_tree::numbering::factory::new(kit.clone()),
+                lookup.clone(),
+                ryo_tree::tree_write::factory::new(kit.clone()),
+            )
+        },
+        move || ryo_tree::locate::factory::new(cursor.clone()),
+    )
 }

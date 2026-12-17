@@ -13,7 +13,11 @@ fn intern_allocations_independent_of_n() {
     )) {
         return;
     }
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = {
+        let history = ryo_symbols::history::factory::new(Off);
+        let lookup = ryo_symbols::lookup::factory::new(Off, history);
+        ryo_symbols::factory::new(Off, lookup)
+    };
     let input: Vec<Vec<u8>> = (0_u32..4096_u32)
         .map(|n| format!("word-{n}").into_bytes())
         .collect();
