@@ -43,10 +43,12 @@ pub trait WorkerFactsServicePort {
         Self: 'a,
         'f: 'a;
     /// Lend this worker’s typed file for lazy fact evaluation.
-    fn open<'a, 'f: 'a>(
+    fn open<'a, 'f>(
         &'a self,
         file: &'a mut <Self::Worker as FillersServicePort>::File<'f>,
-    ) -> Self::File<'a, 'f>;
+    ) -> Self::File<'a, 'f>
+    where
+        'f: 'a;
     /// Token classification used by the visit before filling.
     fn spells(&self, kind: KindBits) -> TextCarriage;
 }

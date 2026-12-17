@@ -4,6 +4,9 @@ use super::service::ProjectRowsService;
 use instrumentation::Instruments;
 
 /// Construct a measured service with the selected recorder.
-pub fn new<I: Instruments>(instruments: I) -> impl ProjectRowsServicePort {
+pub fn new<I>(instruments: I) -> impl ProjectRowsServicePort
+where
+    I: Instruments,
+{
     ProjectRowsService::new(instruments)
 }

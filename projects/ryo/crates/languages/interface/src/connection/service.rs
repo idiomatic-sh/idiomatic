@@ -19,12 +19,16 @@ use std::sync::Arc;
 
 /// Builds shared language registrations on the requesting worker.
 pub(super) struct ConnectionService<W, P, I> {
+    /// Worker for single-file requests.
     walk: W,
+    /// Provider for repository requests.
     project: P,
+    /// Recorder shared by this worker.
     instruments: I,
 }
 
 impl<W: WalkEngineServicePort, P: ProjectEngine, I: Instruments> ConnectionService<W, P, I> {
+    /// Select the walk and project engines before linking.
     pub(super) fn new(walk: W, project: P, instruments: I) -> Self {
         Self {
             walk,

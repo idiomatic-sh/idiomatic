@@ -6,10 +6,15 @@ use crate::project::concepts::linked::interface::LinkedServicePort;
 use instrumentation::Instruments;
 
 /// Bind the selected engines before the language identity is registered.
-pub fn new<W: WalkEngineServicePort, P: LinkedServicePort, I: Instruments>(
+pub fn new<W, P, I>(
     walk: W,
     project: P,
     instruments: I,
-) -> impl ConnectionServicePort<Walk = W, Project = P> {
+) -> impl ConnectionServicePort<Walk = W, Project = P>
+where
+    W: WalkEngineServicePort,
+    P: LinkedServicePort,
+    I: Instruments,
+{
     ConnectionService::new(walk, project, instruments)
 }

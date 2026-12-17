@@ -286,21 +286,21 @@ fn only_text_bearing_leaves_publish_spellings() {
     assert_eq!(state.elements, CountAmount::from(5_u64));
 }
 
-fn session<
-    'a,
-    'b: 'a,
-    F: FileVisitServicePort<Off>,
-    L: TreeLookupServicePort,
-    T: TokenWordsServicePort,
-    C: NumberedConsumer,
->(
+fn session<'a, 'b, F, L, T, C>(
     factory: &'a F,
     fields: &'a FieldNames,
     state: &'a mut NumberedVisitState<'b>,
     consumer: &'a mut C,
     lookup: &'a L,
     tokens: &'a T,
-) -> F::Session<'a, 'b, SpelledWalk, L, T, C> {
+) -> F::Session<'a, 'b, SpelledWalk, L, T, C>
+where
+    'b: 'a,
+    F: FileVisitServicePort<Off>,
+    L: TreeLookupServicePort,
+    T: TokenWordsServicePort,
+    C: NumberedConsumer,
+{
     F::Session::from((
         factory,
         &SpelledWalk,

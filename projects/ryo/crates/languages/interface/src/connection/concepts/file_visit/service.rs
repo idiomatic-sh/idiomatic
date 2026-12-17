@@ -8,11 +8,11 @@ use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::author::concepts::token_words::types::TokenSpelling;
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::facts::interface::{
-    FactsServicePort, FileFactsServicePort as _, WorkerFactsServicePort,
+    FactsServicePort, FileFactsServicePort as _, WorkerFactsServicePort as _,
 };
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
-use crate::connection::concepts::typed_reader::interface::ConsumeServicePort;
+use crate::connection::concepts::typed_reader::interface::ConsumeServicePort as _;
 use crate::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::FieldNames;
@@ -26,10 +26,13 @@ use ryo_tree::tree_read::types::{Element, ElementForm, FileSummary};
 
 /// Worker-wide fact source and observation kit.
 pub(super) struct FileVisitService<F, I> {
+    /// Fact provider for the current session.
     facts: F,
+    /// Recorder shared by this worker.
     instruments: I,
 }
 impl<F, I: Instruments> FileVisitService<F, I> {
+    /// Retain the fact source and visit recorder.
     pub(super) fn new(facts: F, instruments: I) -> Self {
         Self { facts, instruments }
     }
@@ -54,16 +57,25 @@ impl<F: FactsServicePort<I>, I: Instruments> FileVisitServicePort<I> for FileVis
 }
 /// Borrow one parser's storage only for the duration of the request.
 pub(super) struct FileVisitReader<'a, 'b, S, W, L, T, C> {
+    /// Set once the first model reaches this visitor.
     delivered: Option<()>,
+    /// Policy that owns the current session.
     owner: &'a S,
+    /// Language worker held for the current session.
     worker: &'a W,
+    /// Grammar field names for this parser.
     fields: &'a FieldNames,
+    /// Per-file storage borrowed from the reader.
     state: &'a mut NumberedVisitState<'b>,
+    /// Receiver for the numbered model.
     consume: &'a mut C,
+    /// Access to decoded token forms.
     lookup: &'a L,
+    /// Policy for collecting token spellings.
     tokens: &'a T,
 }
 impl<'a, 'b, S, W, L, T, C> FileVisitReader<'a, 'b, S, W, L, T, C> {
+    /// Lend parser state, token storage and consumer to a visit.
     pub(super) fn with(
         owner: &'a S,
         worker: &'a W,

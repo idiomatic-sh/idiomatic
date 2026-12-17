@@ -402,12 +402,15 @@ impl Rows<PackageDependencyRow> for ProjectRowCounter {
 }
 
 /// Compose one registered language around the selected project provider.
-pub(crate) fn binding<P: ProjectUseCase + 'static>(
-    kit: RecordingKit,
+pub(crate) fn binding<P>(
+    kit: &RecordingKit,
     name: &'static str,
     operation: OperationId,
     project: P,
-) -> Result<impl LanguagePortServicePort, ReplayError> {
+) -> Result<impl LanguagePortServicePort + use<P>, ReplayError>
+where
+    P: ProjectUseCase + 'static,
+{
     let kit = kit.at_point(operation.into());
     let dictionaries = crate::fixture_symbols::new(kit.clone());
     let connection=ryo_language::link!(

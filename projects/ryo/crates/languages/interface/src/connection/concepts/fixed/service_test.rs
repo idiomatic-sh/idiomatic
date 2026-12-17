@@ -20,5 +20,5 @@ fn check(service: &impl FixedServicePort) {
 #[should_panic(expected = "past the 1 fixed names")]
 fn invalid_word_cannot_alias_a_dictionary_entry() {
     let service = factory::new(Off);
-    let _ = service.fixed(&FixedNames(vec![NameText::from("if")]), FixedWord::from(1));
+    let _invalid = service.fixed(&FixedNames(vec![NameText::from("if")]), FixedWord::from(1));
 }

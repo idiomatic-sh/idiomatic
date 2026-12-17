@@ -33,7 +33,7 @@ use crate::connection::concepts::walk_engine::interface::{
 };
 use crate::connection::concepts::{languages, project_rows, vocabulary};
 use crate::connection::errors::{ProjectError, WalkError};
-use crate::connection::interface::ConnectionServicePort;
+use crate::connection::interface::ConnectionServicePort as _;
 use crate::connection::types::LanguageBuild;
 use crate::connection::types::LanguageConnection;
 use crate::connection::types::{
@@ -487,7 +487,7 @@ fn empty_demand_skips_the_same_project_that_answers_requested_entries_and_rows()
         let _answered = port
             .project(requested, &mut symbols, &mut rows)
             .expect("requested");
-        let _delivered = Delivery::from((&mut rows, &mut sink));
+        let _next_delivery = Delivery::from((&mut rows, &mut sink));
         assert_eq!(sink.workspace_rows, 1);
     });
 }
@@ -536,12 +536,16 @@ fn validated_batches_append_in_order_and_a_failed_read_preserves_prior_rows() {
     });
 }
 
-fn registration<W: WalkEngine, P: ProjectEngine>(
+fn registration<W, P>(
     name: LanguageName,
     build: LanguageBuild,
     walk: W,
     project: P,
-) -> LanguageConnection<W, P> {
+) -> LanguageConnection<W, P>
+where
+    W: WalkEngine,
+    P: ProjectEngine,
+{
     language_connection::factory::new(walk, project, Off).connect(name, build)
 }
 
@@ -567,5 +571,5 @@ fn empty_registry_has_no_languages() {
 
 fn check(service: &impl LanguagePortServicePort) {
     assert!(service.connections().is_empty());
-    assert!(service.linked().0.is_empty());
+    assert_eq!(service.linked().0.len(), 0);
 }

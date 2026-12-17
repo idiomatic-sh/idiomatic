@@ -8,15 +8,16 @@ use crate::project::concepts::linked::interface::LinkedServicePort;
 use instrumentation::Instruments;
 
 /// Retain the registered languages and selected vocabulary policy.
-pub fn new<
+pub fn new<W, P, V, I>(
+    languages: Languages<W, P>,
+    export: V,
+    instruments: I,
+) -> impl LanguagesServicePort<Walk = W, Project = P>
+where
     W: WalkEngineServicePort,
     P: LinkedServicePort,
     V: VocabularyServicePort + Send + Sync,
     I: Instruments,
->(
-    languages: Languages<W, P>,
-    export: V,
-    instruments: I,
-) -> impl LanguagesServicePort<Walk = W, Project = P> {
+{
     LanguagesService::new(languages, export, instruments)
 }

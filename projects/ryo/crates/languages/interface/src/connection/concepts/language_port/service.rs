@@ -15,10 +15,10 @@ use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::concepts::project_rows::interface::ProjectRowsServicePort;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, UnknownReasons};
-use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
 use crate::connection::types::Coverage;
 use crate::connection::types::LanguageConnection;
-use crate::project::concepts::linked::interface::LinkedServicePort;
+use crate::project::concepts::linked::interface::LinkedServicePort as _;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::KindVocabularies;
@@ -81,59 +81,7 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
             }],
         );
     }
-}
-
-/// Populates `out` with borrowed per-file note slices authored by `number`, borrowing `&[]` for others.
-fn fill_language_notes<'a>(
-    notes: &'a [FileNote],
-    number: LanguageNumber,
-    out: &mut Vec<ByteSlice<'a>>,
-) {
-    out.clear();
-    out.reserve(notes.len());
-    for entry in notes {
-        let slice = match entry {
-            FileNote::Written {
-                language,
-                notes: written,
-            } if *language == number => ByteSlice::from(written),
-            FileNote::Written { .. } | FileNote::Unwritten => ByteSlice::from(&[][..]),
-        };
-        out.push(slice);
-    }
-}
-
-/// Constructs a zero-clone borrowed `ProjectRequest` over `project` and `notes`.
-fn borrowed_project_request<'a>(
-    project: &'a ProjectToRead<'a>,
-    notes: &'a [ByteSlice<'a>],
-) -> ProjectRequest<'a> {
-    ProjectRequest {
-        root: project.root,
-        repository: project.repository,
-        search_scope: project.search_scope,
-        given_inventory: project.given_inventory,
-        observed_entries: project.observed_entries,
-        manifests: project.manifests,
-        files: project.files,
-        notes,
-        wanted: project.wanted,
-    }
-}
-
-/// Whether a linked language declares support for any relation in a project request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ProjectDemand {
-    /// Language answers at least one requested project relation.
-    Needed,
-    /// Language answers none of the requested project relations and can be skipped.
-    Skipped,
-}
-
-/// Reports whether `language` declares support for at least one relation in `wanted`.
-impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instruments>
-    LanguagePortService<L, R, I>
-{
+    /// Check whether the indexed language answers any requested relation.
     fn language_wants_project(&self, index: LanguageNumber, wanted: &[Relation]) -> ProjectDemand {
         let Some(language) = self
             .languages
@@ -232,6 +180,53 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
         })
     }
 }
+/// Populates `out` with borrowed per-file note slices authored by `number`, borrowing `&[]` for others.
+fn fill_language_notes<'a>(
+    notes: &'a [FileNote],
+    number: LanguageNumber,
+    out: &mut Vec<ByteSlice<'a>>,
+) {
+    out.clear();
+    out.reserve(notes.len());
+    for entry in notes {
+        let slice = match entry {
+            FileNote::Written {
+                language,
+                notes: written,
+            } if *language == number => ByteSlice::from(written),
+            FileNote::Written { .. } | FileNote::Unwritten => ByteSlice::from(&[][..]),
+        };
+        out.push(slice);
+    }
+}
+
+/// Constructs a zero-clone borrowed `ProjectRequest` over `project` and `notes`.
+fn borrowed_project_request<'a>(
+    project: &'a ProjectToRead<'a>,
+    notes: &'a [ByteSlice<'a>],
+) -> ProjectRequest<'a> {
+    ProjectRequest {
+        root: project.root,
+        repository: project.repository,
+        search_scope: project.search_scope,
+        given_inventory: project.given_inventory,
+        observed_entries: project.observed_entries,
+        manifests: project.manifests,
+        files: project.files,
+        notes,
+        wanted: project.wanted,
+    }
+}
+
+/// Whether a linked language declares support for any relation in a project request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProjectDemand {
+    /// Language answers at least one requested project relation.
+    Needed,
+    /// Language answers none of the requested project relations and can be skipped.
+    Skipped,
+}
+
 impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instruments>
     LanguagePortServicePort for LanguagePortService<L, R, I>
 {

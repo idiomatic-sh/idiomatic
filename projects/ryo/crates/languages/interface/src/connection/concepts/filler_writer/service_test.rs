@@ -1,6 +1,6 @@
 //! Unit tests for `FillerWriter` and `run_fill` backed by the local pooled table mock.
 use super::factory;
-use super::interface::{BatchServicePort, FillerWriterServicePort};
+use super::interface::{BatchServicePort as _, FillerWriterServicePort};
 use super::interface::{EmitServicePort, ProducerServicePort};
 use super::types::FillResult;
 use crate::connection::types::{FactAnswer, Fill, FillExtent, FillerSentence, PartialRows};
@@ -333,10 +333,10 @@ fn refused_rows_are_never_published() {
     assert_eq!(probe.submissions.load(Ordering::SeqCst), 0);
 }
 
-fn check<W: FillerWriterServicePort, T: TableFillServicePort>(
-    writer: &W,
-    sink: &mut T,
-    case: FillCase,
-) -> FillResult {
+fn check<W, T>(writer: &W, sink: &mut T, case: FillCase) -> FillResult
+where
+    W: FillerWriterServicePort,
+    T: TableFillServicePort,
+{
     W::Batch::<'_, SyntaxError, T, FillCase>::from((writer, sink, case)).run::<7>()
 }

@@ -509,7 +509,7 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
             .expect("unrelated wanted short-circuits cleanly");
         assert_eq!(skipped.refused.len(), 0_usize);
         let mut skipped_sink = Sink::default();
-        let _delivered = Delivery::from((&mut skipped_rows, &mut skipped_sink));
+        let _next_delivery = Delivery::from((&mut skipped_rows, &mut skipped_sink));
         assert_eq!(
             skipped_sink.members.len(),
             0_usize,
@@ -613,7 +613,7 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
     let _resolved = engine
         .project(&sample_request().as_request(), &mut symbols, &mut rows)
         .expect("read members");
-    let _delivered = Delivery::from((&mut rows, &mut sink));
+    let _next_delivery = Delivery::from((&mut rows, &mut sink));
     assert_eq!(sink.members.len(), 3);
     assert_eq!(sink.members.first(), Some(&prior));
     assert_eq!(probe.0.load(Ordering::Relaxed), 1);

@@ -6,10 +6,12 @@ use ryo_symbols::lookup::types::TextId;
 
 /// Resolve a language's fixed words.
 pub(super) struct FixedService<I> {
+    /// Recorder shared by this worker.
     instruments: I,
 }
 
 impl<I: Instruments> FixedService<I> {
+    /// Select the recorder for fixed-word lookup.
     pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
     }

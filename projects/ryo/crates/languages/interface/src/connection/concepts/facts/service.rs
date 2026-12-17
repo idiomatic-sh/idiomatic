@@ -48,10 +48,13 @@ impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
 
 /// Encoding and measurement policy shared by the worker sessions.
 pub(super) struct FactsService<E, I> {
+    /// Column policy selected at registration.
     writers: E,
+    /// Recorder shared by this worker.
     instruments: I,
 }
 impl<E, I: Instruments> FactsService<E, I> {
+    /// Retain the writer policy and worker recorder.
     pub(super) fn new(writers: E, instruments: I) -> Self {
         Self {
             writers,
@@ -76,11 +79,15 @@ impl<E: FillerWriterServicePort + Send + Sync, I: Instruments> FactsServicePort<
         Self: 'a,
         W: Fillers<Instruments = I> + 'a;
 }
+/// Worker bound to one registration.
 pub(super) struct FactsReader<'a, S, W> {
+    /// Binding retained across files.
     policy: &'a S,
+    /// Language worker held for the current session.
     worker: &'a W,
 }
 impl<'a, S, W> FactsReader<'a, S, W> {
+    /// Attach a worker for the lifetime of this session.
     pub(super) fn with(policy: &'a S, worker: &'a W) -> Self {
         Self { policy, worker }
     }
@@ -99,7 +106,10 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort + Send + Sync, I: I
     where
         Self: 'a,
         'f: 'a;
-    fn open<'a, 'f: 'a>(&'a self, file: &'a mut W::File<'f>) -> Self::File<'a, 'f> {
+    fn open<'a, 'f>(&'a self, file: &'a mut W::File<'f>) -> Self::File<'a, 'f>
+    where
+        'f: 'a,
+    {
         Self::File::with(
             self.worker,
             file,
@@ -113,12 +123,17 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort + Send + Sync, I: I
 }
 /// File state is only retained while the provider lends it.
 pub(super) struct FileFactsReader<'a, 'f, W: Fillers, E, I> {
+    /// Language worker held for the current session.
     worker: &'a W,
+    /// Parser state borrowed for this file.
     file: &'a mut W::File<'f>,
+    /// Column policy selected at registration.
     writers: &'a E,
+    /// Recorder shared by this worker.
     instruments: &'a I,
 }
 impl<'a, 'f, W: Fillers, E, I> FileFactsReader<'a, 'f, W, E, I> {
+    /// Borrow a parsed file and its selected worker.
     pub(super) fn with(
         worker: &'a W,
         file: &'a mut W::File<'f>,
@@ -135,10 +150,13 @@ impl<'a, 'f, W: Fillers, E, I> FileFactsReader<'a, 'f, W, E, I> {
 }
 /// Output lifetimes stay independent from the provider's file lifetime.
 pub(super) struct FactsWriter<'a, F, T: ?Sized> {
+    /// Fact provider for the current session.
     facts: &'a mut F,
+    /// Destination for the requested relations.
     output: &'a mut T,
 }
 impl<'a, F, T: ?Sized> FactsWriter<'a, F, T> {
+    /// Route one catalog request to its table.
     pub(super) fn with(facts: &'a mut F, output: &'a mut T) -> Self {
         Self { facts, output }
     }
@@ -151,11 +169,14 @@ impl<'a, F, T: ?Sized> From<(&'a mut F, &'a mut T)> for FactsWriter<'a, F, T> {
 
 /// One output slot per requested named relation.
 pub(super) struct NamedBatchWriter<'a, 'b, F, T> {
+    /// Fact provider for the current session.
     facts: &'a mut F,
+    /// Destination for the requested relations.
     output: &'a mut [&'b mut T],
 }
 
 impl<'a, 'b, F, T> NamedBatchWriter<'a, 'b, F, T> {
+    /// Bind an ordered list of sinks to a named batch.
     pub(super) fn with(facts: &'a mut F, output: &'a mut [&'b mut T]) -> Self {
         Self { facts, output }
     }
@@ -338,6 +359,16 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T:
 ///
 /// Empty or duplicate fixed names return a [`FixedNamesError`](crate::author::errors::FixedNamesError)
 /// before the registrar selects a symbol table or receives the project.
+///
+/// # Provider migration
+///
+/// - Import each port from its owning `interface` module and data from `types` or `schema`. Macro users need the dependency names they reference at expansion, including `instrumentation`, `ryo_operators`, `ryo_relations`, `ryo_table`, `ryo_symbols` and `ryo_tree`.
+/// - Implement `walk::concepts::walk_provider::interface::WalkProviderServicePort` and the corresponding `WalkServicePort` on its borrowed use case. The binding includes the provider, tree writer, worker scratch and visitor. Implement `project::concepts::provider::interface::ProviderServicePort` for repository work.
+/// - Supply `walk`, `project`, `dictionaries`, `cells`, `catalog`, `description`, `instruments` and `register` to `link!`. The registrar takes a token spelling policy, tree factory and kit. Use clones of the same recording kit throughout a registration to preserve nested measurements. See `tests/ui/pass_linked_with_a_walk.rs` for a complete registration.
+/// - For direct registration, validate the provider vocabulary with `CheckedVocabulary::try_from((worker, dictionaries, author::factory::new, &kit))`. Pass that registration, the worker factory, `numbered::schema::ReaderParts`, the kit, catalog and description to `numbered::factory::new`. The reader parts hold the token policy, trees and file visitor. The connection factory binds the numbered walk and linked project. Inspect a published connection through `as_ref()`.
+/// - Bind the consumer with `R::Session::from((&mut reader, &mut consumer))` before calling `visit(request, &mut symbols)`. A successful parse must report one model and publish it once. A second callback is withheld and the walk returns `WalkError::Unsupported`. The first callback may already have produced output.
+/// - Bind unkeyed destinations with `fills!(@bind &item, rows)`. For keyed destinations use `fills!(@bind &item, rows, selector)` with the worker's `walk::interface::WalkServicePort`. Match the visibility in the macro declaration to the item, such as `pub(crate) Links<I>`. See `tests/ui/pass_fills_by_key.rs`.
+/// - The language port validates the ordered entry receipt before publishing the project's `ProjectFileRows`. Keep the project's symbol pool alive while consuming those rows.
 #[macro_export]
 macro_rules! link {
     (@project $project:expr, $instruments:expr) => {
@@ -358,17 +389,15 @@ macro_rules! link {
         let dictionaries = $dictionaries;
         let instruments = $instruments;
         let registrar = &*$registrar;
-        let author = $crate::author::factory::new(::core::clone::Clone::clone(&dictionaries),::core::clone::Clone::clone(&instruments));
         let writers=$crate::connection::concepts::filler_writer::factory::new($cells,::core::clone::Clone::clone(&instruments));
         let facts = $crate::connection::concepts::facts::factory::new(writers,::core::clone::Clone::clone(&instruments));
         let visits = $crate::connection::concepts::file_visit::factory::new(facts,::core::clone::Clone::clone(&instruments));
         let workers=$walk;
         let worker=$crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort::worker(&workers);
-        $crate::walk::concepts::numbered::schema::CheckedVocabulary::try_from((&worker,author,&instruments)).map(|checked| {
+        $crate::walk::concepts::numbered::schema::CheckedVocabulary::try_from((worker,dictionaries,$crate::author::factory::new,&instruments)).map(|checked| {
             let walk = $crate::walk::concepts::numbered::factory::new(
-                checked, workers, worker,
+                checked, workers,
                 $crate::walk::concepts::numbered::schema::ReaderParts {
-                    dictionaries,
                     tokens: $crate::walk::concepts::registrar::interface::RegistrarServicePort::symbol_table(&*registrar),
                     trees: ::core::clone::Clone::clone($crate::walk::concepts::registrar::interface::RegistrarServicePort::trees(&*registrar)),
                     visits,

@@ -38,13 +38,16 @@ where
     CatalogMembership: From<[R; 0]>,
     Out: Rows<R::Row>,
 {
-    fn extend<T: IntoIterator<Item = ManifestEmission<'a, R>>>(&mut self, emissions: T) {
-        for emission in emissions {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = ManifestEmission<'a, R>>,
+    {
+        for emission in iter {
             match emission {
                 ManifestEmission::Write(row) => self.out.write(row),
                 ManifestEmission::Partial(report, missing) => self.out.partial(report, missing),
                 ManifestEmission::PartialAt(file, report, missing) => {
-                    self.out.partial_at(file, report, missing)
+                    self.out.partial_at(file, report, missing);
                 }
             }
         }

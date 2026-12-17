@@ -11,15 +11,15 @@ use crate::subject::author::types::{
 };
 use crate::subject::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
 use crate::subject::connection::concepts::facts::interface::{
-    CatalogFillServicePort, NamedFillServicePort,
+    CatalogFillServicePort as _, NamedFillServicePort as _,
 };
 use crate::subject::connection::concepts::fillers::interface::FillersServicePort as Fillers;
-use crate::subject::connection::concepts::fixed::interface::FixedServicePort;
+use crate::subject::connection::concepts::fixed::interface::FixedServicePort as _;
 use crate::subject::connection::concepts::language_port::interface::LanguagePortServicePort as _;
 use crate::subject::connection::concepts::language_port::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectToRead,
 };
-use crate::subject::connection::concepts::languages::interface::LanguagesServicePort;
+use crate::subject::connection::concepts::languages::interface::LanguagesServicePort as _;
 use crate::subject::connection::concepts::languages::types::Languages;
 use crate::subject::connection::concepts::manifest::types::{
     ManifestFile, ManifestText, ProjectRequest,
@@ -27,7 +27,7 @@ use crate::subject::connection::concepts::manifest::types::{
 use crate::subject::connection::concepts::project_rows::types::Delivery;
 use crate::subject::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::subject::connection::concepts::typed_reader::interface::{
-    ConsumeServicePort, VisitServicePort,
+    ConsumeServicePort, VisitServicePort as _,
 };
 use crate::subject::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as TypedReader,
@@ -105,7 +105,7 @@ where
 }
 
 /// Fills `relation` into `store`, asserts `expected`, and releases the bound table when answered.
-fn fill_and_check<T, F: FactSource>(
+fn fill_and_check<T, F>(
     store: &mut T,
     shape: &T::Prepared,
     file: &mut NumberedFile<'_>,
@@ -114,6 +114,7 @@ fn fill_and_check<T, F: FactSource>(
     expected: &FactAnswer,
 ) where
     T: Tables,
+    F: FactSource,
 {
     let mut writer = store.write_filled(shape);
     let answer =
@@ -178,10 +179,10 @@ impl<F: FactSource> ConsumeServicePort for Bound<'_, OnFile, F> {
     }
 }
 /// Runs walk, `token_words`, notes, catalog fills, and named fills on `connection`, returning written notes.
-fn exercise_walk_points<W: WalkEngine, P>(
-    connection: &LanguageConnection<W, P>,
-    symbols: &mut Symbols,
-) -> Bytes {
+fn exercise_walk_points<W, P>(connection: &LanguageConnection<W, P>, symbols: &mut Symbols) -> Bytes
+where
+    W: WalkEngine,
+{
     let mut reader = connection.as_ref().walk.open();
     let request = walk_req("src/main.fx", 1_u32);
     let mut on_file = OnFile::default();
@@ -203,12 +204,15 @@ fn exercise_walk_points<W: WalkEngine, P>(
 }
 
 /// Runs `file_entries`, `file_rows`, `project_entries`, and `project` on `connection` through `LanguagePort`.
-fn exercise_project_points<W: WalkEngine, P: ProjectEngine>(
+fn exercise_project_points<W, P>(
     connection: LanguageConnection<W, P>,
     notes_bytes: Bytes,
     kit: PointLog,
     symbols: &mut Symbols,
-) {
+) where
+    W: WalkEngine,
+    P: ProjectEngine,
+{
     let main_fx = FilePath::from("src/main.fx".to_owned());
     let root = RootPath::from("/repo".to_owned());
     let search_scope = ProjectSearchScope::Undeclared;

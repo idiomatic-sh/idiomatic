@@ -18,8 +18,11 @@ use std::collections::BTreeMap;
 
 /// Own the typed registrations for all queries.
 pub(super) struct LanguagesService<W, P, V, I> {
+    /// Registered workers in their declared order.
     languages: Languages<W, P>,
+    /// Projection from local grammar to linked vocabulary.
     export: V,
+    /// Recorder shared by this worker.
     instruments: I,
 }
 
@@ -30,6 +33,7 @@ impl<
     I: Instruments,
 > LanguagesService<W, P, V, I>
 {
+    /// Retain the ordered registrations and vocabulary policy.
     pub(super) fn new(languages: Languages<W, P>, export: V, instruments: I) -> Self {
         Self {
             languages,

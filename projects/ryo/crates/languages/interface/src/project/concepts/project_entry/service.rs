@@ -8,16 +8,20 @@ use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, Poi
 /// Collects paths for one selected project before shared sorting and deduplication.
 #[derive(Debug)]
 pub(super) struct ProjectEntryService<I> {
+    /// Recorder shared by this worker.
     instruments: I,
 }
 impl<I: Instruments> ProjectEntryService<I> {
+    /// Select the recorder for provider appends.
     pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 /// Only a completed append can supply a start token and actual delta.
 pub(super) struct AppendReceipt<S> {
+    /// Token captured before the provider runs.
     start: S,
+    /// Paths appended by this provider.
     added: CountAmount,
 }
 impl<I: Instruments> ProjectEntryServicePort for ProjectEntryService<I> {
@@ -38,11 +42,15 @@ impl<I: Instruments> ProjectEntryServicePort for ProjectEntryService<I> {
         Self: 'a,
         P: ?Sized + 'a;
 }
+/// Collector for a single registered provider.
 pub(super) struct ProjectEntryReader<'a, S, P: ?Sized> {
+    /// Policy that owns the current session.
     owner: &'a S,
+    /// Provider and optional writer for this request.
     source: ProjectEntrySource<'a, P>,
 }
 impl<'a, S, P: ?Sized> ProjectEntryReader<'a, S, P> {
+    /// Bind the provider to this collector.
     pub(super) fn with(owner: &'a S, source: ProjectEntrySource<'a, P>) -> Self {
         Self { owner, source }
     }
@@ -73,7 +81,7 @@ impl<I: Instruments, P: ?Sized> CollectServicePort
 }
 
 /// Declares how a language reads a manifest relation from its derived project model.
-/// The model supplies the cells encoder for node columns and the element_reads
+/// The model supplies the cells encoder for node columns and the `element_reads`
 /// service for text and span columns, together with its file and elements.
 /// An optional third binding in `|input, symbols, worker|` borrows the instruments
 /// supplied by the linked project, including while evaluating the model expression.

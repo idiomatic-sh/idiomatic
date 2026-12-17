@@ -1,7 +1,8 @@
 //! Unit tests for `ConnectionService`, `FactSource`, `fixed`, `syntax_error_rows`,
 //! `filled`, `filled_keyed`, `render`, and `named`.
 use super::interface::{
-    CatalogFillServicePort, FileFactsServicePort, NamedFillServicePort, WorkerFactsServicePort,
+    CatalogFillServicePort as _, FileFactsServicePort, NamedFillServicePort as _,
+    WorkerFactsServicePort,
 };
 use crate::author::concepts::diagnostics;
 use crate::author::concepts::diagnostics::interface::DiagnosticsServicePort as _;
@@ -19,7 +20,7 @@ use crate::connection::concepts::fillers::interface::SyntaxRenderer;
 use crate::connection::concepts::fillers::interface::{NamedFills, SyntaxWriter};
 use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
 use crate::connection::concepts::fixed;
-use crate::connection::concepts::fixed::interface::FixedServicePort;
+use crate::connection::concepts::fixed::interface::FixedServicePort as _;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::constants::UNRENDERED_LANGUAGE_REASON;
 use crate::connection::errors::WalkError;
@@ -221,7 +222,7 @@ compact_methods! {
         let (mut state, mut words, context) = (MockState::new(0_u32), crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default()), RenderContext::from("expr".to_owned()));
         let selected = MockWalk::new(Off,crate::author::types_test::fixture_symbols::new(Off));
         let encoder=cells::factory::new(Off);
-let policy=facts::factory::new(crate::connection::concepts::filler_writer::factory::new(encoder,selected.instruments().clone()),selected.instruments().clone());let provider=bind_facts(&policy,&selected);
+let policy=facts::factory::new(crate::connection::concepts::filler_writer::factory::new(encoder,*selected.instruments()),*selected.instruments());let provider=bind_facts(&policy,&selected);
 let mut source=provider.open(&mut state);
         let mut render = |node: u32| source.render(RenderRequest { node: Position::from(node), context: &context }, &mut words);
         assert!(matches!(render(0_u32), Ok(RenderOutcome::Rendered(_))), "rendered");
@@ -238,7 +239,7 @@ let mut source=provider.open(&mut state);
         let (mut state, mut words) = (MockState::new(7_u32), crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default()));
         let selected = MockWalk::new(Off,crate::author::types_test::fixture_symbols::new(Off));
         let encoder=cells::factory::new(Off);
-let policy=facts::factory::new(crate::connection::concepts::filler_writer::factory::new(encoder,selected.instruments().clone()),selected.instruments().clone());let provider=bind_facts(&policy,&selected);
+let policy=facts::factory::new(crate::connection::concepts::filler_writer::factory::new(encoder,*selected.instruments()),*selected.instruments());let provider=bind_facts(&policy,&selected);
 let mut source=provider.open(&mut state);
         for demand in demands {
             probe.reset();
@@ -320,7 +321,7 @@ let mut source=provider.open(&mut state);
         let named_worker = MockWalk::new(Off,crate::author::types_test::fixture_symbols::new(Off));
         let mut run_named = |mock: &mut MockState| {
             let encoder=cells::factory::new(Off);
-let policy=facts::factory::new(crate::connection::concepts::filler_writer::factory::new(encoder,named_worker.instruments().clone()),named_worker.instruments().clone());let provider=bind_facts(&policy,&named_worker);
+let policy=facts::factory::new(crate::connection::concepts::filler_writer::factory::new(encoder,*named_worker.instruments()),*named_worker.instruments());let provider=bind_facts(&policy,&named_worker);
 let mut source=provider.open(mock);
             let (mut sink_a, mut sink_b) = (store.write_filled(&prepared), store.write_filled(&prepared));
             let req = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut named_words };
@@ -578,11 +579,8 @@ fn unsupported_renderer_returns_canonical_unrendered_outcome() {
     let selected = UnrenderedWalk(Off);
     let encoder = cells::factory::new(Off);
     let policy = facts::factory::new(
-        crate::connection::concepts::filler_writer::factory::new(
-            encoder,
-            selected.instruments().clone(),
-        ),
-        selected.instruments().clone(),
+        crate::connection::concepts::filler_writer::factory::new(encoder, *selected.instruments()),
+        *selected.instruments(),
     );
     let provider = bind_facts(&policy, &selected);
     let mut source = provider.open(&mut state);
@@ -626,9 +624,9 @@ fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
     let policy = facts::factory::new(
         crate::connection::concepts::filler_writer::factory::new(
             encoder,
-            unrendered.instruments().clone(),
+            *unrendered.instruments(),
         ),
-        unrendered.instruments().clone(),
+        *unrendered.instruments(),
     );
     let provider = bind_facts(&policy, &unrendered);
     let mut absent = provider.open(&mut empty);
@@ -636,16 +634,16 @@ fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
     assert_eq!(output, Bytes::from(b"kept:".to_vec()));
     let mut state = MockState::new(7);
     let selected = MockWalk::new(Off, crate::author::types_test::fixture_symbols::new(Off));
-    let encoder = cells::factory::new(Off);
-    let policy = facts::factory::new(
+    let selected_encoder = cells::factory::new(Off);
+    let selected_policy = facts::factory::new(
         crate::connection::concepts::filler_writer::factory::new(
-            encoder,
-            selected.instruments().clone(),
+            selected_encoder,
+            *selected.instruments(),
         ),
-        selected.instruments().clone(),
+        *selected.instruments(),
     );
-    let provider = bind_facts(&policy, &selected);
-    let mut source = provider.open(&mut state);
+    let selected_provider = bind_facts(&selected_policy, &selected);
+    let mut source = selected_provider.open(&mut state);
     source.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:hello".to_vec()));
 }
@@ -673,28 +671,37 @@ fn check(service: &impl WorkerFactsServicePort<Worker = UnrenderedWalk<Off>>) {
     );
 }
 
-fn fill<F: FileFactsServicePort, T: TableFill>(
+fn fill<F, T>(
     facts: &mut F,
     relation: Relation,
     demand: &Demand,
     words: &mut Dictionary,
     writer: &mut T,
-) -> FactAnswer {
+) -> FactAnswer
+where
+    F: FileFactsServicePort,
+    T: TableFill,
+{
     F::Fill::from((facts, writer)).fill(relation, demand, words)
 }
 
-fn named<F: FileFactsServicePort, T: TableFill>(
+fn named<F, T>(
     facts: &mut F,
     request: NamedRequest<'_, '_>,
     output: &mut [&mut T],
-) -> Vec<Result<FileRows, WalkError>> {
+) -> Vec<Result<FileRows, WalkError>>
+where
+    F: FileFactsServicePort,
+    T: TableFill,
+{
     F::Named::from((facts, output)).named(request)
 }
 
-fn bind_facts<'a, W: Fillers, F: FactsServicePort<W::Instruments>>(
-    factory: &'a F,
-    worker: &'a W,
-) -> F::Session<'a, W> {
+fn bind_facts<'a, W, F>(factory: &'a F, worker: &'a W) -> F::Session<'a, W>
+where
+    W: Fillers,
+    F: FactsServicePort<W::Instruments>,
+{
     F::Session::from((factory, worker))
 }
 

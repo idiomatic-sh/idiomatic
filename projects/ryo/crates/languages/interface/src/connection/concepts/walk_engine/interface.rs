@@ -56,7 +56,6 @@ pub trait WalkEngineServicePort: Send + Sync {
     fn named_declarations(&self) -> &'static [FileRelation];
 
     /// Opens one per-worker reader over this language's frozen fixed-name base.
-
     type Reader<'a>: NumberedReaderServicePort
     where
         Self: 'a;

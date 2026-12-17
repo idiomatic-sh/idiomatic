@@ -4,6 +4,9 @@ use super::service::VocabularyService;
 use instrumentation::Instruments;
 
 /// Construct a measured service with the selected recorder.
-pub fn new<I: Instruments>(instruments: I) -> impl VocabularyServicePort {
+pub fn new<I>(instruments: I) -> impl VocabularyServicePort
+where
+    I: Instruments,
+{
     VocabularyService::new(instruments)
 }

@@ -1,5 +1,5 @@
 //! Tests for project entry collection, `absent`, `reads_manifests`, and the `reads!` macro.
-use super::interface::{CollectServicePort, EntryWriter, ProjectEntryServicePort};
+use super::interface::{CollectServicePort as _, EntryWriter, ProjectEntryServicePort};
 use crate::author::concepts::builders::interface::BuildersServicePort as _;
 use crate::author::concepts::element_reads;
 use crate::author::concepts::element_reads::types::Elements;
@@ -272,11 +272,10 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
 }
 
 /// Verify that only a selected writer runs and its paths follow all existing entries.
-fn check<S: ProjectEntryServicePort>(
-    service: &S,
-    calls: &Cell<usize>,
-    append: EntryWriter<Cell<usize>>,
-) {
+fn check<S>(service: &S, calls: &Cell<usize>, append: EntryWriter<Cell<usize>>)
+where
+    S: ProjectEntryServicePort,
+{
     let collector = S::Collector::from((service, ProjectEntrySource::Provider(calls, append)));
     let absent = S::Collector::from((service, ProjectEntrySource::<FilePath>::Absent));
     let prior = FilePath::from("prior".to_owned());

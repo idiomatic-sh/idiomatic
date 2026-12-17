@@ -2,8 +2,23 @@
 
 use crate::connection_builder::Choice;
 use crate::connection_fake::{ConnFileState, ConnWalk, Registration, STATIC_FIXED_NAMES};
+use instrumentation::Instruments;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::fillers::interface::{FileNotes, NamedFills};
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::types::{
+    Coverage, FileCompleteness, FileRows, Fill, FillCompleteness,
+};
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::schema::TokenLinkRow;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
+use ryo_relations::terms::types::AbsenceCause;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::table::types::{CellKind, CellWord};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::types::KindBits;
 
-use ryo_language::connection::concepts::facts::interface::WorkerFactsServicePort;
+use ryo_language::connection::concepts::facts::interface::WorkerFactsServicePort as _;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use ryo_language::connection::concepts::languages::types::Languages;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as WalkEngine;
@@ -35,15 +50,17 @@ use ryo_replay::{
 };
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_table::table::types::NameText;
+/// Grammar alternatives used by the vocabulary replay.
 type Registry<T, W, P> = Languages<Choice<T, W>, P>;
 /// Assemble the complete registry before timing its projection.
-pub(crate) fn linked_port<
+pub(crate) fn linked_port<T, W, P>(
+    (registry, kit): (Registry<T, W, P>, ComponentKit),
+) -> impl LanguagePortServicePort
+where
     T: WalkEngine + 'static,
     W: WalkEngine + 'static,
     P: LinkedServicePort + 'static,
->(
-    (registry, kit): (Registry<T, W, P>, ComponentKit),
-) -> impl LanguagePortServicePort {
+{
     let registrations =
         languages::factory::new(registry, vocabulary::factory::new(kit.clone()), kit.clone());
     language_port::factory::new(registrations, project_rows::factory::new(kit.clone()), kit)
@@ -93,7 +110,7 @@ impl<
     where
         Self::Prepared: 'a,
     {
-        let lines = connection_fake::grammar_lines(actual);
+        let lines = grammar_lines(actual);
         checks.check(
             "ordered-grammars",
             lines
@@ -123,14 +140,14 @@ impl<
     type Output<'a> = Option<LanguageConnection<W, P>>;
     fn prepare(
         capture: &Capture,
-        inputs: (ComponentKit, A, B, F),
+        kit: (ComponentKit, A, B, F),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         language_capture::check_operation_count(
             capture,
             <Self as ReplayCase<RecordingKit, (ComponentKit, A, B, F)>>::OPERATION,
             1,
         )?;
-        connection_fake::registration(capture, (inputs.0, inputs.2, inputs.3))
+        connection_fake::registration(capture, (kit.0, kit.2, kit.3))
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let (kit, name, build, walk, project) = state.take()?;
@@ -157,7 +174,7 @@ impl<F: FixedServicePort + 'static> ReplayCase<RecordingKit, F> for FixedReplay 
     type Output<'a> = u64;
     fn prepare(
         capture: &Capture,
-        lookup: F,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         language_capture::check_operation_count(
             capture,
@@ -165,19 +182,19 @@ impl<F: FixedServicePort + 'static> ReplayCase<RecordingKit, F> for FixedReplay 
             1,
         )?;
         let input = str::from_utf8(capture.file("request.txt")?)
-            .map_err(|e| ReplayError::new(e.to_string()))?;
+            .map_err(|error| ReplayError::new(error.to_string()))?;
         let mut fields = input.lines();
         let Some(index) = fields.next() else {
             return Err(ReplayError::new("missing fixed word"));
         };
         let word = index
             .parse::<u32>()
-            .map_err(|e| ReplayError::new(e.to_string()))?;
+            .map_err(|error| ReplayError::new(error.to_string()))?;
         let names = fields
-            .map(|s| {
+            .map(|spelling| {
                 STATIC_FIXED_NAMES
                     .iter()
-                    .find(|&&n| n == s)
+                    .find(|&&n| n == spelling)
                     .map(|&n| NameText::from(n))
                     .ok_or_else(|| ReplayError::new("unregistered name"))
             })
@@ -186,12 +203,12 @@ impl<F: FixedServicePort + 'static> ReplayCase<RecordingKit, F> for FixedReplay 
             return Err(ReplayError::new("fixed word out of bounds"));
         }
         let expected = str::from_utf8(capture.file("answer.txt")?)
-            .map_err(|e| ReplayError::new(e.to_string()))?
+            .map_err(|error| ReplayError::new(error.to_string()))?
             .trim()
             .parse::<u64>()
-            .map_err(|e| ReplayError::new(e.to_string()))?;
+            .map_err(|error| ReplayError::new(error.to_string()))?;
         Ok(Preparation {
-            prepared: (lookup, FixedNames(names), FixedWord::from(word)),
+            prepared: (kit, FixedNames(names), FixedWord::from(word)),
             expected,
         })
     }
@@ -378,5 +395,131 @@ impl<D: Dictionaries, T: WorkerTablesServicePort + 'static>
         <FillReplay as ReplayCase<RecordingKit, (ComponentKit, D, T)>>::verify(
             expected, actual, checks,
         );
+    }
+}
+
+/// Decode the ordered grammar slots after the measured projection.
+pub(crate) fn grammar_lines(actual: KindVocabularies) -> Vec<String> {
+    let mut lines = Vec::new();
+    for grammar in actual.0 {
+        lines.push(format!("language {:?}", String::from(grammar.language)));
+        for kind in grammar.kinds {
+            lines.push(format!("kind {:?}", String::from(kind)));
+        }
+        for field in grammar.fields {
+            lines.push(format!("field {:?}", String::from(field)));
+        }
+        for fixed in grammar.fixed {
+            lines.push(format!("fixed {:?}", String::from(fixed)));
+        }
+    }
+
+    lines
+}
+
+/// Generates absent filler bodies for every relation except `token_link`.
+macro_rules! conn_no_filler_unless_token_link {
+    (token_link $($rest:tt)*) => {};
+    ($module:ident $($rest:tt)*) => {
+        ::ryo_language::no_filler!($module $($rest)*);
+    };
+}
+
+/// Expands `conn_no_filler_unless_token_link` across the full relation catalog.
+macro_rules! conn_no_fillers_except_token_link {
+    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        $( $( ::ryo_relations::$module!(conn_no_filler_unless_token_link, $module); )* )*
+    };
+}
+
+impl<I: Instruments, D: Dictionaries> Fillers for ConnWalk<I, D> {
+    type Instruments = I;
+    fn instruments(&self) -> &Self::Instruments {
+        &self.0.instruments
+    }
+    type File<'f> = ConnFileState;
+    type Renderer = Self;
+
+    ryo_relations::each_relation!(conn_no_fillers_except_token_link);
+
+    fn token_link(
+        &self,
+        file: &mut Self::File<'_>,
+        words: &mut Dictionary,
+        demand: &Demand,
+        rows: &mut impl Rows<TokenLinkRow>,
+    ) -> Fill {
+        crate::suites::connection::keyed_links(
+            &mut ryo_language::fills!(@bind &self.0,rows,ryo_language::walk::factory::new(self.instruments())),
+            file,
+            words,
+            demand,
+        )
+    }
+
+    fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+
+    fn coverage(&self, relation: Relation) -> Coverage {
+        if relation == Relation::TokenLink {
+            Coverage::Answers
+        } else {
+            Coverage::Absent(AbsenceCause::NoSuchConstruct)
+        }
+    }
+
+    fn fills_are_complete(&self, _file: &Self::File<'_>) -> FillCompleteness {
+        FillCompleteness::Complete
+    }
+
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
+    where
+        Sink: TableFill + ?Sized,
+    {
+        NamedFills::Provider(|worker, file, request, out| {
+            let mut replies = Vec::with_capacity(request.relations.len());
+            let file_word = CellWord::from(u64::from(u32::from(file.file)));
+            for (schema, sink) in request.relations.iter().zip(out.iter_mut()) {
+                let label_word = worker.1.intern(
+                    request.words,
+                    TextBytes::from(<&str>::from(schema.name).as_bytes()),
+                );
+                let label_cell = CellWord::from(u64::from(u32::from(label_word)));
+                for column in schema.columns {
+                    let mut cells = sink.take();
+                    cells.clear();
+                    cells.reserve(file.named_rows);
+                    for row_idx in 0_usize..file.named_rows {
+                        let cell = match column.kind {
+                            CellKind::Symbol => label_cell,
+                            CellKind::File => file_word,
+                            CellKind::Number | CellKind::Node | CellKind::Span | CellKind::Flag => {
+                                CellWord::from(u64::try_from(row_idx).unwrap_or(u64::MAX))
+                            }
+                        };
+                        cells.push(cell);
+                    }
+                    sink.column(cells);
+                }
+                replies.push(Ok(FileRows::Complete));
+            }
+            replies
+        })
+    }
+
+    fn notes(&self) -> FileNotes<Self> {
+        FileNotes::Absent
+    }
+
+    fn spells(&self, _kind: KindBits) -> TextCarriage {
+        TextCarriage::Carries
+    }
+
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary::default()
     }
 }

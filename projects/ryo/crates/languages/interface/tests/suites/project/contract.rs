@@ -195,7 +195,7 @@ fn project_refused_and_readable_manifests_across_languages() {
 }
 
 #[test]
-fn project_rejects_conflicting_unlisted_receipts_and_errors() {
+fn project_rejects_conflicting_and_unlisted_receipts() {
     let kit = PointLog::default();
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
@@ -289,6 +289,28 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         other => panic!("expected observation receipt error, got {other:?}"),
     }
     assert_eq!(rows, ProjectFileRows::default());
+}
+
+#[test]
+fn project_errors_discard_buffered_rows() {
+    let kit = PointLog::default();
+    let root = RootPath::from("/repo".to_owned());
+    let scope = ProjectSearchScope::Undeclared;
+    let inventory = GivenProjectInventory::default();
+    let observed = ObservedEntries::default();
+    let to_read = ProjectToRead {
+        root: &root,
+        repository: Repository::Given,
+        search_scope: &scope,
+        given_inventory: &inventory,
+        observed_entries: &observed,
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[Relation::WorkspaceMember],
+    };
+    let mut symbols = Symbols::default();
+    let mut rows = ProjectFileRows::default();
 
     let err_lang = crate::subject::link!(
         "failing",

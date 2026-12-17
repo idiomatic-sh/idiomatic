@@ -1,7 +1,7 @@
 //! `Rows<R::Row>` implementation and column-buffered fill runner for `FillerWriter`.
 
 use super::interface::{
-    BatchServicePort, EmitServicePort, FillerWriterServicePort, ProducerServicePort,
+    BatchServicePort, EmitServicePort as _, FillerWriterServicePort, ProducerServicePort,
 };
 use super::types::FillResult;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
@@ -19,11 +19,15 @@ use ryo_relations::{
 };
 use ryo_table::{table::types::CellWord, table_fill::interface::TableFillServicePort as TableFill};
 
+/// Column encoding and submission policy.
 pub(super) struct FillerWriterService<E, I> {
+    /// Encoder for the catalog row.
     cells: E,
+    /// Recorder shared by this worker.
     instruments: I,
 }
 impl<E, I: Instruments> FillerWriterService<E, I> {
+    /// Retain the selected encoder and recorder.
     pub(super) fn new(cells: E, instruments: I) -> Self {
         Self { cells, instruments }
     }
@@ -44,10 +48,15 @@ impl<E: CellsServicePort, I: Instruments> FillerWriterServicePort for FillerWrit
         }
     }
 }
+/// A typed batch with an output slot and producer.
 pub(super) struct ColumnWriter<'o, S, R, F: ?Sized, P> {
+    /// Policy that owns the current session.
     owner: &'o S,
+    /// Destination borrowed for this batch.
     out: &'o mut F,
+    /// Typed row source or scoped row callback.
     producer: P,
+    /// Catalog item determining the row type.
     relation: PhantomData<fn() -> R>,
 }
 impl<'o, S, R: RelationsItem, F: TableFill + ?Sized, P: ProducerServicePort<R>>
@@ -60,6 +69,7 @@ where
     }
 }
 impl<'o, S, R, F: ?Sized, P> ColumnWriter<'o, S, R, F, P> {
+    /// Borrow storage for the lifetime of a batch.
     pub(super) fn with(owner: &'o S, out: &'o mut F, producer: P) -> Self {
         Self {
             owner,

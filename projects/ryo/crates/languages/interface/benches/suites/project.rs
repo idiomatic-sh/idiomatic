@@ -1,5 +1,6 @@
 //! Replay and synthetic growth workloads for `project`.
 use crate::connection_fake::ConnProject;
+use crate::language_capture::FixtureFile;
 use crate::language_capture::{FixtureManifest, LanguageFixture};
 use crate::linked_fake::{BenchProject, MANIFEST_NAMES, ProjectRowCounter, WorkspaceMembersReader};
 use crate::project_requests::OwnedRequest;
@@ -43,9 +44,11 @@ pub(crate) struct ProjectObserved {
     workspace_rows: u64,
     /// Total `package-dependency` rows emitted by `LinkedProject::project`.
     dep_rows: u64,
+    /// Rows produced by per-file readers.
     file_rows: u64,
     /// Total refused manifests reported by `LinkedProject::project`.
     refused: u64,
+    /// Whether the declared manifest coverage matched.
     coverage_ok: bool,
 }
 
@@ -72,7 +75,7 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
 
     fn prepare(
         capture: &Capture,
-        build: F,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture: LanguageFixture = language_capture::decode_capture(capture)?;
         language_capture::check_operation_count(
@@ -89,11 +92,7 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
             refused,
             coverage_ok: true,
         };
-        let files: Vec<FilePath> = fixture
-            .files
-            .iter()
-            .map(|file| FilePath::from(file.path.clone()))
-            .collect();
+        let files = source_paths(fixture.files);
         let request = project_requests::build_request(&fixture.manifests, &files);
         let manifest_count = fixture.manifests.len();
         let project = BenchProject {
@@ -124,7 +123,7 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
                 "workspace reader disagrees with captured member count",
             ));
         }
-        let engine = build(project);
+        let engine = kit(project);
         Ok(Preparation {
             prepared: ProjectPrepared {
                 engine,
@@ -185,7 +184,7 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
                 &mut symbols,
                 &mut rows,
             );
-            let _delivered = Delivery::from((&mut rows, &mut file_sink));
+            let _file_delivery = Delivery::from((&mut rows, &mut file_sink));
         }
 
         ProjectObserved {
@@ -308,7 +307,7 @@ pub(crate) fn resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
                 &mut symbols,
                 &mut rows,
             );
-            let _delivered = Delivery::from((&mut rows, &mut file_sink));
+            let _file_delivery = Delivery::from((&mut rows, &mut file_sink));
         }
         let _observed = hint::black_box((
             entries.0.len(),
@@ -365,7 +364,7 @@ impl<E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> E> ReplayCase<Re
     type Output<'a> = (&'a ProjectFileRows, Result<Resolved, ProjectError>);
     fn prepare(
         capture: &Capture,
-        build: F,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         language_capture::check_operation_count(
             capture,
@@ -373,11 +372,7 @@ impl<E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> E> ReplayCase<Re
             1,
         )?;
         let fixture = language_capture::decode_capture(capture)?;
-        let files = fixture
-            .files
-            .into_iter()
-            .map(|file| FilePath::from(file.path))
-            .collect::<Vec<_>>();
+        let files = source_paths(fixture.files);
         let mut request = project_requests::build_request(&fixture.manifests, &files);
         let manifest = fixture
             .manifests
@@ -415,7 +410,7 @@ impl<E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> E> ReplayCase<Re
         if rows == ProjectFileRows::default() {
             return Err(ReplayError::new("empty workspace reference"));
         }
-        let engine = build(BenchProject {
+        let engine = kit(BenchProject {
             manifests: fixture.manifests,
         });
         Ok(Preparation {
@@ -476,7 +471,9 @@ pub(crate) struct EntriesReplay;
 pub(crate) struct EntryInput<E> {
     /// Production language selection, ordering and deduplication.
     port: E,
+    /// Owned repository request for this sample.
     request: OwnedRequest,
+    /// One provider note per input file.
     notes: Vec<FileNote>,
 }
 impl<
@@ -490,12 +487,12 @@ impl<
     type Output<'a> = ProjectEntries;
     fn prepare(
         capture: &Capture,
-        build: F,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         EntryInput::prepare(
             <Self as ReplayCase<RecordingKit, F>>::OPERATION,
             capture,
-            build,
+            kit,
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -525,11 +522,7 @@ impl<E: LanguagePortServicePort> EntryInput<E> {
     ) -> Result<Preparation<Self, Vec<FilePath>>, ReplayError> {
         language_capture::check_operation_count(capture, operation, 1)?;
         let fixture = language_capture::decode_capture(capture)?;
-        let files = fixture
-            .files
-            .into_iter()
-            .map(|file| FilePath::from(file.path))
-            .collect::<Vec<_>>();
+        let files = source_paths(fixture.files);
         let mut request = project_requests::build_request(&fixture.manifests, &files);
         request.manifests.reverse();
         request.repeat_first_manifest()?;
@@ -565,7 +558,7 @@ impl<
     type Output<'a> = (&'a ProjectRowCounter, Result<ProjectAnswer, LanguageError>);
     fn prepare(
         capture: &Capture,
-        build: F,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         language_capture::check_operation_count(
             capture,
@@ -573,11 +566,7 @@ impl<
             1,
         )?;
         let fixture = language_capture::decode_capture(capture)?;
-        let files = fixture
-            .files
-            .into_iter()
-            .map(|file| FilePath::from(file.path))
-            .collect::<Vec<_>>();
+        let files = source_paths(fixture.files);
         let mut request = project_requests::build_request(&fixture.manifests, &files);
         request.wanted = vec![Relation::AnalyzedSource];
         let manifest = fixture
@@ -588,7 +577,7 @@ impl<
             path: FilePath::from(manifest.path.clone()),
             state: ObservedEntryState::File,
         }]);
-        let port = build(
+        let port = kit(
             <Self as ReplayCase<RecordingKit, F>>::OPERATION,
             ConnProject,
         )?;
@@ -683,12 +672,12 @@ impl<
     type Output<'a> = ProjectEntries;
     fn prepare(
         capture: &Capture,
-        build: F,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         EntryInput::prepare(
             <Self as ReplayCase<RecordingKit, F>>::OPERATION,
             capture,
-            build,
+            kit,
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -706,6 +695,7 @@ impl<
 pub(crate) struct AppendReplay;
 /// Retain the real linked dispatch and an intentionally unsorted manifest inventory.
 pub(crate) struct AppendInput<E> {
+    /// Project worker under measurement.
     engine: E,
     /// Supplied manifest paths and the relations to resolve.
     request: OwnedRequest,
@@ -721,7 +711,7 @@ impl<E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> E> ReplayCase<Re
     type Output<'a> = ProjectEntries;
     fn prepare(
         capture: &Capture,
-        build: F,
+        kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         language_capture::check_operation_count(
             capture,
@@ -740,7 +730,7 @@ impl<E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> E> ReplayCase<Re
         expected.insert(0, FilePath::from("kept".to_owned()));
         Ok(Preparation {
             prepared: AppendInput {
-                engine: build(BenchProject {
+                engine: kit(BenchProject {
                     manifests: fixture.manifests,
                 }),
                 request,
@@ -798,3 +788,11 @@ macro_rules! challenge_path {
 challenge_path!(EntriesReplay);
 challenge_path!(@const DEMAND: bool, CandidateReplay<DEMAND>);
 challenge_path!(AppendReplay);
+
+/// Preserve the capture's source ordering for the manifest request.
+fn source_paths(files: Vec<FixtureFile>) -> Vec<FilePath> {
+    files
+        .into_iter()
+        .map(|file| FilePath::from(file.path))
+        .collect()
+}

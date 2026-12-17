@@ -6,7 +6,7 @@ use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
 use crate::connection as language_connection;
-use crate::connection::concepts::languages::interface::LanguagesServicePort;
+use crate::connection::concepts::languages::interface::LanguagesServicePort as _;
 use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
@@ -269,12 +269,16 @@ fn shared_skip_directory() {
     );
 }
 
-fn registration<W: WalkEngine, P: ProjectEngine>(
+fn registration<W, P>(
     name: LanguageName,
     build: LanguageBuild,
     walk: W,
     project: P,
-) -> LanguageConnection<W, P> {
+) -> LanguageConnection<W, P>
+where
+    W: WalkEngine,
+    P: ProjectEngine,
+{
     language_connection::factory::new(walk, project, Off).connect(name, build)
 }
 

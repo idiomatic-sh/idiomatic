@@ -19,15 +19,13 @@ use ryo_language::author::types::{
 use ryo_language::connection as language_connection;
 use ryo_language::connection::concepts::declared::types::WantedMatch;
 use ryo_language::connection::concepts::facts::interface::{
-    CatalogFillServicePort, FactsServicePort, FileFactsServicePort, NamedFillServicePort,
-    WorkerFactsServicePort,
+    CatalogFillServicePort as _, FactsServicePort as _, FileFactsServicePort,
+    NamedFillServicePort as _, WorkerFactsServicePort as _,
 };
 use ryo_language::connection::concepts::file_visit;
-use ryo_language::connection::concepts::file_visit::interface::FileVisitServicePort;
-use ryo_language::connection::concepts::fillers::interface::{
-    FileNotes, FillersServicePort as Fillers, NamedFills,
-};
-use ryo_language::connection::concepts::fixed::interface::FixedServicePort;
+use ryo_language::connection::concepts::file_visit::interface::FileVisitServicePort as _;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort as _;
+use ryo_language::connection::concepts::fixed::interface::FixedServicePort as _;
 use ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort as KeyedFillDispatch;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_language::connection::concepts::language_port::types::{
@@ -52,11 +50,11 @@ use ryo_language::connection::concepts::{
 };
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::interface::ConnectionServicePort;
+use ryo_language::connection::types::Fill;
 use ryo_language::connection::types::LanguageBuild;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::{
-    Coverage, FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, NamedRequest,
-    ProjectUse, Recognition,
+    FactAnswer, FileRows, FillCompleteness, NamedRequest, ProjectUse, Recognition,
 };
 use ryo_language::link;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
@@ -64,144 +62,44 @@ use ryo_operators::operator_catalog::errors::RenderContext;
 use ryo_operators::prepare::types::{ColumnSet, Demand};
 use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
 use ryo_operators::run::types::TextCarriage;
-use ryo_relations::catalog::schema::{AnalyzedSourceRow, TokenLinkRow};
+use ryo_relations::catalog::schema::AnalyzedSourceRow;
+use ryo_relations::catalog::schema::TokenLink;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells;
 use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
 use ryo_relations::rows::interface::RowsServicePort as Rows;
-use ryo_relations::terms::types::AbsenceCause;
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{ByteSpan, CellKind, CellWord, Count, NameText, Offset, Position};
+use ryo_table::table::types::{ByteSpan, CellWord, Count, NameText, Offset, Position};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
-use ryo_tree::tree_read::types::{DiagnosticRows as FileDiagnostics, KindBits, TokenText};
+use ryo_tree::tree_read::types::{
+    DiagnosticRows as FileDiagnostics, FileColumns, KindBits, TokenText,
+};
 use ryo_tree::trees::interface::TreesServicePort as FileTrees;
 
 use ryo_replay::{
     Capture, Counterexample, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError,
 };
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::hint;
 
-/// Generates absent filler bodies for every relation except `token_link`.
-macro_rules! conn_no_filler_unless_token_link {
-    (token_link $($rest:tt)*) => {};
-    ($module:ident $($rest:tt)*) => {
-        ::ryo_language::no_filler!($module $($rest)*);
-    };
-}
-
-/// Expands `conn_no_filler_unless_token_link` across the full relation catalog.
-macro_rules! conn_no_fillers_except_token_link {
-    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        $( $( ::ryo_relations::$module!(conn_no_filler_unless_token_link, $module); )* )*
-    };
-}
-
-impl<I: Instruments, D: Dictionaries> Fillers for ConnWalk<I, D> {
-    type Instruments = I;
-    fn instruments(&self) -> &Self::Instruments {
-        &self.0.instruments
-    }
-    type File<'f> = ConnFileState;
-    type Renderer = Self;
-
-    ryo_relations::each_relation!(conn_no_fillers_except_token_link);
-
-    fn token_link(
-        &self,
-        file: &mut Self::File<'_>,
-        words: &mut Dictionary,
-        demand: &Demand,
-        rows: &mut impl Rows<TokenLinkRow>,
-    ) -> Fill {
-        KeyedFillDispatch::filled_keyed(
-            &mut ryo_language::fills!(@bind &self.0,rows,ryo_language::walk::factory::new(self.instruments())),
-            file,
-            words,
-            demand,
-        )
-    }
-
-    fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
-        FileCompleteness {
-            syntax: SyntaxCompleteness::Complete,
-            lexical: SyntaxCompleteness::Complete,
-        }
-    }
-
-    fn coverage(&self, relation: Relation) -> Coverage {
-        if relation == Relation::TokenLink {
-            Coverage::Answers
-        } else {
-            Coverage::Absent(AbsenceCause::NoSuchConstruct)
-        }
-    }
-
-    fn fills_are_complete(&self, _file: &Self::File<'_>) -> FillCompleteness {
-        FillCompleteness::Complete
-    }
-
-    fn named<Sink>(&self) -> NamedFills<Self, Sink>
-    where
-        Sink: TableFill + ?Sized,
-    {
-        NamedFills::Provider(|worker, file, request, out| {
-            let mut replies = Vec::with_capacity(request.relations.len());
-            let file_word = CellWord::from(u64::from(u32::from(file.file)));
-            for (schema, sink) in request.relations.iter().zip(out.iter_mut()) {
-                let label_word = worker.1.intern(
-                    request.words,
-                    TextBytes::from(<&str>::from(schema.name).as_bytes()),
-                );
-                let label_cell = CellWord::from(u64::from(u32::from(label_word)));
-                for column in schema.columns {
-                    let mut cells = sink.take();
-                    cells.clear();
-                    cells.reserve(file.named_rows);
-                    for row_idx in 0_usize..file.named_rows {
-                        let cell = match column.kind {
-                            CellKind::Symbol => label_cell,
-                            CellKind::File => file_word,
-                            CellKind::Number | CellKind::Node | CellKind::Span | CellKind::Flag => {
-                                CellWord::from(u64::try_from(row_idx).unwrap_or(u64::MAX))
-                            }
-                        };
-                        cells.push(cell);
-                    }
-                    sink.column(cells);
-                }
-                replies.push(Ok(FileRows::Complete));
-            }
-            replies
-        })
-    }
-
-    fn notes(&self) -> FileNotes<Self> {
-        FileNotes::Absent
-    }
-
-    fn spells(&self, _kind: KindBits) -> TextCarriage {
-        TextCarriage::Carries
-    }
-
-    fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary::default()
-    }
-}
-
 /// Prepared state for one `ConnectionReplay` iteration.
 pub(crate) struct ConnectionPrepared<I: Instruments, D, T, A> {
+    /// Tree storage for the replayed files.
     trees: T,
+    /// Selected syntax diagnostic policy.
     diagnostics: A,
+    /// Language worker held for the current session.
     worker: ConnWalk<I, D>,
+    /// Decoded files and manifest inventory.
     fixture: LanguageFixture,
+    /// Recorder for the replay workload.
     kit: I,
 }
 
@@ -359,12 +257,16 @@ fn check_fixed_names(count: usize) -> u64 {
         .take(fixed_len)
         .map(|&name| {
             let span = ByteSpan {
-                start: Offset::from(0u32),
+                start: Offset::from(0_u32),
                 end: Offset::from(u32::try_from(name.len()).unwrap_or(u32::MAX)),
             };
             let spelling =
                 facts.spelling(TokenText::AsWritten, ByteSlice::from(name.as_bytes()), span);
-            assert_eq!(spelling, TokenSpelling::Text(NameText::from(name)));
+            assert_eq!(
+                spelling,
+                TokenSpelling::Text(NameText::from(name)),
+                "fixed spelling must match the requested name"
+            );
             NameText::from(name)
         })
         .collect();
@@ -430,76 +332,43 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
             };
 
             let mut source = provider.open(&mut state);
-            let syntax = FileFactsServicePort::completeness(&source).syntax;
-            assert_eq!(syntax, SyntaxCompleteness::Complete);
-            let complete = FileFactsServicePort::fills_are_complete(&source);
-            assert_eq!(complete, FillCompleteness::Complete);
-            let mut notes = Bytes::default();
-            FileFactsServicePort::notes(
+            let delivered = check_metadata(
                 &mut source,
                 tree.as_ref(),
-                ByteSlice::from(&b""[..]),
-                &mut notes,
-            );
-            let mut delivered = 0usize;
-            ConsumeServicePort::consume(
-                FileMetadata(&source, &mut delivered),
-                NumberedFile {
-                    tree: tree.as_ref(),
-                    words: &[],
-                    fact_words: &mut words,
-                    named_words: &mut named_words,
-                    fields: &FieldNames::default(),
-                    completeness: source.completeness(),
-                    notes: &notes,
-                },
+                &mut words,
+                &mut named_words,
                 &mut symbols,
             );
-
             let validation = delivery.validate(Count::from(delivered));
             assert_eq!(validation, Ok(()), "one metadata delivery per file");
-            let mut sink = store.write_filled(&link_shape);
-            let answer = fill(
-                &mut source,
-                Relation::TokenLink,
-                &subset,
-                &mut words,
-                &mut sink,
-            );
-            if matches!(answer, FactAnswer::Answered(_))
-                && let Ok(slot) = sink.filled()
-            {
-                let table = store.bound(&slot);
-                let rows =
-                    u64::try_from(usize::from(store.read(&table).rows())).unwrap_or(u64::MAX);
-                observed.filled_rows = observed.filled_rows.saturating_add(rows);
-            }
-
+            let mut count_links = |demand: &Demand| {
+                let mut sink = store.write_filled(&link_shape);
+                let answer = fill(
+                    &mut source,
+                    Relation::TokenLink,
+                    demand,
+                    &mut words,
+                    &mut sink,
+                );
+                if matches!(answer, FactAnswer::Answered(_))
+                    && let Ok(slot) = sink.filled()
+                {
+                    let table = store.bound(&slot);
+                    u64::try_from(usize::from(store.read(&table).rows())).unwrap_or(u64::MAX)
+                } else {
+                    0
+                }
+            };
+            observed.filled_rows = observed.filled_rows.saturating_add(count_links(&subset));
             if let Some(&(first_src, _)) = file.links.first() {
-                let mut keyed_sink = store.write_filled(&link_shape);
-                let key_demand = Demand::Key {
+                let demand = Demand::Key {
                     column: ColumnNumber::from(0_u32),
                     key: CellWord::from(u64::from(
                         encoder.node_id(file_id, Position::from(first_src)),
                     )),
                 };
-                let keyed_answer = fill(
-                    &mut source,
-                    Relation::TokenLink,
-                    &key_demand,
-                    &mut words,
-                    &mut keyed_sink,
-                );
-                if matches!(keyed_answer, FactAnswer::Answered(_))
-                    && let Ok(slot) = keyed_sink.filled()
-                {
-                    let table = store.bound(&slot);
-                    let rows =
-                        u64::try_from(usize::from(store.read(&table).rows())).unwrap_or(u64::MAX);
-                    observed.keyed_rows = observed.keyed_rows.saturating_add(rows);
-                }
+                observed.keyed_rows = observed.keyed_rows.saturating_add(count_links(&demand));
             }
-
             let mut named_sink = store.write_filled(&named_prepared);
             let named_req = NamedRequest {
                 relations: &[&NAMED_SCHEMA],
@@ -515,16 +384,8 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
                 observed.named_rows = observed.named_rows.saturating_add(rows);
             }
 
-            for node_idx in 0_u32..2_u32 {
-                let render_req = RenderRequest {
-                    node: Position::from(node_idx),
-                    context: &context,
-                };
-                let outcome = FileFactsServicePort::render(&mut source, render_req, &mut words);
-                if matches!(outcome, Ok(RenderOutcome::Rendered(_))) {
-                    observed.rendered = observed.rendered.saturating_add(1_u64);
-                }
-            }
+            let rendered = count_renders(&mut source, &context, &mut words);
+            observed.rendered = observed.rendered.saturating_add(rendered);
         }
         observed.syntax_errors = diag_counter.count;
         (observed.linked_count, observed.declarations_match) =
@@ -552,43 +413,13 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
         ) else {
             return (0_u64, false);
         };
-        let support = WalkEngineServicePort::render_support(connection.as_ref().walk.as_ref());
-        assert_eq!(
-            support,
-            ryo_language::connection::types::RenderSupport::Supported,
-            "bench walk declares syntax rendering support"
-        );
-        let per_file = LinkedServicePort::per_file_support(connection.as_ref().project.as_ref());
-        assert_eq!(
-            per_file,
-            PerFileSupport::Unsupported,
-            "bench project declares no per-file support"
-        );
-        let relations = LinkedServicePort::per_file_relations(connection.as_ref().project.as_ref());
-        assert_eq!(
-            relations,
-            &[],
-            "bench project declares no per-file relations"
-        );
         let declarations = linked_declarations(&connection);
-        let requested = [connection
-            .as_ref()
-            .project
-            .coverage(Relation::AnalyzedSource)];
-        let selection =
-            ManifestServicePort::select(&manifest::factory::new(Off), requested.into_iter());
-        assert_eq!(selection, WantedMatch::Matched);
         let registry = languages::factory::new(
             Languages(vec![connection]),
             vocabulary::factory::new(kit.clone()),
             kit.clone(),
         );
-        let languages = LanguagesServicePort::connections(&registry).len();
-        assert_eq!(languages, 1);
-        let skipped = LanguagesServicePort::skipped(&registry).is_empty();
-        assert!(skipped);
-        let reads = LanguagesServicePort::reads(&registry, SourcePath::from("Cargo.toml"));
-        assert_eq!(reads, Recognition::Reads);
+        check_registry(&registry);
         let port = language_port::factory::new(
             registry,
             project_rows::factory::new(kit.clone()),
@@ -692,7 +523,7 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
         dictionaries.clear(&mut named_words);
 
         let encoder = cells::factory::new(Off);
-        let policy = crate::numbering::facts(encoder, selected.instruments().clone());
+        let policy = crate::numbering::facts(encoder, *selected.instruments());
         let provider = connection_fake::bind_facts(&policy, &selected);
         let mut source = provider.open(&mut state);
 
@@ -724,9 +555,40 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
 }
 
 /// Check the linked contract through the public reader and project interfaces.
-fn linked_declarations<W: WalkEngineServicePort, P: LinkedServicePort>(
-    connection: &LanguageConnection<W, P>,
-) -> bool {
+fn linked_declarations<W, P>(connection: &LanguageConnection<W, P>) -> bool
+where
+    W: WalkEngineServicePort,
+    P: LinkedServicePort,
+{
+    let support = WalkEngineServicePort::render_support(connection.as_ref().walk.as_ref());
+    assert_eq!(
+        support,
+        ryo_language::connection::types::RenderSupport::Supported,
+        "bench walk declares syntax rendering support"
+    );
+    let per_file = LinkedServicePort::per_file_support(connection.as_ref().project.as_ref());
+    assert_eq!(
+        per_file,
+        PerFileSupport::Unsupported,
+        "bench project declares no per-file support"
+    );
+    let relations = LinkedServicePort::per_file_relations(connection.as_ref().project.as_ref());
+    assert_eq!(
+        relations,
+        &[],
+        "bench project declares no per-file relations"
+    );
+    let requested = [connection
+        .as_ref()
+        .project
+        .coverage(Relation::AnalyzedSource)];
+    let selection =
+        ManifestServicePort::select(&manifest::factory::new(Off), requested.into_iter());
+    assert_eq!(
+        selection,
+        WantedMatch::Matched,
+        "the requested manifest relation is supported"
+    );
     let walk = &connection.as_ref().walk;
     let path = SourcePath::from("Cargo.toml");
     let screening = WalkEngineServicePort::source_words(walk.as_ref());
@@ -756,35 +618,135 @@ impl Counterexample<ConnectionReplay> for ConnectionObserved {
     }
 }
 
-pub(crate) fn fill<F: FileFactsServicePort, T: TableFill>(
+/// Bind a catalog request to its output table.
+pub(crate) fn fill<F, T>(
     facts: &mut F,
     relation: Relation,
     demand: &Demand,
     words: &mut Dictionary,
     writer: &mut T,
-) -> FactAnswer {
+) -> FactAnswer
+where
+    F: FileFactsServicePort,
+    T: TableFill,
+{
     F::Fill::from((facts, writer)).fill(relation, demand, words)
 }
 
-fn named<F: FileFactsServicePort, T: TableFill>(
+/// Bind named requests to their ordered output tables.
+fn named<F, T>(
     facts: &mut F,
     request: NamedRequest<'_, '_>,
     output: &mut [&mut T],
-) -> Vec<Result<FileRows, WalkError>> {
+) -> Vec<Result<FileRows, WalkError>>
+where
+    F: FileFactsServicePort,
+    T: TableFill,
+{
     F::Named::from((facts, output)).named(request)
 }
 
 /// Register a checked pair of engines for the selected identity.
-pub(crate) fn register<W: WalkEngineServicePort, P: LinkedServicePort>(
+pub(crate) fn register<W, P>(
     kit: impl Instruments,
     name: LanguageName,
     build: LanguageBuild,
     walk: W,
     project: P,
-) -> LanguageConnection<W, P> {
+) -> LanguageConnection<W, P>
+where
+    W: WalkEngineServicePort,
+    P: LinkedServicePort,
+{
     ConnectionServicePort::connect(
         language_connection::factory::new(walk, project, kit),
         name,
         build,
     )
+}
+
+/// Check that notes and completeness agree at the consumer boundary.
+fn check_metadata(
+    source: &mut impl FileFactsServicePort,
+    tree: &FileColumns,
+    words: &mut Dictionary,
+    named_words: &mut Dictionary,
+    symbols: &mut Symbols,
+) -> usize {
+    let syntax = FileFactsServicePort::completeness(&*source).syntax;
+    assert_eq!(
+        syntax,
+        SyntaxCompleteness::Complete,
+        "fixture syntax is complete"
+    );
+    let complete = FileFactsServicePort::fills_are_complete(&*source);
+    assert_eq!(
+        complete,
+        FillCompleteness::Complete,
+        "all catalog fills are available"
+    );
+    let mut notes = Bytes::default();
+    FileFactsServicePort::notes(source, tree, ByteSlice::from(&b""[..]), &mut notes);
+    let mut delivered = 0_usize;
+    ConsumeServicePort::consume(
+        FileMetadata(&*source, &mut delivered),
+        NumberedFile {
+            tree,
+            words: &[],
+            fact_words: words,
+            named_words,
+            fields: &FieldNames::default(),
+            completeness: source.completeness(),
+            notes: &notes,
+        },
+        symbols,
+    );
+
+    delivered
+}
+
+/// Replay both syntax-node requests against the same per-file source.
+fn count_renders(
+    source: &mut impl FileFactsServicePort,
+    context: &RenderContext,
+    words: &mut Dictionary,
+) -> u64 {
+    let mut count = 0_u64;
+    for node_idx in 0_u32..2_u32 {
+        let render_req = RenderRequest {
+            node: Position::from(node_idx),
+            context,
+        };
+        let outcome = FileFactsServicePort::render(source, render_req, words);
+        if matches!(outcome, Ok(RenderOutcome::Rendered(_))) {
+            count += 1;
+        }
+    }
+    count
+}
+/// Check the registry before it is consumed by the project port.
+fn check_registry(registry: &impl LanguagesServicePort) {
+    let languages = LanguagesServicePort::connections(registry).len();
+    assert_eq!(languages, 1, "one language was registered");
+    let skipped = LanguagesServicePort::skipped(registry).is_empty();
+    assert!(skipped, "no directory is skipped");
+    let reads = LanguagesServicePort::reads(registry, SourcePath::from("Cargo.toml"));
+    assert_eq!(
+        reads,
+        Recognition::Reads,
+        "the linked language recognizes the manifest path"
+    );
+}
+
+/// Exercise the whole-relation and keyed paths on the same bound reader.
+pub(crate) fn keyed_links<T>(
+    reader: &mut T,
+    file: &mut T::File<'_>,
+    words: &mut Dictionary,
+    demand: &Demand,
+) -> Fill
+where
+    T: KeyedFillDispatch<Relation = TokenLink>,
+{
+    KeyedFillDispatch::filled_keyed(reader, file, words, demand)
 }

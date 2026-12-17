@@ -4,6 +4,9 @@ use super::service::ManifestService;
 use instrumentation::Instruments;
 
 /// Construct a measured service with the selected recorder.
-pub fn new<I: Instruments>(instruments: I) -> impl ManifestServicePort {
+pub fn new<I>(instruments: I) -> impl ManifestServicePort
+where
+    I: Instruments,
+{
     ManifestService::new(instruments)
 }

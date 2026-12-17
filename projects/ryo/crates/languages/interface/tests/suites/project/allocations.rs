@@ -1,7 +1,7 @@
 //! Project classification should only borrow manifest names and source paths.
 use dhat::Profiler;
 use instrumentation::Off;
-use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::concepts::files::interface::FilesServicePort as _;
 use ryo_language::author::types::{ManifestName, PrimaryFileRole, SourcePath};
 
 ryo_replay::allocation_cases! {
@@ -9,6 +9,7 @@ ryo_replay::allocation_cases! {
    measure();
  }
 }
+/// Measure allocations for project requests.
 fn measure() {
     let _profiler = Profiler::builder().testing().build();
     let files = ryo_language::author::concepts::files::factory::new(Off);

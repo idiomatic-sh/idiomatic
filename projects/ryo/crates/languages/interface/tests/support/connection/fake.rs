@@ -34,7 +34,7 @@ use ryo_language::connection::concepts::vocabulary::types::{
 };
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as WalkEngine;
 use ryo_language::connection::errors::{ProjectError, WalkError};
-use ryo_language::connection::interface::ConnectionServicePort;
+use ryo_language::connection::interface::ConnectionServicePort as _;
 use ryo_language::connection::types::LanguageBuild;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::{
@@ -60,7 +60,6 @@ use ryo_relations::catalog::types::NameRef;
 use ryo_relations::catalog::types::{Column, Expansions, OptionalCapability, Relation};
 
 use ryo_relations::cells::types::{FileId, NodeId};
-use ryo_relations::description::types::KindVocabularies;
 use ryo_relations::description::types::LanguageName;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::rows::interface::RowsServicePort as Rows;
@@ -123,6 +122,7 @@ pub(crate) struct ConnFileState {
 /// Benchmark `Fillers` + `WalkServicePort` exercising `fills!`, `named`, `render`, and `link!`.
 pub(crate) struct ConnWalk<I, D>(pub(crate) ConnTokenLinkFill<I>, pub(crate) D);
 impl<I, D> ConnWalk<I, D> {
+    /// Pair the worker recorder with its dictionaries.
     pub(crate) fn new(instruments: I, dictionaries: D) -> Self {
         Self(ConnTokenLinkFill { instruments }, dictionaries)
     }
@@ -591,11 +591,14 @@ where
 }
 
 /// Check the tree grammar before the vocabulary projection starts.
-pub(crate) fn grammar_walk<D: Dictionaries<Instruments = ComponentKit>>(
+pub(crate) fn grammar_walk<D>(
     kit: ComponentKit,
     dictionaries: D,
     trees: impl FileTrees,
-) -> Result<impl WalkEngine, ReplayError> {
+) -> Result<impl WalkEngine, ReplayError>
+where
+    D: Dictionaries<Instruments = ComponentKit>,
+{
     crate::numbering::new(
         BatchWalkFactory::new(kit.clone(), HashMap::new()),
         dictionaries,
@@ -604,14 +607,17 @@ pub(crate) fn grammar_walk<D: Dictionaries<Instruments = ComponentKit>>(
         trees,
         connection_builder::cells(),
     )
-    .map_err(|e| ReplayError::new(e.to_string()))
+    .map_err(|error| ReplayError::new(error.to_string()))
 }
 /// Check the fact grammar independently from registration.
-pub(crate) fn fact_walk<D: Dictionaries<Instruments = ComponentKit>>(
+pub(crate) fn fact_walk<D>(
     kit: ComponentKit,
     dictionaries: D,
     trees: impl FileTrees,
-) -> Result<impl WalkEngine, ReplayError> {
+) -> Result<impl WalkEngine, ReplayError>
+where
+    D: Dictionaries<Instruments = ComponentKit>,
+{
     crate::numbering::new(
         ConnFactory(kit.clone(), dictionaries.clone()),
         dictionaries,
@@ -620,16 +626,14 @@ pub(crate) fn fact_walk<D: Dictionaries<Instruments = ComponentKit>>(
         trees,
         connection_builder::cells(),
     )
-    .map_err(|e| ReplayError::new(e.to_string()))
+    .map_err(|error| ReplayError::new(error.to_string()))
 }
+/// Two grammar alternatives with one project type.
 type Registry<T, W, P> = Languages<Choice<T, W>, P>;
+/// Validated grammar registry and measurement kit.
+type GrammarInput<T, W, P> = (Registry<T, W, P>, ComponentKit);
 /// Restore the tree alone for one projection or both registrations for the complete export.
-pub(crate) fn linked_grammars<
-    const SINGLE: bool,
-    T: WalkEngine,
-    W: WalkEngine,
-    P: ProjectEngine,
->(
+pub(crate) fn linked_grammars<const SINGLE: bool, T, W, P>(
     capture: &Capture,
     (kit, tree_walk, fact_walk, select): (
         ComponentKit,
@@ -637,7 +641,12 @@ pub(crate) fn linked_grammars<
         impl FnOnce() -> Result<W, ReplayError>,
         impl Fn() -> P,
     ),
-) -> Result<Preparation<(Registry<T, W, P>, ComponentKit), String>, ReplayError> {
+) -> Result<Preparation<GrammarInput<T, W, P>, String>, ReplayError>
+where
+    T: WalkEngine,
+    W: WalkEngine,
+    P: ProjectEngine,
+{
     let names = str::from_utf8(capture.file("registrations.txt")?)
         .map_err(|error| ReplayError::new(error.to_string()))?
         .lines()
@@ -674,36 +683,21 @@ pub(crate) fn linked_grammars<
     })
 }
 
-/// Decode the ordered grammar slots after the measured projection.
-pub(crate) fn grammar_lines(actual: KindVocabularies) -> Vec<String> {
-    let mut lines = Vec::new();
-    for grammar in actual.0 {
-        lines.push(format!("language {:?}", String::from(grammar.language)));
-        for kind in grammar.kinds {
-            lines.push(format!("kind {:?}", String::from(kind)));
-        }
-        for field in grammar.fields {
-            lines.push(format!("field {:?}", String::from(field)));
-        }
-        for fixed in grammar.fixed {
-            lines.push(format!("fixed {:?}", String::from(fixed)));
-        }
-    }
-
-    lines
-}
-
 /// Checked inputs consumed once by the ordinary registration boundary.
 pub(crate) type Registration<W, P> = (ComponentKit, LanguageName, LanguageBuild, W, P);
 /// Prepare the checked engines before timing their shared registration.
-pub(crate) fn registration<W: WalkEngine, P: ProjectEngine>(
+pub(crate) fn registration<W, P>(
     capture: &Capture,
     (kit, fact_walk, select): (
         ComponentKit,
         impl FnOnce() -> Result<W, ReplayError>,
         impl Fn() -> P,
     ),
-) -> Result<Preparation<Option<Registration<W, P>>, String>, ReplayError> {
+) -> Result<Preparation<Option<Registration<W, P>>, String>, ReplayError>
+where
+    W: WalkEngine,
+    P: ProjectEngine,
+{
     let request = str::from_utf8(capture.file("request.txt")?)
         .map_err(|error| ReplayError::new(error.to_string()))?;
     let mut fields = request.lines();
@@ -728,10 +722,14 @@ pub(crate) fn registration<W: WalkEngine, P: ProjectEngine>(
 }
 
 /// Read both typed engines through a clone and compare their exact registration.
-pub(crate) fn verify_registration<W: WalkEngine, P: ProjectEngine>(
+pub(crate) fn verify_registration<W, P>(
     expected: &str,
     actual: Option<LanguageConnection<W, P>>,
-) -> Result<(), ReplayError> {
+) -> Result<(), ReplayError>
+where
+    W: WalkEngine,
+    P: ProjectEngine,
+{
     let original = actual.ok_or_else(|| ReplayError::new("missing language registration"))?;
     let linked = original.clone();
     let mut lines = vec![
@@ -763,10 +761,12 @@ pub(crate) fn verify_registration<W: WalkEngine, P: ProjectEngine>(
         .ok_or_else(|| ReplayError::new(format!("registration differs: {lines:?}")))
 }
 
-pub(crate) fn bind_facts<'a, W: FillersServicePort, F: FactsServicePort<W::Instruments>>(
-    factory: &'a F,
-    worker: &'a W,
-) -> F::Session<'a, W> {
+/// Bind the chosen fact policy to a worker.
+pub(crate) fn bind_facts<'a, W, F>(factory: &'a F, worker: &'a W) -> F::Session<'a, W>
+where
+    W: FillersServicePort,
+    F: FactsServicePort<W::Instruments>,
+{
     F::Session::from((factory, worker))
 }
 
@@ -775,7 +775,15 @@ pub(crate) struct FileMetadata<'a, F>(pub(crate) &'a F, pub(crate) &'a mut usize
 impl<F: FileFactsServicePort> ConsumeServicePort for FileMetadata<'_, F> {
     fn consume(self, file: NumberedFile<'_>, _symbols: &mut Symbols) {
         *self.1 += 1;
-        assert_eq!(file.completeness, self.0.completeness());
-        assert_eq!(ByteSlice::from(file.notes), ByteSlice::from(&b""[..]));
+        assert_eq!(
+            file.completeness,
+            self.0.completeness(),
+            "consumer sees the supplied file completeness"
+        );
+        assert_eq!(
+            ByteSlice::from(file.notes),
+            ByteSlice::from(&b""[..]),
+            "this replay has no project notes"
+        );
     }
 }

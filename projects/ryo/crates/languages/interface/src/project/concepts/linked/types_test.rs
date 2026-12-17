@@ -1,5 +1,5 @@
 //! Unit tests for `LinkedService` storage helpers and `Debug`.
-use super::interface::LinkedServicePort;
+use super::interface::LinkedServicePort as _;
 use super::types::RegisteredManifest;
 use crate::author::types::{EntryObservation, ObservedEntries};
 use crate::author::types::{ManifestName, PrimaryFileRole, SourcePath};

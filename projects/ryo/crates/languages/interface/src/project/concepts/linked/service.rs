@@ -17,7 +17,7 @@ use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
 use crate::project::concepts::project_entry::interface::{
-    CollectServicePort, ProjectEntryServicePort,
+    CollectServicePort as _, ProjectEntryServicePort,
 };
 use crate::project::concepts::provider::interface::{
     PerFileHandle, PerFileServicePort, ProviderServicePort as ProjectUseCase,
@@ -34,13 +34,19 @@ use ryo_relations::rows::interface::RowsServicePort as Rows;
 
 /// Hold one provider and a shared worker kit for every project operation.
 pub(super) struct LinkedService<P, I, D, M, A> {
+    /// Provider for repository requests.
     project: P,
+    /// Recorder shared by this worker.
     instruments: I,
+    /// Manifest routing selected when linking.
     plan: D,
+    /// Checks which manifest relations are requested.
     demand: M,
+    /// Collector for additional observation paths.
     entries: A,
 }
 impl<P, I: Instruments, D, M, A> LinkedService<P, I, D, M, A> {
+    /// Bind a project provider to its manifest and entry policies.
     pub(super) fn new(project: P, plan: D, instruments: I, demand: M, entries: A) -> Self {
         Self {
             project,
@@ -160,6 +166,7 @@ impl<
     A: ProjectEntryServicePort,
 > LinkedService<P, I, D, M, A>
 {
+    /// Check for a requested relation supported by the provider.
     fn wants_any_supported(&self, wanted: &[Relation]) -> WantedMatch {
         self.demand
             .select(wanted.iter().map(|&relation| self.coverage(relation)))
@@ -345,9 +352,9 @@ impl PerFileServicePort for NoPerFileReader {
         request: &ProjectRequest<'_>,
         file: FileId,
         bytes: &Bytes,
-        entries: &mut ProjectEntries,
+        out: &mut ProjectEntries,
     ) {
-        match (request, file, bytes, entries, *self) {}
+        match (request, file, bytes, out, *self) {}
     }
     fn file_rows(
         &self,

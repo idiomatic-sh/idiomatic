@@ -29,7 +29,7 @@ use crate::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
 };
 use crate::connection::errors::{ProjectError, WalkError};
-use crate::connection::interface::ConnectionServicePort;
+use crate::connection::interface::ConnectionServicePort as _;
 use crate::connection::types::LanguageBuild;
 use crate::connection::types::LanguageConnection;
 use crate::connection::types::{Coverage, FileRelation, Recognition, RenderSupport};
@@ -274,11 +274,15 @@ fn language_connection_storage_accessors_and_debug() {
     );
 }
 
-fn registration<W: WalkEngine, P: ProjectEngine>(
+fn registration<W, P>(
     name: LanguageName,
     build: LanguageBuild,
     walk: W,
     project: P,
-) -> LanguageConnection<W, P> {
+) -> LanguageConnection<W, P>
+where
+    W: WalkEngine,
+    P: ProjectEngine,
+{
     language_connection::factory::new(walk, project, Off).connect(name, build)
 }

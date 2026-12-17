@@ -93,7 +93,7 @@ fn drains_rows_and_partials_in_emission_order() {
     );
 
     let mut second = Recorded::default();
-    let _delivered = Delivery::from((&mut sink, &mut second));
+    let _next_delivery = Delivery::from((&mut sink, &mut second));
     assert!(
         second.events.is_empty(),
         "second drain_into after draining emits nothing"

@@ -22,7 +22,7 @@ use crate::connection::concepts::walk_engine::interface::{
 };
 use crate::connection::concepts::{project_rows, vocabulary};
 use crate::connection::errors::{ProjectError, WalkError};
-use crate::connection::interface::ConnectionServicePort;
+use crate::connection::interface::ConnectionServicePort as _;
 use crate::connection::types::LanguageBuild;
 use crate::connection::types::LanguageConnection;
 use crate::connection::types::{
@@ -275,12 +275,16 @@ fn default_languages_have_no_providers() {
     assert!(languages.0.is_empty());
 }
 
-fn registration<W: WalkEngine, P: ProjectEngine>(
+fn registration<W, P>(
     name: LanguageName,
     build: LanguageBuild,
     walk: W,
     project: P,
-) -> LanguageConnection<W, P> {
+) -> LanguageConnection<W, P>
+where
+    W: WalkEngine,
+    P: ProjectEngine,
+{
     language_connection::factory::new(walk, project, Off).connect(name, build)
 }
 
