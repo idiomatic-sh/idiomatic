@@ -82,7 +82,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for InternReplay {
     where
         Self::Prepared: 'a,
     {
-        let symbols = ryo_symbols::factory::new(Off);
+        let symbols = builder::symbols(Off);
         checks.check(
             "assigned-ids",
             (actual
@@ -125,7 +125,7 @@ pub(super) fn growth_words(count: u32) -> Vec<Box<[u8]>> {
 
 /// Fill the measured prefix before Divan begins timing a read operation.
 pub(super) fn populated(words: &[Box<[u8]>]) -> Dictionary {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let mut dict = symbols.layer(&FrozenDictionary::default());
     for text in words {
         let _id = symbols.intern(&mut dict, text.as_ref().into());
@@ -135,7 +135,7 @@ pub(super) fn populated(words: &[Box<[u8]>]) -> Dictionary {
 
 /// Measure intern at the supplied workload size.
 pub(crate) fn intern(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let words = growth_words(count);
     bench
         .with_inputs(|| symbols.layer(&FrozenDictionary::default()))
@@ -148,7 +148,7 @@ pub(crate) fn intern(bench: Bencher<'_, '_>, count: u32) {
 
 /// Measure reserve at the supplied workload size.
 pub(crate) fn reserve(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let words = growth_words(count);
     bench
         .with_inputs(|| symbols.layer(&FrozenDictionary::default()))
@@ -161,7 +161,7 @@ pub(crate) fn reserve(bench: Bencher<'_, '_>, count: u32) {
 
 /// Measure `intern_all` at the supplied workload size.
 pub(crate) fn intern_all(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let words = growth_words(count);
     bench
         .with_inputs(|| {
@@ -178,7 +178,7 @@ pub(crate) fn intern_all(bench: Bencher<'_, '_>, count: u32) {
 
 /// Measure base at the supplied workload size.
 pub(crate) fn base(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let words = populated(&growth_words(count));
     bench.bench_local(|| {
         for _ in 0..count {
@@ -189,7 +189,7 @@ pub(crate) fn base(bench: Bencher<'_, '_>, count: u32) {
 
 /// Measure layer at the supplied workload size.
 pub(crate) fn layer(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let frozen = symbols.freeze(populated(&growth_words(count)));
     bench
         .with_inputs(|| Vec::with_capacity(usize::try_from(count).unwrap_or(usize::MAX)))
@@ -202,7 +202,7 @@ pub(crate) fn layer(bench: Bencher<'_, '_>, count: u32) {
 
 /// Measure clear at the supplied workload size.
 pub(crate) fn clear(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let input = growth_words(count);
     bench
         .with_inputs(|| populated(&input))
@@ -211,7 +211,7 @@ pub(crate) fn clear(bench: Bencher<'_, '_>, count: u32) {
 
 /// Measure freeze at the supplied workload size.
 pub(crate) fn freeze(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let input = growth_words(count);
     bench
         .with_inputs(|| populated(&input))
@@ -220,7 +220,7 @@ pub(crate) fn freeze(bench: Bencher<'_, '_>, count: u32) {
 
 /// Measure share at the supplied workload size.
 pub(crate) fn share(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let spellings = growth_words(count);
     let (prefix, suffix) = spellings.split_at(spellings.len() / 2);
     let base = symbols.freeze(populated(prefix));
@@ -237,7 +237,7 @@ pub(crate) fn share(bench: Bencher<'_, '_>, count: u32) {
 
 /// Measure seeded at the supplied workload size.
 pub(crate) fn seeded(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let frozen = symbols.freeze(populated(&growth_words(count)));
     bench.bench_local(|| hint::black_box(symbols.seeded(&frozen)));
 }
@@ -253,7 +253,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for InsertReplay {
         capture: &Capture,
         kit: D,
     ) -> Result<Preparation<Self::Prepared, Call>, ReplayError> {
-        let symbols = ryo_symbols::factory::new(Off);
+        let symbols = builder::symbols(Off);
         if capture.operation_count(<Self as ReplayCase<RecordingKit, D>>::OPERATION)? != 1 {
             return Err(ReplayError::new("expected one insertion"));
         }
@@ -289,7 +289,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for InsertReplay {
     where
         Self::Prepared: 'a,
     {
-        let symbols = ryo_symbols::factory::new(Off);
+        let symbols = builder::symbols(Off);
         checks.check(
             "inserted-id",
             (actual.1 == expected.expected)

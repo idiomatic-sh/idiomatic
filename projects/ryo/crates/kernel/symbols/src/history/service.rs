@@ -1,8 +1,11 @@
 //! Extend a snapshot's membership directory without rewriting earlier spelling bytes.
 use super::interface::HistoryServicePort;
-use super::types::{BranchDigit, HashShift, PageWrite, VisibleRecord, WriterLine};
+use super::types::{
+    BranchDigit, HashShift, HistoryEntries, HistoryPart, HistoryParts, HistorySlots, PageWrite,
+    VisibleRecord, WriterLine,
+};
 use crate::intern::types::DictionaryPoint;
-use crate::lookup::types::TextBytes;
+use crate::lookup::types::{TextBytes, TextLookup};
 use core::hash::BuildHasher;
 use instrumentation::Instruments;
 use std::collections::hash_map::RandomState;
@@ -10,9 +13,10 @@ use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::ops::Index;
 
 use crate::lookup::types::{
-    BucketLink, CollisionId, FragmentHistory, HashPage, HashedSlot, MembershipEdge, OrdinaryIndex,
-    PageNode, PendingCount, PendingSegment, SegmentChildren, SegmentList, SegmentRank, SegmentTree,
-    SpellingHash, SymbolSlots, TextId, VisibleSlots, WordMeta, WriterFamily,
+    BucketLink, CollisionId, FragmentHistory, HashPage, HashedSlot, HistoryCoverage,
+    MembershipEdge, OrdinaryIndex, PageNode, PendingCount, PendingSegment, SegmentChildren,
+    SegmentList, SegmentRank, SegmentTree, SpellingHash, SymbolSlots, TextId, VisibleSlots,
+    WordMeta, WriterFamily,
 };
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -308,21 +312,31 @@ impl<I: Instruments> HistoryServicePort for HistoryService<I> {
         text: TextBytes<'_>,
         hash: SpellingHash,
         limit: VisibleSlots,
-    ) -> Option<TextId> {
+    ) -> TextLookup {
+        if matches!(history.coverage, HistoryCoverage::Segments) {
+            return HistoryParts::from(history)
+                .flatten()
+                .find_map(|(id, word)| {
+                    (u64::from(u32::from(id)) < limit.0 && word == text)
+                        .then_some(TextLookup::Found(id))
+                })
+                .unwrap_or(TextLookup::Missing);
+        }
         history
             .common
             .as_ref()
             .and_then(|edge| find_page(history, edge, text, hash, limit))
             .or_else(|| find_page(history, &history.members, text, hash, limit))
+            .map_or(TextLookup::Missing, TextLookup::Found)
     }
     fn publish_history(
         &self,
         prior: &FragmentHistory,
-        part: &Arc<SymbolSlots>,
+        part: HistoryPart<'_>,
         line: WriterLine,
     ) -> FragmentHistory {
         self.kit.measure(DictionaryPoint::Publish.into(), || {
-            publish_history(prior, part, line)
+            publish_history(prior, part.0, line)
         })
     }
 }
@@ -356,6 +370,21 @@ fn publish_history(
         }
         WriterFamily::default()
     };
+    // A different publisher can hand us a segment-only branch. Build its directory
+    // once and keep sharing all existing spelling blocks with the frozen parent.
+    if matches!(prior.coverage, HistoryCoverage::Segments) {
+        for older in HistoryParts::from(prior) {
+            index_segment(&mut next, older.0, family);
+        }
+        next.coverage = HistoryCoverage::Indexed;
+    }
+    index_segment(&mut next, part, family);
+    next.family = Some(family);
+    retain_segment(prior, part, next)
+}
+
+/// Add the ordinary slots of one immutable block to this writer's pages.
+fn index_segment(next: &mut FragmentHistory, part: &SymbolSlots, family: WriterFamily) {
     let mut insert = |slot: TextId| {
         let entry = HashedSlot {
             hash: indexed_hash(part, slot),
@@ -371,11 +400,35 @@ fn publish_history(
             .for_each(|entry| insert(TextId::from(u32::from(entry.slot.0)))),
         OrdinaryIndex::Wide(index) => index.iter().for_each(|entry| insert(entry.slot)),
     }
+}
+
+/// Retain spelling bytes without constructing the production membership index.
+/// A replacement publisher and reader can use the sealed segments as their complete history.
+impl From<(&FragmentHistory, HistoryPart<'_>)> for FragmentHistory {
+    fn from((prior, part): (&FragmentHistory, HistoryPart<'_>)) -> Self {
+        retain_segment(
+            prior,
+            part.0,
+            Self {
+                coverage: HistoryCoverage::Segments,
+                pending: prior.pending.clone(),
+                segments: prior.segments.clone(),
+                ..Self::default()
+            },
+        )
+    }
+}
+
+/// Keep the exact same ID directory for indexed and unindexed histories.
+fn retain_segment(
+    prior: &FragmentHistory,
+    part: &Arc<SymbolSlots>,
+    mut next: FragmentHistory,
+) -> FragmentHistory {
     let count = prior
         .pending
         .as_ref()
         .map_or(1, |pending| pending.count.0 + 1);
-    next.family = Some(family);
     next.pending = if count < 8 {
         Some(Arc::new(PendingSegment {
             part: Arc::clone(part),
@@ -389,7 +442,7 @@ fn publish_history(
     next
 }
 
-/// spelling buffers and shares the older, disjoint ranges with the previous snapshot.
+/// Group spelling buffers and share older disjoint ranges with the previous snapshot.
 fn pack_segment_group(
     prior: &FragmentHistory,
     part: &Arc<SymbolSlots>,
@@ -537,5 +590,48 @@ impl Index<TextId> for FragmentHistory {
     type Output = [u8];
     fn index(&self, index: TextId) -> &Self::Output {
         historical_text(self, index).into()
+    }
+}
+
+impl<'a> From<&'a FragmentHistory> for HistoryParts<'a> {
+    fn from(history: &'a FragmentHistory) -> Self {
+        Self {
+            history,
+            through: Some(TextId::from(u32::MAX)),
+        }
+    }
+}
+
+impl<'a> Iterator for HistoryParts<'a> {
+    type Item = HistoryPart<'a>;
+    fn next(&mut self) -> Option<Self::Item> {
+        let part = segment_for(self.history, self.through.take()?)?;
+        self.through = u32::from(part.first).checked_sub(1).map(TextId::from);
+        Some(HistoryPart(part))
+    }
+}
+
+impl<'a> IntoIterator for HistoryPart<'a> {
+    type Item = (TextId, TextBytes<'a>);
+    type IntoIter = HistoryEntries<'a>;
+    fn into_iter(self) -> Self::IntoIter {
+        let slots = match &self.0.ordinary {
+            OrdinaryIndex::Compact(index) => HistorySlots::Compact(index.iter()),
+            OrdinaryIndex::Wide(index) => HistorySlots::Wide(index.iter()),
+        };
+        HistoryEntries { part: self, slots }
+    }
+}
+
+impl<'a> Iterator for HistoryEntries<'a> {
+    type Item = (TextId, TextBytes<'a>);
+    fn next(&mut self) -> Option<Self::Item> {
+        let local = match &mut self.slots {
+            HistorySlots::Compact(entries) => TextId::from(u32::from(entries.next()?.slot.0)),
+            HistorySlots::Wide(entries) => entries.next()?.slot,
+        };
+        let part = self.part.0;
+        let id = TextId::from(u32::from(part.first) + u32::from(local));
+        Some((id, TextBytes::from(&part.bytes[(&part.boundaries, local)])))
     }
 }

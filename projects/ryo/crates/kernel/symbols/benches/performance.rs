@@ -1,7 +1,7 @@
 //! Run the selected production dictionary workload.
 use divan::Divan;
 use history::{HistoryReplay, PublishReplay};
-use intern::{InsertReplay, InternReplay};
+use intern::{InsertReplay, InternReplay, builder};
 use io::{Error, Result as IoResult};
 use lookup::{FindReplay, LookupReplay};
 use ryo_replay::{ReplayError, Suite, benches as paired};
@@ -80,17 +80,17 @@ fn growth(samples: u32) -> IoResult<()> {
 fn replay() -> Result<(), ReplayError> {
     let subject_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/intern");
     let mut suite = Suite::from_env(io::stdout())?;
-    suite.run_corpus_matrix_with::<InternReplay, _>(&subject_dir, ryo_symbols::factory::new)?;
-    suite.run_corpus_matrix_with::<LookupReplay, _>(&subject_dir, ryo_symbols::factory::new)?;
-    suite.run_corpus_matrix_with::<HistoryReplay, _>(&subject_dir, ryo_symbols::factory::new)?;
+    suite.run_corpus_matrix_with::<InternReplay, _>(&subject_dir, builder::symbols)?;
+    suite.run_corpus_matrix_with::<LookupReplay, _>(&subject_dir, builder::symbols)?;
+    suite.run_corpus_matrix_with::<HistoryReplay, _>(&subject_dir, builder::symbols)?;
     suite.run_corpus_matrix_with::<InsertReplay, _>(&subject_dir, |kit| {
-        ryo_symbols::factory::new(kit.at_point("symbols.intern"))
+        builder::symbols(kit.at_point("symbols.intern"))
     })?;
     suite.run_corpus_matrix_with::<FindReplay, _>(&subject_dir, |kit| {
-        ryo_symbols::factory::new(kit.at_point("symbols.find"))
+        builder::symbols(kit.at_point("symbols.find"))
     })?;
     suite.run_corpus_matrix_with::<PublishReplay, _>(&subject_dir, |kit| {
-        ryo_symbols::factory::new(kit.at_point("symbols.history.publish"))
+        builder::symbols(kit.at_point("symbols.history.publish"))
     })?;
     suite.finish()
 }

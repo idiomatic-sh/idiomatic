@@ -34,7 +34,7 @@ pub(super) struct LookupService<I, H> {
     history: H,
 }
 
-impl<I: Instruments, H: HistoryServicePort<Instruments = I>> LookupService<I, H> {
+impl<I: Instruments, H: HistoryServicePort> LookupService<I, H> {
     /// Bind the selected instruments and direct inputs.
     pub(super) fn new(kit: I, history: H) -> Self {
         Self { kit, history }
@@ -63,12 +63,15 @@ impl<I: Instruments, H: HistoryServicePort<Instruments = I>> LookupService<I, H>
             } => self
                 .find_frozen(seed, text, hash)
                 .or_else(|| {
-                    self.history.historical_find(
+                    match self.history().historical_find(
                         history,
                         text,
                         hash,
                         VisibleSlots(u64::from(u32::from(tail.first))),
-                    )
+                    ) {
+                        TextLookup::Found(id) => Some(id),
+                        TextLookup::Missing => None,
+                    }
                 })
                 .or_else(|| {
                     find_slot(tail, text, hash)
@@ -272,9 +275,12 @@ fn find_slot(words: &SymbolSlots, text: TextBytes<'_>, hash: SpellingHash) -> Op
     .map(|entry| entry.slot)
 }
 
-impl<I: Instruments, H: HistoryServicePort<Instruments = I>> ProbeServicePort
-    for LookupService<I, H>
-{
+impl<I: Instruments, H: HistoryServicePort> ProbeServicePort for LookupService<I, H> {
+    type History = H;
+    fn history(&self) -> &Self::History {
+        &self.history
+    }
+
     /// Probe the read prefix and write suffix using one fingerprint.
     fn probe(
         &self,
@@ -333,9 +339,7 @@ impl From<&SymbolSlots> for VisibleSlots {
     }
 }
 
-impl<I: Instruments, H: HistoryServicePort<Instruments = I>> LookupServicePort
-    for LookupService<I, H>
-{
+impl<I: Instruments, H: HistoryServicePort> LookupServicePort for LookupService<I, H> {
     fn count<'a>(&self, words: impl Into<DictionaryView<'a>>) -> TextCount {
         TextCount::from(words.into())
     }

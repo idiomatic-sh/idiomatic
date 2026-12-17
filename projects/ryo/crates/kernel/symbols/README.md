@@ -8,7 +8,9 @@ Ryo interns byte strings in layered dictionaries so workers can compare compact 
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::{interface::LookupServicePort, types::FrozenDictionary};
 
-let symbols = ryo_symbols::factory::new(instrumentation::Off);
+let history = ryo_symbols::history::factory::new(instrumentation::Off);
+let lookup = ryo_symbols::lookup::factory::new(instrumentation::Off, history);
+let symbols = ryo_symbols::factory::new(instrumentation::Off, lookup);
 let mut words = symbols.layer(&FrozenDictionary::default());
 let name = b"parse".as_slice().into();
 let id = symbols.intern(&mut words, name);

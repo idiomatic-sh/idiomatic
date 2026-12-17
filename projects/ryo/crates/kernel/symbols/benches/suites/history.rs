@@ -5,9 +5,15 @@ use super::intern::builder::Call;
 use divan::Bencher;
 use instrumentation::Off;
 use ryo_replay::{Counterexample, OracleChecks, RecordingKit};
+use ryo_symbols::history::interface::HistoryServicePort;
+use ryo_symbols::history::types::{HistoryPart, WriterLine};
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::{FragmentHistory, SpellingHash, TextBytes, VisibleSlots};
+use ryo_symbols::probe::interface::ProbeServicePort as _;
 use std::collections::HashSet;
 use std::hint;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::types::Dictionary;
@@ -54,7 +60,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for HistoryReplay {
         capture: &Capture,
         kit: D,
     ) -> Result<Preparation<Input<D>, Self::Expected>, ReplayError> {
-        let symbols = ryo_symbols::factory::new(Off);
+        let symbols = builder::symbols(Off);
         let captured = builder::restore(capture)?;
         let source = symbols.freeze(captured.words);
         let initial = captured.initial;
@@ -135,7 +141,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for HistoryReplay {
     where
         Self::Prepared: 'a,
     {
-        let symbols = ryo_symbols::factory::new(Off);
+        let symbols = builder::symbols(Off);
         let answered = actual.answers.len() == expected.answers.len()
             && actual.calls.len() == expected.answers.len();
         let membership = actual
@@ -242,7 +248,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for HistoryReplay {
 /// Freeze and retain a view after each new spelling while a worker keeps writing.
 /// Distinct spellings from the captured Django calls force every iteration to actually append.
 pub(crate) fn retained_shares(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let input = distinct_growth_words(count);
     let needed = input.len();
     bench
@@ -281,7 +287,7 @@ fn distinct_growth_words(count: u32) -> Vec<Box<[u8]>> {
 pub(crate) fn shared_seed_workers(bench: Bencher<'_, '_>, count: u32) {
     const WORKERS: usize = 16;
     const EDITS: usize = 8;
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let words = distinct_growth_words(count + 127);
     let (seed_input, edits) = words.split_at(usize::try_from(count - 1).unwrap_or_default());
     bench
@@ -306,7 +312,7 @@ pub(crate) fn shared_seed_workers(bench: Bencher<'_, '_>, count: u32) {
 
 /// Start each generation as a fresh worker over its predecessor's frozen dictionary.
 pub(crate) fn single_child_layers(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = builder::symbols(Off);
     let words = distinct_growth_words(count + 256);
     let (initial, additions) = words.split_at(256);
     let root = symbols.freeze(intern::populated(initial));
@@ -322,6 +328,76 @@ pub(crate) fn single_child_layers(bench: Bencher<'_, '_>, count: u32) {
         });
 }
 
+/// Observe the selected history across a child publication and a subsequent read.
+/// This decorator runs during verification only, outside the measured replay.
+#[derive(Clone)]
+struct ObservedHistory<H> {
+    /// The production membership index.
+    inner: H,
+    /// The child published its parent's sealed suffix.
+    published: Arc<AtomicBool>,
+    /// A historical lookup returned the captured parent ID.
+    found: Arc<AtomicBool>,
+    /// ID assigned by the captured reference.
+    expected: TextId,
+}
+
+impl<H: HistoryServicePort> HistoryServicePort for ObservedHistory<H> {
+    type Instruments = H::Instruments;
+
+    fn publish_history(
+        &self,
+        prior: &FragmentHistory,
+        part: HistoryPart<'_>,
+        line: WriterLine,
+    ) -> FragmentHistory {
+        let history = self.inner.publish_history(prior, part, line);
+        self.published.store(true, Ordering::Relaxed);
+        history
+    }
+
+    fn historical_find(
+        &self,
+        history: &FragmentHistory,
+        text: TextBytes<'_>,
+        hash: SpellingHash,
+        limit: VisibleSlots,
+    ) -> TextLookup {
+        let answer = self.inner.historical_find(history, text, hash, limit);
+        if answer == TextLookup::Found(self.expected) {
+            self.found.store(true, Ordering::Relaxed);
+        }
+        answer
+    }
+}
+
+/// Advancing the branch must move its newest ordinary spelling into history.
+fn verify_child(parent: &FrozenDictionary, newest: &Call) -> Result<(), ReplayError> {
+    let observed = ObservedHistory {
+        inner: ryo_symbols::history::factory::new(Off),
+        published: Arc::default(),
+        found: Arc::default(),
+        expected: newest.expected,
+    };
+    let lookup = ryo_symbols::lookup::factory::new(Off, observed);
+    let history = lookup.history().clone();
+    let symbols = ryo_symbols::factory::new(Off, lookup);
+    let mut child = symbols.layer(parent);
+    let text = TextBytes::from(newest.spelling.as_ref());
+    let _reserved = symbols.reserve(&mut child, text);
+    let frozen = symbols.freeze(child);
+    history.found.store(false, Ordering::Relaxed);
+    if !history.published.load(Ordering::Relaxed)
+        || symbols.find(&frozen, text) != TextLookup::Found(newest.expected)
+        || !history.found.load(Ordering::Relaxed)
+    {
+        return Err(ReplayError::new(
+            "child failed to recover the captured ID from history",
+        ));
+    }
+    Ok(())
+}
+
 /// Index a shared suffix while publishing a child of a retained snapshot.
 pub(crate) struct PublishReplay;
 impl<D: InternServicePort> ReplayCase<RecordingKit, D> for PublishReplay {
@@ -333,7 +409,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for PublishReplay {
         capture: &Capture,
         kit: D,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let symbols = ryo_symbols::factory::new(Off);
+        let symbols = builder::symbols(Off);
         if capture.operation_count(<Self as ReplayCase<RecordingKit, D>>::OPERATION)? != 1 {
             return Err(ReplayError::new("expected one history publication"));
         }
@@ -381,7 +457,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for PublishReplay {
     where
         Self::Prepared: 'a,
     {
-        let symbols = ryo_symbols::factory::new(Off);
+        let symbols = builder::symbols(Off);
         let found = |view: &FrozenDictionary, call: &Call| {
             symbols.find(view, call.spelling.as_ref().into()) == TextLookup::Found(call.expected)
         };
@@ -412,6 +488,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for PublishReplay {
                 .then_some(())
                 .ok_or_else(|| ReplayError::new("wrong newest suffix")),
         );
+        checks.check("child-history", verify_child(&actual.0, &expected.1));
         checks.check(
             "retained-prefix",
             (expected

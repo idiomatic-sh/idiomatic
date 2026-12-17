@@ -87,4 +87,4 @@ counts = {}
 "symbols.snapshot" = ["sibling-membership", "sibling-assigned-ids", "sibling-spellings", "snapshot-id-limits", "snapshot-membership", "snapshot-spellings", "first-insert-count"]
 "symbols.intern.insert" = ["inserted-id", "inserted-spelling", "inserted-membership"]
 "symbols.lookup.hit" = ["found-id", "found-spelling"]
-"symbols.history.publish" = ["published-membership", "published-spelling", "newest-membership", "retained-prefix"]
+"symbols.history.publish" = ["published-membership", "published-spelling", "newest-membership", "child-history", "retained-prefix"]

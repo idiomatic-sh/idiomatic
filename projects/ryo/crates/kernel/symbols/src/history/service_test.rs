@@ -2,13 +2,13 @@
 use super::interface::HistoryServicePort;
 use super::service;
 use super::service::UNBOUNDED;
-use super::types::{HashShift, WriterLine};
+use super::types::{HashShift, HistoryPart, HistoryParts, WriterLine};
 use crate::intern::interface::InternServicePort as _;
 use crate::lookup::interface::LookupServicePort as _;
 use crate::lookup::types::{
-    CollisionId, FragmentHistory as LookupFragmentHistory, HashedSlot, MembershipEdge, PageNode,
-    SpellingHash, SymbolSnapshot, TailPublication, TextBytes, TextId, TextLookup, VisibleSlots,
-    WriterFamily,
+    CollisionId, FragmentHistory as LookupFragmentHistory, HashedSlot, HistoryCoverage,
+    MembershipEdge, PageNode, SpellingHash, SymbolSnapshot, TailPublication, TextBytes, TextId,
+    TextLookup, VisibleSlots, WriterFamily,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -52,7 +52,7 @@ fn forced_hash_collisions_check_bytes_and_hide_future_ids() {
                     collision,
                     VisibleSlots(u64::from(ordinal) + 1)
                 ),
-                Some(TextId::from(number))
+                TextLookup::Found(TextId::from(number))
             );
             if number >= 7 {
                 assert_eq!(
@@ -62,7 +62,7 @@ fn forced_hash_collisions_check_bytes_and_hide_future_ids() {
                         collision,
                         VisibleSlots(7)
                     ),
-                    None
+                    TextLookup::Missing
                 );
             }
         }
@@ -73,13 +73,13 @@ fn forced_hash_collisions_check_bytes_and_hide_future_ids() {
                 collision,
                 UNBOUNDED
             ),
-            None
+            TextLookup::Missing
         );
     }
 }
 
 fn empty_membership_history() -> LookupFragmentHistory {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
     let mut worker = symbols.layer(&FrozenDictionary::default());
     for ordinal in 0_u32..80 {
         let _id = symbols.intern(&mut worker, ordinal.to_le_bytes().as_slice().into());
@@ -131,7 +131,7 @@ fn hashes_differing_only_in_the_high_nibble_use_sixteen_branches() {
                 hash,
                 UNBOUNDED
             ),
-            Some(TextId::from(number))
+            TextLookup::Found(TextId::from(number))
         );
     }
 }
@@ -204,12 +204,12 @@ fn collision_prefixes_share_storage_across_a_different_hash_and_reused_ids() {
             UNBOUNDED,
         )
     };
-    assert_eq!(lookup(19, collision), Some(TextId::from(19)));
-    assert_eq!(lookup(20, collision), None);
-    assert_eq!(lookup(21, collision), Some(TextId::from(21)));
-    assert_eq!(lookup(20, different), Some(TextId::from(20)));
-    assert_eq!(lookup(22, collision), None);
-    assert_eq!(lookup(41, collision), None);
+    assert_eq!(lookup(19, collision), TextLookup::Found(TextId::from(19)));
+    assert_eq!(lookup(20, collision), TextLookup::Missing);
+    assert_eq!(lookup(21, collision), TextLookup::Found(TextId::from(21)));
+    assert_eq!(lookup(20, different), TextLookup::Found(TextId::from(20)));
+    assert_eq!(lookup(22, collision), TextLookup::Missing);
+    assert_eq!(lookup(41, collision), TextLookup::Missing);
 }
 
 #[test]
@@ -238,7 +238,7 @@ fn dropping_a_long_collision_history_fits_on_a_small_stack() {
 
 #[test]
 fn concurrent_workers_and_clears_share_a_sealed_multiword_tail() {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
 
     let mut owner = symbols.layer(&two_packed_segments());
     for ordinal in 0_u32..512 {
@@ -321,7 +321,7 @@ fn concurrent_workers_and_clears_share_a_sealed_multiword_tail() {
 
 #[test]
 fn delayed_sibling_keeps_its_own_words_at_reused_ids() {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
 
     let mut builder = symbols.layer(&two_packed_segments());
     for number in 0_u32..64 {
@@ -363,7 +363,7 @@ fn delayed_sibling_keeps_its_own_words_at_reused_ids() {
 
 #[test]
 fn a_late_siblings_reserved_spelling_cannot_inherit_an_ordinary_entry_at_the_same_id() {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
 
     let mut seed = symbols.layer(&two_packed_segments());
     let _one = symbols.intern(&mut seed, b"one".as_slice().into());
@@ -391,7 +391,7 @@ fn a_late_siblings_reserved_spelling_cannot_inherit_an_ordinary_entry_at_the_sam
 
 /// Start these tests beyond the bounded pair so each exercises a fragmented multiword parent.
 fn two_packed_segments() -> FrozenDictionary {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
 
     let mut first = symbols.layer(&FrozenDictionary::default());
     let _first_id = symbols.intern(&mut first, b"root".as_slice().into());
@@ -404,7 +404,7 @@ fn two_packed_segments() -> FrozenDictionary {
 #[test]
 fn repeated_share_publishes_the_history_once_and_keeps_the_parent_isolated() {
     let recorder = Recorder::default();
-    let symbols = crate::factory::new(recorder.clone());
+    let symbols = crate::intern::service_test::symbols(recorder.clone());
     let mut words = symbols.layer(&two_packed_segments());
     let first = symbols.intern(&mut words, b"old-tail-first".as_slice().into());
     let second = symbols.intern(&mut words, b"old-tail-second".as_slice().into());
@@ -437,7 +437,7 @@ fn repeated_share_publishes_the_history_once_and_keeps_the_parent_isolated() {
 }
 
 fn check(service: &impl HistoryServicePort) {
-    let symbols = crate::factory::new(Off);
+    let symbols = crate::intern::service_test::symbols(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
     let old = TextBytes::from(&b"old"[..]);
     let _id = symbols.intern(&mut words, old);
@@ -445,23 +445,61 @@ fn check(service: &impl HistoryServicePort) {
     let prior = LookupFragmentHistory::default();
     assert_eq!(
         service
-            .publish_history(&prior, tail, WriterLine::Continue)
+            .publish_history(&prior, HistoryPart(tail), WriterLine::Continue)
             .members
             .ceiling,
         VisibleSlots(1 << 32)
     );
-    let history = service.publish_history(&prior, tail, WriterLine::Fork);
+    let history = service.publish_history(&prior, HistoryPart(tail), WriterLine::Fork);
     assert_eq!(TextBytes::from(&history[TextId::from(0)]), old);
+    let mut entries = HistoryParts::from(&history).flatten();
+    assert_eq!(entries.next(), Some((TextId::from(0), old)));
+    assert_eq!(entries.next(), None);
     assert_eq!(
         service.historical_find(&history, old, SpellingHash::from(old), VisibleSlots(1)),
-        Some(TextId::from(0))
+        TextLookup::Found(TextId::from(0))
     );
     assert_eq!(
         service.historical_find(&history, old, SpellingHash::from(old), VisibleSlots(0)),
-        None
+        TextLookup::Missing
     );
 }
 #[test]
 fn publishing_retains_the_spelling_but_respects_branch_visibility() {
     check(&super::factory::new(Off));
+}
+
+#[test]
+fn the_first_indexed_publication_restores_segment_only_membership() {
+    let symbols = crate::intern::service_test::symbols(Off);
+    let mut base = FrozenDictionary::default();
+    let mut history = LookupFragmentHistory::default();
+    let index = super::factory::new(Off);
+    for id in 0_u32..20 {
+        let mut words = symbols.layer(&base);
+        let slot = symbols.intern(&mut words, id.to_le_bytes().as_slice().into());
+        assert_eq!(slot, id.into());
+        let part = HistoryPart(words.own.as_ref().expect("new spelling block"));
+        history = if id == 19 {
+            index.publish_history(&history, part, WriterLine::Fork)
+        } else {
+            (&history, part).into()
+        };
+        base = symbols.freeze(words);
+    }
+    assert!(matches!(history.coverage, HistoryCoverage::Indexed));
+    for id in 0_u32..20 {
+        let bytes = id.to_le_bytes();
+        let word = TextBytes::from(bytes.as_slice());
+        let hash = SpellingHash::from(word);
+        let limit = u64::from(id);
+        assert_eq!(
+            index.historical_find(&history, word, hash, VisibleSlots(limit)),
+            TextLookup::Missing
+        );
+        assert_eq!(
+            index.historical_find(&history, word, hash, VisibleSlots(limit + 1)),
+            TextLookup::Found(id.into())
+        );
+    }
 }
