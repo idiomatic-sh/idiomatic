@@ -1,4 +1,4 @@
-//! Unit tests for `LosslessTreesService` lossless gap filling and UTF-8 prefix slicing.
+//! Unit tests for `SourceTreesService` lossless gap filling and UTF-8 prefix slicing.
 use super::interface::SourceTreesServicePort;
 
 use crate::author::concepts::builders::interface::BuildersServicePort as _;

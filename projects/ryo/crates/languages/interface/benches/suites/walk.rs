@@ -658,6 +658,7 @@ impl<const REGISTER: bool, D: Dictionaries<Instruments = ComponentKit>, T: FileT
                 .map_err(|err| ReplayError::new(err.to_string()))?;
             let author = ryo_language::author::factory::new(dictionaries.clone(), kit.clone());
             let (frozen, policy) = author.freeze(checked);
+            observed.dictionaries = policy.clone();
             observed.inspect(
                 &mut policy.layer(&frozen),
                 &policy.layer(&frozen),
