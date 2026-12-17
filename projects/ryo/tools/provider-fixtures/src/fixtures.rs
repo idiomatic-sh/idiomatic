@@ -1,5 +1,5 @@
 //! Compose host services and collect actual rows for provider tests and benchmarks.
-#![doc = include_str!("../README.md")]
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
 use instrumentation::Instruments;
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::Relation;

@@ -2,7 +2,7 @@ description = "A typed collector bound to the provider caller's instruments."
 why = "Each replay must observe the selected worker and its actual encoding policy."
 content = '''
 {% if scaffold | default(false) -%}
-#![doc = include_str!("../README.md")]
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
 use instrumentation::Instruments;
 use ryo_relations::cells::interface::CellsServicePort;
 
