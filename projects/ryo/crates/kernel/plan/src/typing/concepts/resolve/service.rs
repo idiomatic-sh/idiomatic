@@ -1,5 +1,5 @@
 //! Resolution of steps, catalog/named/hosted/observation relations, and relation-valued call inputs.
-use crate::lower::types::Resolution;
+use crate::lower::types::SchemaResolution;
 use crate::typing::types::StepLabel;
 
 use crate::typing::concepts::checks::interface::ChecksServicePort;
@@ -122,7 +122,7 @@ impl<ChecksOps: ChecksServicePort, I: Instruments> ResolveServicePort
             }
         }
     }
-    fn step_identity(&self, name: &StepName) -> Resolution<StepIdentity> {
+    fn step_identity(&self, name: &StepName) -> SchemaResolution<StepIdentity> {
         step_identity(name).into()
     }
 

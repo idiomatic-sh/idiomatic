@@ -1,6 +1,6 @@
 //! Bases operations for the selected lowering graph.
-use super::interface::BasesServicePort;
-use super::service::BasesService;
+use super::interface::ProjectionBasesServicePort;
+use super::service::ProjectionBasesService;
 use instrumentation::Instruments;
 use ryo_relations::catalog::interface::CatalogServicePort;
 
@@ -8,6 +8,6 @@ use ryo_relations::catalog::interface::CatalogServicePort;
 pub fn new(
     catalog: impl CatalogServicePort,
     instruments: impl Instruments,
-) -> impl BasesServicePort {
-    BasesService::new(catalog, instruments)
+) -> impl ProjectionBasesServicePort {
+    ProjectionBasesService::new(catalog, instruments)
 }

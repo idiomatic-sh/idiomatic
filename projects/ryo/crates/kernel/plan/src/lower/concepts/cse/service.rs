@@ -1,8 +1,6 @@
 //! Cross-rule multi-query CSE: projection-widening scan sharing.
 use super::interface::CseServicePort;
 use crate::expansion::types::RuleEmit;
-use crate::lower::concepts::bases::types::OwnedInput;
-use crate::lower::concepts::bases::types::ResolvedWorkerBase;
 use crate::lower::concepts::canonical::interface::ScanConditionServicePort;
 use crate::lower::concepts::cse::types::CostBucket;
 use crate::lower::concepts::cse::types::ExtractedProjection;
@@ -21,13 +19,15 @@ use crate::lower::concepts::cse::types::WidenReuse;
 use crate::lower::concepts::cse::types::WidenStepAction;
 use crate::lower::concepts::cse::types::WidenedGroupPlan;
 use crate::lower::concepts::cse::types::WidenedRuleMeta;
+use crate::lower::concepts::projection_bases::types::OwnedInput;
+use crate::lower::concepts::projection_bases::types::ResolvedWorkerBase;
 use crate::lower::constants::TREE_EDGES_CHILD_KEY_ORDINAL;
 use crate::lower::constants::TREE_ELEMENTS_TEXT_ORDINAL;
 use crate::lower::constants::TREE_ID_KEY_ORDINAL;
 use crate::lower::constants::TREE_PLACES_LINE_COL_ORDINALS;
 use crate::lower::types::Plan;
 use crate::lower::types::PlannedRule;
-use crate::lower::types::Resolution;
+use crate::lower::types::SchemaResolution;
 use crate::lower::types::WorkerRule;
 use crate::partition::types::RuleCut;
 use instrumentation::Instruments;
@@ -686,9 +686,12 @@ impl<I: Instruments, N: ScanConditionServicePort> CseServicePort for CseService<
         })
     }
     /// Build a lightweight `Select(widened, orig_items, Every)` projection over a widened scan node.
-    fn build_wrapper_projection(&self, orig_select: &SelectArguments) -> Resolution<OperatorCall> {
+    fn build_wrapper_projection(
+        &self,
+        orig_select: &SelectArguments,
+    ) -> SchemaResolution<OperatorCall> {
         let SelectedColumns::Items(shared) = &orig_select.columns else {
-            return Resolution::Unresolved;
+            return SchemaResolution::Unresolved;
         };
         let items: Vec<SelectItem> = shared
             .as_ref()
@@ -708,7 +711,7 @@ impl<I: Instruments, N: ScanConditionServicePort> CseServicePort for CseService<
                 }
             })
             .collect();
-        Resolution::Resolved(OperatorCall::Select(SelectArguments {
+        SchemaResolution::Resolved(OperatorCall::Select(SelectArguments {
             sources: vec![SelectSource {
                 step: StepNumber::from(0_usize),
                 alias: SourceAlias::Unwritten,

@@ -1,7 +1,7 @@
 //! Types for cross-rule multi-query CSE (scan widening plans and reuse modes).
 
-use crate::lower::concepts::bases::types::OwnedInput;
-use crate::lower::concepts::bases::types::ResolvedWorkerBase;
+use crate::lower::concepts::projection_bases::types::OwnedInput;
+use crate::lower::concepts::projection_bases::types::ResolvedWorkerBase;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::compare::types::PlanExpression;
 use ryo_operators::operator_catalog::types::OperatorCall;

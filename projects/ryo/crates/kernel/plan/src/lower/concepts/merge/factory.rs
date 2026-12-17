@@ -2,11 +2,11 @@
 use super::interface::{MergePasses, MergeServicePort};
 use super::service::MergeService;
 use crate::expansion::concepts::state::interface::StateServicePort;
-use crate::lower::concepts::bases::interface::BasesServicePort;
 use crate::lower::concepts::canonical::interface::CanonicalServicePort;
 use crate::lower::concepts::cse::interface::CseServicePort;
-use crate::lower::concepts::intern::interface::InternServicePort;
+use crate::lower::concepts::projection_bases::interface::ProjectionBasesServicePort;
 use crate::lower::concepts::split::interface::SplitServicePort;
+use crate::lower::concepts::step_intern::interface::StepInternServicePort;
 use crate::lower::concepts::unfold::interface::UnfoldServicePort;
 use instrumentation::Instruments;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
@@ -20,9 +20,9 @@ pub fn new<B, W, A, U, S, O, I, N>(
     normalization: N,
 ) -> impl MergeServicePort
 where
-    B: BasesServicePort,
+    B: ProjectionBasesServicePort,
     W: CseServicePort,
-    A: InternServicePort,
+    A: StepInternServicePort,
     U: UnfoldServicePort,
     S: SplitServicePort,
     O: OperatorCatalogServicePort,

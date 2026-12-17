@@ -1,7 +1,7 @@
 //! Analyze row multiplicity and semijoin candidates.
 use super::types::{JoinTestPolicy, KeptSource, MultiplicityView, ProbePatch, RowBehavior, Worked};
 use crate::expansion::types::Steps;
-use crate::lower::types::Resolution;
+use crate::lower::types::SchemaResolution;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::SelectArguments;
 use ryo_operators::steps::types::SourceOrdinal;
@@ -24,7 +24,7 @@ pub trait ReachabilityServicePort: Send + Sync {
         &self,
         select: &SelectArguments,
         policy: JoinTestPolicy,
-    ) -> Resolution<KeptSource>;
+    ) -> SchemaResolution<KeptSource>;
     /// Follow readers once per pack and return only eligible probe sides.
     fn find_probes(&self, steps: &Steps) -> Vec<ProbePatch>;
 }

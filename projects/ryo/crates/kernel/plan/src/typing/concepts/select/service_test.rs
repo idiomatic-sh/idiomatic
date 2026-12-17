@@ -7,7 +7,7 @@ use crate::cases::TestEventLog;
 use crate::cases_test::graph as setup;
 use crate::cases_test::lower_fixture;
 use crate::lower::errors::WrittenText;
-use crate::lower::types::Resolution;
+use crate::lower::types::SchemaResolution;
 use crate::typing::concepts::resolve::interface::ResolveServicePort;
 
 use crate::typing::errors::TypingError;
@@ -75,7 +75,7 @@ impl ResolveServicePort for RefusingResolver {
         setup::resolve(Off).call_input(state, call, slot)
     }
     /// Extract a step's assigned [`StepIdentity`], if any.
-    fn step_identity(&self, name: &StepName) -> Resolution<StepIdentity> {
+    fn step_identity(&self, name: &StepName) -> SchemaResolution<StepIdentity> {
         setup::resolve(Off).step_identity(name)
     }
 

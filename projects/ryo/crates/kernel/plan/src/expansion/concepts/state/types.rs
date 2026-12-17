@@ -184,6 +184,7 @@ pub struct RollbackMark {
 #[derive(Clone, Copy, Debug)]
 pub enum StepRemap<'a> {
     /// Map inputs to numbered steps in a compacted rule.
+    /// `usize::MAX` cannot index a vector and marks an unmapped input.
     Compact(&'a [StepNumber]),
     /// Renumber previously emitted steps in topological order.
     Rebuilt(&'a [StepNumber]),

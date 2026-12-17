@@ -1,6 +1,6 @@
 //! Unit tests for load-wide literal interning, placeholders, and relation remapping.
 
-use super::interface::InternServicePort;
+use super::interface::StepInternServicePort;
 use crate::cases::TestEventLog;
 use crate::cases::count_enters;
 use crate::cases::count_leaves;
@@ -36,7 +36,7 @@ fn intern_steps_fills_default_capture_separator_and_placeholders() {
         &log,
     );
 }
-fn check(owner: &impl InternServicePort, log: &TestEventLog) {
+fn check(owner: &impl StepInternServicePort, log: &TestEventLog) {
     let mut shared = SharedPlanData::default();
     let mut calls = vec![OperatorCall::Capture(CaptureArguments {
         from: StepNumber::from(0_usize),
@@ -46,7 +46,7 @@ fn check(owner: &impl InternServicePort, log: &TestEventLog) {
         separator: CaptureSeparator::Unwritten,
     })];
 
-    let point = "ryo_plan::lower::concepts::intern::service::intern_steps";
+    let point = "ryo_plan::lower::concepts::step_intern::service::intern_steps";
     assert_eq!(count_enters(&log.events(), point), 0);
     owner.intern_steps(&mut shared, &mut calls, &[]);
     assert_eq!(count_enters(&log.events(), point), 1);

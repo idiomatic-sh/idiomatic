@@ -5,10 +5,10 @@ use crate::expansion::types::PlanRelation;
 use crate::expansion::types::RuleEmit;
 use crate::expansion::types::RuleRole;
 use crate::expansion::types::Steps;
-use crate::lower::concepts::bases::types::LogicalEmitRecord;
-use crate::lower::concepts::bases::types::LogicalSubjectRecord;
-use crate::lower::concepts::bases::types::MergedNode;
-use crate::lower::concepts::bases::types::OwnedDeclaration;
+use crate::lower::concepts::projection_bases::types::LogicalEmitRecord;
+use crate::lower::concepts::projection_bases::types::LogicalSubjectRecord;
+use crate::lower::concepts::projection_bases::types::MergedNode;
+use crate::lower::concepts::projection_bases::types::OwnedDeclaration;
 use crate::lower::errors::PlanError;
 use crate::partition::types::RuleCut;
 use crate::partition::types::RuleSlice;
@@ -378,7 +378,7 @@ pub struct LogicalInputs<'a> {
 
 /// A fact the planner can infer from the available schema and expressions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Resolution<T> {
+pub enum SchemaResolution<T> {
     /// The referenced item has a unique meaning in this scope.
     Resolved(T),
     /// No binding is established. Conservative passes must keep the original operation.

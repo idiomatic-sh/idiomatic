@@ -2,7 +2,7 @@
 use super::interface::ReachabilityServicePort;
 use crate::expansion::types::Readers;
 use crate::expansion::types::Steps;
-use crate::lower::types::Resolution;
+use crate::lower::types::SchemaResolution;
 use crate::passes::concepts::plan_expressions::interface::PlanExpressionsServicePort;
 use crate::passes::concepts::plan_expressions::types::ReadAlias;
 use crate::passes::concepts::reachability::types::{
@@ -299,12 +299,12 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
         &self,
         select: &SelectArguments,
         policy: JoinTestPolicy,
-    ) -> Resolution<KeptSource> {
+    ) -> SchemaResolution<KeptSource> {
         let SelectedColumns::Items(items) = &select.columns else {
-            return Resolution::Unresolved;
+            return SchemaResolution::Unresolved;
         };
         let [first, second] = select.sources.as_slice() else {
-            return Resolution::Unresolved;
+            return SchemaResolution::Unresolved;
         };
         let aliases = [
             ReadAlias::from(&first.alias),
@@ -312,7 +312,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
         ];
         let [first_alias, second_alias] = &aliases;
         if aliases.contains(&ReadAlias::Unaliased) || first_alias == second_alias {
-            return Resolution::Unresolved;
+            return SchemaResolution::Unresolved;
         }
         let mut read: HashSet<ReadAlias> = HashSet::new();
         for item in items.as_ref() {
@@ -331,16 +331,18 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
                     }),
             };
             if !both {
-                return Resolution::Unresolved;
+                return SchemaResolution::Unresolved;
             }
         }
         let mut only = read.into_iter();
         match (only.next(), only.next()) {
-            (Some(alias), None) if &alias == first_alias => Resolution::Resolved(KeptSource::First),
-            (Some(alias), None) if &alias == second_alias => {
-                Resolution::Resolved(KeptSource::Second)
+            (Some(alias), None) if &alias == first_alias => {
+                SchemaResolution::Resolved(KeptSource::First)
             }
-            (Some(_) | None, Some(_) | None) => Resolution::Unresolved,
+            (Some(alias), None) if &alias == second_alias => {
+                SchemaResolution::Resolved(KeptSource::Second)
+            }
+            (Some(_) | None, Some(_) | None) => SchemaResolution::Unresolved,
         }
     }
     /// Follow readers once per pack and return only eligible probe sides.

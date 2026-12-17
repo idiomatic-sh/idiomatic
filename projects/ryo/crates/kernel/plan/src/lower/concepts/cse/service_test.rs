@@ -11,7 +11,7 @@ use crate::lower::types::BindingNumber;
 use crate::lower::types::BindingSlice;
 use crate::lower::types::LowerRequest;
 use crate::lower::types::PackPrograms;
-use crate::lower::types::Resolution;
+use crate::lower::types::SchemaResolution;
 use crate::lower::types::{LogicalInputs, StepNodes};
 use instrumentation::Off;
 use ryo_operators::compare::types::ExpressionColumn;
@@ -222,7 +222,10 @@ fn check(owner: &impl CseServicePort) {
     assert!(matches!(select.condition, RowCondition::Every));
     let mut all = orig;
     all.columns = SelectedColumns::All;
-    assert_eq!(owner.build_wrapper_projection(&all), Resolution::Unresolved);
+    assert_eq!(
+        owner.build_wrapper_projection(&all),
+        SchemaResolution::Unresolved
+    );
 }
 
 #[test]

@@ -76,8 +76,8 @@ struct FragmentCall<'p> {
 
 impl Index<RangeFull> for Steps {
     type Output = [OperatorCall];
-    fn index(&self, _: RangeFull) -> &Self::Output {
-        &self.as_ref().calls
+    fn index(&self, index: RangeFull) -> &Self::Output {
+        self.as_ref().calls.index(index)
     }
 }
 impl Index<RuleOrdinal> for Steps {

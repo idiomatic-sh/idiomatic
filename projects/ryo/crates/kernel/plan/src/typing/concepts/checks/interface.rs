@@ -1,6 +1,6 @@
 //! Output heading checks.
 
-use crate::lower::types::Resolution;
+use crate::lower::types::SchemaResolution;
 use crate::typing::errors::TypingError;
 use crate::typing::types::ArgPresence;
 use crate::typing::types::ArgWord;
@@ -61,7 +61,7 @@ pub trait ChecksServicePort {
     /// Construct an open-vocabulary [`ColumnDescription`].
     fn open_col(&self, name: ArgWord, kind: CellKind) -> ColumnDescription;
     /// Extract an optional borrowed alias wrapper.
-    fn alias_text<'v>(&self, alias: &'v SourceAlias) -> Resolution<JoinSideAlias<'v>>;
+    fn alias_text<'v>(&self, alias: &'v SourceAlias) -> SchemaResolution<JoinSideAlias<'v>>;
     /// Find a column by name or return [`TypingError::UnknownColumn`].
     ///
     /// # Errors
@@ -100,7 +100,7 @@ pub trait ChecksServicePort {
     /// Returns a refusal when the requested argument is absent.
     fn find_arg<'v>(&self, call: &'v Call, slot: SlotName) -> Result<&'v Argument, TypingError>;
     /// Extract a single text/word spelling from an [`ArgumentValue`].
-    fn value_word(&self, value: &ArgumentValue) -> Resolution<ArgWord>;
+    fn value_word(&self, value: &ArgumentValue) -> SchemaResolution<ArgWord>;
     /// Read a single word/text argument from `call`.
     ///
     /// # Errors

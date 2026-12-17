@@ -2,7 +2,7 @@
 use crate::lower::concepts::cse::types::WidenPlan;
 use crate::lower::concepts::cse::types::WidenedRuleMeta;
 use crate::lower::types::Plan;
-use crate::lower::types::Resolution;
+use crate::lower::types::SchemaResolution;
 use crate::lower::types::WorkerRule;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::SelectArguments;
@@ -17,5 +17,8 @@ pub trait CseServicePort {
         rule_metas: &[WidenedRuleMeta],
     ) -> WidenPlan;
     /// Build a lightweight `Select(widened, orig_items, Every)` projection over a widened scan node.
-    fn build_wrapper_projection(&self, orig_select: &SelectArguments) -> Resolution<OperatorCall>;
+    fn build_wrapper_projection(
+        &self,
+        orig_select: &SelectArguments,
+    ) -> SchemaResolution<OperatorCall>;
 }

@@ -186,6 +186,24 @@ fn compact_remap_rejects_missing_inputs_before_interning() {
 
 #[test]
 #[should_panic(expected = "missing ordinal for step input")]
+fn compact_remap_rejects_an_unassigned_slot_inside_the_map() {
+    let state = factory::new(Off);
+    let mut shared = SharedSteps::default();
+    let first = state.intern_shared(&mut shared, OperatorCall::Base(RelationInput::from(0_u32)));
+    let mapping = [first, StepNumber::from(usize::MAX)];
+    let _ordinal = state.append_shared(&mut shared, &union_with_unmapped_input(), &mapping);
+}
+
+#[test]
+#[should_panic(expected = "missing ordinal for step input")]
+fn rebuilt_remap_rejects_an_unassigned_slot_inside_the_map() {
+    let mapping = [StepNumber::from(0_usize), StepNumber::from(usize::MAX)];
+    let _call =
+        factory::new(Off).remap_call(&union_with_unmapped_input(), StepRemap::Rebuilt(&mapping));
+}
+
+#[test]
+#[should_panic(expected = "missing ordinal for step input")]
 fn rebuilt_remap_rejects_missing_predecessors() {
     let _call = factory::new(Off).remap_call(
         &union_with_unmapped_input(),

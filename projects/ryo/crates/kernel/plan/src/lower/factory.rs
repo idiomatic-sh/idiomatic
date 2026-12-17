@@ -2,10 +2,10 @@
 use super::service::LowerService;
 use crate::expansion::interface::ExpansionServicePort;
 use crate::kind_check::interface::KindCheckServicePort;
-use crate::lower::concepts::intern::interface::InternServicePort;
 use crate::lower::concepts::judge::interface::JudgeServicePort;
 use crate::lower::concepts::merge::interface::MergeServicePort;
 use crate::lower::concepts::split::interface::SplitServicePort;
+use crate::lower::concepts::step_intern::interface::StepInternServicePort;
 use crate::lower::interface::LowerServicePort;
 use crate::lower::interface::LowerStages;
 use crate::lower::types::LowerParts;
@@ -33,7 +33,7 @@ where
     F: PushdownServicePort,
     H: SplitServicePort + Send + Sync,
     J: JudgeServicePort + Send + Sync,
-    A: InternServicePort + Send + Sync,
+    A: StepInternServicePort + Send + Sync,
     L: LogicalProgramServicePort + Send + Sync,
 {
     LowerService::new(instruments, parts, stages)

@@ -9,12 +9,12 @@ use crate::expansion::types::Steps;
 use crate::expansion::types::StepsInner;
 use crate::kind_check::interface::KindCheckServicePort;
 use crate::kind_check::types::KindVerdict;
-use crate::lower::concepts::intern::interface::InternServicePort;
-use crate::lower::concepts::intern::types::RelationKey;
 use crate::lower::concepts::judge::interface::JudgeServicePort;
 use crate::lower::concepts::judge::types::JudgePack;
 use crate::lower::concepts::merge::interface::MergeServicePort;
 use crate::lower::concepts::split::interface::SplitServicePort;
+use crate::lower::concepts::step_intern::interface::StepInternServicePort;
+use crate::lower::concepts::step_intern::types::RelationKey;
 use crate::lower::constants::PlanCount;
 use crate::lower::constants::PlanOutcome;
 use crate::lower::constants::PlanPoint;
@@ -32,7 +32,7 @@ use crate::lower::types::PackPrograms;
 use crate::lower::types::Plan;
 use crate::lower::types::PlannedRule;
 use crate::lower::types::PreparedLogical;
-use crate::lower::types::Resolution;
+use crate::lower::types::SchemaResolution;
 use crate::lower::types::SharedPlanData;
 use crate::lower::types::SplitRuleSteps;
 use crate::lower::types::StepNodes;
@@ -102,7 +102,7 @@ where
     F: PushdownServicePort,
     H: SplitServicePort + Send + Sync,
     J: JudgeServicePort + Send + Sync,
-    A: InternServicePort + Send + Sync,
+    A: StepInternServicePort + Send + Sync,
     L: LogicalProgramServicePort + Send + Sync,
 {
     /// Retain the graph assembled at the caller boundary.
@@ -290,7 +290,7 @@ where
     F: PushdownServicePort,
     H: SplitServicePort + Send + Sync,
     J: JudgeServicePort + Send + Sync,
-    A: InternServicePort + Send + Sync,
+    A: StepInternServicePort + Send + Sync,
     L: LogicalProgramServicePort + Send + Sync,
 {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
@@ -547,7 +547,7 @@ impl From<PreparedLogical<'_>> for StepNodes {
     }
 }
 
-impl<T> From<Option<T>> for Resolution<T> {
+impl<T> From<Option<T>> for SchemaResolution<T> {
     fn from(value: Option<T>) -> Self {
         match value {
             Some(item) => Self::Resolved(item),
@@ -555,11 +555,11 @@ impl<T> From<Option<T>> for Resolution<T> {
         }
     }
 }
-impl<T> From<Resolution<T>> for Option<T> {
-    fn from(value: Resolution<T>) -> Self {
+impl<T> From<SchemaResolution<T>> for Option<T> {
+    fn from(value: SchemaResolution<T>) -> Self {
         match value {
-            Resolution::Resolved(item) => Some(item),
-            Resolution::Unresolved => None,
+            SchemaResolution::Resolved(item) => Some(item),
+            SchemaResolution::Unresolved => None,
         }
     }
 }

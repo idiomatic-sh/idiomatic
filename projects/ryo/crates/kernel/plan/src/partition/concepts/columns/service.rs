@@ -1,7 +1,7 @@
 //! Shared column lookup, step indexing, and select expression resolution helpers.
 
 use super::interface::ColumnsServicePort;
-use crate::lower::types::Resolution;
+use crate::lower::types::SchemaResolution;
 
 use crate::expansion::types::RuleEmit;
 use crate::expansion::types::Steps;
@@ -65,7 +65,7 @@ impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
         &self,
         step_shape: &'v Shape,
         col: ColumnNumber,
-    ) -> Resolution<&'v ShapeColumn> {
+    ) -> SchemaResolution<&'v ShapeColumn> {
         shape_column(step_shape, col).into()
     }
     fn step_inputs_of<'v>(&self, steps: &'v Steps, step: StepNumber) -> &'v [StepNumber] {
@@ -88,7 +88,7 @@ impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
         steps: &Steps,
         select: &SelectArguments,
         term: &PlanExpression,
-    ) -> Resolution<EqualityPair> {
+    ) -> SchemaResolution<EqualityPair> {
         equality_columns(steps, select, term).into()
     }
     fn symbol_literal_equality(
@@ -97,7 +97,7 @@ impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
         select: &SelectArguments,
         term: &PlanExpression,
         target: Count,
-    ) -> Resolution<CrossingKey> {
+    ) -> SchemaResolution<CrossingKey> {
         symbol_literal_equality(steps, select, term, target).into()
     }
     fn select_output_column(
@@ -105,7 +105,7 @@ impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
         steps: &Steps,
         select: &SelectArguments,
         col: ColumnNumber,
-    ) -> Resolution<ResolvedColumn> {
+    ) -> SchemaResolution<ResolvedColumn> {
         select_output_column(steps, select, col).into()
     }
     fn resolve_select_column(
@@ -113,7 +113,7 @@ impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
         steps: &Steps,
         select: &SelectArguments,
         col_ref: &ExpressionColumn,
-    ) -> Resolution<ResolvedColumn> {
+    ) -> SchemaResolution<ResolvedColumn> {
         resolve_select_column(steps, select, col_ref).into()
     }
     fn same_column_names(&self, left: &Shape, right: &Shape) -> ShapeMatch {
@@ -123,10 +123,14 @@ impl<I: Instruments> ColumnsServicePort for ColumnsService<I> {
         &self,
         step_shape: &Shape,
         name: NameText<'_>,
-    ) -> Resolution<ColumnNumber> {
+    ) -> SchemaResolution<ColumnNumber> {
         find_column_index(step_shape, name).into()
     }
-    fn find_column_kind(&self, step_shape: &Shape, name: NameText<'_>) -> Resolution<CellKind> {
+    fn find_column_kind(
+        &self,
+        step_shape: &Shape,
+        name: NameText<'_>,
+    ) -> SchemaResolution<CellKind> {
         find_column_kind(step_shape, name).into()
     }
 
