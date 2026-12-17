@@ -6,12 +6,30 @@ use crate::project_fixture::DemoLanguagePort;
 use crate::recorder::PointLog;
 use crate::rule_builder::project_cols;
 use crate::scan_builder::DemoHost;
-use crate::subject::{
-    AnswerWord, BindingPlace, ClosedPopulations, ClosedRule, CrossFileAnswers, CrossFileError,
-    CrossFileRequest, CrossFileRun, CrossFileServicePort, FileBytes, FileRefusal, Handovers,
-    ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot, RequestFile, RequestPlace,
-    RowKeeping, RuleAnswer, ScanBinding, SerialSpread,
-};
+use ryo_engine::answers::interface::AnswersServicePort as _;
+use ryo_engine::answers::types::AnswerWord;
+use ryo_engine::cross_file::errors::CrossFileError;
+use ryo_engine::cross_file::interface::CrossFileServicePort;
+use ryo_engine::cross_file::interface::PopulationReachServicePort as _;
+use ryo_engine::cross_file::types::ClosedPopulations;
+use ryo_engine::cross_file::types::ClosedRule;
+use ryo_engine::cross_file::types::CrossFileAnswers;
+use ryo_engine::cross_file::types::CrossFileRequest;
+use ryo_engine::cross_file::types::CrossFileRun;
+use ryo_engine::cross_file::types::Handovers;
+use ryo_engine::cross_file::types::ProjectAuthority;
+use ryo_engine::cross_file::types::ProjectInputs;
+use ryo_engine::cross_file::types::ProjectReach;
+use ryo_engine::cross_file::types::ProjectRoot;
+use ryo_engine::cross_file::types::RequestFile;
+use ryo_engine::scan::errors::FileRefusal;
+use ryo_engine::scan::types::BindingPlace;
+use ryo_engine::scan::types::FileBytes;
+use ryo_engine::scan::types::RequestPlace;
+use ryo_engine::scan::types::RowKeeping;
+use ryo_engine::scan::types::RuleAnswer;
+use ryo_engine::scan::types::ScanBinding;
+
 use crate::walk_fixture::DemoFileProject;
 use crate::{
     cross_file_fixture as cross, program_builder as plan, project_fixture as project,
@@ -19,13 +37,14 @@ use crate::{
 };
 use core::fmt::Debug;
 use instrumentation::Off;
-use ryo_engine::selection::interface::SelectionServicePort as _;
-use ryo_language::{
-    FilePath, GivenProjectInventory, ProjectSearchScope, RootPath, SourcePath,
-    ToolMessage as Message,
-};
-use ryo_operators::RuleOrdinal;
-use ryo_programs::Programs;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage as Message;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
@@ -45,12 +64,13 @@ where
         panic!("expected 2 cross-file rows, got {:?}", ans.rules[0].answer);
     };
     assert_eq!(rows.rows(), RowCount::from(2_usize));
-    let dict = words.read();
+    let decoder = ryo_engine::answers::factory::new(Off);
+    let dict = decoder.read(words);
     let mut pairs = Vec::new();
     for idx in 0_u32..2_u32 {
         let row = RowNumber::from(idx);
-        let path = dict.path(rows.cell(row, ColumnNumber::from(0_u32)));
-        let sym = dict.text(rows.cell(row, ColumnNumber::from(2_u32)));
+        let path = decoder.path(&dict, rows.cell(row, ColumnNumber::from(0_u32)));
+        let sym = decoder.text(&dict, rows.cell(row, ColumnNumber::from(2_u32)));
         pairs.push((path, sym));
     }
     pairs
@@ -104,8 +124,8 @@ fn one_recorder_observes_the_scan_tree_dictionary_and_handover() {
     let log = PointLog::default();
     let service = project::cross_file_service(
         DemoLanguagePort::healthy(),
-        SerialSpread::new(log.clone()),
-        ryo_engine::factory::new(log.clone()).budget(),
+        ryo_engine::spread::factory::new::<Store>(log.clone()),
+        ryo_engine::rule_budget::factory::new(log.clone()),
         log.clone(),
     );
     let programs = build_split_programs();
@@ -136,8 +156,8 @@ fn cross_file_scan_handover_worker_transfer_deterministic_order_and_points() {
     let log = PointLog::default();
     let svc = project::cross_file_service(
         DemoLanguagePort::healthy(),
-        SerialSpread::new(log.clone()),
-        ryo_engine::factory::new(log.clone()).budget(),
+        ryo_engine::spread::factory::new::<Store>(log.clone()),
+        ryo_engine::rule_budget::factory::new(log.clone()),
         log.clone(),
     );
     let programs = build_split_programs();
@@ -199,38 +219,38 @@ fn cross_file_scan_handover_worker_transfer_deterministic_order_and_points() {
             inventory: &inv,
             scope: &scope,
             given_inventory: &given,
-            observe: &obs,
         },
+        observe: &obs,
         rules: &closed_rules,
         inventory_files: &inv_files,
         files: &inv_files,
         hosted: &[],
     }];
 
-    let mut retained_rev = ClosedPopulations::new();
-    let ans_rev = svc
-        .cross_file(
-            CrossFileRun {
-                requests: &reqs,
-                bindings: &bindings,
-                registered_work: Count::from(1_usize),
-            },
-            Handovers(vec![hand_beta_rev, hand_alpha_rev]),
-            &mut retained_rev,
-        )
-        .expect("reverse handover order succeeds");
-    let mut retained_fwd = ClosedPopulations::new();
-    let ans_fwd = svc
-        .cross_file(
-            CrossFileRun {
-                requests: &reqs,
-                bindings: &bindings,
-                registered_work: Count::from(1_usize),
-            },
-            Handovers(vec![hand_alpha_fwd, hand_beta_fwd]),
-            &mut retained_fwd,
-        )
-        .expect("forward handover order succeeds");
+    let mut retained_rev = ClosedPopulations::default();
+    let ans_rev = project::run(
+        &svc,
+        CrossFileRun {
+            requests: &reqs,
+            bindings: &bindings,
+            registered_work: Count::from(1_usize),
+        },
+        Handovers(vec![hand_beta_rev, hand_alpha_rev]),
+        &mut retained_rev,
+    )
+    .expect("reverse handover order succeeds");
+    let mut retained_fwd = ClosedPopulations::default();
+    let ans_fwd = project::run(
+        &svc,
+        CrossFileRun {
+            requests: &reqs,
+            bindings: &bindings,
+            registered_work: Count::from(1_usize),
+        },
+        Handovers(vec![hand_alpha_fwd, hand_beta_fwd]),
+        &mut retained_fwd,
+    )
+    .expect("forward handover order succeeds");
     assert_eq!(
         extract_file_name_pairs(&ans_rev),
         extract_file_name_pairs(&ans_fwd),
@@ -251,22 +271,22 @@ fn check_receipt_budget_and_sharding(
     bad_port.corrupt_receipt = true;
     let bad_svc = project::cross_file_service(
         bad_port,
-        SerialSpread::new(Off),
-        ryo_engine::factory::new(Off).budget(),
+        ryo_engine::spread::factory::new::<Store>(Off),
+        ryo_engine::rule_budget::factory::new(Off),
         Off,
     );
-    let mut bad_retained = ClosedPopulations::new();
-    let bad_ans = bad_svc
-        .cross_file(
-            CrossFileRun {
-                requests: std::slice::from_ref(req),
-                bindings,
-                registered_work: Count::from(2_usize),
-            },
-            Handovers(Vec::new()),
-            &mut bad_retained,
-        )
-        .expect("corrupt receipt reports rule refusal");
+    let mut bad_retained = ClosedPopulations::default();
+    let bad_ans = project::run(
+        &bad_svc,
+        CrossFileRun {
+            requests: std::slice::from_ref(req),
+            bindings,
+            registered_work: Count::from(2_usize),
+        },
+        Handovers(Vec::new()),
+        &mut bad_retained,
+    )
+    .expect("corrupt receipt reports rule refusal");
     assert!(matches!(bad_ans.rules[0].answer, RuleAnswer::Refused(_)));
 
     let budgeted = project::cross_file_service(
@@ -278,17 +298,17 @@ fn check_receipt_budget_and_sharding(
         },
         Off,
     );
-    let b_ans = budgeted
-        .cross_file(
-            CrossFileRun {
-                requests: std::slice::from_ref(req),
-                bindings,
-                registered_work: Count::from(128_usize),
-            },
-            Handovers(Vec::new()),
-            retained,
-        )
-        .expect("budgeted sharded run succeeds");
+    let b_ans = project::run(
+        &budgeted,
+        CrossFileRun {
+            requests: std::slice::from_ref(req),
+            bindings,
+            registered_work: Count::from(128_usize),
+        },
+        Handovers(Vec::new()),
+        retained,
+    )
+    .expect("budgeted sharded run succeeds");
     assert_eq!(b_ans.rules[0].rule, RuleOrdinal::from(0_u32));
     assert_eq!(b_ans.rules[1].rule, RuleOrdinal::from(1_u32));
     assert!(matches!(
@@ -299,24 +319,24 @@ fn check_receipt_budget_and_sharding(
 
     let mem_err = project::cross_file_service(
         port,
-        SerialSpread::new(Off),
+        ryo_engine::spread::factory::new::<Store>(Off),
         SelectiveBudget {
             exceed_rule: None,
             read_error: Some(Message::from("rss unreadable".to_owned())),
         },
         Off,
     );
-    let err = mem_err
-        .cross_file(
-            CrossFileRun {
-                requests: std::slice::from_ref(req),
-                bindings,
-                registered_work: Count::from(2_usize),
-            },
-            Handovers(Vec::new()),
-            retained,
-        )
-        .err();
+    let err = project::run(
+        &mem_err,
+        CrossFileRun {
+            requests: std::slice::from_ref(req),
+            bindings,
+            registered_work: Count::from(2_usize),
+        },
+        Handovers(Vec::new()),
+        retained,
+    )
+    .err();
     assert_eq!(
         err,
         Some(CrossFileError::MemoryRead(Message::from(
@@ -342,8 +362,8 @@ fn cross_file_closed_populations_receipt_budget_sharding_and_repeat_memo() {
     let port = DemoLanguagePort::healthy();
     let svc = project::cross_file_service(
         port.clone(),
-        SerialSpread::new(log.clone()),
-        ryo_engine::factory::new(log.clone()).budget(),
+        ryo_engine::spread::factory::new::<Store>(log.clone()),
+        ryo_engine::rule_budget::factory::new(log.clone()),
         log.clone(),
     );
     let programs = build_project_pair_programs();
@@ -362,10 +382,11 @@ fn cross_file_closed_populations_receipt_budget_sharding_and_repeat_memo() {
         inventory: &inv,
         scope: &scope,
         given_inventory: &given,
-        observe: &obs,
     };
 
-    let refused_pop = svc.project_population(
+    let refused_pop = cross::population(
+        &svc,
+        &obs,
         &programs,
         &[RuleOrdinal::from(0_u32)],
         mk_inputs(ProjectRoot::Refused(Message::from("no root".to_owned()))),
@@ -407,24 +428,25 @@ fn cross_file_closed_populations_receipt_budget_sharding_and_repeat_memo() {
         programs: &programs,
         request: RequestPlace::from(place),
         inputs: mk_inputs(ProjectRoot::Usable),
+        observe: &obs,
         rules: &closed_pair,
         inventory_files: &inv_files,
         files: &inv_files,
         hosted: &[],
     };
     let dup_reqs = [mk_req(0_u32), mk_req(1_u32)];
-    let mut retained = ClosedPopulations::new();
-    let ans = svc
-        .cross_file(
-            CrossFileRun {
-                requests: &dup_reqs,
-                bindings: &bindings,
-                registered_work: Count::from(4_usize),
-            },
-            Handovers(Vec::new()),
-            &mut retained,
-        )
-        .expect("duplicate cross_file requests succeed");
+    let mut retained = ClosedPopulations::default();
+    let ans = project::run(
+        &svc,
+        CrossFileRun {
+            requests: &dup_reqs,
+            bindings: &bindings,
+            registered_work: Count::from(4_usize),
+        },
+        Handovers(Vec::new()),
+        &mut retained,
+    )
+    .expect("duplicate cross_file requests succeed");
     assert_eq!(ans.rules.len(), 4_usize);
     assert_eq!(port.call_count(), 1_usize);
     assert_eq!(ans.dependencies.len(), 2_usize);
@@ -448,7 +470,7 @@ fn run_single_project_request<C>(
     bindings: &[ScanBinding],
     retained: &mut ClosedPopulations<<C::Store as PackTables>::Packed>,
 ) where
-    C: CrossFileServicePort<Host = DemoHost>,
+    C: CrossFileServicePort,
     <C::Store as PackTables>::Packed: Debug,
 {
     let reqs = [CrossFileRequest {
@@ -461,24 +483,24 @@ fn run_single_project_request<C>(
             inventory: req.inputs.inventory,
             scope: req.inputs.scope,
             given_inventory: req.inputs.given_inventory,
-            observe: req.inputs.observe,
         },
+        observe: req.observe,
         rules: req.rules,
         inventory_files: req.inventory_files,
         files: req.files,
         hosted: req.hosted,
     }];
-    let _ans = svc
-        .cross_file(
-            CrossFileRun {
-                requests: &reqs,
-                bindings,
-                registered_work: Count::from(1_usize),
-            },
-            Handovers(Vec::new()),
-            retained,
-        )
-        .expect("single project cross_file request succeeds");
+    let _ans = project::run(
+        svc,
+        CrossFileRun {
+            requests: &reqs,
+            bindings,
+            registered_work: Count::from(1_usize),
+        },
+        Handovers(Vec::new()),
+        retained,
+    )
+    .expect("single project cross_file request succeeds");
 }
 
 #[test]
@@ -486,8 +508,8 @@ fn cross_file_seventy_distinct_populations_in_one_call_succeed_and_promote_lru()
     let port = DemoLanguagePort::healthy();
     let svc = project::cross_file_service(
         port.clone(),
-        SerialSpread::new(Off),
-        ryo_engine::factory::new(Off).budget(),
+        ryo_engine::spread::factory::new::<Store>(Off),
+        ryo_engine::rule_budget::factory::new(Off),
         Off,
     );
     let rule = plan::project_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "path", 0_u32, &[]);
@@ -531,8 +553,8 @@ fn cross_file_seventy_distinct_populations_in_one_call_succeed_and_promote_lru()
                 inventory: &inv,
                 scope: &scope,
                 given_inventory: &given,
-                observe: &obs,
             },
+            observe: &obs,
             rules: &closed_rules,
             inventory_files: &inv_files,
             files: &inv_files,
@@ -540,18 +562,18 @@ fn cross_file_seventy_distinct_populations_in_one_call_succeed_and_promote_lru()
         })
         .collect();
 
-    let mut retained = ClosedPopulations::new();
-    let ans = svc
-        .cross_file(
-            CrossFileRun {
-                requests: &reqs,
-                bindings: &bindings,
-                registered_work: Count::from(reqs.len()),
-            },
-            Handovers(Vec::new()),
-            &mut retained,
-        )
-        .expect("70 distinct populations in one cross_file call must succeed");
+    let mut retained = ClosedPopulations::default();
+    let ans = project::run(
+        &svc,
+        CrossFileRun {
+            requests: &reqs,
+            bindings: &bindings,
+            registered_work: Count::from(reqs.len()),
+        },
+        Handovers(Vec::new()),
+        &mut retained,
+    )
+    .expect("70 distinct populations in one cross_file call must succeed");
 
     assert_eq!(ans.rules.len(), 70_usize);
     assert_eq!(port.call_count(), 70_usize);
@@ -598,7 +620,8 @@ where
         panic!("expected ModuleIdentity rows, got {answer:?}");
     };
     let row_count = usize::from(rows.rows());
-    let dict = words.read();
+    let decoder = ryo_engine::answers::factory::new(Off);
+    let dict = decoder.read(words);
     let mut decoded = Vec::with_capacity(row_count);
     for idx in 0_usize..row_count {
         let row = RowNumber::from(u32::try_from(idx).expect("row fits u32"));
@@ -607,18 +630,24 @@ where
             AnswerWord::Unknown => panic!("{label} on row {idx} must not be NULL/Unknown"),
         };
         decoded.push((
-            unwrap_known(dict.path(rows.cell(row, ColumnNumber::from(0_u32))), "file"),
-            unwrap_known(dict.text(rows.cell(row, ColumnNumber::from(1_u32))), "path"),
             unwrap_known(
-                dict.text(rows.cell(row, ColumnNumber::from(2_u32))),
+                decoder.path(&dict, rows.cell(row, ColumnNumber::from(0_u32))),
+                "file",
+            ),
+            unwrap_known(
+                decoder.text(&dict, rows.cell(row, ColumnNumber::from(1_u32))),
+                "path",
+            ),
+            unwrap_known(
+                decoder.text(&dict, rows.cell(row, ColumnNumber::from(2_u32))),
                 "module_name",
             ),
             unwrap_known(
-                dict.text(rows.cell(row, ColumnNumber::from(3_u32))),
+                decoder.text(&dict, rows.cell(row, ColumnNumber::from(3_u32))),
                 "package_name",
             ),
             unwrap_known(
-                dict.text(rows.cell(row, ColumnNumber::from(4_u32))),
+                decoder.text(&dict, rows.cell(row, ColumnNumber::from(4_u32))),
                 "package_root_name",
             ),
         ));
@@ -632,8 +661,8 @@ fn cross_file_empty_handovers_decodes_project_symbol_text_without_null_collision
     let port = DemoLanguagePort::healthy();
     let svc = project::cross_file_service(
         port,
-        SerialSpread::new(Off),
-        ryo_engine::factory::new(Off).budget(),
+        ryo_engine::spread::factory::new::<Store>(Off),
+        ryo_engine::rule_budget::factory::new(Off),
         Off,
     );
     let rule = plan::project_planned_rule(0_u32, vec![base(0_u32)], 0_usize, "file", 0_u32, &[]);
@@ -680,25 +709,25 @@ fn cross_file_empty_handovers_decodes_project_symbol_text_without_null_collision
             inventory: &inv,
             scope: &scope,
             given_inventory: &given,
-            observe: &obs,
         },
+        observe: &obs,
         rules: &closed_rules,
         inventory_files: &inv_files,
         files: &inv_files,
         hosted: &[],
     }];
-    let mut retained = ClosedPopulations::new();
-    let ans = svc
-        .cross_file(
-            CrossFileRun {
-                requests: &reqs,
-                bindings: &bindings,
-                registered_work: Count::from(1_usize),
-            },
-            Handovers(Vec::new()),
-            &mut retained,
-        )
-        .expect("empty handovers cross_file succeeds");
+    let mut retained = ClosedPopulations::default();
+    let ans = project::run(
+        &svc,
+        CrossFileRun {
+            requests: &reqs,
+            bindings: &bindings,
+            registered_work: Count::from(1_usize),
+        },
+        Handovers(Vec::new()),
+        &mut retained,
+    )
+    .expect("empty handovers cross_file succeeds");
 
     let decoded = decode_module_identity_rows(&ans.rules[0].answer);
     assert_eq!(

@@ -1,23 +1,55 @@
 //! Contract-only cross-file doubles: `TwoShardSpread`, `SelectiveBudget`, and `scan_file_into_handover`.
 use crate::fake_store::Store;
 use crate::scan_builder::{DemoHost, DemoProjectTables};
-use crate::subject::{
-    AbsentWord, BindingPlace, BudgetCheck, CrossFileError, CrossFileJobs, CrossFileServicePort,
-    CrossFileSpread, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
-    FileLanguage, FileRead, Handover, JobAnswers, JobRules, ProjectNotes, RequestPlace, RowKeeping,
-    ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanServicePort as _, ScanTarget,
-    ScanWorkers as _, ScreenRequirements, SelectionNumber, ShardCount, ShardOrdinal, SyntaxGate,
-    WorkerState as _,
-};
+use ryo_engine::cross_file::errors::CrossFileError;
+use ryo_engine::cross_file::interface::CrossFileServicePort;
+use ryo_engine::cross_file::interface::ProjectSessionServicePort as _;
+use ryo_engine::cross_file::types::Handover;
+use ryo_engine::cross_file::types::ProjectInputs;
+use ryo_engine::cross_file::types::ShardCount;
+use ryo_engine::cross_file::types::ShardOrdinal;
+use ryo_engine::rule_budget::types::BudgetCheck;
+use ryo_engine::scan::interface::ScanWorkersServicePort as _;
+use ryo_engine::scan::interface::WorkerStateServicePort as _;
+use ryo_engine::scan::types::AbsentWord;
+use ryo_engine::scan::types::BindingPlace;
+use ryo_engine::scan::types::EnabledRule;
+use ryo_engine::scan::types::EnabledRules;
+use ryo_engine::scan::types::ExecutablePermission;
+use ryo_engine::scan::types::FileAnswers;
+use ryo_engine::scan::types::FileBytes;
+use ryo_engine::scan::types::FileLanguage;
+use ryo_engine::scan::types::FileRead;
+use ryo_engine::scan::types::JobRules;
+use ryo_engine::scan::types::ProjectNotes;
+use ryo_engine::scan::types::RequestPlace;
+use ryo_engine::scan::types::RowKeeping;
+use ryo_engine::scan::types::ScanFile;
+use ryo_engine::scan::types::ScanInputs;
+use ryo_engine::scan::types::ScanLanguage;
+use ryo_engine::scan::types::ScanLoad;
+use ryo_engine::scan::types::ScanTarget;
+use ryo_engine::scan::types::SelectionNumber;
+use ryo_engine::scan::types::SyntaxGate;
+use ryo_engine::screen::types::ScreenRequirements;
+use ryo_engine::spread::interface::DispatchServicePort;
+use ryo_engine::spread::interface::SpreadServicePort as CrossFileSpread;
+use ryo_engine::spread::types::CrossFileJobs;
+use ryo_engine::spread::types::JobAnswers;
+use ryo_programs::load::types::{ProgramAbsentWordView, ProgramSymbolsView};
+
 use crate::walk_fixture::DemoFileProject;
 use crate::{program_builder, scan_builder, screen_fixture, walk_fixture};
 use instrumentation::Instruments;
-use ryo_engine::cross_file::interface::RuleBudgetServicePort;
-use ryo_language::{
-    LanguageNaming, LanguageNumber, ProjectSearchScope, RootPath, SourcePath, ToolMessage,
-};
-use ryo_operators::RuleOrdinal;
-use ryo_programs::Programs;
+use ryo_engine::rule_budget::interface::RuleBudgetServicePort;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_table::table::types::Count;
@@ -31,17 +63,31 @@ const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TwoShardSpread;
 
+pub(crate) struct Pair<'a, R>(&'a TwoShardSpread, R);
+impl<'a, R> From<(&'a TwoShardSpread, R)> for Pair<'a, R> {
+    fn from((spread, runner): (&'a TwoShardSpread, R)) -> Self {
+        Self(spread, runner)
+    }
+}
 impl CrossFileSpread<CrossFileStore> for TwoShardSpread {
-    fn spread(
-        &self,
-        jobs: CrossFileJobs<
-            impl Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<CrossFileStore>, CrossFileError>
-            + Sync,
-        >,
-    ) -> Result<JobAnswers<CrossFileStore>, CrossFileError> {
-        let mut all = JobAnswers::new();
-        all.append(jobs.run_shard(ShardOrdinal::from(1_u32), ShardCount::from(2_u32))?);
-        all.append(jobs.run_shard(ShardOrdinal::from(0_u32), ShardCount::from(2_u32))?);
+    type Session<'a, R>
+        = Pair<'a, R>
+    where
+        R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<CrossFileStore>, CrossFileError>
+            + Sync
+            + 'a;
+    fn width(&self) -> ShardCount {
+        ShardCount::from(2_u32)
+    }
+}
+impl<R> DispatchServicePort<CrossFileStore> for Pair<'_, R>
+where
+    R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<CrossFileStore>, CrossFileError> + Sync,
+{
+    fn spread(self, _jobs: CrossFileJobs) -> Result<JobAnswers<CrossFileStore>, CrossFileError> {
+        let width = self.0.width();
+        let mut all = (self.1)(ShardOrdinal::from(1_u32), width)?;
+        all += (self.1)(ShardOrdinal::from(0_u32), width)?;
         Ok(all)
     }
 }
@@ -76,17 +122,18 @@ pub(crate) fn scan_file_into_handover<I>(
     bytes: &[u8],
 ) -> Handover<CrossFileStore>
 where
-    I: Instruments,
+    I: Instruments + 'static,
 {
     let scan_svc = scan_builder::scan_service(kit.clone());
     let reqs = ScreenRequirements::for_programs(programs);
-    let conn = walk_fixture::demo_connection("alpha", kit);
+    let conn = walk_fixture::demo_connection("alpha", kit.clone());
     let linked = program_builder::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
     let offers = [screen_fixture::available_offer(Relation::Function)];
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
+    let vocabulary = crate::graph::vocabulary(&conn, kit);
     let languages = [ScanLanguage {
-        connection: &conn,
+        vocabulary: &vocabulary,
         linked: &linked,
         screen: &screen_lang,
     }];
@@ -118,9 +165,9 @@ where
     let root = RootPath::from("/repo".to_owned());
     let projects: [DemoProjectTables; 0] = [];
     let mut answers = FileAnswers::default();
-    let absent = ryo_programs::absent_word(programs);
+    let absent = ProgramAbsentWordView::from(programs).0;
     let mut handover = svc.handover(
-        ryo_programs::symbols(programs),
+        ProgramSymbolsView::from(programs).0,
         AbsentWord::Known(absent),
         &[],
     );
@@ -132,34 +179,48 @@ where
     }];
     {
         let mut sink = svc.file(&mut handover);
-        scan_svc
-            .scan(
-                ScanFile {
-                    file: FileId::from(file_id),
-                    path: paths[usize::try_from(file_id).unwrap_or(0)],
-                    language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
-                    read: FileRead::Available {
-                        bytes: FileBytes::from(bytes),
-                        executable: ExecutablePermission::NotExecutable,
-                    },
-                    rules: EnabledRules {
-                        selection: SelectionNumber::from(0_u32),
-                        rules: &enabled,
-                    },
-                    naming: LanguageNaming::Detected,
-                    observe: &observe,
-                    project_tables: &projects,
-                    project: ProjectNotes::Unwanted,
-                    executable: Ok(ExecutablePermission::NotExecutable),
-                    root: &root,
+        crate::project_fixture::scan(
+            &scan_svc,
+            &mut scratch,
+            &mut sink,
+            &observe,
+            &projects,
+            ScanFile {
+                file: FileId::from(file_id),
+                path: paths[usize::try_from(file_id).unwrap_or(0)],
+                language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+                read: FileRead::Available {
+                    bytes: FileBytes::from(bytes),
+                    executable: ExecutablePermission::NotExecutable,
                 },
-                &mut scratch,
-                &mut answers,
-                &mut sink,
-            )
-            .status
-            .expect("scan into FileHandover succeeds");
+                rules: EnabledRules {
+                    selection: SelectionNumber::from(0_u32),
+                    rules: &enabled,
+                },
+                naming: LanguageNaming::Detected,
+                project: ProjectNotes::Unwanted,
+                executable: Ok(ExecutablePermission::NotExecutable),
+                root: &root,
+            },
+            &mut answers,
+        )
+        .status
+        .expect("scan into FileHandover succeeds");
     }
     scratch.close();
     handover
+}
+
+/// Exercise the public project-session contract against the selected observer.
+pub(crate) fn population<C>(
+    service: &C,
+    observe: &DemoFileProject,
+    programs: &Programs,
+    rules: &[RuleOrdinal],
+    inputs: ProjectInputs<'_>,
+) -> C::Population
+where
+    C: CrossFileServicePort,
+{
+    C::Project::from((service, observe)).project_population(programs, rules, inputs)
 }

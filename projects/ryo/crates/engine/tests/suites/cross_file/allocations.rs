@@ -3,31 +3,78 @@ use crate::fake_store::Store;
 use crate::program_builder::{base, col_glob_any, select_where};
 use crate::project_fixture::DemoLanguagePort;
 use crate::scan_builder::{DemoHost, DemoProjectTables};
-use crate::subject::{
-    AbsentWord, BindingPlace, ClosedPopulations, ClosedRule, CrossFileRequest, CrossFileRun,
-    CrossFileServicePort, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
-    FileLanguage, FileRead, Handover, Handovers, JobRules, ProjectAuthority, ProjectInputs,
-    ProjectNotes, ProjectRoot, RequestFile, RequestPlace, RowKeeping, ScanBinding, ScanFile,
-    ScanInputs, ScanLanguage, ScanLoad, ScanServicePort as _, ScanTarget, ScanWorkers as _,
-    ScreenRequirements, SelectionNumber, SerialSpread, SyntaxGate, WorkerState as _,
-};
+use ryo_engine::cross_file::interface::CrossFileServicePort;
+use ryo_engine::cross_file::types::ClosedPopulations;
+use ryo_engine::cross_file::types::ClosedRule;
+use ryo_engine::cross_file::types::CrossFileRequest;
+use ryo_engine::cross_file::types::CrossFileRun;
+use ryo_engine::cross_file::types::Handover;
+use ryo_engine::cross_file::types::Handovers;
+use ryo_engine::cross_file::types::ProjectAuthority;
+use ryo_engine::cross_file::types::ProjectInputs;
+use ryo_engine::cross_file::types::ProjectRoot;
+use ryo_engine::cross_file::types::RequestFile;
+use ryo_engine::scan::interface::ScanWorkersServicePort as _;
+use ryo_engine::scan::interface::WorkerStateServicePort as _;
+use ryo_engine::scan::types::AbsentWord;
+use ryo_engine::scan::types::BindingPlace;
+use ryo_engine::scan::types::EnabledRule;
+use ryo_engine::scan::types::EnabledRules;
+use ryo_engine::scan::types::ExecutablePermission;
+use ryo_engine::scan::types::FileAnswers;
+use ryo_engine::scan::types::FileBytes;
+use ryo_engine::scan::types::FileLanguage;
+use ryo_engine::scan::types::FileRead;
+use ryo_engine::scan::types::JobRules;
+use ryo_engine::scan::types::ProjectNotes;
+use ryo_engine::scan::types::RequestPlace;
+use ryo_engine::scan::types::RowKeeping;
+use ryo_engine::scan::types::ScanBinding;
+use ryo_engine::scan::types::ScanFile;
+use ryo_engine::scan::types::ScanInputs;
+use ryo_engine::scan::types::ScanLanguage;
+use ryo_engine::scan::types::ScanLoad;
+use ryo_engine::scan::types::ScanTarget;
+use ryo_engine::scan::types::SelectionNumber;
+use ryo_engine::scan::types::SyntaxGate;
+use ryo_engine::screen::types::ScreenRequirements;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_programs::load::types::ProgramParts;
+use ryo_programs::load::types::{ProgramAbsentWordView, ProgramSymbolsView};
+
 use crate::walk_fixture::DemoFileProject;
 use crate::{program_builder, project_fixture, scan_builder, screen_fixture, walk_fixture};
 use core::fmt::Debug;
 use instrumentation::Off;
-use ryo_engine::selection::interface::SelectionServicePort as _;
-use ryo_language::{
-    FilePath, GivenProjectInventory, LanguageNaming, LanguageNumber, ProjectSearchScope, RootPath,
-    SourcePath,
-};
-use ryo_operators::{
-    ColumnSet, Comparator, ExpressionColumn, FrontierPlace, InputNumber, LogicalNode,
-    PlanExpression, PlanInput, PlanInputList, PlanNodeId, Prepare as _, RowComparison, RuleOrdinal,
-    SourceAlias, StepNumber, StepScope, SubjectScope,
-};
-use ryo_plan::lower::types::{EmitSubject, Plan, PlanEmit, PlannedRule, RuleEmit};
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
+use ryo_operators::prepare::types::ColumnSet;
+use ryo_operators::prepare::types::FrontierPlace;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::SubjectScope;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::types::{EmitSubject, PlanEmit, RuleEmit};
+use ryo_plan::lower::types::{Plan, PlannedRule};
 use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut, RuleSlice};
-use ryo_programs::Programs;
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -51,27 +98,27 @@ fn measure_cross_file<C>(
     retained: &mut ClosedPopulations<<C::Store as PackTables>::Packed>,
 ) -> u64
 where
-    C: CrossFileServicePort<Host = DemoHost>,
+    C: CrossFileServicePort,
     <C::Store as PackTables>::Packed: Debug,
 {
     let mut handover = svc.handover(
-        ryo_programs::symbols(programs),
-        AbsentWord::Known(ryo_programs::absent_word(programs)),
+        ProgramSymbolsView::from(programs).0,
+        AbsentWord::Known(ProgramAbsentWordView::from(programs).0),
         &[],
     );
     let before = crate::blocks();
     svc.receive(&mut handover);
-    let ans = svc
-        .cross_file(
-            CrossFileRun {
-                requests: reqs,
-                bindings,
-                registered_work: Count::from(reqs.len()),
-            },
-            Handovers(vec![handover]),
-            retained,
-        )
-        .expect("cross_file ok");
+    let ans = project_fixture::run(
+        svc,
+        CrossFileRun {
+            requests: reqs,
+            bindings,
+            registered_work: Count::from(reqs.len()),
+        },
+        Handovers(vec![handover]),
+        retained,
+    )
+    .expect("cross_file ok");
     let used = crate::blocks() - before;
     assert_eq!(ans.rules.len(), reqs.len());
     for entry in &ans.rules {
@@ -94,8 +141,8 @@ fn cross_file_repeat_memo_and_closed_population_hit_allocate_fewer_blocks_than_u
     let port = DemoLanguagePort::healthy();
     let svc = project_fixture::cross_file_service(
         port.clone(),
-        SerialSpread::new(Off),
-        ryo_engine::factory::new(Off).budget(),
+        ryo_engine::spread::factory::new::<Store>(Off),
+        ryo_engine::rule_budget::factory::new(Off),
         Off,
     );
     let rule0 = program_builder::project_planned_rule(
@@ -146,8 +193,8 @@ fn cross_file_repeat_memo_and_closed_population_hit_allocate_fewer_blocks_than_u
             inventory: &inv,
             scope: &scope,
             given_inventory: &given,
-            observe: &obs,
         },
+        observe: &obs,
         rules: &closed_rules,
         inventory_files: &inv_files,
         files: &inv_files,
@@ -156,7 +203,7 @@ fn cross_file_repeat_memo_and_closed_population_hit_allocate_fewer_blocks_than_u
 
     let single_req = [mk_req(0_u32)];
     let dup_reqs = [mk_req(0_u32), mk_req(1_u32)];
-    let mut retained = ClosedPopulations::new();
+    let mut retained = ClosedPopulations::default();
 
     let cold_blocks = measure_cross_file(&svc, &programs, &single_req, &bindings, &mut retained);
     let live_before_warm = crate::live_bytes();
@@ -224,18 +271,19 @@ fn build_split_select_programs() -> Programs {
         scopes,
     };
     let relations = [program_builder::catalog_plan_relation(Relation::Function)];
-    let dict_service = ryo_symbols::factory::new(Off);
+    let dict_service = crate::workers::dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
     let kind_words = program_builder::intern_kind_words(&mut dict, &KIND_NAMES);
-    let mut logical = ryo_operators::logical_program();
+    let ops = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     let frontier = PlanInput::Frontier(FrontierPlace {
         rule: RuleOrdinal::from(0_u32),
         input: InputNumber::from(0_usize),
     });
-    ryo_operators::input(&mut logical, frontier, fn_shape);
+    ops.input(&mut logical, frontier, fn_shape);
     let base_in = [frontier];
-    let _n0 = ryo_operators::node(
+    let _n0 = ops.node(
         &mut logical,
         LogicalNode {
             call: &steps[0],
@@ -244,7 +292,7 @@ fn build_split_select_programs() -> Programs {
         },
     );
     let sel_in = [frontier];
-    let n1 = ryo_operators::node(
+    let n1 = ops.node(
         &mut logical,
         LogicalNode {
             call: &steps[1],
@@ -252,7 +300,7 @@ fn build_split_select_programs() -> Programs {
             scope: StepScope::CrossFile,
         },
     );
-    ryo_operators::emit(
+    ops.emit(
         &mut logical,
         RuleOrdinal::from(0_u32),
         PlanNodeId::from(u32::from(n1)),
@@ -276,7 +324,12 @@ fn build_split_select_programs() -> Programs {
         StepScope::CrossFile,
     );
     let frozen = dict_service.freeze(dict);
-    ryo_programs::programs(frozen, absent, vec![plan], vec![entry])
+    Programs::from(ProgramParts {
+        symbols: frozen,
+        absent,
+        catalogs: vec![plan],
+        rules: vec![entry],
+    })
 }
 
 fn scan_rows_into_handover(
@@ -294,8 +347,9 @@ fn scan_rows_into_handover(
     let offers = [screen_fixture::available_offer(Relation::Function)];
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
+    let vocabulary = crate::graph::vocabulary(&conn, Off);
     let languages = [ScanLanguage {
-        connection: &conn,
+        vocabulary: &vocabulary,
         linked: &linked,
         screen: &screen_lang,
     }];
@@ -328,9 +382,9 @@ fn scan_rows_into_handover(
     let root = RootPath::from("/repo".to_owned());
     let projects: [DemoProjectTables; 0] = [];
     let mut answers = FileAnswers::default();
-    let absent = ryo_programs::absent_word(programs);
+    let absent = ProgramAbsentWordView::from(programs).0;
     let mut handover = svc.handover(
-        ryo_programs::symbols(programs),
+        ProgramSymbolsView::from(programs).0,
         AbsentWord::Known(absent),
         &[],
     );
@@ -342,33 +396,33 @@ fn scan_rows_into_handover(
     }];
     {
         let mut sink = svc.file(&mut handover);
-        scan_svc
-            .scan(
-                ScanFile {
-                    file: FileId::from(0_u32),
-                    path,
-                    language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
-                    read: FileRead::Available {
-                        bytes: FileBytes::from(bytes),
-                        executable: ExecutablePermission::NotExecutable,
-                    },
-                    rules: EnabledRules {
-                        selection: SelectionNumber::from(0_u32),
-                        rules: &enabled,
-                    },
-                    naming: LanguageNaming::Detected,
-                    observe: &observe,
-                    project_tables: &projects,
-                    project: ProjectNotes::Unwanted,
-                    executable: Ok(ExecutablePermission::NotExecutable),
-                    root: &root,
+        project_fixture::scan(
+            &scan_svc,
+            &mut scratch,
+            &mut sink,
+            &observe,
+            &projects,
+            ScanFile {
+                file: FileId::from(0_u32),
+                path,
+                language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+                read: FileRead::Available {
+                    bytes: FileBytes::from(bytes),
+                    executable: ExecutablePermission::NotExecutable,
                 },
-                &mut scratch,
-                &mut answers,
-                &mut sink,
-            )
-            .status
-            .expect("scan into handover ok");
+                rules: EnabledRules {
+                    selection: SelectionNumber::from(0_u32),
+                    rules: &enabled,
+                },
+                naming: LanguageNaming::Detected,
+                project: ProjectNotes::Unwanted,
+                executable: Ok(ExecutablePermission::NotExecutable),
+                root: &root,
+            },
+            &mut answers,
+        )
+        .status
+        .expect("scan into handover ok");
     }
     scratch.close();
     handover
@@ -403,8 +457,8 @@ fn cross_file_carried_population_allocations_do_not_scale_with_row_count_across_
     let programs = build_split_select_programs();
     let svc = project_fixture::cross_file_service(
         DemoLanguagePort::healthy(),
-        SerialSpread::new(Off),
-        ryo_engine::factory::new(Off).budget(),
+        ryo_engine::spread::factory::new::<Store>(Off),
+        ryo_engine::rule_budget::factory::new(Off),
         Off,
     );
     let path = SourcePath::from("src/carry.ext");
@@ -442,27 +496,27 @@ fn cross_file_carried_population_allocations_do_not_scale_with_row_count_across_
                 inventory: &inv,
                 scope: &scope,
                 given_inventory: &given,
-                observe: &obs,
             },
+            observe: &obs,
             rules: &closed,
             inventory_files: &req_files,
             files: &req_files,
             hosted: &[],
         }];
-        let mut retained = ClosedPopulations::new();
+        let mut retained = ClosedPopulations::default();
         let before = crate::blocks();
         svc.receive(&mut handover);
-        let ans = svc
-            .cross_file(
-                CrossFileRun {
-                    requests: &reqs,
-                    bindings: &bindings,
-                    registered_work: Count::from(1_usize),
-                },
-                Handovers(vec![handover]),
-                &mut retained,
-            )
-            .expect("cross_file carry eval ok");
+        let ans = project_fixture::run(
+            &svc,
+            CrossFileRun {
+                requests: &reqs,
+                bindings: &bindings,
+                registered_work: Count::from(1_usize),
+            },
+            Handovers(vec![handover]),
+            &mut retained,
+        )
+        .expect("cross_file carry eval ok");
         let used = crate::blocks() - before;
         scan_builder::assert_rows(&ans.rules[0].answer, 1_usize, "1 matching carried fn_000");
         drop(ans);
@@ -501,8 +555,8 @@ fn measure_project_relation_hit_blocks(
             rows_per_file: row_count,
             ..DemoLanguagePort::healthy()
         },
-        SerialSpread::new(Off),
-        ryo_engine::factory::new(Off).budget(),
+        ryo_engine::spread::factory::new::<Store>(Off),
+        ryo_engine::rule_budget::factory::new(Off),
         Off,
     );
     let root = RootPath::from(root_name.to_owned());
@@ -532,38 +586,38 @@ fn measure_project_relation_hit_blocks(
             inventory: &inv,
             scope: &scope,
             given_inventory: &given,
-            observe: &obs,
         },
+        observe: &obs,
         rules: &closed_rules,
         inventory_files: &inv_files,
         files: &inv_files,
         hosted: &[],
     }];
-    let mut retained = ClosedPopulations::new();
-    let _cold = svc
-        .cross_file(
-            CrossFileRun {
-                requests: &reqs,
-                bindings: &bindings,
-                registered_work: Count::from(1_usize),
-            },
-            Handovers(Vec::new()),
-            &mut retained,
-        )
-        .expect("cold project cross_file ok");
+    let mut retained = ClosedPopulations::default();
+    let _cold = project_fixture::run(
+        &svc,
+        CrossFileRun {
+            requests: &reqs,
+            bindings: &bindings,
+            registered_work: Count::from(1_usize),
+        },
+        Handovers(Vec::new()),
+        &mut retained,
+    )
+    .expect("cold project cross_file ok");
     let before = crate::blocks();
     let live_before = crate::live_bytes();
-    let ans = svc
-        .cross_file(
-            CrossFileRun {
-                requests: &reqs,
-                bindings: &bindings,
-                registered_work: Count::from(1_usize),
-            },
-            Handovers(Vec::new()),
-            &mut retained,
-        )
-        .expect("warm project cross_file ok");
+    let ans = project_fixture::run(
+        &svc,
+        CrossFileRun {
+            requests: &reqs,
+            bindings: &bindings,
+            registered_work: Count::from(1_usize),
+        },
+        Handovers(Vec::new()),
+        &mut retained,
+    )
+    .expect("warm project cross_file ok");
     let used = crate::blocks() - before;
     scan_builder::assert_rows(&ans.rules[0].answer, 1_usize, "1 matching FilePackage row");
     drop(ans);

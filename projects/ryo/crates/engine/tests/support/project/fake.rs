@@ -1,32 +1,60 @@
 //! Shared `LanguagePort`, `MissingContribution`, and `CrossFileService` doubles.
 use crate::fake_store::Store;
 use crate::scan_builder::DemoHost;
-use crate::subject::selection::interface::SelectionServicePort as _;
-use crate::subject::{
-    CrossFileEnv, CrossFileParts, CrossFileServicePort, CrossFileSpread, MissingContribution,
+use crate::walk_fixture::DemoFileProject;
+use ryo_engine::cross_file::concepts::evaluate::types::EvaluationServices;
+use ryo_engine::cross_file::concepts::{
+    carry, evaluate, framing, joined, last_reader, packing, population, project_collect,
+    project_writing, readiness, repeats,
 };
-use instrumentation::{Instruments, Off};
-use ryo_engine::completeness::types::CompletenessInputs;
-use ryo_engine::cross_file::interface::RuleBudgetServicePort;
-use ryo_engine::{CompletenessParts, PopulationParts, ProjectSourceParts};
-use ryo_language::{
-    ByteSlice, DependencyFingerprint, EntryObservation, FilePath, LanguageConnection,
-    LanguageError, LanguagePort, LinkedNames, ManifestReading, ObservedEntryState, ProjectAnswer,
-    ProjectDependency, ProjectDependencyState, ProjectEntries, ProjectFileRows, ProjectToRead,
-    RootPath, SymbolTable as _, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
+use ryo_engine::cross_file::errors::CrossFileError;
+use ryo_engine::cross_file::interface::CrossFileServicePort;
+use ryo_engine::cross_file::interface::CrossFileSessionServicePort as _;
+use ryo_engine::cross_file::types::CrossFileWorkers;
+use ryo_engine::cross_file::types::{ClosedPopulations, CrossFileAnswers, CrossFileRun, Handovers};
+use ryo_engine::missing::interface::MissingServicePort as MissingContribution;
+use ryo_engine::scan::interface::{
+    CrossFileSinkServicePort, ScanServicePort, ScanSessionServicePort as _,
 };
-use ryo_operators::prefix::interface::PrefixServicePort;
-use ryo_operators::worker::interface::WorkerServicePort as _;
-use ryo_operators::{
-    CompareService, FunctionItems, KernelsService, OperatorCatalogService, OperatorItems,
-    RunService, StopsService,
-};
-use ryo_relations::catalog::types::{FilePackageRow, ModuleIdentityRow, Relation};
+use ryo_engine::scan::types::ScanFile;
+use ryo_engine::scan::types::{FileAnswers, ScanResult};
+use ryo_engine::spread::interface::SpreadServicePort as CrossFileSpread;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_table::pack_tables::interface::PackTablesServicePort;
+
+use instrumentation::Instruments;
+use ryo_engine::completeness::types::CompletenessParts;
+use ryo_engine::cross_file::concepts::population::types::PopulationParts;
+use ryo_engine::cross_file::concepts::population::types::ProjectSourceParts;
+use ryo_engine::rule_budget::interface::RuleBudgetServicePort;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::DependencyFingerprint;
+use ryo_language::author::types::EntryObservation;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ObservedEntryState;
+use ryo_language::author::types::ProjectDependency;
+use ryo_language::author::types::ProjectDependencyState;
+use ryo_language::author::types::ProjectEntries;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
+use ryo_language::connection::concepts::language_port::types::ManifestReading;
+use ryo_language::connection::concepts::language_port::types::ProjectAnswer;
+use ryo_language::connection::concepts::language_port::types::ProjectToRead;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::vocabulary::types::LinkedNames;
+use ryo_language::connection::concepts::vocabulary::types::UnknownReasons;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_relations::catalog::schema::{FilePackageRow, ModuleIdentityRow};
+use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::KindVocabularies;
-use ryo_relations::row_writer::interface::Rows;
-use ryo_relations::{CatalogService, DescriptionService};
-use ryo_symbols::intern::interface::InternServicePort;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_table::table::types::NameText;
 use ryo_tree::trees::interface::TreesServicePort;
 use std::marker::PhantomData;
@@ -35,9 +63,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 type ProjectStore = Store;
 type ProjectStores = Store;
-type ProjectRun<Prefix, O> =
-    RunService<KernelsService<CompareService<Off>, Off, O>, StopsService<Off, Prefix>, Off>;
-
 /// Configurable `LanguagePort` double counting `project()` calls and emitting `FilePackageRow`s.
 #[derive(Clone)]
 pub(crate) struct DemoLanguagePort {
@@ -63,12 +88,25 @@ impl DemoLanguagePort {
 }
 
 /// Worker-typed view of a shared project fixture.
-pub(crate) struct DemoWorkerLanguage<I>(DemoLanguagePort, PhantomData<I>);
+pub(crate) struct DemoWorkerLanguage<I, W, P, S>(
+    DemoLanguagePort,
+    PhantomData<I>,
+    [LanguageConnection<W, P>; 0],
+    Arc<S>,
+);
 
-impl<I: Instruments> LanguagePort for DemoWorkerLanguage<I> {
+impl<
+    I: Instruments,
+    W: WalkEngineServicePort,
+    P: LinkedServicePort,
+    S: SymbolTableServicePort + Send + Sync,
+> LanguagePort for DemoWorkerLanguage<I, W, P, S>
+{
+    type Walk = W;
+    type Project = P;
     type Instruments = I;
-    fn connections(&self) -> &[LanguageConnection] {
-        &[]
+    fn connections(&self) -> &[LanguageConnection<W, P>] {
+        &self.2
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
         KindVocabularies(Vec::new())
@@ -127,22 +165,20 @@ impl<I: Instruments> LanguagePort for DemoWorkerLanguage<I> {
                     .next()
                     .unwrap_or(file_path.as_ref());
                 let dotted = format!("pkg.{stem}");
-                let path_sym = SymbolTableService.intern_derived(
+                let path_sym = self.3.intern_derived(
                     symbols,
                     ByteSlice::default(),
                     NameText::from(dotted.as_str()),
                 );
-                let mod_sym = SymbolTableService.intern_derived(
-                    symbols,
-                    ByteSlice::default(),
-                    NameText::from(stem),
-                );
-                let pkg_sym = SymbolTableService.intern_derived(
+                let mod_sym =
+                    self.3
+                        .intern_derived(symbols, ByteSlice::default(), NameText::from(stem));
+                let pkg_sym = self.3.intern_derived(
                     symbols,
                     ByteSlice::default(),
                     NameText::from("demo_pkg"),
                 );
-                let root_sym = SymbolTableService.intern_derived(
+                let root_sym = self.3.intern_derived(
                     symbols,
                     ByteSlice::default(),
                     NameText::from("demo_root"),
@@ -165,7 +201,7 @@ impl<I: Instruments> LanguagePort for DemoWorkerLanguage<I> {
                 state: ObservedEntryState::Missing,
             }]
         } else {
-            project.observed_entries.as_slice().to_vec()
+            project.observed_entries.as_ref().to_vec()
         };
         Ok(ProjectAnswer {
             refused: Vec::new(),
@@ -198,98 +234,166 @@ impl MissingContribution for DemoMissing {
     }
 }
 
-/// Concrete `CrossFileEnv` generic over spread, budget, and instruments.
-pub(crate) struct DemoCrossFileEnv<Prefix, Sp, B, I, D, O, T>(
-    PhantomData<(Prefix, Sp, B, I, D, O, T)>,
-);
-
-impl<
-    T: TreesServicePort,
-    Sp,
-    B,
-    I,
-    D: InternServicePort<Instruments = I>,
-    O: InternServicePort<Instruments = Off>,
-    Prefix: PrefixServicePort,
-> CrossFileEnv for DemoCrossFileEnv<Prefix, Sp, B, I, D, O, T>
-where
-    Sp: CrossFileSpread<ProjectStore>,
-    B: RuleBudgetServicePort,
-    I: Instruments + Clone,
-{
-    type Language = DemoWorkerLanguage<I>;
-    type Stores = ProjectStores;
-    type Host = DemoHost;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Symbols = SymbolTableService;
-    type Projector = ryo_relations::factory::Relations<Self::Instruments>;
-    type Run = ProjectRun<Prefix, O>;
-    type Locate = T::Locate;
-    type Spread = Sp;
-    type Budget = B;
-    type Missing = DemoMissing;
-    type Instruments = I;
-    type Dictionaries = D;
-    type Trees = T;
-}
-
 /// Builds a full real `CrossFileService` wired to `port`, `spread`, `budget`, and `instruments`.
 pub(crate) fn cross_file_service<Sp, B, I>(
     port: DemoLanguagePort,
     spread: Sp,
     budget: B,
     instruments: I,
-) -> impl CrossFileServicePort<
-    Store = ProjectStore,
-    Stores = ProjectStores,
-    Host = DemoHost,
-    Instruments = I,
->
+) -> impl CrossFileServicePort<Store = ProjectStore, Stores = ProjectStores, Instruments = I>
 where
     Sp: CrossFileSpread<ProjectStore>,
     B: RuleBudgetServicePort,
     I: Instruments + Clone,
 {
+    let stores = Arc::new(Store::default());
+    let catalog = Arc::new(crate::graph::relations(instruments.clone()));
+    let symbols = Arc::new(ryo_language::author::concepts::symbol_table::factory::new(
+        crate::graph::terms(instruments.clone()),
+        instruments.clone(),
+    ));
+    let language = Arc::new(DemoWorkerLanguage(
+        port,
+        PhantomData::<I>,
+        empty_connections(crate::walk_fixture::demo_connection::<I>),
+        Arc::clone(&symbols),
+    ));
     let trees = crate::fake_store::trees(instruments.clone());
-    let prefix = ryo_operators::factory::new(instruments.clone(), trees.lookup().clone()).prefix();
-    crate::subject::factory::new({
-        let sources = ProjectSourceParts {
-            language: Arc::new(DemoWorkerLanguage(port, PhantomData)),
-            stores: Arc::new(Store::default()),
-            catalog: Arc::new(CatalogService),
-            symbols: Arc::new(SymbolTableService),
-            dictionaries: ryo_symbols::factory::new(instruments.clone()),
-            instruments,
-        };
-        CrossFileParts::<DemoCrossFileEnv<_, Sp, B, I, _, _, _>, _, _> {
-            locate: trees.locate(),
-            trees,
-            completeness: CompletenessParts {
-                runner: RunService::new(
-                    KernelsService::new(
-                        &OperatorCatalogService::new(OperatorItems::all(), Off),
-                        CompareService::new(FunctionItems::all(), Off),
-                        ryo_symbols::factory::new(Off),
-                        Off,
-                    ),
-                    StopsService::new(FunctionItems::all(), prefix, Off),
-                    Off,
-                ),
-                operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-                classifier: ryo_engine::factory::new(CompletenessInputs { instruments: Off })
-                    .completeness(),
+    let dictionaries = crate::workers::dictionaries(instruments.clone());
+    let writers = project_writing::factory::new(
+        Arc::clone(&catalog),
+        Arc::clone(&symbols),
+        dictionaries.clone(),
+        instruments.clone(),
+    );
+    let project_collect = project_collect::factory::new(
+        Arc::clone(&language),
+        DemoMissing,
+        instruments.clone(),
+        dictionaries.clone(),
+        writers,
+        catalog.form(),
+    );
+    let population = population::factory::new(
+        PopulationParts {
+            description: ryo_relations::description::factory::new(instruments.clone()),
+            projector: catalog.form(),
+            sources: ProjectSourceParts {
+                language,
+                stores: Arc::clone(&stores),
+                catalog: Arc::clone(&catalog),
+                symbols,
+                dictionaries: dictionaries.clone(),
             },
-            spread,
-            budget,
-            missing: DemoMissing,
-            population: ryo_engine::factory::new(PopulationParts {
-                description: DescriptionService,
-                projector: ryo_relations::factory::new(sources.instruments.clone()),
-                sources,
-            })
-            .population(),
-        }
-    })
-    .cross_file()
+        },
+        |parts, kit| {
+            project_writing::factory::new(
+                Arc::clone(&parts.catalog),
+                Arc::clone(&parts.symbols),
+                parts.dictionaries.clone(),
+                kit,
+            )
+        },
+        instruments.clone(),
+    );
+    let operators = Arc::new(crate::graph::operators(instruments.clone()));
+    let framing = || {
+        framing::factory::new(
+            Arc::clone(&catalog),
+            joined::factory::new(
+                Arc::clone(&catalog),
+                dictionaries.clone(),
+                instruments.clone(),
+            ),
+            readiness::factory::new(
+                Arc::clone(&catalog),
+                Arc::clone(&operators),
+                instruments.clone(),
+            ),
+            last_reader::factory::new(instruments.clone()),
+            ryo_engine::scan::concepts::file_relations::factory::new(
+                dictionaries.clone(),
+                crate::fake_store::table(instruments.clone()),
+                instruments.clone(),
+            ),
+            instruments.clone(),
+        )
+    };
+    let worker_kit = instruments.clone();
+    let evaluate = evaluate::factory::new(
+        EvaluationServices {
+            stores: Arc::clone(&stores),
+            answers: ryo_engine::answers::factory::new(instruments.clone()),
+            framing: framing(),
+            last_reader: last_reader::factory::new(instruments.clone()),
+            readiness: readiness::factory::new(
+                Arc::clone(&catalog),
+                Arc::clone(&operators),
+                instruments.clone(),
+            ),
+            repeats: repeats::factory::new(Arc::clone(&catalog), instruments.clone()),
+        },
+        CompletenessParts {
+            runner: move |store| crate::workers::runner(store, worker_kit.clone()),
+            operators: Arc::clone(&operators),
+            classifier: ryo_engine::completeness::factory::new(instruments.clone()),
+        },
+        trees.locate(),
+        budget,
+        instruments.clone(),
+        dictionaries.clone(),
+        trees,
+    );
+    ryo_engine::cross_file::factory::new(
+        population,
+        CrossFileWorkers {
+            stores,
+            carry: carry::factory::new(
+                instruments.clone(),
+                dictionaries.clone(),
+                packing::factory::new(instruments.clone()),
+            ),
+            project_collect,
+            framing: framing(),
+            evaluate,
+            last_reader: last_reader::factory::new(instruments.clone()),
+        },
+        dictionaries,
+        spread,
+        instruments.clone(),
+    )
+}
+/// The provider is project-only. A factory supplies the type of the absent file engines.
+fn empty_connections<I, W, P>(
+    _: impl Fn(&str, I) -> LanguageConnection<W, P>,
+) -> [LanguageConnection<W, P>; 0] {
+    []
+}
+/// Serve one request with the selected coordinator and its retained cache.
+pub(crate) fn run<C>(
+    service: &C,
+    requests: CrossFileRun<'_, DemoHost, DemoFileProject>,
+    handed: Handovers<C::Store>,
+    retained: &mut ClosedPopulations<<C::Store as PackTablesServicePort>::Packed>,
+) -> Result<CrossFileAnswers<C::Store>, CrossFileError>
+where
+    C: CrossFileServicePort,
+{
+    C::Session::from((service, requests)).cross_file(handed, retained)
+}
+/// Bind a scan worker to one handover sink.
+pub(crate) fn scan<S, X>(
+    service: &S,
+    scratch: &mut S::Scratch<'_>,
+    sink: &mut X,
+    observe: &DemoFileProject,
+    projects: &[S::Project],
+    file: ScanFile<'_>,
+    answers: &mut FileAnswers<Store>,
+) -> ScanResult
+where
+    S: ScanServicePort<Store = Store>,
+    X: CrossFileSinkServicePort<Store, S::Instruments>,
+{
+    S::Session::from((service, projects, observe, sink, scratch)).scan(file, answers)
 }
