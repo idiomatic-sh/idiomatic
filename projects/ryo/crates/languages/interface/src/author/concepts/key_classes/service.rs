@@ -1,5 +1,5 @@
 //! Child-first classification with all-or-nothing publication.
-use super::interface::{KeyClassesServicePort, KeySessionsServicePort};
+use super::interface::{ClassifyServicePort, KeyClassesServicePort};
 use crate::author::concepts::keys::interface::KeysServicePort;
 use crate::author::concepts::keys::types::{KeyStep, RetainedKeyIndex, StructuralKeySlot};
 use ryo_table::table::types::Position;
@@ -35,33 +35,65 @@ impl<I: Instruments, K: KeysServicePort> KeyClassesService<I, K> {
         }
     }
 }
-impl<I: Instruments, K: KeysServicePort + Clone> KeySessionsServicePort
-    for KeyClassesService<I, K>
-{
-    fn bind<'a, Word, Builder>(
-        &'a self,
-        index: &'a mut RetainedKeyIndex<Position, Word>,
-        classes: &'a mut Vec<StructuralKeySlot>,
-        build: Builder,
-    ) -> impl KeyClassesServicePort + 'a
+impl<I: Instruments, K: KeysServicePort> KeyClassesServicePort for KeyClassesService<I, K> {
+    type Recorder = I;
+    type Keys = K;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    fn keys(&self) -> &K {
+        &self.keys
+    }
+    type Session<'a, Word, Builder>
+        = KeyClassesService<
+        &'a I,
+        &'a K,
+        &'a mut RetainedKeyIndex<Position, Word>,
+        &'a mut Vec<StructuralKeySlot>,
+        Builder,
+    >
     where
+        Self: 'a,
         Word: Clone + Eq + Hash + 'a,
         Builder: FnMut(Position, &mut RetainedKeyIndex<Position, Word>, &[StructuralKeySlot]) -> KeyStep
-            + 'a,
-    {
-        KeyClassesService {
-            instruments: self.instruments.clone(),
-            keys: self.keys.clone(),
+            + 'a;
+}
+impl<'a, S: KeyClassesServicePort, Word, B>
+    From<(
+        &'a S,
+        &'a mut RetainedKeyIndex<Position, Word>,
+        &'a mut Vec<StructuralKeySlot>,
+        B,
+    )>
+    for KeyClassesService<
+        &'a S::Recorder,
+        &'a S::Keys,
+        &'a mut RetainedKeyIndex<Position, Word>,
+        &'a mut Vec<StructuralKeySlot>,
+        B,
+    >
+{
+    fn from(
+        (owner, index, classes, build): (
+            &'a S,
+            &'a mut RetainedKeyIndex<Position, Word>,
+            &'a mut Vec<StructuralKeySlot>,
+            B,
+        ),
+    ) -> Self {
+        Self {
+            instruments: owner.instruments(),
+            keys: owner.keys(),
             index,
             classes,
             build,
         }
     }
 }
-impl<I, K, Word, B> KeyClassesServicePort
+impl<I, K, Word, B> ClassifyServicePort
     for KeyClassesService<
-        I,
-        K,
+        &I,
+        &K,
         &mut RetainedKeyIndex<Position, Word>,
         &mut Vec<StructuralKeySlot>,
         B,

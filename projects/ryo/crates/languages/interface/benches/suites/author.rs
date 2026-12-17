@@ -17,9 +17,7 @@ use ryo_language::author::concepts::expansion_marks::interface::ExpansionMarksSe
 use ryo_language::author::concepts::files::interface::FilesServicePort as _;
 use ryo_language::author::concepts::flow::interface::FlowServicePort as _;
 use ryo_language::author::concepts::flow::types::{FlowEdgeKind, FlowStepKind};
-use ryo_language::author::concepts::key_classes::interface::{
-    KeyClassesServicePort as _, KeySessionsServicePort as _,
-};
+use ryo_language::author::concepts::key_classes::interface::ClassifyServicePort as _;
 use ryo_language::author::concepts::keys::interface::KeysServicePort as _;
 use ryo_language::author::concepts::keys::types::{InternedKey, RetainedKeyIndex, ShapeWord};
 use ryo_language::author::concepts::names::interface::NamesServicePort as _;
@@ -650,12 +648,12 @@ impl<const CLEAR: bool> KeyReplay<CLEAR> {
         (elements, index, classes, count, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
     ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
         let keys = ryo_language::author::concepts::keys::factory::new(kit.clone());
-        let state =
-            ryo_language::author::concepts::key_classes::factory::new(kit.clone(), keys.clone())
-                .bind(index, classes, |at, index, assigned| {
-                    language_capture::describe_key(&keys, elements, at, index, assigned)
-                })
-                .classify(*count);
+        let worker =
+            ryo_language::author::concepts::key_classes::factory::new(kit.clone(), keys.clone());
+        let state = crate::author_replay::bind(&worker, index, classes, |at, index, assigned| {
+            language_capture::describe_key(&keys, elements, at, index, assigned)
+        })
+        .classify(*count);
         (state, classes)
     }
 }
