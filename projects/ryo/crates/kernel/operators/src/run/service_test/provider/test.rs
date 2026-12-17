@@ -1,6 +1,6 @@
 //! Original two-provider delivery order observed through the running file worker.
 #![cfg(test)]
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::stops::types::StopAnswer;
@@ -76,8 +76,7 @@ fn observe(
         external: Cell::default(),
         supply,
     };
-    let outcome = file_run::new(&mut work.worker, &mut observed, &mut work.context)
-        .run(&work.plan, work.node);
+    let outcome = work.worker.file()(&mut observed, &mut work.context).run(&work.plan, work.node);
     let outcome = outcome.map(|()| match work.worker.table(work.node) {
         NodeTable::Materialized(table) => table.rows_as_words(),
         NodeTable::Empty => Vec::new(),
@@ -195,27 +194,27 @@ fn fill_survives_lending_and_width_errors() -> Result<(), OperatorFault> {
         external: Cell::default(),
     };
     assert_eq!(
-        file_run::new(&mut work.worker, &mut observed, &mut work.context)
+        work.worker.file()(&mut observed, &mut work.context)
             .run(&work.plan, work.node)
             .unwrap_err(),
         OperatorFault::NotRun
     );
     observed.supply = Supply::All;
     assert_eq!(
-        file_run::new(&mut work.worker, &mut observed, &mut work.context)
+        work.worker.file()(&mut observed, &mut work.context)
             .run(&work.plan, work.node)
             .unwrap_err(),
         OperatorFault::ShapeMismatch
     );
     observed.input.tables = vec![valid];
-    file_run::new(&mut work.worker, &mut observed, &mut work.context).run(&work.plan, work.node)?;
+    work.worker.file()(&mut observed, &mut work.context).run(&work.plan, work.node)?;
     let NodeTable::Materialized(answer) = work.worker.table(work.node) else {
         panic!("the same fill must still supply the repaired table");
     };
     assert_eq!(answer.rows_as_words(), [[0]]);
     assert_eq!(observed.fills, [0]);
     work.worker.ended();
-    file_run::new(&mut work.worker, &mut observed, &mut work.context).run(&work.plan, work.node)?;
+    work.worker.file()(&mut observed, &mut work.context).run(&work.plan, work.node)?;
     assert_eq!(observed.fills, [0, 0]);
     Ok(())
 }
@@ -251,7 +250,7 @@ fn provider_writes_through_the_scoped_port_and_recomputes_empty_fills() -> Resul
         },
         external: Cell::default(),
     };
-    file_run::new(&mut work.worker, &mut observed, &mut work.context).run(&work.plan, work.node)?;
+    work.worker.file()(&mut observed, &mut work.context).run(&work.plan, work.node)?;
     let NodeTable::Materialized(answer) = work.worker.table(work.node) else {
         panic!("the worker must read the provider's newly written table");
     };
@@ -262,7 +261,7 @@ fn provider_writes_through_the_scoped_port_and_recomputes_empty_fills() -> Resul
         shape,
         words: Vec::new(),
     };
-    file_run::new(&mut work.worker, &mut observed, &mut work.context).run(&work.plan, work.node)?;
+    work.worker.file()(&mut observed, &mut work.context).run(&work.plan, work.node)?;
     assert_eq!(observed.fills, [0, 0]);
     assert_eq!(work.worker.frame().scratch.empty_fills_mask.0 & 1, 1);
     assert_eq!(
@@ -297,12 +296,11 @@ fn empty_loan_after_refusal_invalidates_the_file_memo_without_refilling()
         external: Cell::default(),
     };
     assert_eq!(
-        file_run::new(&mut work.worker, &mut observed, &mut work.context)
-            .stopped(&work.plan, work.node),
+        work.worker.file()(&mut observed, &mut work.context).stopped(&work.plan, work.node),
         StopAnswer::Proceed
     );
     assert_eq!(
-        file_run::new(&mut work.worker, &mut observed, &mut work.context)
+        work.worker.file()(&mut observed, &mut work.context)
             .run(&work.plan, work.node)
             .unwrap_err(),
         OperatorFault::NotRun
@@ -311,7 +309,7 @@ fn empty_loan_after_refusal_invalidates_the_file_memo_without_refilling()
     assert_eq!(work.worker.frame().scratch.pending_loans, [relation]);
     assert_eq!(observed.fills, [0]);
     observed.supply = Supply::All;
-    file_run::new(&mut work.worker, &mut observed, &mut work.context).run(&work.plan, work.node)?;
+    work.worker.file()(&mut observed, &mut work.context).run(&work.plan, work.node)?;
     assert_eq!(observed.fills, [0]);
     assert_eq!(work.worker.frame().scratch.pending_loans.len(), 0);
     assert_eq!(work.worker.frame().scratch.empty_fills_mask.0, 1);
@@ -325,8 +323,7 @@ fn empty_loan_after_refusal_invalidates_the_file_memo_without_refilling()
     assert_eq!(cached.seen_empty_mask.0, 0);
     assert!(matches!(work.worker.table(work.node), NodeTable::Absent));
     assert_eq!(
-        file_run::new(&mut work.worker, &mut observed, &mut work.context)
-            .stopped(&work.plan, work.node),
+        work.worker.file()(&mut observed, &mut work.context).stopped(&work.plan, work.node),
         StopAnswer::Empty
     );
     assert_eq!(observed.fills, [0]);

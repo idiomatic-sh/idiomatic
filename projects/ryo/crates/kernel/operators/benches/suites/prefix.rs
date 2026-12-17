@@ -8,7 +8,7 @@ use crate::fixtures::Services;
 use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use regex::bytes::Regex;
-use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use ryo_operators::file_run::interface::FileSessionServicePort as _;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::operator_catalog::collections::operators::project::types::ProjectWriter;
 use ryo_operators::prefix::factory as prefix_policy;
@@ -424,7 +424,7 @@ impl<
                     text_kinds: &work.input.text_policy,
                 },
             );
-            if file_run::new(&mut work.worker, &mut work.input, &mut work.context)
+            if work.worker.file()(&mut work.input, &mut work.context)
                 .is_known_empty(&work.plan, work.node)
                 == Presence::Present
             {
@@ -439,7 +439,7 @@ impl<
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let mut file = file_run::new(&mut state.worker, &mut state.input, &mut state.context);
+        let mut file = state.worker.file()(&mut state.input, &mut state.context);
         let empty = PROBE.then(|| file.is_known_empty(&state.plan, state.node));
         let table = file
             .try_materialize(&state.plan, state.node)

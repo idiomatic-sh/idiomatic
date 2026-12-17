@@ -1,6 +1,6 @@
 //! Verify first-row identity and hosted table ownership through actual consumers.
 #![cfg(test)]
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
@@ -173,8 +173,7 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), Op
     for (extent, prepares) in [(NativeExtent::Own, 2), (NativeExtent::Whole, 0)] {
         inputs.extent = extent;
         let _previous = PORTS.replace(Some(vec![]));
-        let result =
-            file_run::new(&mut worker, &mut inputs, &mut work.context).run(&work.plan, work.node);
+        let result = worker.file()(&mut inputs, &mut work.context).run(&work.plan, work.node);
         let trace = PORTS.take().expect("started physical port trace");
         result?;
         let NodeTable::Materialized(output) = worker.table(work.node) else {
@@ -229,8 +228,7 @@ fn failed_native_projection_returns_its_partial_writer() -> Result<(), OperatorF
     let mut worker = test_dispatch::traced(&work.worker, Off);
     for prepares in [1, 0] {
         let _old = PORTS.replace(Some(vec![]));
-        let outcome =
-            file_run::new(&mut worker, &mut inputs, &mut work.context).run(&work.plan, work.node);
+        let outcome = worker.file()(&mut inputs, &mut work.context).run(&work.plan, work.node);
         let trace = PORTS.take().expect("started table trace");
         assert_eq!(outcome, Err(OperatorFault::Unbound));
         assert!(matches!(worker.table(work.node), NodeTable::Absent));
@@ -296,14 +294,15 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
                     Off,
                     crate::write_policy::factory::new,
                 ),
+                crate::file_run::factory::new,
             );
             let (result, table, producer) = if probe_before_frame {
-                let result = file_run::new(&mut worker, &mut inputs, &mut work.context)
-                    .run(&work.plan, work.node);
+                let result =
+                    worker.file()(&mut inputs, &mut work.context).run(&work.plan, work.node);
                 (result, worker.table(work.node), worker.table(0.into()))
             } else {
-                let result = file_run::new(&mut alternate, &mut inputs, &mut work.context)
-                    .run(&work.plan, work.node);
+                let result =
+                    alternate.file()(&mut inputs, &mut work.context).run(&work.plan, work.node);
                 (
                     result,
                     alternate.table(work.node),
@@ -365,8 +364,7 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), OperatorFault
     let mut inputs = Inputs::<_, true>::from(work.input);
     let mut worker = test_dispatch::traced(&work.worker, Off);
     let _old = PORTS.replace(Some(vec![]));
-    let result =
-        file_run::new(&mut worker, &mut inputs, &mut work.context).run(&work.plan, work.node);
+    let result = worker.file()(&mut inputs, &mut work.context).run(&work.plan, work.node);
     let calls = PORTS.take().expect("opened nested physical trace");
     result?;
     let NodeTable::Materialized(output) = worker.table(work.node) else {

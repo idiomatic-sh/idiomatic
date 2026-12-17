@@ -1,7 +1,7 @@
 //! Verify the scoped stop decision against a real prepared plan.
 use super::interface::DecisionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::file_run::interface::FileRunServicePort as _;
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::frame_owner::types::FrameLoan;
 use crate::observation::interface::ObservationServicePort;
@@ -123,8 +123,7 @@ fn check_unknown(upstream: bool) {
     };
     work.input.fail_next_fill = true;
     {
-        let mut file =
-            crate::file_run::factory::new(&mut work.worker, &mut work.input, &mut work.context);
+        let mut file = work.worker.file()(&mut work.input, &mut work.context);
         assert_eq!(file.stopped(&work.plan, node), StopAnswer::Proceed);
     }
     assert!(work.input.fail_next_fill);

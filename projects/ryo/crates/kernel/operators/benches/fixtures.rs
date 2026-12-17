@@ -394,6 +394,7 @@ where
             kit,
             ryo_operators::write_policy::factory::new,
         ),
+        op::file_run::factory::new,
     );
     Services {
         builder,

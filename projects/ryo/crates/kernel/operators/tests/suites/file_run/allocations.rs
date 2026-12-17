@@ -2,7 +2,8 @@
 use crate::producer;
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
-use ryo_operators::file_run::{factory, interface::FileRunServicePort as _};
+use ryo_operators::file_run::interface::FileSessionServicePort as _;
+use ryo_operators::run::interface::RunServicePort as _;
 
 #[test]
 fn binding_and_reusing_file_does_not_allocate() {
@@ -15,12 +16,12 @@ fn binding_and_reusing_file_does_not_allocate() {
     let _session = Profiler::builder().testing().build();
     for rows in [256, 4096] {
         let mut work = producer::projection(Off, rows, true);
-        factory::new(&mut work.worker, &mut work.input, &mut work.context)
+        work.worker.file()(&mut work.input, &mut work.context)
             .run(&work.plan, work.node)
             .unwrap();
         let before = HeapStats::get();
         {
-            let mut file = factory::new(&mut work.worker, &mut work.input, &mut work.context);
+            let mut file = work.worker.file()(&mut work.input, &mut work.context);
             for _ in 0_usize..8 {
                 file.run(&work.plan, work.node).unwrap();
             }

@@ -5,7 +5,7 @@ use crate::compare::types::Function;
 use crate::compare::types::FunctionCall;
 use crate::compare::types::PlanExpression;
 use crate::file_resources::interface::FileResourcesServicePort as _;
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::UnionArguments;
@@ -17,6 +17,7 @@ use crate::prepare::types::PlanInput;
 use crate::prepare::types::PlanInputList;
 use crate::prepare::types::RuleDemands;
 use crate::prepare::types::StepScope;
+use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
 use crate::test_streams;
 use crate::test_streams::{column, literal};
@@ -262,8 +263,7 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), Operat
     let mut worker = crate::test_dispatch::traced(&work.worker, Off);
     for prepares in [1, 0] {
         let _old = PORTS.replace(Some(vec![]));
-        let outcome =
-            file_run::new(&mut worker, &mut inputs, &mut work.context).run(&work.plan, work.node);
+        let outcome = worker.file()(&mut inputs, &mut work.context).run(&work.plan, work.node);
         let calls = PORTS.take().expect("started empty-input trace");
         outcome?;
         let NodeTable::Materialized(result) = worker.table(work.node) else {
@@ -324,8 +324,7 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider() -> Result<(
     let mut inputs = Inputs::<_, true>::from(work.input);
     let mut worker = crate::test_dispatch::traced(&work.worker, Off);
     let _old = PORTS.replace(Some(vec![]));
-    let outcome =
-        file_run::new(&mut worker, &mut inputs, &mut work.context).run(&work.plan, work.node);
+    let outcome = worker.file()(&mut inputs, &mut work.context).run(&work.plan, work.node);
     let calls = PORTS.take().expect("started failing select trace");
     assert!(matches!(outcome, Err(OperatorFault::InvalidPattern(_))));
     assert!(matches!(worker.table(work.node), NodeTable::Absent));

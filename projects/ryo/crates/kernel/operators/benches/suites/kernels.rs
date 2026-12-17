@@ -12,7 +12,7 @@ use instrumentation::{Instruments, Off};
 use op::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use ryo_operators as op;
 use ryo_operators::compare::types::{Comparator, SharedExpression, SourceAlias};
-use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use ryo_operators::file_run::interface::FileSessionServicePort as _;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::operands::types::{
     CaptureSeparator, CountMark, Direction, ExistsMark, ProbeMark, RowCondition, SelectedColumns,
@@ -597,9 +597,10 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
             Off,
             ryo_operators::write_policy::factory::new,
         ),
+        ryo_operators::file_run::factory::new,
     );
     fixtures::checked(
-        file_run::new(&mut wrapped, &mut work.input, &mut work.context).run(&work.plan, work.node),
+        wrapped.file()(&mut work.input, &mut work.context).run(&work.plan, work.node),
         "wrapped kernel executes",
     );
     wrapped.ended();

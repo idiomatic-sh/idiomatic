@@ -8,7 +8,7 @@ use crate::compare::types::{
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::CapturePath;
 use crate::file_resources::types::OpenFileBytes;
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::operands::types::{
     CountMark, OptionalColumn, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
@@ -639,7 +639,7 @@ fn assert_prefix_parity(
             text_kinds: run.text_kinds,
         },
     );
-    let out_on = file_run::new(&mut buf_on, &mut in_on, &mut res_on).run(run.program, run.root);
+    let out_on = buf_on.file()(&mut in_on, &mut res_on).run(run.program, run.root);
     let out_on =
         out_on.map(|()| extract_decoded_rows(buf_on.table(run.root), shape, &res_on.symbols));
 
@@ -658,7 +658,7 @@ fn assert_prefix_parity(
         extent: run.extent,
         filled: filled_vec,
     };
-    let out_off = file_run::new(&mut buf_off, &mut in_off, &mut res_off).run(run.program, run.root);
+    let out_off = buf_off.file()(&mut in_off, &mut res_off).run(run.program, run.root);
     let out_off =
         out_off.map(|()| extract_decoded_rows(buf_off.table(run.root), shape, &res_off.symbols));
 
@@ -1392,7 +1392,7 @@ fn empty_selection_invalidates_previous_prefix_hits() {
         active_selection.activate_nodes(&program, &[node]);
         active_selection.execute_active_pass(&program, &scan);
         let PrefixResolution::Ready(NodeTable::Materialized(table)) =
-            file_run::new(&mut worker, &mut inputs, &mut resources)
+            worker.file()(&mut inputs, &mut resources)
                 .try_materialize(&program, node)
                 .unwrap()
         else {
@@ -1402,7 +1402,7 @@ fn empty_selection_invalidates_previous_prefix_hits() {
         let mut next_selection = worker.selection()(|_| NativeExtent::Own);
         next_selection.activate_nodes(next, &[]);
         next_selection.execute_active_pass(next, &scan);
-        let resolution = file_run::new(&mut worker, &mut inputs, &mut resources)
+        let resolution = worker.file()(&mut inputs, &mut resources)
             .try_materialize(&program, node)
             .unwrap();
         assert!(
@@ -1428,7 +1428,7 @@ fn empty_selection_invalidates_previous_prefix_hits() {
                 text_kinds: &text_kinds,
             },
         );
-        let mut file = file_run::new(&mut worker, &mut inputs, &mut resources);
+        let mut file = worker.file()(&mut inputs, &mut resources);
         assert_eq!(file.is_known_empty(&program, node), Presence::Present);
         assert!(
             matches!(
@@ -1512,7 +1512,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         0
     );
 
-    file_run::new(&mut buffers, &mut inputs, &mut res)
+    buffers.file()(&mut inputs, &mut res)
         .run(&program, first_node)
         .expect("run first_node");
     let NodeTable::Materialized(tbl_first) = buffers.table(first_node) else {
@@ -1521,7 +1521,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     assert_eq!(tbl_first.rows_as_words().len(), 5_000_usize);
     buffers.release_frame_nodes(&[first_node]);
 
-    file_run::new(&mut buffers, &mut inputs, &mut res)
+    buffers.file()(&mut inputs, &mut res)
         .run(&program, second_node)
         .expect("run second_node");
     let NodeTable::Materialized(tbl_second) = buffers.table(second_node) else {

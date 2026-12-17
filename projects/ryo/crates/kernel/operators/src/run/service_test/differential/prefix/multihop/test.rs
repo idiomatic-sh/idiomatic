@@ -8,7 +8,7 @@ use crate::compare::types::{Function, FunctionCall};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::CapturePath;
 use crate::file_resources::types::OpenFileBytes;
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::operands::types::{
     CountMark, CountedRows, Direction, ExistsMark, ExtendedValue, OptionalColumn, ProbeMark,
     RowCondition, SelectItem, SelectSource, SelectedColumns,
@@ -558,7 +558,7 @@ fn assert_multihop_parity_with_instruments(
             text_kinds: run.text_kinds,
         },
     );
-    let out_on = file_run::new(&mut buf_on, &mut in_on, &mut res_on).run(run.program, run.root);
+    let out_on = buf_on.file()(&mut in_on, &mut res_on).run(run.program, run.root);
     let out_on =
         out_on.map(|()| extract_canonical_rows(buf_on.table(run.root), shape, &res_on.symbols));
 
@@ -578,7 +578,7 @@ fn assert_multihop_parity_with_instruments(
         filled_edges: run.filled_edges.clone(),
     };
     let mut buf_off = service_test::prefix_worker(builder::prefix(Off, run.tree), Off);
-    let out_off = file_run::new(&mut buf_off, &mut in_off, &mut res_off).run(run.program, run.root);
+    let out_off = buf_off.file()(&mut in_off, &mut res_off).run(run.program, run.root);
     let out_off =
         out_off.map(|()| extract_canonical_rows(buf_off.table(run.root), shape, &res_off.symbols));
 

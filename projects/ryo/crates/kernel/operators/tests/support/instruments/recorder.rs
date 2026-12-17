@@ -5,8 +5,9 @@ use crate::{builder, operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_operators as ops;
-use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use ryo_operators::file_run::interface::FileSessionServicePort as _;
 use ryo_operators::operator_catalog::concepts::operator_bindings;
+use ryo_operators::run::interface::RunServicePort as _;
 use ryo_operators::{
     compare::interface::CompareServicePort as _, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
@@ -252,7 +253,7 @@ pub(crate) fn empty_observed() {
     assert_eq!(producer.calls, 1);
     assert_eq!(producer.outcomes.get("Proceed"), Some(&1));
     assert!(!producer.outcomes.contains_key("Empty"));
-    let answer = file_run::new(&mut worker.worker, &mut worker.input, &mut worker.context)
+    let answer = worker.worker.file()(&mut worker.input, &mut worker.context)
         .stopped(&worker.plan, worker.node);
     assert_eq!(answer, ops::stops::types::StopAnswer::Empty);
     let capture = kit.snapshot().expect("stop span closed");

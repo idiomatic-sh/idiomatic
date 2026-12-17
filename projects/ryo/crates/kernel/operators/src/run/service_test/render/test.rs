@@ -3,7 +3,7 @@
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::CapturePath;
 use crate::file_resources::types::OpenFileBytes;
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::RenderSyntaxArguments;
@@ -11,6 +11,7 @@ use crate::prepare::types::PlanInput;
 use crate::render_rows::interface::RenderRowsServicePort;
 use crate::render_rows::types::RenderOutcome;
 use crate::render_rows::types::RenderRequest;
+use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;
 use crate::test_worker;
@@ -209,8 +210,7 @@ fn observed(mode: Batch) -> Result<(), OperatorFault> {
         acquisitions: 0,
         batches: vec![],
     };
-    let result =
-        file_run::new(&mut work.worker, &mut work.input, &mut file).run(&work.plan, work.node);
+    let result = work.worker.file()(&mut work.input, &mut file).run(&work.plan, work.node);
     assert_eq!(file.acquisitions, usize::from(!rows.is_empty()));
     let issued = file.batches;
     let requests = requested(rows.len());
@@ -348,8 +348,7 @@ fn render_preserves_provider_errors_and_stops_the_stream() -> Result<(), Operato
                 acquisitions: 0,
                 batches: Vec::new(),
             };
-            let result = file_run::new(&mut work.worker, &mut work.input, &mut file)
-                .run(&work.plan, work.node);
+            let result = work.worker.file()(&mut work.input, &mut file).run(&work.plan, work.node);
             assert_eq!(result.unwrap_err().to_string(), message);
             assert_eq!(file.acquisitions, 1);
             assert_eq!(file.batches, [requested(usize::try_from(at).unwrap() + 1)]);

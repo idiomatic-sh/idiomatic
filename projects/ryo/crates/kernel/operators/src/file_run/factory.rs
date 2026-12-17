@@ -1,23 +1,12 @@
-//! Borrow a worker and both file ports together.
+//! Select the worker's measured file sessions at composition.
 use super::interface::FileRunServicePort;
 use super::service::FileRunService;
-use crate::file_resources::interface::FileResourcesServicePort;
-use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::interface::RunServicePort;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use instrumentation::Instruments;
 
-/// Open the file session chosen by this worker's composition root.
-pub fn new<'a, S, W, P, R>(
-    worker: &'a mut W,
-    inputs: &'a mut P,
-    resources: &'a mut R,
-) -> impl FileRunServicePort<Table = S::Table> + 'a
+/// Retain the worker observer for each demand and each restricted loan.
+pub fn new<I>(instruments: I) -> impl FileRunServicePort<Kit = I>
 where
-    S: WorkerTablesServicePort + 'a,
-    W: RunServicePort<S>,
-    P: PlanInputsServicePort<S>,
-    R: FileResourcesServicePort,
+    I: Instruments,
 {
-    let loan = worker.file()(inputs, resources);
-    FileRunService::new(loan.observer, loan.demand)
+    FileRunService::new(instruments)
 }

@@ -1,6 +1,7 @@
 //! Verify physical graph reads through real file workers, including wide and reordered partition keys.
 #![cfg(test)]
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
+use crate::run::interface::RunServicePort as _;
 use crate::test_tables::{PORTS, PortCall, TestTable};
 use crate::test_worker::Inputs;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -63,7 +64,7 @@ fn read(
     let mut buffers = crate::test_dispatch::traced(&work.worker, Off);
     let mut context = work.context;
     let _prior = PORTS.replace(Some(Vec::new()));
-    let status = file_run::new(&mut buffers, &mut inputs, &mut context).run(&work.plan, work.node);
+    let status = buffers.file()(&mut inputs, &mut context).run(&work.plan, work.node);
     let trace = PORTS.take().expect("physical store observations");
     status?;
     for (address, width) in identities {

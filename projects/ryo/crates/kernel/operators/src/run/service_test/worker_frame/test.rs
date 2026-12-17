@@ -1,6 +1,6 @@
 //! The worker and its borrowed frame must expose identical table lifetimes.
 use super::super::test_worker;
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::interface::FrameOwnerServicePort;
 use crate::frame_owner::types::FrameLoan;
 use crate::observation::interface::ObservationServicePort;
@@ -214,7 +214,7 @@ fn nested_projections_use_the_injected_owners_seed_policy() {
 fn check_seed_policy(frame: impl FrameOwnerServicePort<Store = Store>, expected: u64) {
     let tree = test_worker::empty_tree();
     let driver = worker_tests::prefix_driver(test_worker::prefix(Off, &tree), Off);
-    let mut worker = crate::run::factory::new(driver, frame);
+    let mut worker = crate::run::factory::new(driver, frame, crate::file_run::factory::new);
     let mut work = worker_tests::projections(&[&[41]]);
     let source = 0.into();
     let shape = worker_tests::worker_shape(&[("entity", CellKind::Node)]);
@@ -224,7 +224,7 @@ fn check_seed_policy(frame: impl FrameOwnerServicePort<Store = Store>, expected:
         {
             let mut nested = outer.restricted_frame();
             nested.seed(source, TestTable::from_rows(&shape, &[&[29]]));
-            file_run::new(&mut nested, &mut work.input, &mut work.context)
+            nested.file()(&mut work.input, &mut work.context)
                 .run(&work.plan, work.node)
                 .unwrap();
             let NodeTable::Materialized(output) = nested.table(work.node) else {

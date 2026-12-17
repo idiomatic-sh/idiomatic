@@ -4,7 +4,7 @@ use crate::builder::{Context, Inputs};
 use crate::tables::{Store, TestTable};
 use instrumentation::Off;
 use ryo_operators as ops;
-use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use ryo_operators::file_run::interface::FileSessionServicePort as _;
 use ryo_operators::prefix::interface::PrefixSelectionServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::prefix_pass::interface::PrefixPassServicePort as _;
@@ -183,6 +183,7 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
             Off,
             ryo_operators::write_policy::factory::new,
         ),
+        ops::file_run::factory::new,
     );
     let mut inputs = Inputs::<_, false> {
         tables: Vec::new(),
@@ -212,7 +213,7 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
         );
         (
             worker.prefix().compiled_matcher_count(&plan),
-            file_run::new(&mut worker, &mut inputs, &mut context).is_known_empty(&plan, node),
+            worker.file()(&mut inputs, &mut context).is_known_empty(&plan, node),
         )
     }
 }

@@ -28,7 +28,7 @@ use crate::fixtures::Services;
 use crate::tables::{Store, TestTable};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use ryo_operators::file_run::interface::FileSessionServicePort as _;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::types::PreparedNode;
@@ -113,10 +113,8 @@ pub(crate) fn stopped(bencher: Bencher<'_, '_>, size: u32, empty: bool) {
         crate::builder::at(&mut work, 0.into()),
         "driver publishes producer rows",
     ));
-    let mut answer = || {
-        file_run::new(&mut work.worker, &mut work.input, &mut work.context)
-            .stopped(&work.plan, work.node)
-    };
+    let mut answer =
+        || work.worker.file()(&mut work.input, &mut work.context).stopped(&work.plan, work.node);
     assert_eq!(
         answer(),
         if empty {
@@ -184,8 +182,7 @@ impl<
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        file_run::new(&mut state.worker, &mut state.input, &mut state.context)
-            .stopped(&state.plan, state.node)
+        state.worker.file()(&mut state.input, &mut state.context).stopped(&state.plan, state.node)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

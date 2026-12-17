@@ -1,6 +1,6 @@
 //! Closure walks over cyclic, partitioned and independently seeded graphs.
 #![cfg(test)]
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::test_observed::{Observed, Supply};
 use crate::test_tables::Store;
@@ -385,8 +385,7 @@ fn empty_ordinary_join_skips_its_refusing_partner() -> Result<(), OperatorFault>
             supply: Supply::Refuse(1.into()),
             external: Cell::default(),
         };
-        let result = file_run::new(&mut run.worker, &mut provider, &mut run.context)
-            .run(&run.plan, run.node);
+        let result = run.worker.file()(&mut provider, &mut run.context).run(&run.plan, run.node);
         if seeds.is_empty() {
             result?;
             assert!(matches!(run.worker.table(run.node), NodeTable::Empty));

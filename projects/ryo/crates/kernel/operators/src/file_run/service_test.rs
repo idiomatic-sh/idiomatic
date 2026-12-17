@@ -1,5 +1,5 @@
 //! Exercise the same file contract on the outer worker and nested producer.
-use super::interface::FileRunServicePort;
+use super::interface::FileSessionServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorName;
@@ -17,6 +17,7 @@ use crate::run::service_test::Calls;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::run::types::{NativeExtent, TextCarriage};
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::steps::types::PlanNodeId;
 use crate::stops::types::StopAnswer;
 use crate::test_operations;
@@ -44,7 +45,7 @@ impl PartialEq for NodeTable<TestTable> {
 
 /// A prefix refusal must leave an unrelated physical as-of available.
 pub(crate) fn check(
-    service: &mut impl FileRunServicePort<Table = TestTable>,
+    service: &mut impl FileSessionServicePort<Table = TestTable>,
     plan: &PreparedProgram,
     node: PlanNodeId,
 ) {
@@ -73,7 +74,7 @@ pub(crate) fn check(
 
 /// A projection must remain available after the wrong operation and an absent node.
 pub(crate) fn project(
-    service: &mut impl FileRunServicePort<Table = TestTable>,
+    service: &mut impl FileSessionServicePort<Table = TestTable>,
     plan: &PreparedProgram,
     node: PlanNodeId,
 ) {
@@ -100,7 +101,7 @@ fn repeated_demands_after_failure_share_one_materialization() -> Result<(), Oper
     let kit = Recorder::default();
     let mut work = test_operations::workload(OperatorName::Project, 3, kit.clone())?;
     project(
-        &mut super::factory::new(&mut work.worker, &mut work.input, &mut work.context),
+        &mut work.worker.file()(&mut work.input, &mut work.context),
         &work.plan,
         work.node,
     );
@@ -118,7 +119,7 @@ fn excluded_files_leave_only_the_requested_keys() -> Result<(), OperatorFault> {
     let mut work = matcher()?;
     seed_match(work.worker.frame_mut(), MatcherEvalStatus::HitsOwn);
     check(
-        &mut super::factory::new(&mut work.worker, &mut work.input, &mut work.context),
+        &mut work.worker.file()(&mut work.input, &mut work.context),
         &work.plan,
         work.node,
     );
@@ -139,7 +140,7 @@ fn a_fresh_as_of_removes_only_keys_from_excluded_files() -> Result<(), OperatorF
         (vec![1.into()], vec![[0, 0], [2, 2]]),
     ] {
         let mut work = matcher()?;
-        super::factory::new(&mut work.worker, &mut work.input, &mut work.context)
+        work.worker.file()(&mut work.input, &mut work.context)
             .as_of_excluding(&work.plan, work.node, &excluded)?;
         let NodeTable::Materialized(rows) = work.worker.table(work.node) else {
             panic!("missing as-of output")
@@ -234,4 +235,58 @@ pub(crate) fn seed_match(frame: &mut FileBuffers<Store>, status: MatcherEvalStat
         hit_end: PrefixHitOffset(1),
         ..Default::default()
     });
+}
+
+#[test]
+fn worker_and_driver_recorders_stay_separate() -> Result<(), OperatorFault> {
+    let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
+    let outer = Recorder::default();
+    let nested = Recorder::default();
+    let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
+    let functions = kernels.selected_functions().clone();
+    let driver = crate::run_driver::factory::new(
+        kernels,
+        crate::stops::factory::new(
+            crate::stops::concepts::decision::factory::new(
+                test_worker::evaluation(functions, &Off),
+                crate::stops::concepts::sets::factory::new(Off),
+                Off,
+            ),
+            work.worker.prefix().clone(),
+            &Off,
+        ),
+        test_worker::evaluator(Off),
+        crate::fact_selection::factory::new(nested.clone(), crate::write_policy::factory::new),
+        nested.clone(),
+    );
+    let mut worker = crate::run::factory::new(
+        driver,
+        crate::frame_owner::factory::new(
+            Store::<false>::default(),
+            outer.clone(),
+            crate::write_policy::factory::new,
+        ),
+        crate::file_run::factory::new,
+    );
+    // A failed file session must release the frame without replacing either recorder.
+    assert_eq!(
+        worker.file()(&mut work.input, &mut work.context).run(&work.plan, u32::MAX.into()),
+        Err(OperatorFault::NotRun)
+    );
+    assert_eq!(outer, Calls("operators.worker.run", 1));
+    assert_eq!(nested, Calls("operators.run", 1));
+    assert_eq!(nested, Calls("operators.kernel.project", 0));
+    assert_eq!(outer, Calls("operators.run", 0));
+    assert_eq!(nested, Calls("operators.worker.run", 0));
+    assert_eq!(u64::from(worker.counts().step_runs), 0);
+
+    worker.file()(&mut work.input, &mut work.context).run(&work.plan, work.node)?;
+    assert_eq!(outer, Calls("operators.worker.run", 2));
+    assert_eq!(outer, Calls("operators.run", 0));
+    assert_eq!(outer, Calls("operators.kernel.project", 0));
+    assert_eq!(nested, Calls("operators.worker.run", 0));
+    assert_eq!(nested, Calls("operators.run", 2));
+    assert_eq!(nested, Calls("operators.kernel.project", 1));
+    assert_eq!(u64::from(worker.counts().step_runs), 1);
+    Ok(())
 }

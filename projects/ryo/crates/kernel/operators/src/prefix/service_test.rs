@@ -5,7 +5,7 @@ use super::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixSuspendDepth,
 };
 use crate::file_resources::types::OpenFileBytes;
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::frame_owner::types::FrameLoan;
 use crate::observation::interface::ObservationServicePort;
@@ -151,7 +151,7 @@ where
     Words: InternServicePort,
     D: RunServicePort<Store>,
 {
-    file_run::new(&mut state.worker, &mut state.input, &mut state.context)
+    state.worker.file()(&mut state.input, &mut state.context)
         .try_materialize(&state.plan, state.node)
         .map(Option::from)
 }

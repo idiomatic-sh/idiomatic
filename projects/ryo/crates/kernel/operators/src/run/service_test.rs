@@ -1,5 +1,5 @@
 //! Observe the actual worker's early exits and request/file frame boundaries.
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -846,6 +846,7 @@ fn prefix_worker(
             instruments,
             crate::write_policy::factory::new,
         ),
+        crate::file_run::factory::new,
     )
 }
 
@@ -860,6 +861,7 @@ fn executes_only_the_requested_operation_in_the_requested_frame() {
             Off,
             crate::write_policy::factory::new,
         ),
+        crate::file_run::factory::new,
     ));
 }
 
@@ -872,8 +874,7 @@ fn check(service: &mut impl RunServicePort<Store>) {
     );
     check_selection(service, &project.plan);
     assert_eq!(
-        file_run::new(service, &mut project.input, &mut project.context)
-            .run(&project.plan, project.node),
+        service.file()(&mut project.input, &mut project.context).run(&project.plan, project.node),
         Ok(())
     );
     assert_eq!(service.counts().step_runs, 1_u64.into());
@@ -911,7 +912,7 @@ fn check(service: &mut impl RunServicePort<Store>) {
     assert_eq!(service.table(request), absent);
     let mut ordered = test_operations::workload(OperatorName::AsOf, 3, Off).unwrap();
     assert_eq!(
-        file_run::new(service, &mut ordered.input, &mut ordered.context).as_of_excluding(
+        service.file()(&mut ordered.input, &mut ordered.context).as_of_excluding(
             &ordered.plan,
             ordered.node,
             &[1.into()]
@@ -929,7 +930,7 @@ fn check(service: &mut impl RunServicePort<Store>) {
     assert_eq!(service.table(local), absent);
     // After explicit eviction, the same plan must include the previously excluded file.
     assert_eq!(
-        file_run::new(service, &mut ordered.input, &mut ordered.context).run(&ordered.plan, local),
+        service.file()(&mut ordered.input, &mut ordered.context).run(&ordered.plan, local),
         Ok(())
     );
     let full = materialized(
@@ -966,7 +967,7 @@ fn materialized(table: NodeTable<TestTable>, reason: &str) -> TestTable {
 fn check_invalid_requests(service: &mut impl RunServicePort<Store>) {
     let mut project = test_operations::workload(OperatorName::Project, 2, Off).unwrap();
     assert_eq!(
-        file_run::new(service, &mut project.input, &mut project.context).as_of_excluding(
+        service.file()(&mut project.input, &mut project.context).as_of_excluding(
             &project.plan,
             project.node,
             &[]
@@ -974,7 +975,7 @@ fn check_invalid_requests(service: &mut impl RunServicePort<Store>) {
         Err(OperatorFault::WrongOperation)
     );
     assert_eq!(
-        file_run::new(service, &mut project.input, &mut project.context)
+        service.file()(&mut project.input, &mut project.context)
             .run(&project.plan, u32::MAX.into()),
         Err(OperatorFault::NotRun)
     );

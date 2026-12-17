@@ -5,7 +5,7 @@ use super::types::{AnchorBudget, PatternState};
 use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
 use crate::operator_catalog::errors::OperatorFault;
@@ -421,7 +421,7 @@ fn speculative_anchor_fault_keeps_the_node_pending_and_preserves_prior_hits() {
     let prior = file.hit_positions.clone();
     // Only Present proves emptiness and lets the stop policy prune this node.
     assert_eq!(
-        file_run::new(&mut work.worker, &mut work.input, &mut work.context)
+        work.worker.file()(&mut work.input, &mut work.context)
             .is_known_empty(&work.plan, work.node),
         Presence::Absent
     );

@@ -1,7 +1,7 @@
 //! Verify selected policies through actual kernel dispatch.
 use super::interface::ExecutionPoliciesServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::axis::interface::AxisServicePort;
 use crate::kernels::concepts::axis::schema::AxisPlan;
@@ -561,9 +561,9 @@ pub(crate) fn run_configured(
             Off,
             crate::write_policy::factory::new,
         ),
+        crate::file_run::factory::new,
     );
-    let answer =
-        file_run::new(&mut driver, &mut work.input, &mut work.context).run(&work.plan, work.node);
+    let answer = driver.file()(&mut work.input, &mut work.context).run(&work.plan, work.node);
     let result = answer.map(|()| driver.table(work.node));
     driver.ended();
     result

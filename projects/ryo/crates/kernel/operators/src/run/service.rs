@@ -4,7 +4,7 @@ use super::schema::SuspendedFrame;
 use super::types::FrameSnapshot;
 use super::types::OperatorsPoint;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::file_run::types::FileLoan;
+use crate::file_run::interface::FileRunServicePort;
 use crate::frame_owner::interface::FrameOwnerServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
@@ -115,44 +115,45 @@ impl<W: FrameAccessServicePort> Drop for SuspendedFrame<W> {
 }
 
 /// Immutable producer and request observer shared by nested workers.
-pub(super) struct RunPolicy<D, I> {
+pub(super) struct RunPolicy<D, Files> {
     /// The selected recursive producer.
     driver: D,
     /// The observer for outer file requests.
-    instruments: I,
+    sessions: Files,
 }
 
 /// The worker owns its policy at the root and borrows it on a restricted frame.
-pub(super) struct RunService<D, F, I, Policy = RunPolicy<D, I>> {
+pub(super) struct RunService<D, F, Files, Policy = RunPolicy<D, Files>> {
     /// Owned configuration or the caller's shared borrow.
     policy: Policy,
     /// The selected owner or its current restriction loan.
     frame: F,
     /// The driver and recorder types shared by all nesting levels.
-    binding: PhantomData<RunPolicy<D, I>>,
+    binding: PhantomData<RunPolicy<D, Files>>,
 }
-impl<D, F: FrameOwnerServicePort, I: Instruments> RunService<D, F, I> {
+impl<D, F: FrameOwnerServicePort, Files: FileRunServicePort> RunService<D, F, Files> {
     /// Install the selected frame without resetting seeded data.
-    pub(super) fn new(driver: D, frame: F, instruments: I) -> Self {
+    pub(super) fn new<I>(driver: D, frame: F, bind: impl FnOnce(I) -> Files, instruments: I) -> Self
+    where
+        I: Instruments,
+    {
+        let sessions = bind(instruments);
         Self {
-            policy: RunPolicy {
-                driver,
-                instruments,
-            },
+            policy: RunPolicy { driver, sessions },
             frame,
             binding: PhantomData,
         }
     }
 }
-impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, I, Policy> AsRef<S>
-    for RunService<D, F, I, Policy>
+impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, Files, Policy> AsRef<S>
+    for RunService<D, F, Files, Policy>
 {
     fn as_ref(&self) -> &S {
         &self.frame.view().0.store
     }
 }
-impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, I, Policy> WorkerFrameServicePort<S>
-    for RunService<D, F, I, Policy>
+impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, Files, Policy> WorkerFrameServicePort<S>
+    for RunService<D, F, Files, Policy>
 {
     fn writes<'loan>(&'loan mut self) -> impl WorkerWriteServicePort<Store = S> + 'loan
     where
@@ -200,12 +201,12 @@ impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, I, Policy> WorkerFrameSe
         self.frame.word_slot(slot)
     }
 }
-impl<D, S, F: FrameOwnerServicePort<Store = S>, I: Instruments, Policy> RunServicePort<S>
-    for RunService<D, F, I, Policy>
+impl<D, S, F: FrameOwnerServicePort<Store = S>, Files: FileRunServicePort, Policy> RunServicePort<S>
+    for RunService<D, F, Files, Policy>
 where
     S: Tables,
     D: RunDriverServicePort<S>,
-    Policy: Borrow<RunPolicy<D, I>>,
+    Policy: Borrow<RunPolicy<D, Files>>,
 {
     fn restricted_frame<'a>(
         &'a mut self,
@@ -215,23 +216,24 @@ where
     {
         let policy = self.policy.borrow();
         let start = policy
-            .instruments
+            .sessions
+            .observer()
             .enter(OperatorsPoint::WorkerRestrict.into());
         let frame = self.frame.restricted_frame();
-        policy.instruments.leave(start, &[]);
+        policy.sessions.observer().leave(start, &[]);
         RunService {
             policy,
             frame,
-            binding: PhantomData::<RunPolicy<D, I>>,
+            binding: PhantomData::<RunPolicy<D, Files>>,
         }
     }
     type Prefix = D::Prefix;
     fn prefix(&self) -> &Self::Prefix {
         self.policy.borrow().driver.prefix()
     }
-    type Kit = I;
+    type Kit = Files::Kit;
     type Demand<'a, P, R>
-        = D::Demand<'a, P, R>
+        = Files::Session<'a, D::Demand<'a, P, R>>
     where
         Self: 'a,
         S: 'a,
@@ -239,20 +241,17 @@ where
         R: FileResourcesServicePort + 'a;
     fn file<'a, P, R>(
         &'a mut self,
-    ) -> impl FnOnce(&'a mut P, &'a mut R) -> FileLoan<'a, I, Self::Demand<'a, P, R>> + 'a
+    ) -> impl FnOnce(&'a mut P, &'a mut R) -> Self::Demand<'a, P, R> + 'a
     where
         S: 'a,
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a,
     {
-        let RunPolicy {
-            driver,
-            instruments: observer,
-        } = self.policy.borrow();
+        let RunPolicy { driver, sessions } = self.policy.borrow();
         let frame = self.frame.lend();
         move |inputs, resources| {
             let demand = D::Demand::from((driver, frame, inputs, resources));
-            FileLoan::from((observer, demand))
+            Files::Session::from((sessions, demand))
         }
     }
     fn selection<'a, Resolve>(

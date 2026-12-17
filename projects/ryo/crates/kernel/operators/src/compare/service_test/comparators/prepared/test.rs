@@ -10,7 +10,7 @@ use crate::compare::types::PlanExpression;
 use crate::compare::types::PredicateOutcome;
 use crate::compare::types::SourceAlias;
 use crate::file_resources::interface::FileResourcesServicePort as _;
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::CountMark;
 use crate::operands::types::Direction;
@@ -292,7 +292,7 @@ fn concurrent_literal_users_initialize_one_slot() {
         let handles = std::iter::repeat_with(|| {
             scope.spawn(|| {
                 let mut work = test::prepared_select(&["αα", "z"], "α+", Function::Matches, false);
-                file_run::new(&mut work.worker, &mut work.input, &mut work.context)
+                work.worker.file()(&mut work.input, &mut work.context)
                     .run(&plan, work.node)
                     .expect("worker reads the published pattern");
                 let NodeTable::Materialized(data) = work.worker.table(work.node) else {
