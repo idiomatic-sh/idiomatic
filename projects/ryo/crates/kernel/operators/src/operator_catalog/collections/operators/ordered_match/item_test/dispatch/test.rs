@@ -67,7 +67,7 @@ pub(in crate::operator_catalog::collections::operators::ordered_match::item_test
         let tables = available.into_iter().take(sources.len()).collect();
         let mut work = test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &call,
             sources,
             &shapes,

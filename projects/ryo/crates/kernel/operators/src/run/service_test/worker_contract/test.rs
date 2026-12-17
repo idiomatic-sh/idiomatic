@@ -56,7 +56,7 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
             let mut normal = test_operations::workload(name, count, Off)?;
             let mut other = test_operations::workload(name, count, Off)?;
             let expected = published(test_worker::execute(&mut normal)?)?;
-            let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+            let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
             let stops = Proceed(
                 crate::builder::prefix(Off, &other.input.tree),
                 kernels.selected_functions().clone(),
@@ -119,7 +119,7 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
             for index in &inputs {
                 work.input.tables[*index] = TestTable::from_rows(&test_operations::schema(), &[]);
             }
-            let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+            let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
             let stops = Proceed(
                 crate::builder::prefix(Off, &work.input.tree),
                 kernels.selected_functions().clone(),
@@ -270,7 +270,7 @@ fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
     });
     let mut work = test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 &as_of,
@@ -520,7 +520,7 @@ fn seeded_projection() -> (
     });
     let mut work = test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&base, &[PlanInput::Relation(0.into())]),
             (&project, &[PlanInput::Node(0.into())]),

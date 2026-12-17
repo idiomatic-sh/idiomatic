@@ -29,7 +29,7 @@ fn capture_reader() {
     ];
     let mut w = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &names,
         names[..4].iter().map(|spelling| (*spelling, 0)),
@@ -85,7 +85,7 @@ fn names_minted_across_rows() {
     }));
     let mut w = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (test_streams::capture(), vec![test_streams::relation()]),
             (select, vec![test_streams::node(0)]),
@@ -136,7 +136,7 @@ fn expanding_capture() {
     ];
     let mut w = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &[&name, "x"],
         std::iter::repeat_n((name.as_str(), 0), 200),
@@ -200,7 +200,7 @@ fn fanout_of_one_left_row() {
     ];
     let mut w = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &["x", "y"],
         std::iter::repeat_n(("x", 1), 20_000).chain([("y", 1)]),
@@ -252,7 +252,7 @@ fn short_projection_head() {
     let shape = defines_shape();
     let mut w = crate::test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &test_streams::project(&["id"]),
         [test_streams::relation()],
         std::slice::from_ref(&shape),
@@ -286,7 +286,7 @@ fn short_probe_right() {
     let right = PlanInput::Relation(1.into());
     let mut w = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 &crate::run::service_test::all_selected(),

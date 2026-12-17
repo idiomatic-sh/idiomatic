@@ -15,7 +15,7 @@ use std::ops::Index;
 
 #[test]
 fn restricted_union_deduplicates_overlap_and_keeps_the_second_input() {
-    let owner = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let owner = test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let shape = test_operations::schema();
     let left = TestTable::from_rows(&shape, &[FIRST, SECOND]);

@@ -431,8 +431,12 @@ impl<
 /// Synthetic answer writing has no captured source positions. Cross-check the
 /// answer writer with a separately populated plain row writer before timing.
 pub(crate) fn worker_write_answers(bencher: Bencher<'_, '_>, size: u32) {
-    let mut worker =
-        fixtures::services(Off, &builder::empty_tree(), ryo_symbols::factory::new(Off)).worker;
+    let mut worker = fixtures::services(
+        Off,
+        &builder::empty_tree(),
+        crate::kernel_fixture::symbols(Off),
+    )
+    .worker;
     let shape = Shape::from(
         ["rule", "line", "column"]
             .map(|name| ShapeColumn {

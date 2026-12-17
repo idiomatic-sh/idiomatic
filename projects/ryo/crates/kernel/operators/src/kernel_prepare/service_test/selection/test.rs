@@ -28,14 +28,14 @@ fn check_routing(replaced: OperatorName, routes_project: bool) {
     let primary = Recorder::default();
     let selected = Recorder::default();
     let first = crate::test_worker::kernels(
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         ScanRecorder {
             scope: "primary",
             events: primary.clone(),
         },
     );
     let second = crate::test_worker::kernels(
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         ScanRecorder {
             scope: "replacement",
             events: selected.clone(),
@@ -141,7 +141,7 @@ impl ScalarSelectionServicePort for PrefixChoice {
 }
 
 fn kernel(choice: Function) -> impl KernelsServicePort<Store, Selection = PrefixChoice> {
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     crate::kernels::factory::new(
         Off,
         crate::kernels::concepts::recipe_binding::factory::new(

@@ -19,7 +19,7 @@ fn literal_ids_follow_each_dictionary_through_both_binding_paths() {
     let events = Recorder::default();
     check(
         &crate::kernels::concepts::recipe_binding::service_test::worker(
-            ryo_symbols::factory::new(events.clone()),
+            crate::kernel_fixture::symbols(events.clone()),
             Off,
         ),
     );
@@ -46,7 +46,7 @@ impl From<PreparedStep> for LiteralIds {
 }
 
 fn check(service: &(impl RecipeServicePort<OperatorCall> + BindingWordsServicePort)) {
-    let fixture = ryo_symbols::factory::new(Off);
+    let fixture = crate::kernel_fixture::symbols(Off);
     let mut first = fixture.layer(&FrozenDictionary::default());
     let mut second = fixture.layer(&FrozenDictionary::default());
     let red = b"red".as_slice().into();

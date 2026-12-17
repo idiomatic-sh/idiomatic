@@ -145,7 +145,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
         let address = Arc::as_ptr(right.as_ref()).addr();
         let left = work.input.tables[0].clone();
         let expected = left.rows_as_words();
-        let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+        let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
         let functions = kernels.selected_functions().clone();
         let mut paired = crate::run::factory::new(
             crate::run_driver::factory::new(
@@ -192,7 +192,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
             rows_in: 0_u64.into(),
             output: NodeTable::Absent,
         };
-        let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+        let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
         let mark = frame.buffers.scratch.temporaries.len();
         let _prior = PORTS.replace(Some(Vec::new()));
         let result =
@@ -248,7 +248,7 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     };
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let mark = frame.buffers.scratch.temporaries.len();
     assert_eq!(
         union(
@@ -355,7 +355,7 @@ fn ordered_operations_require_their_output_slot() {
         OperatorName::OrderedMatch,
     ] {
         let mut work = test_operations::workload(name, 4, Off).expect("ordered operation");
-        let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+        let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
         let node = Index::index(work.plan.as_ref(), work.node);
         let tables = work.input.tables.clone();
         let shapes = node.source_shapes.iter().collect::<Vec<_>>();
@@ -528,7 +528,7 @@ where
 #[test]
 fn rows_recover_after_an_unrelated_recipe_is_rejected() {
     let mut work = test_operations::workload(OperatorName::Rows, 4, Off).unwrap();
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let step = worker
         .prepare(
             &work.plan,
@@ -595,7 +595,7 @@ fn text_binding(name: OperatorName, output: &Shape) -> PreparedProgram {
     };
     let inputs = [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())];
     let table = TestTable::from_rows(&input, &[]);
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let dictionary = words.layer(&FrozenDictionary::default());
     let work = test_worker::using_dictionary(
         test_worker::empty_tree(),
@@ -615,7 +615,7 @@ fn text_binding(name: OperatorName, output: &Shape) -> PreparedProgram {
 #[test]
 fn compatible_text_operations_recover_on_one_prepared_slot() {
     let mut work = test_operations::workload(OperatorName::Rows, 4, Off).unwrap();
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let step = worker
         .prepare(
             &work.plan,

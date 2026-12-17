@@ -37,7 +37,7 @@ fn direct_projection_and_extension_recover_on_the_same_writer() {
     ]
     .into();
     let table = TestTable::from_rows(&shape, &[&[7], &[8], &[4]]);
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let mut file = Context {
         dictionary: dictionaries.layer(&FrozenDictionary::default()),
         dictionaries: dictionaries.clone(),

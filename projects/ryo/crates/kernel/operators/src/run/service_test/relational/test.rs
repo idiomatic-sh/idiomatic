@@ -134,7 +134,7 @@ fn groups_answer_as_the_tip() {
     ] {
         let mut work = builder::restore(
             builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &operation,
             [PlanInput::Relation(0.into())],
             std::slice::from_ref(&shape),
@@ -154,7 +154,7 @@ const SOURCE: &str =
 
 #[test]
 fn succeeds() -> Result<(), OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut symbols = fixture_words.layer(&FrozenDictionary::default());
     let [r1, r2, alpha, beta] = ["r1", "r2", "a", "b"].map(|name| {
         u64::from(u32::from(

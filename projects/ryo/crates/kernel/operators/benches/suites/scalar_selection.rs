@@ -635,7 +635,7 @@ where
         .last()
         .ok_or_else(|| fixtures::err("missing partition output"))?;
     builder.emit(&mut graph, 0.into(), node, 0.into());
-    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     for symbol in input.symbols {
         let _word = dictionaries.intern(&mut dictionary, symbol.as_bytes().into());
     }

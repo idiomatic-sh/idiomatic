@@ -74,7 +74,7 @@ fn read_ab(form: TreeForm, projection: &[ColumnNumber]) -> Result<Vec<Vec<u64>>,
     });
     let mut work = test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&OperatorCall::Base(0.into()), &[source])],
         &[shape],
         vec![],
@@ -175,7 +175,7 @@ fn base_binding_rejects_multiple_relation_schemas() {
 #[test]
 fn base_ownership_depends_on_temporary_growth_before_row_count() {
     let kit = Recorder::default();
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), kit.clone());
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let shape = crate::test_operations::schema();
     let empty = TestTable::from_rows(&shape, &[]);

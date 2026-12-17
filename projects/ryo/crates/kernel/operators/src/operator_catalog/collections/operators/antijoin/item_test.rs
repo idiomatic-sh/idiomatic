@@ -95,7 +95,7 @@ fn physical_probe_right() -> Result<(), OperatorFault> {
         let right = TestTable::from_rows(&shape, &[&[7]]);
         let mut work = crate::test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &call,
             [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
             &[shape.clone(), shape.clone()],
@@ -161,7 +161,7 @@ fn composite_multi_key_skewed_first_column_is_exact_and_linear() -> Result<(), O
     let right = TestTable::from_rows(&shape, &right_refs);
     let mut work = crate::test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &anti,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
         &[shape.clone(), shape.clone()],
@@ -187,7 +187,7 @@ fn composite_multi_key_skewed_first_column_is_exact_and_linear() -> Result<(), O
     let right_small = TestTable::from_rows(&shape, &small_right_refs);
     let mut work_small = crate::test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &anti,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
         &[shape.clone(), shape],
@@ -241,7 +241,7 @@ fn mismatched_cell_kind_key_pair_is_not_dropped_under_single_file_clean()
     let prepared = store.prepare(&left_shape);
     let mut writer = store.write(&prepared, 1.into());
     pairs::open(
-        &crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
+        &crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off),
         &left.reader(),
         &right.reader(),
         [],
@@ -383,7 +383,7 @@ fn skewed_multikey_antijoin_probes_trigger_composite_fallback_n_vs_4n() -> Resul
         let prepared = store.prepare(&schema);
         let mut writer = store.write(&prepared, count.into());
         pairs::open(
-            &crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
+            &crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off),
             &left.reader(),
             &counted_right,
             [],
@@ -509,7 +509,7 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
     let prepared = store.prepare(&shape);
     let mut writer = store.write(&prepared, 3.into());
     pairs::open(
-        &crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
+        &crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off),
         &left,
         &right,
         [],
@@ -654,7 +654,7 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
     let prepared = store.prepare(&shape);
     let mut writer = store.write(&prepared, 6.into());
     pairs::open(
-        &crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
+        &crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off),
         &left,
         &right,
         [],
@@ -690,7 +690,7 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
     };
     let mut early_writer = store.write(&prepared, 6.into());
     pairs::open(
-        &crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
+        &crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off),
         &left,
         &right_early,
         [],
@@ -752,7 +752,7 @@ fn cross_file_translated_scan_skips_postings_on_both_sides_of_the_tiny_buffer_li
     };
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&shape);
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     for (rows, expected) in [(4_usize, vec![9, 9, 8]), (5, vec![9, 9])] {
         let right = ZeroPostingsRawTable {
             kinds: &[CellKind::Symbol],
@@ -811,7 +811,7 @@ fn both_composite_indexes_preserve_the_prefix_and_colliding_suffix() -> Result<(
         right_on: names.to_vec(),
     };
     let right = TestTable::from_rows(&shape, &[[0_u64; 4].as_slice(); 80]);
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&shape);
     // The first three rows miss in postings. The fourth exceeds the 64-row skew

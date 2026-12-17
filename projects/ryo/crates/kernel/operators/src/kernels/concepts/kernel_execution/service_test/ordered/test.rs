@@ -16,7 +16,7 @@ use std::ptr;
 #[test]
 fn output_slot_is_shared_across_loans() {
     let mut work = test_operations::workload(OperatorName::Rows, 3, Off).unwrap();
-    let owner = service_test::worker(ryo_symbols::factory::new(Off), Off);
+    let owner = service_test::worker(crate::kernel_fixture::symbols(Off), Off);
     let recipe = owner
         .prepare(
             &work.plan,

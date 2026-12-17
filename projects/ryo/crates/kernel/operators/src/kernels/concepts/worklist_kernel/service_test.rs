@@ -139,7 +139,7 @@ fn schedules_increasing_states_and_emits_transition_row() {
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&output);
     let mut queue = WorkQueue::default();
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let mut writer = store.write(&prepared, 1.into());
     let reader = chain.reader();
     let left = input.reader();
@@ -259,7 +259,7 @@ impl<T: WorklistTraversalSessionServicePort> WorklistTraversalSessionServicePort
 #[test]
 fn empty_lattice_precedes_source_binding_and_the_item_records_early_returns() {
     let kit = Recorder::default();
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), kit.clone());
     let number = CellKind::Number;
     let root_shape =
         item_test::schema(&[("root", number), ("state", number), ("root_key", number)]);
@@ -359,7 +359,7 @@ fn worker_routes_the_entire_worklist_to_the_supplied_frontier() {
         crate::kernels::concepts::axis::factory::new(Off),
         crate::kernels::concepts::unary_binding::factory::new(
             Off,
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
             crate::kernels::concepts::graph_index_binding::factory::new(
                 Off,

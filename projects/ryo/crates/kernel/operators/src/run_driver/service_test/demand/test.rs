@@ -32,7 +32,7 @@ fn retry_then_release_only_the_consumed_projection() -> Result<(), OperatorFault
     });
     let mut work = test_worker::restore_graph(
         test_worker::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&project, &[PlanInput::Relation(0.into())]),
             (&project, &[PlanInput::Node(0.into())]),
@@ -44,7 +44,7 @@ fn retry_then_release_only_the_consumed_projection() -> Result<(), OperatorFault
     prepared::edit_graph(&mut work.plan).emission = EmissionMode::Declared;
     work.input.fail_next_fill = true;
     let kit = Recorder::default();
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
     let functions = kernels.selected_functions().clone();
     let driver = RunDriverService::new(
         kernels,

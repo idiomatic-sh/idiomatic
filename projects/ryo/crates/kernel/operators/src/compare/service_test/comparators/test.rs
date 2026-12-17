@@ -162,7 +162,7 @@ const EXAMPLES: &[Example] = &[
 ];
 #[test]
 fn original_equality_order_and_membership() {
-    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
+    let mut worker = Worker::empty(crate::kernel_fixture::symbols(Off));
     for &(source, label, op, left, right, expected) in EXAMPLES {
         let expr = Scalar::Compare(
             op,
@@ -190,7 +190,7 @@ fn original_equality_order_and_membership() {
 
 #[test]
 fn integer_successor_crosses_the_whole_number_range() {
-    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
+    let mut worker = Worker::empty(crate::kernel_fixture::symbols(Off));
     let mut observations = Vec::new();
     for (number, text) in [
         (i64::MAX, "9223372036854775808"),
@@ -231,7 +231,7 @@ impl ColumnReadServicePort for Words<'_> {
 #[test]
 fn compares_with_the_current_rows_pattern() {
     const SOURCE: &str = "crates/ryo/crates/operators/src/domain/comparing/service_test.rs";
-    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
+    let mut worker = Worker::empty(crate::kernel_fixture::symbols(Off));
     let [main, glob_m, glob_o, bracket] = ["main", "m*", "o*", "["].map(|text| {
         CellWord::from(u64::from(u32::from(
             worker.intern_word(text.as_bytes().into()),
@@ -284,7 +284,7 @@ fn compares_with_the_current_rows_pattern() {
 fn compares_a_fixed_name_to_the_original_three_rows() {
     const SOURCE: &str =
         "crates/ryo/crates/operators/src/domain/comparing/service_test/names_test.rs";
-    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
+    let mut worker = Worker::empty(crate::kernel_fixture::symbols(Off));
     let words = ["main", "maiX", "other"].map(|text| {
         CellWord::from(u64::from(u32::from(
             worker.intern_word(text.as_bytes().into()),
@@ -319,10 +319,10 @@ fn compares_a_fixed_name_to_the_original_three_rows() {
 
 #[test]
 fn a_number_the_query_wrote_is_that_number() {
-    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
+    let mut worker = Worker::empty(crate::kernel_fixture::symbols(Off));
     let authored = PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(7.into())));
     let bound = PureBinder::new(
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
     )
     .bind_pure(
@@ -350,7 +350,7 @@ fn a_number_the_query_wrote_is_that_number() {
 /// Original `float_text_gte` uses stored text on both sides; numeric coercion is a different function.
 #[test]
 fn finite_text_keeps_the_original_cell_domains() {
-    let mut worker = Worker::empty(ryo_symbols::factory::new(Off));
+    let mut worker = Worker::empty(crate::kernel_fixture::symbols(Off));
     let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     for (left, right, expected) in [
         (Text("2"), Text("1"), true),

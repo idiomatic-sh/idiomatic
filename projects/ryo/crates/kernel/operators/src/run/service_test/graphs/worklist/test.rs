@@ -68,7 +68,7 @@ fn declaration(keyed: bool) -> OperatorCall {
     })
 }
 fn execute(case: &Case, guarded: bool) -> Result<Vec<Vec<u64>>, OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let ids: Vec<_> = case
         .words
@@ -134,7 +134,7 @@ fn execute(case: &Case, guarded: bool) -> Result<Vec<Vec<u64>>, OperatorFault> {
     };
     let mut worker = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &steps,
         &shapes,
         tables,

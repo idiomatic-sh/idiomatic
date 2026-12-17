@@ -173,7 +173,7 @@ fn groups_hold_no_cell() {
         });
         let mut work = builder::restore(
             builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &call,
             [PlanInput::Relation(0.into())],
             &[shape],
@@ -224,7 +224,7 @@ fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
         return;
     }
 
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let schema = vec![ShapeColumn {
         name: row_allocations::name("path"),
         kind: CellKind::Symbol,
@@ -248,7 +248,7 @@ fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
     });
     let mut work = builder::using_dictionary(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&op, &[PlanInput::Relation(0.into())])],
         &[schema],
         vec![input],
@@ -339,18 +339,18 @@ fn build_declared_work<'plan>(
     }
     builder.emit(&mut logical, 0_u32.into(), last_node, 0_u32.into());
     let mut context = Context {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::kernel_fixture::symbols(Off),
         rendered: BTreeMap::new(),
         dictionary,
         bytes: b"fixture text".to_vec(),
     };
-    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = builder::kernels(crate::kernel_fixture::symbols(Off), Off);
     let selection = kernels.selected_functions().clone();
     let plan = builder::planner(
         kernels.clone(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         builder::relation_catalog(Off),
-        builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(
@@ -579,7 +579,7 @@ fn skewed_multikey_antijoin_scales_linearly_n_vs_4n() {
             PlanInput::Relation(0_u32.into()),
             PlanInput::Relation(1_u32.into()),
         ];
-        let dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+        let dict = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
         let mut work = build_declared_work(&[(&anti, &inputs)], vec![left_tbl, right_tbl], dict);
         measure_declared_run(&mut work, count / 2)
     };
@@ -679,7 +679,7 @@ fn blind_key_dropping_select_scales_linearly_n_vs_4n() {
         return;
     }
 
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let parent_schema = vec![
         ShapeColumn {
             name: row_allocations::name("parent"),
@@ -914,7 +914,7 @@ fn selective_driver_partition_keyed_pushdown_scales_linearly_n_vs_4n() {
                 &rows.iter().map(<[u64; 2]>::as_slice).collect::<Vec<_>>(),
             );
             let driver_tbl = TestTable::from_rows(&driver_schema, driver_rows);
-            let dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+            let dict = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
             let mut work = build_declared_work(&step_refs, vec![data_tbl, driver_tbl], dict);
             measure_declared_run(&mut work, expected_out)
         };

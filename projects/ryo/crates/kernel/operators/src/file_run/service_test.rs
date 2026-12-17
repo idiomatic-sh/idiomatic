@@ -172,7 +172,7 @@ pub(crate) fn matcher() -> Result<
     );
     let mut work = test_worker::restore_graph(
         test_worker::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 &OperatorCall::Base(0.into()),

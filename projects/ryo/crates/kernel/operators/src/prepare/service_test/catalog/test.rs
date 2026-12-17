@@ -111,7 +111,7 @@ fn a_refused_population_on_a_valid_plan_reaches_the_worker() {
     let operation = test_admission::call(Kind::Project, false);
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &operation,
         [PlanInput::Relation(0.into())],
         &[shape(Relation::Function)],
@@ -226,7 +226,7 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
 }
 
 fn prepare_catalog(logical: &LogicalProgram<'_>) -> PreparedProgram {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = crate::kernel_fixture::symbols(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
     let kernels = test_worker::kernels(symbols.clone(), Off);
     crate::builder::planner(

@@ -64,7 +64,7 @@ fn worker(
 > {
     test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         steps,
         &["alpha", "beta"],
         [("alpha", 4), ("beta", 5), ("alpha", 6)],
@@ -119,10 +119,10 @@ fn emitted(
         builder.emit(&mut logical, rule.into(), root.into(), 0.into());
     }
     work.plan = crate::builder::planner(
-        crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        ryo_symbols::factory::new(Off),
+        crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], work.context.symbols())?;

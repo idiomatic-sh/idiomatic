@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 
 #[test]
 fn scalar_operations_use_the_active_dictionary_and_cache() {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
     let symbol = dictionaries.intern(&mut dictionary, b"django/".as_slice().into());
     let path_id = dictionaries.intern(&mut dictionary, b"django/input.py".as_slice().into());

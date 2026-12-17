@@ -45,7 +45,7 @@ fn subtree_class_case_table() {
     });
     let mut job = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &call,
         (0_usize..4).map(|i| PlanInput::Supplied(i.into())),
         &shapes,

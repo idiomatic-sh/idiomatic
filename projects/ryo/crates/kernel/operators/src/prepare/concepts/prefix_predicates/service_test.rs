@@ -22,7 +22,7 @@ use ryo_tree::tree_read::types::Presence;
 
 #[test]
 fn compiles_kind_and_text_predicates_and_evaluates_directly_on_bytes() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let kind_id = fixture_words.intern(&mut dict, b"ident".as_slice().into());
     let text_id = fixture_words.intern(&mut dict, b"alpha".as_slice().into());
@@ -112,7 +112,7 @@ fn bind_kinds_refuses_empty_dispatch_and_false_residuals() {
 
 fn check(owner: &impl PrefixPredicatesServicePort) {
     let mut compiler = PrefixCompiler::default();
-    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let flag = |word: u64| Scalar::Value(CellKind::Flag, word.into());
     assert_eq!(
         owner.compile_register(

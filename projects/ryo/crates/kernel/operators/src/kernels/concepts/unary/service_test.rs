@@ -56,7 +56,7 @@ fn execute_unary_preserves_rows_or_fault_across_service_spans() {
         let mut work = test_operations::workload(OperatorName::Words, 1, kit.clone()).unwrap();
         if outcome == "Failed" {
             work.context.dictionary =
-                ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+                crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
             let id = work
                 .context
                 .dictionaries
@@ -106,7 +106,7 @@ fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
     }]
     .into();
     let table = TestTable::from_rows(&shape, &[&[7], &[7], &[4]]);
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let mut file = Context {
         dictionary: dictionaries.layer(&FrozenDictionary::default()),
         dictionaries: dictionaries.clone(),

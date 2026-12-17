@@ -101,7 +101,7 @@ pub(crate) struct FunctionFacts {
 /// Reconstruct the historical facts from the authenticated file.
 pub(crate) fn decode(text: &[u8]) -> Result<FunctionFacts, OperatorFault> {
     // build 139's Function fixture records node, name, file and span for all four rows.
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let shape = Shape::from(
         [
             ("id", CellKind::Node),
@@ -195,7 +195,7 @@ where
     } = facts;
     let mut worker = builder::using_dictionary(
         builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![source],

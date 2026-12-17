@@ -80,7 +80,7 @@ fn appending(
     let source = TestTable::from_rows(&schema, cells);
     let mut work = crate::test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &crate::test_streams::extend(vec![("literal", left), ("bound", right)]),
         [PlanInput::Hosted(0.into())],
         &[schema],
@@ -169,7 +169,7 @@ fn operator_contract() {
 #[test]
 fn extended_text_uses_the_installed_dictionary_service_and_the_current_file() {
     let recorder = Recorder::default();
-    let dictionaries = ryo_symbols::factory::new(recorder.clone());
+    let dictionaries = crate::kernel_fixture::symbols(recorder.clone());
     let symbols = dictionaries.layer(&FrozenDictionary::default());
     let worker = crate::kernels::concepts::unary_binding::service_test::worker(dictionaries, Off);
     let arguments = ExtendArguments {
@@ -186,7 +186,7 @@ fn extended_text_uses_the_installed_dictionary_service_and_the_current_file() {
     .into();
     let mut writer = TestWriter::new(&shape);
     let mut file = Context {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::kernel_fixture::symbols(Off),
         dictionary: symbols,
         rendered: BTreeMap::new(),
         bytes: vec![],
@@ -219,7 +219,7 @@ fn extended_text_uses_the_installed_dictionary_service_and_the_current_file() {
 #[test]
 fn the_selected_worker_interns_the_extension_once_in_the_active_file() {
     let recorder = Recorder::default();
-    let words = ryo_symbols::factory::new(recorder.clone());
+    let words = crate::kernel_fixture::symbols(recorder.clone());
     let shape = test_dispatch::numeric_shape(1);
     let source = TestTable::from_rows(&shape, &[&[7], &[9]]);
     let mut work = crate::test_worker::restore(

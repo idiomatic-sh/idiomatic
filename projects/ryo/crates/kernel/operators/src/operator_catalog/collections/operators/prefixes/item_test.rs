@@ -17,7 +17,7 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
 fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(), OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let shape = Shape::from(vec![
         ShapeColumn {
             name: "text".to_owned().into(),
@@ -51,7 +51,7 @@ fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(),
     };
     let mut job = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&args("aa"), &[PlanInput::Supplied(0.into())])],
         std::slice::from_ref(&shape),
         vec![rows.clone()],
@@ -91,7 +91,7 @@ fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(),
     );
     let mut bad = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &args(""),
         [PlanInput::Supplied(0.into())],
         &[shape],

@@ -61,7 +61,7 @@ fn same() -> OperatorCall {
 /// Price the original row multiplicities against build 139’s distinct projecting operation.
 #[test]
 fn succeeds() -> Result<(), OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let mut symbols = fixture_words.layer(&FrozenDictionary::default());
     let [r1, r2, alpha, beta] = ["r1", "r2", "a", "b"].map(|word| {
         u64::from(u32::from(

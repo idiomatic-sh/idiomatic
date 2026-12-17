@@ -274,7 +274,7 @@ fn sorted_band_matches_oracle_across_comparators_extremes_and_probe_modes() {
                 let call = band_call(op_lo, op_hi, probe.clone(), project_probed);
                 let mut work = test_worker::restore(
                     crate::builder::empty_tree(),
-                    ryo_symbols::factory::new(Off),
+                    crate::kernel_fixture::symbols(Off),
                     &call,
                     [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
                     &[lhs_shape.clone(), rhs_shape.clone()],
@@ -373,7 +373,7 @@ fn equijoin_reuses_selective_partner_prefilter_and_composite_keys_with_exact_par
     });
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &call,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
         &[lhs_shape, rhs_shape],
@@ -439,7 +439,7 @@ fn single_file_equijoin_skips_file_postings_index() {
     });
     let mut file_work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &file_call,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
         &[file_shape.clone(), file_shape],
@@ -600,7 +600,7 @@ fn run_no_rows_of_join(
         panic!("exact single-column equijoin requires no residual eval")
     };
     let mut pairs = Vec::new();
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     assert_eq!(
         open_pair(
             &kernels,
@@ -725,7 +725,7 @@ fn cross_file_asymmetric_everypiece_equijoin_scans_large_partner_without_rows_of
 fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
     let kit = Recorder::default();
     let flat = crate::kernels::concepts::flat_eval::factory::new(kit.clone());
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), kit.clone());
     let shape = schema(&[("n", CellKind::Number)]);
     let table = TestTable::from_rows(&shape, &[&[3]]);
     let readers = [table.reader(), table.reader()];
@@ -816,7 +816,7 @@ fn check_retry(worker: &mut impl BandServicePort) {
 fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced() {
     let kit = Recorder::default();
     let flat = crate::kernels::concepts::flat_eval::factory::new(kit.clone());
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), kit.clone());
     let shape = schema(&[("n", CellKind::Number)]);
     let left = TestTable::from_rows(&shape, &[&[8]]);
     let right = TestTable::from_rows(&shape, &[&[9], &[10]]);

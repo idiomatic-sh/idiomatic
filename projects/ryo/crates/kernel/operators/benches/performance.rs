@@ -11,8 +11,6 @@ use ryo_operators::{
     operator_catalog::types::OperatorName, snapshot::interface::SnapshotServicePort,
 };
 use ryo_replay::{Capture, ComponentKit, OperationId, RecordingKit, ReplayError, Suite};
-use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort as _;
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::io;
 use std::io::{Error as IoError, Result as IoResult, Write as _};
@@ -58,6 +56,8 @@ mod builder;
 mod file_loans;
 #[path = "../tests/support/function_file/builder.rs"]
 mod function_file;
+#[path = "../tests/support/kernel/builder.rs"]
+mod kernel_fixture;
 #[path = "../tests/support/projection/recorder.rs"]
 mod projection;
 #[path = "../tests/support/tables/fake.rs"]
@@ -694,8 +694,7 @@ fn edge_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> 
 
 /// Use the same worker configuration for the graph and both codec directions.
 fn plan_snapshots(kit: impl Instruments) -> impl SnapshotServicePort + Clone + Send + Sync {
-    let tables = ryo_table::factory::new(kit.clone(), IndexSpare::default());
-    let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
+    let trees = kernel_fixture::trees(kit.clone());
     builder::worker(kit, trees.lookup().clone()).snapshots()
 }
 
@@ -720,10 +719,7 @@ fn transfer_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayErr
         })
     })?;
     suite.run_corpus_matrix_with::<WorkerWordsReplay, _>(directory, |kit| {
-        (
-            bind_union(kit),
-            ryo_table::factory::new(Off, IndexSpare::default()),
-        )
+        (bind_union(kit), kernel_fixture::tables(Off))
     })?;
     suite.run_corpus_matrix_with::<WorkerWriteReplay, _>(directory, bind_union)?;
     suite.run_corpus_matrix_with::<OutputReplay, _>(directory, |kit| {

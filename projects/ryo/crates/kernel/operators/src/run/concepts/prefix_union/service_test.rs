@@ -169,7 +169,7 @@ fn check_materialization(
 ) {
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
             &[PlanInput::Relation(0.into())],
@@ -220,7 +220,7 @@ fn check_materialization(
 fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
             &[PlanInput::Relation(0.into())],
@@ -329,7 +329,7 @@ fn hits_own_text_uses_the_active_file_dictionary_for_the_union_cell() {
     }]);
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
             &[PlanInput::Relation(0.into())],
@@ -462,7 +462,7 @@ fn alternatives() -> SyntaxPrefixProgram {
 fn overlapping_all_kind_branches_emit_one_row_per_distinct_position() {
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
             &[PlanInput::Relation(0.into())],

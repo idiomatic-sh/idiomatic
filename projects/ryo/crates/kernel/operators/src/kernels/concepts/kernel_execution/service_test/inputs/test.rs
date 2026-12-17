@@ -18,7 +18,7 @@ fn count_once_and_consume_once() {
     let probes = Probes(Recorder::default());
     assert_eq!(probes.completed(), Some(0));
     let recorded_worker = |observed: &Probes| {
-        service_test::worker(ryo_symbols::factory::new(Off), observed.0.clone())
+        service_test::worker(crate::kernel_fixture::symbols(Off), observed.0.clone())
     };
     check(
         &mut super::super::super::interface_test::open(&recorded_worker(&probes), &mut frame),

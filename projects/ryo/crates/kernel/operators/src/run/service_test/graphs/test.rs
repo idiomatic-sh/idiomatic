@@ -80,7 +80,7 @@ pub(in crate::run::service_test) fn complete(
     let schema = shape();
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &closure(partitioned),
         [PlanInput::Relation(0.into())],
         std::slice::from_ref(&schema),
@@ -169,7 +169,7 @@ pub(in crate::run::service_test) fn joined(
     let schema = shape();
     let mut work = test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&closure(false), &[PlanInput::Relation(1.into())]),
             (
@@ -279,7 +279,7 @@ fn succeeds() -> Result<(), OperatorFault> {
 
 /// The original driver and edge filters fail on distinct rows with distinct patterns.
 fn check_graph_fault_order() -> Result<(), OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let defines = crate::test_streams::defines_shape();
     let schema: Shape = [
         ("parent", CellKind::Node),
@@ -323,7 +323,7 @@ fn check_graph_fault_order() -> Result<(), OperatorFault> {
     let select = join("node", false);
     let mut work = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&driver_filter, &[PlanInput::Relation(0.into())]),
             (&edge_filter, &[PlanInput::Relation(1.into())]),
@@ -371,7 +371,7 @@ fn empty_ordinary_join_skips_its_refusing_partner() -> Result<(), OperatorFault>
     for seeds in [Vec::new(), vec![[1, 2, 0]]] {
         let mut run = test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &join("parent", false),
             [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
             &[shape.clone(), shape.clone()],
@@ -405,7 +405,7 @@ fn seeded_select_opens_one_graph_index_on_the_selected_recorder() -> Result<(), 
     let kit = Recorder::default();
     let mut work = test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&closure(false), &[PlanInput::Relation(1.into())]),
             (

@@ -385,7 +385,7 @@ fn speculative_anchor_fault_keeps_the_node_pending_and_preserves_prior_hits() {
     let kit = Recorder::default();
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
             &[PlanInput::Relation(0.into())],
@@ -451,7 +451,7 @@ fn matcher(plan: MatcherPlan) -> PrefixMatcher {
 fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is_valid() {
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
             &[PlanInput::Relation(0.into())],

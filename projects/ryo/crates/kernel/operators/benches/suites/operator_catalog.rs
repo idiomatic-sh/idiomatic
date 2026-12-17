@@ -435,7 +435,7 @@ pub(crate) fn prefix_steps<'a>(
 impl PrefixInput {
     /// Restore grammar IDs and reserve the missing field spelling when the edge query needs it.
     pub(crate) fn grammar(&self) -> (Dictionary, TestTable, TestTable) {
-        let fixture_words = ryo_symbols::factory::new(Off);
+        let fixture_words = crate::kernel_fixture::symbols(Off);
         let mut dictionary = fixture_words.layer(&FrozenDictionary::default());
         let mut intern = |name: &String| {
             u64::from(u32::from(

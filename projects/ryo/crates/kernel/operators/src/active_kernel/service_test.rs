@@ -101,7 +101,7 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
     let input = TestTable::from_rows(&shape, &[&[41]]);
     let mut work = test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&project, &sources), (&union, &both)],
         &[shape],
         vec![input],
@@ -112,7 +112,7 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
     let frame_slots = [const { OnceCell::new() }; 2];
     let TestFrame { driver, buffers } = work.worker.split_frame();
     let kit = Recorder::default();
-    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), kit.clone());
     for (node, expected) in [
         (work.node, OperatorFault::WrongOperation),
         (u32::MAX.into(), OperatorFault::NotRun),
@@ -175,7 +175,7 @@ fn active_span_leaves_the_component_dispatch_to_extend() {
         output: NodeTable::Absent,
     };
     let recorder = RecordingKit::default();
-    let worker = test_worker::kernels(ryo_symbols::factory::new(Off), recorder.component());
+    let worker = test_worker::kernels(crate::kernel_fixture::symbols(Off), recorder.component());
     let result = service_test::open(
         &worker,
         driver,

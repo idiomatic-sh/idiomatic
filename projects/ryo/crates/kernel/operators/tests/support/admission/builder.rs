@@ -138,16 +138,16 @@ pub(crate) fn admit(
     );
     builder.emit(&mut logical, 7.into(), node, 0.into());
     crate::builder::planner(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        ryo_symbols::factory::new(Off),
+        test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(
         &logical,
         &[],
-        &mut ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        &mut crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default()),
     )
 }
 
@@ -176,7 +176,7 @@ pub(crate) fn held_rows(
     let inputs = sources(&relations);
     let mut work = test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[(&operation, &inputs)],
         &shapes,
         tables,

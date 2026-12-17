@@ -14,7 +14,7 @@ use std::ops::Index;
 #[test]
 fn valid_inputs_can_follow_refused_inputs() {
     let mut work = test_operations::workload(OperatorName::AsOf, 4, Off).unwrap();
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let tables = work.input.tables.clone();
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::prepared_frame(&mut work, &slots);

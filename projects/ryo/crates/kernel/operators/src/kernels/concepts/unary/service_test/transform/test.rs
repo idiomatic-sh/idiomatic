@@ -22,7 +22,7 @@ fn direct_transform_recovers_after_a_non_transform_call() {
     let mut work = test_operations::workload(OperatorName::Words, 1, Off).expect("word input");
     let node = &work.plan.as_ref()[work.node];
     let owner = crate::kernels::concepts::unary_binding::service_test::worker(
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         Off,
     );
     let mut writer = TestWriter::new(&node.shape);

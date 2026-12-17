@@ -88,13 +88,13 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
         .expect("projected shape");
     assert_eq!(shape.as_ref().len(), 3);
 
-    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
+    let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
     let left = TestTable::from_rows(&left_shape, &[&[1], &[2]]);
     let right = TestTable::from_rows(&right_shape, &[&[2, 9]]);
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &call,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
         &[left_shape.clone(), right_shape.clone()],

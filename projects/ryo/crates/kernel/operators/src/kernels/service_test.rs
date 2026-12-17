@@ -81,7 +81,7 @@ use std::ptr;
 pub(crate) fn recipe_worker(
     kit: impl Instruments,
 ) -> (impl RecipeServicePort<OperatorCall>, Dictionary) {
-    let dictionaries = ryo_symbols::factory::new(kit.clone());
+    let dictionaries = crate::kernel_fixture::symbols(kit.clone());
     let symbols = dictionaries.layer(&FrozenDictionary::default());
     (
         crate::kernels::concepts::recipe_binding::service_test::worker(dictionaries, kit),
@@ -267,7 +267,7 @@ impl ActiveKernelSessionServicePort<'_, Store> for ProjectOutcome {
 #[test]
 fn swapped_shape_routes_only_the_selected_operator() {
     let (_, project, union) = unary();
-    let primary = worker(ryo_symbols::factory::new(Off), Off);
+    let primary = worker(crate::kernel_fixture::symbols(Off), Off);
     assert!(!matches!(
         primary.shape_of(&project, &[]),
         Err(OperatorFault::WrongBinding)
@@ -297,7 +297,7 @@ fn swapped_kernel_answers_its_operator() {
     let table = TestTable::from_rows(&shape, &[&[41], &[43]]);
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &project,
         [external],
         std::slice::from_ref(&shape),
@@ -320,7 +320,7 @@ fn swapped_kernel_answers_its_operator() {
             },
         )
     });
-    let primary = worker(ryo_symbols::factory::new(Off), Off);
+    let primary = worker(crate::kernel_fixture::symbols(Off), Off);
     let swapped = crate::kernel_prepare::factory::new::<Store, _, _>(
         primary.clone(),
         OperatorName::Project,
@@ -338,9 +338,9 @@ fn swapped_kernel_answers_its_operator() {
     );
     let plan = crate::builder::planner(
         swapped.clone(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], work.context.symbols())
@@ -385,7 +385,7 @@ fn refused_kernel_returns_only_its_owned_output_to_the_pool() {
         (ProjectOutcome::RefuseAfterWriting, 1),
     ] {
         let mut work = crate::test_operations::workload(OperatorName::Project, 3, Off).unwrap();
-        let primary = worker(ryo_symbols::factory::new(Off), Off);
+        let primary = worker(crate::kernel_fixture::symbols(Off), Off);
         let selected = crate::kernel_prepare::factory::new::<Store, _, _>(
             primary.clone(),
             OperatorName::Project,
@@ -430,7 +430,7 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
     let input = TestTable::from_rows(&shape, &[&[41]]);
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &project,
         [PlanInput::Relation(0.into())],
         &[shape],
@@ -438,7 +438,7 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
         Off,
     )
     .unwrap();
-    let primary = worker(ryo_symbols::factory::new(Off), Off);
+    let primary = worker(crate::kernel_fixture::symbols(Off), Off);
     let selected = crate::kernel_prepare::factory::new::<Store, _, _>(
         primary.clone(),
         OperatorName::Project,
@@ -497,7 +497,7 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
     ] {
         for count in [0, 1, 2] {
             let kit = Recorder::default();
-            let kernels = worker(ryo_symbols::factory::new(Off), kit.clone());
+            let kernels = worker(crate::kernel_fixture::symbols(Off), kit.clone());
             let mut work = crate::test_operations::workload(kind, 4, Off).unwrap();
             let bound = prepared::edit_graph(&mut work.plan)
                 .nodes
@@ -573,7 +573,7 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
     let input = TestTable::from_rows(&shape, &[&[43], &[41], &[43]]);
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &project,
         [PlanInput::Relation(0.into())],
         std::slice::from_ref(&shape),
@@ -597,7 +597,7 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
         output: NodeTable::Absent,
     };
     let kit = Recorder::default();
-    let worker = worker(ryo_symbols::factory::new(Off), kit.clone());
+    let worker = worker(crate::kernel_fixture::symbols(Off), kit.clone());
     check(
         crate::kernels::concepts::kernel_execution::interface_test::open(&worker, &mut frame),
         step,
@@ -675,7 +675,7 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
     let OperatorCall::Select(arguments) = &node.call else {
         panic!("expected a select")
     };
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let policies = crate::builder::execution(Off, words.clone());
     let owner = KernelsService::new(
         Off,
@@ -784,7 +784,7 @@ fn the_selected_binder_controls_preparation_before_a_recipe_is_cached() {
             scope: StepScope::PerFile,
         },
     );
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let selected = crate::compare::concepts::binding::factory::new(Off, words.clone());
     let seed = words.share(work.context.symbols());
     let normal = bind(&graph, selected, &mut words.seeded(&seed)).unwrap();
@@ -903,7 +903,7 @@ fn successive_loans_on_one_frame_report_only_to_the_selected_worker() {
     let input = TestTable::from_rows(&shape, &[&[43], &[41], &[43]]);
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &project,
         [PlanInput::Relation(0.into())],
         std::slice::from_ref(&shape),
@@ -924,8 +924,8 @@ fn successive_loans_on_one_frame_report_only_to_the_selected_worker() {
     };
     let first = Recorder::default();
     let second = Recorder::default();
-    let before = worker(ryo_symbols::factory::new(Off), first.clone());
-    let after = worker(ryo_symbols::factory::new(Off), second.clone());
+    let before = worker(crate::kernel_fixture::symbols(Off), first.clone());
+    let after = worker(crate::kernel_fixture::symbols(Off), second.clone());
     let refused = open(
         &before,
         driver,

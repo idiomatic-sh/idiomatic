@@ -35,7 +35,7 @@ fn literals(names: &[&str], rows: &[&[&str]]) -> SharedRows {
 
 #[test]
 fn literal_width_before_intern() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let arguments = literals(&["one", "two"], &[&["old", "again"], &["wrong"]]);
     let mut symbols = fixture_words.layer(&FrozenDictionary::default());
     let result = RecipeServicePort::bind_item(
@@ -65,7 +65,7 @@ fn literal_width_before_intern() {
 
 #[test]
 fn literal_rows_lend_ordered_symbol_identities_to_the_store() -> Result<(), OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let arguments = literals(
         &["path", "resource"],
         &[
@@ -78,7 +78,7 @@ fn literal_rows_lend_ordered_symbol_identities_to_the_store() -> Result<(), Oper
     let recorder = Recorder::default();
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &call,
         [],
         &[],
@@ -111,7 +111,7 @@ fn zero_width_literal_rows_still_count_as_rows() -> Result<(), OperatorFault> {
     let call = OperatorCall::Rows(literals(&[], &[&[], &[]]));
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &call,
         [],
         &[],
@@ -137,7 +137,7 @@ fn rows_succeeds() -> Result<(), OperatorFault> {
     ));
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &call,
         [],
         &[],
@@ -168,7 +168,7 @@ fn rows_succeeds() -> Result<(), OperatorFault> {
     let empty_call = OperatorCall::Rows(literals(&["path"], &[]));
     let mut empty = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &empty_call,
         [],
         &[],

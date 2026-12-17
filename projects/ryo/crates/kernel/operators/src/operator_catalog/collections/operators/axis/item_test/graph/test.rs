@@ -91,7 +91,7 @@ fn graph(source: Edges, dir: Direction) -> Result<Vec<Vec<u64>>, OperatorFault> 
     };
     let mut work = test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &steps,
         &[id.clone(), id, source_shape],
         vec![from.clone(), domain.clone(), stored_table],
@@ -156,7 +156,7 @@ enum Traversal {
     Join,
 }
 fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>>), OperatorFault> {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let elements = shape(&[
         ("id", Node),
         ("kind", CellKind::Symbol),
@@ -214,7 +214,7 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
     });
     let mut worker = test_worker::using_dictionary(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &steps,
         &[edges, elements, by_kind],
         vec![],

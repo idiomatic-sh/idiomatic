@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 #[test]
 fn scalar_reads_and_writes_use_the_configured_worker() {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let mut base = dictionaries.layer(&FrozenDictionary::default());
     let shared = dictionaries.intern(&mut base, b"shared".as_slice().into());
     let frozen = dictionaries.freeze(base);

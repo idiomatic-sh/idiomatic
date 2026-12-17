@@ -35,7 +35,7 @@ impl ScalarSelectionServicePort for TextPredicate {
 
 #[test]
 fn projection_binds_and_reads_the_named_source_column() {
-    let kernel_words = ryo_symbols::factory::new(Off);
+    let kernel_words = crate::kernel_fixture::symbols(Off);
     check(&super::super::super::factory::new::<Store, _, _, _>(
         Off,
         crate::kernels::concepts::recipe_binding::factory::new(
@@ -115,7 +115,7 @@ fn project_rows(
     let table = TestTable::from_rows(input, &[&[9, 41], &[9, 43], &[8, 41]]);
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         project,
         [test_streams::relation()],
         std::slice::from_ref(input),

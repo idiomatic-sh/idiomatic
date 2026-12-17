@@ -37,7 +37,7 @@ fn succeeds() {
         }
         let mut worker = test_streams::file(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &calls,
             &["a"],
             [("a", 0), ("a", 0)],

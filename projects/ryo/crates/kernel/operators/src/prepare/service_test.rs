@@ -43,12 +43,12 @@ fn prepared_program_is_send_sync() {
         T: Send + Sync,
     {
     }
-    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let plan = crate::builder::planner(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        ryo_symbols::factory::new(Off),
+        test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&LogicalProgram::default(), &[], &mut dictionary)
@@ -67,7 +67,7 @@ fn prepared_program_is_send_sync() {
 
 #[test]
 fn empty_prepared_program_reads_empty() {
-    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let builder = crate::prepare::concepts::logical_program::factory::new(Off);
     let mut logical = LogicalProgram::default();
     builder.reserve_logical(
@@ -82,10 +82,10 @@ fn empty_prepared_program_reads_empty() {
     let lists = builder.borrow_owned_lists(&captured);
     let borrowed = builder.build_borrowed_logical(&captured, &lists);
     let plan = crate::builder::planner(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        ryo_symbols::factory::new(Off),
+        test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&borrowed, &[], &mut dictionary)
@@ -117,7 +117,7 @@ fn graph_specific_shared_recipes() {
         });
         let mut work = test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &project,
             [PlanInput::Relation(input.into())],
             &[shape.clone(), shape.clone()],
@@ -202,12 +202,12 @@ fn planned(read: u32, emit: u32) -> Result<PreparedProgram, OperatorFault> {
         );
     }
     builder.emit(&mut logical, u32::MAX.into(), emit.into(), 0.into());
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     crate::builder::planner(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        ryo_symbols::factory::new(Off),
+        test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], &mut words)
@@ -334,12 +334,12 @@ fn domain_physical_plan_types_frontier_place_value_test_succeeds() {
 fn succeeds() {
     let builder = crate::prepare::concepts::logical_program::factory::new(Off);
     let mut empty = LogicalProgram::default();
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let observer = crate::builder::planner(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        ryo_symbols::factory::new(Off),
+        test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     );
     let first = observer.prepare(&empty, &[], &mut words).unwrap();
@@ -441,7 +441,7 @@ impl PrefixCompilationServicePort for SelectedCompiler {
 
 #[test]
 fn preparation_installs_the_selected_prefix_compilers_output() {
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
     let planner = crate::builder::planner(
         test_worker::kernels(words.clone(), Off),
@@ -473,20 +473,20 @@ fn preparation_installs_the_selected_prefix_compilers_output() {
 fn outputs_must_reference_an_existing_node() {
     check(&super::factory::new(
         super::concepts::graph_binding::factory::new(
-            test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-            super::concepts::demands::factory::new(ryo_symbols::factory::new(Off), Off),
+            test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
+            super::concepts::demands::factory::new(crate::kernel_fixture::symbols(Off), Off),
             crate::builder::relation_catalog(Off),
             Off,
         ),
         super::concepts::stop_meta::factory::new(Off),
         super::concepts::subgraph::factory::new(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     ));
 }
 
 fn check(service: &impl PrepareServicePort) {
-    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let builder = crate::prepare::concepts::logical_program::factory::new(Off);
     let mut program = LogicalProgram::default();
     assert_eq!(

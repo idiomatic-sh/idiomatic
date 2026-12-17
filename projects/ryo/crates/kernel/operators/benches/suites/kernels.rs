@@ -571,7 +571,7 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
     );
     drop(check);
     work.worker.ended();
-    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let kernels = builder::kernels(crate::kernel_fixture::symbols(Off), Off);
     let selection = kernels.selected_functions().clone();
     let mut wrapped = ryo_operators::run::factory::new(
         ryo_operators::run_driver::factory::new(

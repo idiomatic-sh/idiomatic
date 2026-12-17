@@ -151,7 +151,7 @@ fn check<'a>(
     );
     assert_eq!(service.holds(&list, b"beta".as_slice().into()), Holds);
     assert_eq!(service.holds(&list, b"delta".as_slice().into()), Fails);
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let dictionary = dictionaries.layer(&FrozenDictionary::default());
     let mut words = Context {
         dictionaries,
@@ -421,7 +421,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         bind_calls: Arc::clone(&bind_calls),
         glob_calls: Arc::clone(&glob_calls),
     };
-    let kernel_words = ryo_symbols::factory::new(Off);
+    let kernel_words = crate::kernel_fixture::symbols(Off);
     let prepare = crate::builder::planner(
         crate::kernels::factory::new::<Store, _, _, _>(
             Off,
@@ -438,9 +438,9 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
             ),
             crate::builder::execution(Off, kernel_words),
         ),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     );
     let shape = Shape::from(vec![ShapeColumn {
@@ -519,7 +519,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
             },
         );
     }
-    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let prepared = prepare
         .prepare(&logical, &[], &mut symbols)
         .expect("prepare with duplicate patterns succeeds");
@@ -581,11 +581,11 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
         count: CountMark::Unmarked,
     };
     let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
-    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let kit = Recorder::default();
     let resolver = crate::compare::concepts::binding::factory::new(
         kit.clone(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
     );
     let mut binder = SelectBinder::from(&args);
     let mut compiled = None;
@@ -639,7 +639,7 @@ impl<Words: InternServicePort> ScalarWordsServicePort for DynamicTestWords<Words
 
 #[test]
 fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let compare = PureComparison(crate::compare::factory::new(
         crate::builder::native_evaluation(&Off),
         Off,
@@ -649,7 +649,7 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
     let frozen = fixture_words.freeze(base_builder);
 
     let mut words = DynamicTestWords {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::kernel_fixture::symbols(Off),
         dict: fixture_words.layer(&frozen),
         path: b"crates/kernel/lib.rs".to_vec(),
     };
@@ -748,7 +748,7 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
 
 #[test]
 fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
-    let fixture_words = ryo_symbols::factory::new(Off);
+    let fixture_words = crate::kernel_fixture::symbols(Off);
     let compare = PureComparison(crate::compare::factory::new(
         crate::builder::native_evaluation(&Off),
         Off,
@@ -758,7 +758,7 @@ fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
     let frozen = fixture_words.freeze(base_builder);
 
     let mut words = DynamicTestWords {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::kernel_fixture::symbols(Off),
         dict: fixture_words.layer(&frozen),
         path: Vec::new(),
     };
@@ -812,8 +812,8 @@ fn remapped_regex_and_glob_do_not_share_dynamic_pattern_answers() {
         Off,
     ));
     let mut words = DynamicTestWords {
-        dictionaries: ryo_symbols::factory::new(Off),
-        dict: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        dictionaries: crate::kernel_fixture::symbols(Off),
+        dict: crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default()),
         path: Vec::new(),
     };
     let mut intern = |text: &[u8]| {
@@ -898,7 +898,7 @@ fn sparse_membership_deduplicates_literals_and_excludes_missing_cells() {
 
 #[test]
 fn a_changed_dictionary_cannot_leave_an_oversized_empty_pattern_cache_after_file_end() {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let mut words = DynamicTestWords {
         dict: dictionaries.layer(&FrozenDictionary::default()),
         dictionaries,
@@ -945,7 +945,7 @@ fn a_changed_dictionary_cannot_leave_an_oversized_empty_pattern_cache_after_file
 
 #[test]
 fn a_full_local_pattern_cache_retains_the_new_key_without_rebinding() {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let mut words = DynamicTestWords {
         dict: dictionaries.layer(&FrozenDictionary::default()),
         dictionaries,

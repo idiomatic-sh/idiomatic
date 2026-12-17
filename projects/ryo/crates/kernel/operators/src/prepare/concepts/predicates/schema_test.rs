@@ -13,7 +13,7 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
 fn extracts_literal_glob_and_prefix_tests_from_select() {
-    let words = ryo_symbols::factory::new(Off);
+    let words = crate::kernel_fixture::symbols(Off);
     let binder = crate::prepare::concepts::demands::factory::new(words, Off);
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("path").into(),
@@ -40,7 +40,7 @@ fn extracts_literal_glob_and_prefix_tests_from_select() {
             PlanExpression::Literal(PlanConstant::Text(String::from("src/").into())),
         ],
     });
-    let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let mut out = Vec::new();
     binder.tests(&select, &[&shape], &expr, &mut symbols, &mut out);
     assert_eq!(out.len(), 1);

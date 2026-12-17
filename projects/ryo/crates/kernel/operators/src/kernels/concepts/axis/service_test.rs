@@ -76,7 +76,7 @@ fn run_filled_reports_malformed_inputs_and_tree_only_directions() {
     };
     let tables = &work.input.tables;
     let kit = Recorder::default();
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), kit.clone());
     let run = |direction, shapes: &[Shape]| {
         let mut call = *args;
         call.direction = direction;
@@ -292,7 +292,7 @@ fn direct_and_dispatched_walks_agree_on_materialized_edges() {
     let domain = tables[2].reader();
     let expected = expected_children(&tables[0]);
     let args = materialized_arguments(node);
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), kit.clone());
     let mut dispatched = TestWriter::new(&node.shape);
     open(
         kernels.policies().scans().hierarchy(),
@@ -347,7 +347,7 @@ fn native_fixture()
     let args = child_arguments();
     let mut work = test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (&OperatorCall::Select(select), &[source]),
             (

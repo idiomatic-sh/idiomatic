@@ -35,7 +35,7 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
     let rows = TestTable::from_rows(&shape, &[]);
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &OperatorCall::Base(0.into()),
         [PlanInput::Relation(0.into())],
         &[shape],
@@ -203,7 +203,7 @@ fn projected_base()
     });
     test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 &OperatorCall::Base(0.into()),

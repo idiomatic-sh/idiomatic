@@ -57,7 +57,7 @@ fn subject((row, column): (Vec<Cell>, u32)) -> Result<[Cell; 2], OperatorFault> 
     let mut writer = TestWriter::new(&shape([CellKind::Number; 2]));
     let mut work = crate::test_operations::workload(OperatorName::SpanBounds, 1, Off).unwrap();
     let owner = crate::kernels::concepts::unary_binding::service_test::worker(
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         Off,
     );
     let result = crate::kernels::concepts::unary::factory::new(
@@ -167,7 +167,7 @@ fn physical_text_map_dispatch() {
         let recorder = Recorder::default();
         let mut worker = crate::test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &call,
             [PlanInput::Relation(0.into())],
             std::slice::from_ref(&schema),
@@ -221,7 +221,7 @@ fn dispatch_preserves_the_prefix_and_checks_every_row_of_the_named_span() {
         let data = TestTable::from_rows(&schema, &[&[27, first], &[13, next]]);
         let mut work = crate::test_worker::restore(
             crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
+            crate::kernel_fixture::symbols(Off),
             &call,
             [PlanInput::Relation(0.into())],
             std::slice::from_ref(&schema),

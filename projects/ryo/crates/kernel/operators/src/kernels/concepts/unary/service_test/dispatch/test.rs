@@ -42,7 +42,7 @@ fn rows_columns_and_render_preserve_written_order_and_refuse_incompatible_calls(
     let text = output("text", CellKind::Symbol);
     let table = TestTable::from_rows(&shape, &[&[1], &[0], &[1]]);
     let source = table.reader();
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::kernel_fixture::symbols(Off);
     let owner =
         crate::kernels::concepts::unary_binding::service_test::worker(dictionaries.clone(), Off);
     let [

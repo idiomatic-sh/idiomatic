@@ -49,7 +49,7 @@ fn observe(recorder: &Recorder, source: &[&str], target: &str) -> usize {
     )];
     let mut work = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &["a", "b"],
         source.iter().map(|&name| (name, 1)),
@@ -125,7 +125,7 @@ fn authored_rule_ordinals_reach_only_their_roots() {
     let calls = [(test_streams::all_selected(), vec![test_streams::relation()])];
     let mut work = test_streams::file(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &calls,
         &["a"],
         [("a", 1)],
@@ -151,10 +151,10 @@ fn authored_rule_ordinals_reach_only_their_roots() {
         builder.emit(&mut authored, ordinal.into(), root, 0.into());
     }
     let plan = crate::builder::planner(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        ryo_symbols::factory::new(Off),
+        test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
+        crate::kernel_fixture::symbols(Off),
         crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),
+        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&authored, &[], work.context.symbols())
@@ -243,7 +243,7 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), Operat
     });
     let mut work = test_worker::restore_graph(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &[
             (
                 &test_streams::project(&["0"]),
@@ -304,7 +304,7 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider() -> Result<(
     }));
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
+        crate::kernel_fixture::symbols(Off),
         &selection,
         [PlanInput::Supplied(0.into())],
         std::slice::from_ref(&shape),

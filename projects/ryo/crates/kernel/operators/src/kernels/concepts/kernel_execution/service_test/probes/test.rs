@@ -27,7 +27,7 @@ fn small_inputs_fall_back_to_unrestricted_unwind() {
     let left = work.input.tables[0].clone();
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::evaluation(&mut work, &slots);
-    let owner = service_test::worker(ryo_symbols::factory::new(Off), Off);
+    let owner = service_test::worker(crate::kernel_fixture::symbols(Off), Off);
     check(
         &mut super::super::super::interface_test::open(&owner, &mut frame),
         &left,
