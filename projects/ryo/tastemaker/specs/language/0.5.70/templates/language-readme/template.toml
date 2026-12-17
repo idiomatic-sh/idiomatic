@@ -12,7 +12,6 @@ Ryo reads {{ lang }} files so queries can inspect their syntax trees and the rel
 compile_error!("TM: call ryo_{{ lang }}::factory::new with instruments, ProjectDependencies for file classification and project context, dictionaries, cell encoder, catalog, description and registrar, then check a result");
 {% else -%}
 fn check<I, D, F, C, Roles>(
-    kit: I,
     dependencies: D,
     dictionaries: impl ryo_language::InternServicePort<Instruments = I>,
     cells: impl ryo_language::CellsServicePort + Send + Sync + 'static,
@@ -28,7 +27,7 @@ where
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync + 'static,
     C: ryo_language::author::concepts::project_context::interface::ProjectContextServicePort + Send + Sync + 'static,
 {
-    let language = ryo_{{ lang }}::factory::new(kit, dependencies, dictionaries, cells, catalog, description, registrar)?;
+    let language = ryo_{{ lang }}::factory::new(dependencies, dictionaries, cells, catalog, description, registrar)?;
     assert_eq!(language.as_ref().identity.name.as_ref(), "{{ lang }}");
     Ok(())
 }
@@ -55,7 +54,6 @@ Ryo reads demo files so queries can inspect their syntax trees and the relations
 
 ```rust
 fn check<I, D, F, C, Roles>(
-    kit: I,
     dependencies: D,
     dictionaries: impl ryo_language::InternServicePort<Instruments = I>,
     cells: impl ryo_language::CellsServicePort + Send + Sync + 'static,
@@ -71,7 +69,7 @@ where
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync + 'static,
     C: ryo_language::author::concepts::project_context::interface::ProjectContextServicePort + Send + Sync + 'static,
 {
-    let language = ryo_demo::factory::new(kit, dependencies, dictionaries, cells, catalog, description, registrar)?;
+    let language = ryo_demo::factory::new(dependencies, dictionaries, cells, catalog, description, registrar)?;
     assert_eq!(language.as_ref().identity.name.as_ref(), "demo");
     Ok(())
 }

@@ -35,12 +35,23 @@ let arg-counts = group-count(from=values, keys=["owner"], count="total", distinc
 let offsets-by-call = select l.owner as owner, l.id as id, l.target as target, l.before as offset, r.total as total from positions as l join arg-counts as r on l.owner = r.owner;
 let chosen = select owner, id from offsets-by-call where total = 2 and offset = 1;
 let paths-used = select l.owner as owner, r.id as id from chosen as l join children as r on l.id = r.parent where r.kind = "path";
-let forwarded = select l.owner as owner, r.target as name from paths-used as l join "reference" as r on l.id = r.occurrence;
+let directly-passed = select l.owner as owner, r.target as name from paths-used as l join "reference" as r on l.id = r.occurrence;
+let field-nodes = select c.owner as owner,c.id as field,e.id as id from chosen as c join children as e on c.id=e.parent where e.kind="name-ref";
+let tokens = select f.owner as owner,f.field as field,e.child as id from field-nodes as f join "syntax-child" as e on f.id=e.parent;
+let worker-fields = select f.owner as owner,f.field as field from tokens as f join "syntax-tree" as t on f.id=t.id where t.text="worker";
+let objects = select w.owner as owner,c.id as id from worker-fields as w join children as c on w.field=c.parent where c.kind="path-expr";
+let object-paths = select o.owner as owner,c.id as id from objects as o join children as c on o.id=c.parent where c.kind="path";
+let selections = select p.owner as owner from object-paths as p join "reference" as r on p.id=r.occurrence where r.target="selection";
+let selectors = select l.owner as owner,r.occurrence as call from selections as l join "static-call" as r on l.owner=r.owner where r.target="ryo_language::project::interface::ProjectServicePort::into_worker";
+let extracted = select s.owner as owner,a.expression as id from selectors as s join "call-argument" as a on s.call=a.call where a.position=0;
+let extracted-paths = select a.owner as owner,c.id as id from extracted as a join children as c on a.id=c.parent where c.kind="path";
+let extracted-inputs = select a.owner as owner,r.target as name from extracted-paths as a join "reference" as r on a.id=r.occurrence;
+let forwarded = union(left=directly-passed,right=extracted-inputs);
 
 let slots = select l.parent as owner, r.id as id, r.pos as pos from children as l join children as r on l.id = r.parent where l.kind = "param-list" and r.kind = "param";
 let prior = select r.owner as owner, r.id as id, l.id as earlier from slots as l join slots as r on l.owner = r.owner where l.pos < r.pos;
-let offsets = group-count(from=prior, keys=["owner","id"], count="before", distinct="earlier");
-let input = select l.owner as owner, l.id as id from offsets as l join entries as r on l.owner = r.id where l.before = 1;
+let first-params = antijoin(left=slots,right=prior,left-on=["owner","id"],right-on=["owner","id"]);
+let input = select l.owner as owner,l.id as id from first-params as l join entries as r on l.owner=r.id;
 let patterns = select id from nodes where kind = "ident-pat";
 let labels = select l.id as pat, r.id as id from patterns as l join children as r on l.id = r.parent where r.kind = "name";
 let words = select l.pat as pat, r.child as token from labels as l join "syntax-child" as r on l.id = r.parent;
@@ -112,14 +123,14 @@ scenario = "A direct import alias and an unfamiliar parameter name preserve both
 given.files."src/factory.rs" = '''
 use ryo_language::WalkFactoryServicePort as Port;
 impl Port for Supply { fn worker(&self) -> Job { todo!() } }
-pub fn new(kit: K, selected: D, dict: T, registrar: &mut R) { let walk = build_walk(kit.clone(), selected); }
+pub fn new(selected: D, dict: T, registrar: &mut R) { let walk = build_walk(kit.clone(), selected); }
 '''
 
 [[scenarios]]
 id = "replaced"
 scenario = "Constructing a replacement drops the caller choice."
 given.files."src/factory.rs" = '''
-pub fn new(kit: K, source: D, dict: T, registrar: &mut R) { build_walk(kit.clone(), Other::new()); }
+pub fn new(source: D, dict: T, registrar: &mut R) { build_walk(kit.clone(), Other::new()); }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -127,7 +138,7 @@ then.findings = [{ path = "src/factory.rs", line = 1 }]
 id = "shadow"
 scenario = "A shadowing variable cannot supply the factory."
 given.files."src/factory.rs" = '''
-pub fn new(kit: K, source: D, dict: T, registrar: &mut R) { let source = replacement(); build_walk(kit.clone(), source); }
+pub fn new(source: D, dict: T, registrar: &mut R) { let source = replacement(); build_walk(kit.clone(), source); }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -135,7 +146,7 @@ then.findings = [{ path = "src/factory.rs", line = 1 }]
 id = "missing-route"
 scenario = "Constructing directly bypasses the walk builder."
 given.files."src/factory.rs" = '''
-pub fn new(kit: K, source: D, dict: T, registrar: &mut R) { Supply::new(kit, source); }
+pub fn new(source: D, dict: T, registrar: &mut R) { Supply::new(kit, source); }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -143,7 +154,7 @@ then.findings = [{ path = "src/factory.rs", line = 1 }]
 id = "mutable-input"
 scenario = "A mutable factory can be replaced."
 given.files."src/factory.rs" = '''
-pub fn new(kit: K, mut source: D, dict: T, registrar: &mut R) { source = replacement(); build_walk(kit.clone(), source); }
+pub fn new(mut source: D, dict: T, registrar: &mut R) { source = replacement(); build_walk(kit.clone(), source); }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -151,14 +162,14 @@ then.findings = [{ path = "src/factory.rs", line = 1 }]
 id = "settings"
 scenario = "Typed settings travel in the selected worker."
 given.files."src/factory.rs" = '''
-pub fn new(kit: K, source: D, dict: T, registrar: &mut R) where D::Worker: Fn(K) -> TextRoles<W, L, C, (), Diag, crate::settings::Settings> { build_walk(kit.clone(), source); }
+pub fn new(source: D, dict: T, registrar: &mut R) where D::Worker: Fn(K) -> TextRoles<W, L, C, (), Diag, crate::settings::Settings> { build_walk(kit.clone(), source); }
 '''
 
 [[scenarios]]
 id = "extra-argument"
 scenario = "An additional argument cannot cover a replacement."
 given.files."src/factory.rs" = '''
-pub fn new(kit: K, source: D, dict: T, registrar: &mut R) { build_walk(kit.clone(), replacement(), source); }
+pub fn new(source: D, dict: T, registrar: &mut R) { build_walk(kit.clone(), replacement(), source); }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -166,7 +177,7 @@ then.findings = [{ path = "src/factory.rs", line = 1 }]
 id = "twice"
 scenario = "Two calls cannot cover a replacement."
 given.files."src/factory.rs" = '''
-pub fn new(kit: K, source: D, dict: T, registrar: &mut R) { build_walk(kit.clone(), source); build_walk(kit.clone(), replacement()); }
+pub fn new(source: D, dict: T, registrar: &mut R) { build_walk(kit.clone(), source); build_walk(kit.clone(), replacement()); }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -174,7 +185,7 @@ then.findings = [{ path = "src/factory.rs", line = 1 }]
 id = "moved-implementation"
 scenario = "Moving the worker implementation leaves new responsible for forwarding."
 given.files."src/factory.rs" = '''
-pub fn new(kit: K, source: D, dict: T, registrar: &mut R) { build_walk(kit, replacement()); }
+pub fn new(source: D, dict: T, registrar: &mut R) { build_walk(kit, replacement()); }
 '''
 given.files."src/connection.rs" = "impl WalkFactoryServicePort for Supply { fn worker(&self) -> Job { todo!() } }"
 then.findings = [{ path = "src/factory.rs", line = 1 }]
@@ -183,7 +194,7 @@ then.findings = [{ path = "src/factory.rs", line = 1 }]
 id = "configured-walk"
 scenario = "A separate settings argument cannot override the selected worker."
 given.files."src/factory.rs" = '''
-pub fn new(kit: K, chosen: D, dict: T, registrar: &mut R, options: S) { build_walk(kit.clone(), chosen, options); }
+pub fn new(chosen: D, dict: T, registrar: &mut R, options: S) { build_walk(kit.clone(), chosen, options); }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -191,7 +202,7 @@ then.findings = [{ path = "src/factory.rs", line = 1 }]
 id = "configured-substitution"
 scenario = "A replacement cannot stand in for caller settings."
 given.files."src/factory.rs" = '''
-pub fn new(kit: K, chosen: D, dict: T, registrar: &mut R, options: S) { build_walk(kit.clone(), chosen, replacement()); }
+pub fn new(chosen: D, dict: T, registrar: &mut R, options: S) { build_walk(kit.clone(), chosen, replacement()); }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -199,6 +210,6 @@ then.findings = [{ path = "src/factory.rs", line = 1 }]
 id = "configured-worker-substitution"
 scenario = "Declaring the correct role does not authorize a different worker."
 given.files."src/factory.rs" = '''
-pub fn new(kit: K, dependencies: D, dict: T, registrar: &mut R) where D::Worker: Fn(K) -> TextRoles<W, L, C, (), Diag, crate::settings::Settings> { build_walk(kit.clone(), other); }
+pub fn new(dependencies: D, dict: T, registrar: &mut R) where D::Worker: Fn(K) -> TextRoles<W, L, C, (), Diag, crate::settings::Settings> { build_walk(kit.clone(), other); }
 '''
 then.findings = [{ path = "src/factory.rs", line = 1 }]

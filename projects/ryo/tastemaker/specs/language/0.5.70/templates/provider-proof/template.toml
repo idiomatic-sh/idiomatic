@@ -6,6 +6,7 @@ content = '''
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
+#[cfg(test)]
 #[path = "../tests/support/provider/builder.rs"]
 pub(crate) mod wiring;
 
@@ -25,7 +26,7 @@ fn subject(request: Input) -> Result<Value, Failure> {
     let dependencies = compile_error!("TM: configure worker dependencies for the recording kit");
     let registrar = compile_error!("TM: supply the test registrar");
     let dictionaries = crate::lib_test::wiring::dictionaries(kit.clone());
-    let linked = crate::factory::new(kit.clone(), dependencies, dictionaries, wiring::cells(kit.clone()), wiring::catalog(kit.clone()), wiring::description(kit.clone()), registrar)?;
+    let linked = crate::factory::new(dependencies, dictionaries, wiring::cells(kit.clone()), wiring::catalog(kit.clone()), wiring::description(kit.clone()), registrar)?;
     compile_error!("TM: exercise linked with request and return its result and the kit's observations")
 }
 

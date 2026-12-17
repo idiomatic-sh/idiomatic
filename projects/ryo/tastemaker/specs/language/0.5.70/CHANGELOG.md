@@ -1,6 +1,6 @@
 ## 0.5.70
 
-Verify worker selection and caller-provided services at the provider edge.
+Derive both workers from one registration kit, bind FillBindingServicePort readers and the selected registrar, and check typed replay routing, test builders and parser adapters.
 
 ## 0.5.69
 

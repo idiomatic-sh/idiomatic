@@ -521,13 +521,16 @@ then.only = ["idiomatic.arch/service-contract-test", "idiomatic.arch/component-u
 then.findings = [{ rule = "idiomatic.arch/service-contract-test", path = "adapters/demo/src/domain/nodes/service.rs" }]
 
 [[scenarios]]
-id = "direct-relation-needs-keyed-replay"
+id = "bound-relation-needs-keyed-replay"
 scenario = "A captured ordinary fill covers the component file, but its keyed implementation still needs a separate selector."
 given.files.'adapters/demo/src/domain/relations/collections/relations/paths/item.rs' = '''
-use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
 pub(super) struct PathsItem<I, D> { instruments: I, dependencies: D }
-impl<I: Instruments, D> FillBindingServicePort for PathsItem<I, D> { fn fill(&mut self) {} }
-impl<I: Instruments, D> KeyedFillItem for PathsItem<I, D> { fn fill_key(&mut self) {} }
+ryo_language::fills! {
+    PathsItem<I, D: Lookup> => Paths, file<'f>(PathsFile<'f>) |file, words, rows, _kit, owner| {
+        owner.dependencies.stream(file, words, rows);
+    }
+    key (0) |file, words, key, rows| { file.lookup(words, key, rows); }
+}
 '''
 given.files.'adapters/demo/tests/fixtures/paths/case.toml' = '''
 [components]
