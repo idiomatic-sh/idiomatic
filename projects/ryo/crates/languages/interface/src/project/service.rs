@@ -133,7 +133,6 @@ macro_rules! reads {
             const READER: $crate::ManifestReader<$relation, $derived, Worker, Out> =
                 $crate::ManifestReader {
                     read: |$worker, $input, $symbols, mut out| {
-                        use $crate::Rows as _;
                         if let ::core::option::Option::Some(model) = $source {
                             let $model: &$model_type = &model;
                             let mut scope = || -> ::core::option::Option<()> {
@@ -188,9 +187,9 @@ macro_rules! __reads_statements {
     ) => {
         {
             type Row = <$relation as $crate::RelationsItem>::Row;
-            $out.write(Row {
+            $out.extend([$crate::connection::concepts::manifest::types::ManifestEmission::<$relation>::Write(Row {
                 $( $column: $crate::__reads_value!($tree $form $( ( $($argument)* ) )?), )+
-            });
+            })]);
         }
         $crate::__reads_statements!([$tree $symbols $out $relation] $($rest)*);
     };
@@ -199,10 +198,10 @@ macro_rules! __reads_statements {
         partial $cause:expr => $missing:expr;
         $($rest:tt)*
     ) => {
-        $out.partial(
+        $out.extend([$crate::connection::concepts::manifest::types::ManifestEmission::<$relation>::Partial(
             $crate::ReportText::from(::core::convert::AsRef::<str>::as_ref(&$cause)),
             $missing,
-        );
+        )]);
         $crate::__reads_statements!([$tree $symbols $out $relation] $($rest)*);
     };
     (
@@ -210,11 +209,11 @@ macro_rules! __reads_statements {
         partial_at $file:expr, $cause:expr => $missing:expr;
         $($rest:tt)*
     ) => {
-        $out.partial_at(
+        $out.extend([$crate::connection::concepts::manifest::types::ManifestEmission::<$relation>::PartialAt(
             $file,
             $crate::ReportText::from(::core::convert::AsRef::<str>::as_ref(&$cause)),
             $missing,
-        );
+        )]);
         $crate::__reads_statements!([$tree $symbols $out $relation] $($rest)*);
     };
     (

@@ -1,4 +1,6 @@
 //! Project request, manifest reader, and support types.
+use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::types::{Missing,ReportText};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     ByteSlice, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries,
@@ -125,6 +127,17 @@ impl<D> Debug for ManifestInput<'_, D> {
             .field(stringify!(request), &self.request)
             .finish_non_exhaustive()
     }
+}
+
+/// A single emission restricted to the selected relation.
+#[derive(Debug)]
+pub enum ManifestEmission<'a,R:RelationsItem> where CatalogMembership:From<[R;0]> {
+    /// One complete row.
+    Write(R::Row),
+    /// A project-wide partial result.
+    Partial(ReportText<'a>,Missing),
+    /// A partial result restricted to one file.
+    PartialAt(FileId,ReportText<'a>,Missing),
 }
 
 /// A borrowed view exposing only the declared relation, even on a multi-relation destination.

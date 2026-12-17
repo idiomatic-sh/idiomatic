@@ -1,6 +1,6 @@
 //! Crate-internal constructors and accessors for `Support`.
 use super::interface::ManifestServicePort;
-use super::types::{ManifestSink, Support, SupportAnswer};
+use super::types::{ManifestEmission,ManifestSink, Support, SupportAnswer};
 use crate::connection::concepts::declared::types::WantedMatch;
 use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::types::Coverage;
@@ -8,8 +8,6 @@ use core::marker::PhantomData;
 use instrumentation::{Instruments, PointName};
 use ryo_relations::catalog::types::CatalogMembership;
 use ryo_relations::cells::interface::RelationsItem;
-use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::AbsenceCause;
 
@@ -28,25 +26,16 @@ where
     }
 }
 
-impl<R, Out> Rows<R::Row> for ManifestSink<'_, R, Out>
-where
-    R: RelationsItem,
-    CatalogMembership: From<[R; 0]>,
-    Out: Rows<R::Row>,
-{
-    #[inline]
-    fn write(&mut self, row: R::Row) {
-        self.out.write(row);
-    }
-
-    #[inline]
-    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-        self.out.partial(report, missing);
-    }
-
-    #[inline]
-    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
-        self.out.partial_at(file, report, missing);
+impl<'a,R,Out> Extend<ManifestEmission<'a,R>> for ManifestSink<'_,R,Out>
+where R:RelationsItem, CatalogMembership:From<[R;0]>, Out:Rows<R::Row> {
+    fn extend<T:IntoIterator<Item=ManifestEmission<'a,R>>>(&mut self,emissions:T) {
+        for emission in emissions {
+            match emission {
+                ManifestEmission::Write(row) => self.out.write(row),
+                ManifestEmission::Partial(report,missing) => self.out.partial(report,missing),
+                ManifestEmission::PartialAt(file,report,missing) => self.out.partial_at(file,report,missing),
+            }
+        }
     }
 }
 
