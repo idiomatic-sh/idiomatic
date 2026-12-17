@@ -130,7 +130,9 @@ fn replay() -> Result<(), ReplayError> {
     })?;
     suite.run_corpus_matrix::<ShapeReplay<true>>(&subject_dir)?;
     suite.run_corpus_matrix::<ShapeReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<ShapeReplay<false, true>>(&subject_dir)?;
     suite.run_corpus_matrix::<KeyReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<KeyReplay<true>>(&subject_dir)?;
     suite.run::<TargetReplay>(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/author/relative_target/case.toml"),

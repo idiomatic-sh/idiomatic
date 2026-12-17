@@ -22,8 +22,8 @@ pub use author::concepts::flow::types::{
     BlockNumber, EdgeOrdinal, FlowBlockFact, FlowEdgeFact, FlowEdgeKind, FlowMemberFact,
     FlowStepFact, FlowStepKind, StepOrdinal,
 };
-pub use author::concepts::keys::interface::{KeyBatches, Keys};
-pub use author::concepts::keys::service::{KeyBatchService, KeysService};
+pub use author::concepts::key_classes::interface::KeyClassesServicePort as KeyBatches;
+pub use author::concepts::keys::interface::KeysServicePort as Keys;
 pub use author::concepts::keys::types::{
     InternedKey, KeyBatch, KeyStep, KeyWordPush, RetainedKeyIndex, ShapeWord, StructuralKeySlot,
 };
@@ -33,8 +33,8 @@ pub use author::concepts::names::types::NameStart;
 pub use author::concepts::notes::interface::NotesServicePort as Notes;
 pub use author::concepts::notes::types::Noted;
 pub use author::concepts::project_context::interface::ProjectContextServicePort;
-pub use author::concepts::shapes::interface::{Shapes, ShapesServicePort};
-pub use author::concepts::shapes::service::ShapesService;
+pub use author::concepts::shape_classes::interface::ShapeClassesServicePort;
+pub use author::concepts::shapes::interface::ShapesServicePort;
 pub use author::concepts::shapes::types::{
     PreparedShapes, ShapeClass, ShapeClasses, ShapeExtent, ShapeIndex, ShapeKey, ShapeStep,
 };
@@ -56,27 +56,32 @@ pub use author::types::{
 };
 
 pub use connection::concepts::declared::types as declared;
-pub use connection::concepts::file_project::interface::FileProject;
-pub use connection::concepts::file_visit::interface::ParsedVisitServicePort;
+pub use connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+pub use connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
 pub use connection::concepts::file_visit::types::ParsedFile;
-pub use connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
+pub use connection::concepts::language_connection::interface::{
+    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
+};
 pub use connection::concepts::language_connection::types::LanguageConnection;
 pub use connection::concepts::language_port::errors::LanguageError;
-pub use connection::concepts::language_port::interface::LanguagePort;
-pub use connection::concepts::language_port::service::LanguagePortService;
+pub use connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
 pub use connection::concepts::language_port::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
 pub use connection::concepts::languages::types::Languages;
-pub use connection::concepts::manifest::interface::ProjectEngine;
 pub use connection::concepts::manifest::types::{
     ManifestFile, ManifestInput, ManifestItem, ManifestReader, ManifestSink, ManifestText,
     PerFileSupport, ProjectRequest, Refused, Resolved, Support,
 };
+pub use connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
 pub use connection::concepts::project_rows::types::ProjectFileRows;
-pub use connection::concepts::source_words::interface::{IdentifierClassifier, IdentifierTest};
+pub use connection::concepts::source_words::interface::{
+    IdentifierClassifier, SourceWordsServicePort as IdentifierTest,
+};
 pub use connection::concepts::source_words::types::SourceWords;
-pub use connection::concepts::typed_reader::interface::{NumberedConsumer, TypedReader};
+pub use connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as TypedReader,
+};
 pub use connection::concepts::typed_reader::types::NumberedFile;
 pub use connection::concepts::vocabulary::types::{
     DeclaredColumn, FieldNames, LanguageBuild, LinkedName, LinkedNames, ParseConfigurationIdentity,

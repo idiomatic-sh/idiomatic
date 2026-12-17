@@ -3,7 +3,7 @@ use instrumentation::Off;
 use ryo_language::{
     ElementReads as _, ElementReadsService, Elements, FieldCode, KeyStep, KeyWordPush, Keys,
     Position, PreparedShapes, ProjectInputsServicePort as _, RetainedKeyIndex, ShapeClass,
-    ShapeIndex, ShapeWord, Shapes as _, StructuralKeySlot, Symbols,
+    ShapeIndex, ShapeWord, ShapesServicePort as _, StructuralKeySlot, Symbols,
 };
 use ryo_replay::{Capture, OperationId, ReplayError};
 use ryo_tree::tree_read::types::Flags;

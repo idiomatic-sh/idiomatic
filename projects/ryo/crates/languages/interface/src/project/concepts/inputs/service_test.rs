@@ -2,15 +2,15 @@
 use super::interface::ProjectInputsServicePort;
 use crate::author::concepts::files::interface::FilesServicePort as _;
 use crate::author::concepts::project_context::interface::ProjectContextServicePort as _;
-use crate::author::concepts::{decoded, files, project_context, shapes};
+use crate::author::concepts::{decoded, files, keys, project_context, shape_classes, shapes};
 use crate::author::types::{
     EntryObservation, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
     SourcePath,
 };
 use crate::{
-    Builders as _, BuildersService, ByteSlice, Decoded as _, Elements, FloatBits, FloatBuffer,
-    Position, PreparedShapes, ShapeClass, ShapeExtent, ShapeIndex, ShapeStep, Shapes as _,
-    ShapesService, ShapesServicePort as _, Symbols,
+    Builders as _, BuildersService, ByteSlice, Decoded as _, ElementReadsService, Elements,
+    FloatBits, FloatBuffer, Position, PreparedShapes, ShapeClass, ShapeClassesServicePort as _,
+    ShapeExtent, ShapeIndex, ShapeStep, ShapesServicePort as _, Symbols,
 };
 use instrumentation::Off;
 use std::cell::Cell;
@@ -35,7 +35,7 @@ fn selecting_one_project_input_never_constructs_its_sibling() {
             },
             |kit| {
                 shape_calls.set(shape_calls.get() + 1);
-                shapes::factory::new(kit)
+                shapes::factory::new(kit, keys::factory::new(Off))
             },
             |kit| {
                 decoder_calls.set(decoder_calls.get() + 1);
@@ -68,7 +68,7 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
             Off,
             files::factory::new,
             project_context::factory::new,
-            shapes::factory::new,
+            |kit| shapes::factory::new(kit, keys::factory::new(Off)),
             decoded::factory::new,
             |_| "registered",
         ),
@@ -76,7 +76,7 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
             Off,
             files::factory::new,
             project_context::factory::new,
-            shapes::factory::new,
+            |kit| shapes::factory::new(kit, keys::factory::new(Off)),
             decoded::factory::new,
             |_| "registered",
         ),
@@ -84,7 +84,7 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
             Off,
             files::factory::new,
             project_context::factory::new,
-            shapes::factory::new,
+            |kit| shapes::factory::new(kit, keys::factory::new(Off)),
             decoded::factory::new,
             |_| "registered",
         ),
@@ -92,7 +92,7 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
             Off,
             files::factory::new,
             project_context::factory::new,
-            shapes::factory::new,
+            |kit| shapes::factory::new(kit, keys::factory::new(Off)),
             decoded::factory::new,
             |_| "registered",
         ),
@@ -100,7 +100,7 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
             Off,
             files::factory::new,
             project_context::factory::new,
-            shapes::factory::new,
+            |kit| shapes::factory::new(kit, keys::factory::new(Off)),
             decoded::factory::new,
             |_| "registered",
         ),
@@ -124,12 +124,18 @@ fn check(
     assert_eq!(registration.registration(), "registered");
     let elements = root_elements();
     let index = ShapeIndex::default();
+    let shape_svc = syntax.shapes();
     assert_eq!(
-        syntax
-            .shapes()
-            .prepare_shapes(&index, &elements, ShapeExtent::OwnTree, |_, _| {
+        shape_classes::factory::new(
+            Off,
+            keys::factory::new(Off),
+            ElementReadsService,
+            |at, key| {
+                let _class = shape_svc.child_class(key, at);
                 ShapeStep::Built
-            }),
+            }
+        )
+        .prepare_shapes(&index, &elements, ShapeExtent::OwnTree),
         RootClass
     );
 
@@ -162,7 +168,8 @@ impl PartialEq<RootClass> for PreparedShapes<'_> {
             return false;
         };
         let root = Position::from(0_u32);
-        ShapesService.shape_class_at(classes, root) == ShapeClass::Class(root)
+        shapes::factory::new(Off, keys::factory::new(Off)).shape_class_at(classes, root)
+            == ShapeClass::Class(root)
     }
 }
 

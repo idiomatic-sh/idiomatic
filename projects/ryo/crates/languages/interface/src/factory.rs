@@ -33,7 +33,12 @@ where
         kit,
         files::factory::new,
         project_context::factory::new,
-        shapes::factory::new,
+        |kit| {
+            shapes::factory::new(
+                kit.clone(),
+                crate::author::concepts::keys::factory::new(kit),
+            )
+        },
         decoded::factory::new,
         registration,
     )

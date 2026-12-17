@@ -7,11 +7,11 @@ use std::cell::{Ref, RefCell};
 
 /// Reusable per-file expression-shape index built lazily on first read after clearing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ShapeIndex(pub(super) RefCell<RetainedKeyIndex<Position, ShapeWord>>);
+pub struct ShapeIndex(pub(crate) RefCell<RetainedKeyIndex<Position, ShapeWord>>);
 
 /// Shared read-only borrow of a complete expression-shape index.
 #[derive(Debug)]
-pub struct ShapeClasses<'a>(pub(super) Ref<'a, RetainedKeyIndex<Position, ShapeWord>>);
+pub struct ShapeClasses<'a>(pub(crate) Ref<'a, RetainedKeyIndex<Position, ShapeWord>>);
 
 /// Outcome of preparing expression-shape classes for one file.
 #[derive(Debug)]
@@ -44,7 +44,7 @@ pub enum ShapeExtent {
 
 /// Whether every word pushed to an active `ShapeKey` was retained.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum KeyGrowth {
+pub(crate) enum KeyGrowth {
     /// Every word pushed so far succeeded.
     Whole,
     /// A push could not allocate; the node key will not be interned.
@@ -55,15 +55,15 @@ pub(super) enum KeyGrowth {
 #[derive(Debug)]
 pub struct ShapeKey<'a> {
     /// Mutable reference to the backing key index holding the scratch buffer.
-    pub(super) index: &'a mut RetainedKeyIndex<Position, ShapeWord>,
+    pub(crate) index: &'a mut RetainedKeyIndex<Position, ShapeWord>,
     /// Whether all pushed words succeeded.
-    pub(super) growth: KeyGrowth,
+    pub(crate) growth: KeyGrowth,
 }
 
 /// Number of leading words kept by a test key compaction rewrite.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct KeptShapeWords(pub Count);
+pub(crate) struct KeptShapeWords(pub Count);
 
 /// Decision returned by the language closure for one node visited children-first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

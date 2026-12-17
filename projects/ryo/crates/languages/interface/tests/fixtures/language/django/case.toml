@@ -64,13 +64,17 @@ roles = ["expected"]
 sha256 = "c0d65b1c443edc93012547fb014438042ee9a49a9862e7cc465d891581dfe632"
 
 [entry_clocks]
+"language.shapes.clear" = "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
+"language.keys.clear" = "ryo_language::author::concepts::keys::service::KeysService.clear_keys"
 "language.project_inputs.shapes" = "ryo_language::project::concepts::inputs::service::ProjectInputsService.shapes"
 
 [components]
+"language.shapes.clear" = "src/author/concepts/shapes/service.rs"
+"language.keys.clear" = "src/author/concepts/keys/service.rs"
 "language.project_inputs.shapes" = "src/project/concepts/inputs/service.rs"
 "language.project.append" = "src/project/service.rs"
-"language.keys.classify" = "src/author/concepts/keys/service.rs"
-"language.shapes.index" = "src/author/concepts/shapes/service.rs"
+"language.keys.classify" = "src/author/concepts/key_classes/service.rs"
+"language.shapes.index" = "src/author/concepts/shape_classes/service.rs"
 "language.diagnostics.rows" = "src/author/concepts/diagnostics/service.rs"
 "language.project.manifest_demand" = "src/connection/concepts/manifest/service.rs"
 "language.project.candidates" = "src/connection/concepts/language_port/service.rs"
@@ -88,7 +92,9 @@ sha256 = "c0d65b1c443edc93012547fb014438042ee9a49a9862e7cc465d891581dfe632"
 "language.project_inputs.shapes" = 1
 "language.project.append" = 1
 "language.keys.classify" = 1
+"language.keys.clear" = 1
 "language.shapes.index" = 1
+"language.shapes.clear" = 1
 "language.diagnostics.rows" = 1
 "language.project.manifest_demand" = 1
 "language.project.candidates" = 1
@@ -404,10 +410,22 @@ calls = 1
 counts = { rows = 1 }
 
 [[points]]
+operation = "language.keys.clear"
+point = "ryo_language::author::concepts::keys::service::KeysService.clear_keys"
+calls = 1
+counts = {}
+
+[[points]]
 operation = "language.keys.classify"
 point = "language.keys.classify"
 calls = 1
 counts = { elements = 50 }
+
+[[points]]
+operation = "language.shapes.clear"
+point = "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "language.shapes.index"
@@ -443,7 +461,9 @@ counts = {}
 "language.project_inputs.shapes" = ["representatives"]
 "language.project.append" = ["ordered-provider-paths"]
 "language.keys.classify" = ["complete", "representatives"]
+"language.keys.clear" = ["complete","representatives"]
 "language.shapes.index" = ["representatives"]
+"language.shapes.clear" = ["representatives"]
 "language.diagnostics.rows" = ["diagnostic-rows", "complete-batch"]
 "language.project.manifest_demand" = ["distinct-sorted-paths"]
 "language.project.candidates" = ["distinct-sorted-paths"]

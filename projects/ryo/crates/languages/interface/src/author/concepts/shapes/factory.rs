@@ -1,9 +1,12 @@
-//! Bind the worker's recorder to lazy shape preparation.
+//! Bind key interning to shape operations.
 use super::interface::ShapesServicePort;
-use super::service::ShapePreparationService;
+use super::service::ShapesService;
+use crate::author::concepts::keys::interface::KeysServicePort;
 use instrumentation::Instruments;
-
-/// Retain one recorder across cold and cached reads.
-pub(crate) fn new(instruments: impl Instruments) -> impl ShapesServicePort + Send + Sync + 'static {
-    ShapePreparationService::new(instruments)
+/// Retain both key policy and recorder for the worker.
+pub fn new(
+    instruments: impl Instruments,
+    keys: impl KeysServicePort + Send + Sync + 'static,
+) -> impl ShapesServicePort + Send + Sync + 'static {
+    ShapesService::new(instruments, keys)
 }

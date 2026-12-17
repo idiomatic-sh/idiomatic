@@ -7,7 +7,7 @@ use super::concepts::element_reads::types::{Elements, TableBuilder};
 use super::concepts::files::interface::FilesServicePort as _;
 use super::concepts::flow::interface::FlowServicePort as _;
 use super::concepts::flow::types::FlowEdgeKind;
-use super::concepts::keys::interface::Keys as _;
+use super::concepts::keys::interface::KeysServicePort as _;
 use super::concepts::keys::types::{KeyWordPush, RetainedKeyIndex, ShapeWord};
 use super::concepts::names::interface::Names as _;
 use super::concepts::notes::interface::NotesServicePort as _;
@@ -27,8 +27,8 @@ use super::types::{
 use crate::FrozenDictionary;
 use crate::walk::interface::AuthorServicePort;
 use crate::{
-    BuildersService, Dictionaries as _, ElementReadsService, KeysService, LosslessTreesService,
-    NamesService, ProjectInputsServicePort as _, Shapes as _, ShapesServicePort as _,
+    BuildersService, Dictionaries as _, ElementReadsService, LosslessTreesService, NamesService,
+    ProjectInputsServicePort as _, ShapeClassesServicePort as _, ShapesServicePort as _,
     SymbolTableService,
 };
 use instrumentation::Off;
@@ -113,19 +113,22 @@ fn author_components_share_tree_symbols_and_names() {
 
     let mut keys = RetainedKeyIndex::<Position, ShapeWord>::default();
     assert_eq!(
-        KeysService.push_key_word(&mut keys, ShapeWord::Identifier(Symbol::from(0_u32))),
+        crate::author::concepts::keys::factory::new(Off)
+            .push_key_word(&mut keys, ShapeWord::Identifier(Symbol::from(0_u32))),
         KeyWordPush::Pushed,
         "keys accepts shape word"
     );
-    let _class = KeysService.intern_key(&mut keys, Position::from(0_u32));
+    let _class = crate::author::concepts::keys::factory::new(Off)
+        .intern_key(&mut keys, Position::from(0_u32));
 
     let mut shapes = ShapeIndex::default();
-    let prepared = crate::factory::new(Off).shapes().prepare_shapes(
-        &shapes,
-        &elements,
-        ShapeExtent::Table,
+    let prepared = super::concepts::shape_classes::factory::new(
+        Off,
+        super::concepts::keys::factory::new(Off),
+        ElementReadsService,
         |_, _| ShapeStep::Built,
-    );
+    )
+    .prepare_shapes(&shapes, &elements, ShapeExtent::Table);
     assert!(
         matches!(prepared, PreparedShapes::Ready(_)),
         "shapes prepares complete tree"

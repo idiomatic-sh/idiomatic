@@ -1,9 +1,9 @@
 //! External author-library contract tests (`tests.tsv:106`).
 use crate::recorder::PointLog;
 use crate::subject::{
-    Bytes, DependencyFingerprint, FieldCode, Instruments as _, KeyWordPush, Keys as _, KeysService,
-    KindBits, Offset, ParseConfigurationIdentity, PointName, Position, RetainedKeyIndex, ShapeWord,
-    Symbol, TreeRead as _, TreeWrite as _,
+    Bytes, DependencyFingerprint, FieldCode, Instruments as _, KeyWordPush, Keys as _, KindBits,
+    Offset, ParseConfigurationIdentity, PointName, Position, RetainedKeyIndex, ShapeWord, Symbol,
+    TreeRead as _, TreeWrite as _,
 };
 use instrumentation::Off;
 use ryo_language::FileTrees as _;
@@ -23,7 +23,7 @@ fn push_shape_words(
 ) {
     for &word in words {
         assert_eq!(
-            KeysService.push_key_word(index, word),
+            ryo_language::author::concepts::keys::factory::new(Off).push_key_word(index, word),
             KeyWordPush::Pushed,
             "{label}",
         );
@@ -45,24 +45,28 @@ fn verify_retained_keys() {
     let distinct_words = [ShapeWord::Literal(Symbol::from(9_u32))];
 
     push_shape_words(&mut first_index, &shared_words, "first key word push");
-    let first_class = KeysService.intern_key(&mut first_index, Position::from(10_u32));
+    let first_class = ryo_language::author::concepts::keys::factory::new(Off)
+        .intern_key(&mut first_index, Position::from(10_u32));
 
     push_shape_words(
         &mut first_index,
         &shared_words,
         "repeat first key word push",
     );
-    let first_repeat = KeysService.intern_key(&mut first_index, Position::from(25_u32));
+    let first_repeat = ryo_language::author::concepts::keys::factory::new(Off)
+        .intern_key(&mut first_index, Position::from(25_u32));
 
     push_shape_words(&mut second_index, &shared_words, "second key word push");
-    let second_class = KeysService.intern_key(&mut second_index, Position::from(10_u32));
+    let second_class = ryo_language::author::concepts::keys::factory::new(Off)
+        .intern_key(&mut second_index, Position::from(10_u32));
 
     push_shape_words(
         &mut second_index,
         &shared_words,
         "repeat second key word push",
     );
-    let second_repeat = KeysService.intern_key(&mut second_index, Position::from(25_u32));
+    let second_repeat = ryo_language::author::concepts::keys::factory::new(Off)
+        .intern_key(&mut second_index, Position::from(25_u32));
 
     assert_eq!(
         first_class,
@@ -82,7 +86,8 @@ fn verify_retained_keys() {
     );
 
     push_shape_words(&mut first_index, &distinct_words, "distinct word in first");
-    let distinct_first = KeysService.intern_key(&mut first_index, Position::from(30_u32));
+    let distinct_first = ryo_language::author::concepts::keys::factory::new(Off)
+        .intern_key(&mut first_index, Position::from(30_u32));
     assert_eq!(
         distinct_first,
         ryo_language::InternedKey::Representative(Position::from(30_u32))
@@ -92,13 +97,14 @@ fn verify_retained_keys() {
         "distinct ShapeWords intern to a distinct class after scratch reset",
     );
 
-    KeysService.clear_keys(&mut second_index);
+    ryo_language::author::concepts::keys::factory::new(Off).clear_keys(&mut second_index);
     push_shape_words(
         &mut second_index,
         &distinct_words,
         "distinct word after clear_keys",
     );
-    let distinct_second = KeysService.intern_key(&mut second_index, Position::from(30_u32));
+    let distinct_second = ryo_language::author::concepts::keys::factory::new(Off)
+        .intern_key(&mut second_index, Position::from(30_u32));
     assert_ne!(
         distinct_second, first_class,
         "cleared index interns a new representative",
@@ -107,7 +113,7 @@ fn verify_retained_keys() {
         distinct_first, distinct_second,
         "distinct ShapeWords intern consistently across both indices",
     );
-    KeysService.clear_keys(&mut first_index);
+    ryo_language::author::concepts::keys::factory::new(Off).clear_keys(&mut first_index);
 }
 
 #[test]

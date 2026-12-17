@@ -9,11 +9,11 @@ use ryo_language::{
     ElementReadsService, Elements, ExpansionId, ExpansionMarks as _, ExpansionMarksService,
     FieldCode, FileDiagnostics, FileId, FilePath, FileTrees, FilesServicePort as _, Flag,
     FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowStepKind, InternedKey, KeyBatch,
-    KeyBatchService, KeyBatches as _, Keys as _, KeysService, KindBits, LosslessTreesService,
-    ManifestName, NameNote, NameText, Names as _, NamesService, Noted, Notes as _, ObservedEntries,
-    ObservedEntryState, Offset, PlaceLookup, Position, PreparedShapes, PrimaryFileRole,
-    ProjectContextServicePort as _, ProjectInputsServicePort as _, PropertyId, ReportText,
-    RetainedKeyIndex, ShapeClass, ShapeExtent, ShapeIndex, ShapeStep, ShapeWord, Shapes as _,
+    KeyBatches as _, Keys as _, KindBits, LosslessTreesService, ManifestName, NameNote, NameText,
+    Names as _, NamesService, Noted, Notes as _, ObservedEntries, ObservedEntryState, Offset,
+    PlaceLookup, Position, PreparedShapes, PrimaryFileRole, ProjectContextServicePort as _,
+    ProjectInputsServicePort as _, PropertyId, ReportText, RetainedKeyIndex, ShapeClass,
+    ShapeClassesServicePort as _, ShapeExtent, ShapeIndex, ShapeStep, ShapeWord,
     ShapesServicePort as _, SourcePath, SourceTextService, StructuralKeySlot, Symbol,
     SymbolTable as _, SymbolTableService, SymbolText, Symbols, TableBuilder, TargetReach,
     Targets as _, Trees as _, WrittenTarget,
@@ -93,37 +93,41 @@ pub(crate) fn index_shapes_and_keys(
 ) -> (u64, u64) {
     let reads = ElementReadsService;
     let shape_svc = ryo_language::factory::new(Off).shapes();
-    let key_svc = KeysService;
+    let key_svc = ryo_language::author::concepts::keys::factory::new(Off);
 
     shape_svc.clear_shapes(shapes);
     let mut classed = 0_u64;
-    let prepared = shape_svc.prepare_shapes(shapes, elements, ShapeExtent::OwnTree, |at, key| {
-        let kind = reads.kind_at(elements, at);
-        shape_svc.push_shape_word(key, ShapeWord::Kind(kind));
-        for child in reads.children(elements, at) {
-            if let ShapeClass::Class(rep) = shape_svc.child_class(key, child) {
-                shape_svc.push_shape_word(
-                    key,
-                    ShapeWord::Child {
-                        field: FieldCode::NO_FIELD,
-                        child: rep,
-                    },
-                );
-            } else {
-                let text = reads.text_at(elements, child);
-                if text != Symbol::NO_SYMBOL {
-                    shape_svc.push_shape_word(key, ShapeWord::Identifier(text));
+    let prepared = ryo_language::author::concepts::shape_classes::factory::new(
+        Off,
+        key_svc.clone(),
+        reads,
+        |at, key| {
+            let kind = reads.kind_at(elements, at);
+            shape_svc.push_shape_word(key, ShapeWord::Kind(kind));
+            for child in reads.children(elements, at) {
+                if let ShapeClass::Class(rep) = shape_svc.child_class(key, child) {
+                    shape_svc.push_shape_word(
+                        key,
+                        ShapeWord::Child {
+                            field: FieldCode::NO_FIELD,
+                            child: rep,
+                        },
+                    );
+                } else {
+                    let text = reads.text_at(elements, child);
+                    if text != Symbol::NO_SYMBOL {
+                        shape_svc.push_shape_word(key, ShapeWord::Identifier(text));
+                    }
                 }
             }
-        }
-        ShapeStep::Built
-    });
+            ShapeStep::Built
+        },
+    )
+    .prepare_shapes(shapes, elements, ShapeExtent::OwnTree);
     if let PreparedShapes::Ready(classes) = prepared {
         for pos in reads.positions(elements) {
-            if matches!(
-                shape_svc.shape_class_at(&classes, pos),
-                ShapeClass::Class(_)
-            ) {
+            let class = shape_svc.shape_class_at(&classes, pos);
+            if matches!(class, ShapeClass::Class(_)) {
                 classed = classed.saturating_add(1_u64);
             }
         }
@@ -616,9 +620,13 @@ impl<D: Dictionaries, T: FileTrees> ReplayCase<RecordingKit, (ComponentKit, D, T
 }
 
 /// Build the cold shape index of the largest complete captured event stream.
-pub(crate) struct ShapeReplay<const SELECT: bool = false>;
-impl<const SELECT: bool> ReplayCase<RecordingKit> for ShapeReplay<SELECT> {
-    const OPERATION: OperationId = OperationId::new(if SELECT {
+pub(crate) struct ShapeReplay<const SELECT: bool = false, const CLEAR: bool = false>;
+impl<const SELECT: bool, const CLEAR: bool> ReplayCase<RecordingKit>
+    for ShapeReplay<SELECT, CLEAR>
+{
+    const OPERATION: OperationId = OperationId::new(if CLEAR {
+        "language.shapes.clear"
+    } else if SELECT {
         "language.project_inputs.shapes"
     } else {
         "language.shapes.index"
@@ -634,34 +642,55 @@ impl<const SELECT: bool> ReplayCase<RecordingKit> for ShapeReplay<SELECT> {
         let (file, expected) = language_capture::shape_input(capture)?;
         let mut elements = Elements::default();
         populate_file(&mut elements, &mut Symbols::default(), &file);
-        let point = if SELECT {
+        let point = if CLEAR {
+            "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
+        } else if SELECT {
             "ryo_language::project::concepts::inputs::service::ProjectInputsService.shapes"
         } else {
             "language.shapes.index"
         };
+        let index = ShapeIndex::default();
+        if CLEAR {
+            let _empty = ryo_language::author::concepts::shape_classes::factory::new(
+                Off,
+                ryo_language::author::concepts::keys::factory::new(Off),
+                ElementReadsService,
+                |_, _| ShapeStep::Unbuilt,
+            )
+            .prepare_shapes(&index, &Elements::default(), ShapeExtent::Table);
+        }
         Ok(Preparation {
-            prepared: (elements, ShapeIndex::default(), kit.at_point(point)),
+            prepared: (elements, index, kit.at_point(point)),
             expected,
         })
     }
     fn run((elements, index, kit): &mut Self::Prepared) -> Self::Output<'_> {
         let reads = ElementReadsService;
         let shapes = ryo_language::factory::new(kit.clone()).shapes();
-        let classes = shapes.prepare_shapes(index, elements, ShapeExtent::OwnTree, |at, key| {
-            shapes.push_shape_word(key, ShapeWord::Kind(reads.kind_at(elements, at)));
-            for child in reads.children(elements, at) {
-                if let ShapeClass::Class(rep) = shapes.child_class(key, child) {
-                    shapes.push_shape_word(
-                        key,
-                        ShapeWord::Child {
-                            field: FieldCode::NO_FIELD,
-                            child: rep,
-                        },
-                    );
+        if CLEAR {
+            shapes.clear_shapes(index);
+        }
+        let classes = ryo_language::author::concepts::shape_classes::factory::new(
+            kit.clone(),
+            ryo_language::author::concepts::keys::factory::new(Off),
+            reads,
+            |at, key| {
+                shapes.push_shape_word(key, ShapeWord::Kind(reads.kind_at(elements, at)));
+                for child in reads.children(elements, at) {
+                    if let ShapeClass::Class(rep) = shapes.child_class(key, child) {
+                        shapes.push_shape_word(
+                            key,
+                            ShapeWord::Child {
+                                field: FieldCode::NO_FIELD,
+                                child: rep,
+                            },
+                        );
+                    }
                 }
-            }
-            ShapeStep::Built
-        });
+                ShapeStep::Built
+            },
+        )
+        .prepare_shapes(index, elements, ShapeExtent::OwnTree);
         (elements, classes)
     }
     fn verify<'a>(
@@ -723,9 +752,13 @@ impl<const INPUT: usize> ReplayCase<RecordingKit> for PrefixReplay<INPUT> {
 }
 
 /// Reverse structural keys of one captured file, checked against the pinned class vector.
-pub(crate) struct KeyReplay;
-impl ReplayCase<RecordingKit> for KeyReplay {
-    const OPERATION: OperationId = OperationId::new("language.keys.classify");
+pub(crate) struct KeyReplay<const CLEAR: bool = false>;
+impl<const CLEAR: bool> ReplayCase<RecordingKit> for KeyReplay<CLEAR> {
+    const OPERATION: OperationId = OperationId::new(if CLEAR {
+        "language.keys.clear"
+    } else {
+        "language.keys.classify"
+    });
     type Prepared = (
         Elements,
         RetainedKeyIndex<Position, ShapeWord>,
@@ -750,16 +783,27 @@ impl ReplayCase<RecordingKit> for KeyReplay {
                 RetainedKeyIndex::default(),
                 Vec::new(),
                 count,
-                kit.at_point("language.keys.classify"),
+                kit.at_point(if CLEAR {
+                    "ryo_language::author::concepts::keys::service::KeysService.clear_keys"
+                } else {
+                    "language.keys.classify"
+                }),
             ),
             expected,
         })
     }
     fn run((elements, index, classes, count, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let keys = KeyBatchService::new(kit);
-        let state = keys.classify(index, classes, *count, |at, index, assigned| {
-            language_capture::describe_key(&keys, elements, at, index, assigned)
-        });
+        let keys = ryo_language::author::concepts::keys::factory::new(kit.clone());
+        let state = ryo_language::author::concepts::key_classes::factory::new(
+            kit.clone(),
+            keys.clone(),
+            index,
+            classes,
+            |at, index, assigned| {
+                language_capture::describe_key(&keys, elements, at, index, assigned)
+            },
+        )
+        .classify(*count);
         (state, classes)
     }
     fn verify<'a>(

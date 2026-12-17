@@ -2,9 +2,9 @@
 use super::types::{BaseRoles, ExpansionRoles, FlowRoles, TargetRoles, TextRoles, WalkSelection};
 use crate::{
     BuildersService, ByteSlice, CellsService, DiagnosticRowsService, ElementReadsService,
-    ExpansionMarksService, KeysService, LosslessTreesService, NameText, Names as _, NamesService,
-    ProjectInputsServicePort as _, ShapesService, SourcePath, SourceTextService,
-    SymbolTableService, Targets as _, Terms, TermsService, Trees as _, WrittenTarget,
+    ExpansionMarksService, LosslessTreesService, NameText, Names as _, NamesService,
+    ProjectInputsServicePort as _, SourcePath, SourceTextService, SymbolTableService, Targets as _,
+    Terms, TermsService, Trees as _, WrittenTarget,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -72,7 +72,7 @@ fn link_and_document_policies_resolve_the_selected_path() {
 #[test]
 fn flow_reparse_uses_the_valid_utf8_prefix() {
     let roles = FlowRoles {
-        keys: KeysService,
+        keys: crate::author::concepts::keys::factory::new(Off),
         flow_source: LosslessTreesService,
         decoded: crate::factory::new(Off).decoded(),
     };
@@ -92,7 +92,7 @@ fn expansion_names_start_with_an_empty_symbol_table() {
         names: NamesService,
         builders: BuildersService,
         expansion_marks: ExpansionMarksService,
-        shapes: ShapesService,
+        shapes: crate::factory::new(Off).shapes(),
         index: crate::factory::new(Off).shapes(),
     };
     assert_eq!(

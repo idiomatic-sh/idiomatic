@@ -1,13 +1,11 @@
 //! Contract for clearing, accumulating, and interning structural keys.
 
-use super::types::{
-    InternedKey, KeyBatch, KeyStep, KeyWordPush, RetainedKeyIndex, StructuralKeySlot,
-};
-use ryo_table::table::types::{Count, Position};
+use super::types::{InternedKey, KeyWordPush, RetainedKeyIndex};
+use ryo_table::table::types::Position;
 use std::hash::Hash;
 
 /// Manages a reusable per-file index of complete structural keys.
-pub trait Keys {
+pub trait KeysServicePort {
     /// Empties all entries in `index` while preserving retained capacities.
     fn clear_keys<Class, Word>(&self, index: &mut RetainedKeyIndex<Class, Word>);
 
@@ -28,21 +26,4 @@ pub trait Keys {
         index: &mut RetainedKeyIndex<Class, Word>,
         word: Word,
     ) -> KeyWordPush;
-}
-
-/// Classifies a dense sequence of structural keys in reverse position order.
-pub trait KeyBatches: Keys {
-    /// Reuse both buffers for one file. The callback may read classes of later positions
-    /// and push words into the current key. Failure empties the published class list.
-    fn classify<Word, Build>(
-        &self,
-        index: &mut RetainedKeyIndex<Position, Word>,
-        classes: &mut Vec<StructuralKeySlot>,
-        count: Count,
-        build: Build,
-    ) -> KeyBatch
-    where
-        Word: Hash + Eq + Clone,
-        Build:
-            FnMut(Position, &mut RetainedKeyIndex<Position, Word>, &[StructuralKeySlot]) -> KeyStep;
 }
