@@ -10,7 +10,9 @@ let sources = select id from tree where kind="source-file";
 let direct = select r.child as id from sources as l join "syntax-child" as r on l.id=r.parent;
 let top = select l.id as id,l.file as file,l.kind as kind from tree as l join direct as r on l.id=r.id where l.kind="module";
 let parts = select l.id as id, l.file as file,r.child as child from top as l join "syntax-child" as r on l.id=r.parent;
-let declarations = select l.id as id,l.file as file from parts as l join tree as r on l.child=r.id where r.kind="semicolon";
+let physical = select l.id as id,l.file as file from parts as l join tree as r on l.child=r.id where r.kind="semicolon";
+let redirected = select declaration as id from "decorates" where glob_any(target,"{path,cfg,cfg_attr}");
+let declarations = antijoin(left=physical,right=redirected,left-on=["id"],right-on=["id"]);
 let modules = select l.file as file,r.name as name from declarations as l join "defines" as r on l.id=r.id;
 let lists = replace(from=modules,text="file",pattern="[.]rs$",replacement="",output="base");
 let bound = select l.path as path,r.file as root from names as l join lists as r on l.index=r.base and l.leaf=r.name;
@@ -72,5 +74,19 @@ then.findings = [{ path = "parser/passes.rs" }, { path = "parser/passes/scan.rs"
 id = "nested"
 scenario = "Reject an invalid external module declaration (nested)."
 given.files.'parser/passes.rs' = 'mod other { mod scan; }'
+given.files.'parser/passes/scan.rs' = 'pub(in super::super) trait Scan {}'
+then.findings = [{ path = "parser/passes.rs" }, { path = "parser/passes/scan.rs" }]
+
+[[scenarios]]
+id = "redirected"
+scenario = "A redirected module does not load its required traversal."
+given.files.'parser/passes.rs' = '#[path="other.rs"] mod scan;'
+given.files.'parser/passes/scan.rs' = 'pub(in super::super) trait Scan {}'
+then.findings = [{ path = "parser/passes.rs" }, { path = "parser/passes/scan.rs" }]
+
+[[scenarios]]
+id = "disabled"
+scenario = "A disabled module does not load its required traversal."
+given.files.'parser/passes.rs' = '#[cfg(any())] mod scan;'
 given.files.'parser/passes/scan.rs' = 'pub(in super::super) trait Scan {}'
 then.findings = [{ path = "parser/passes.rs" }, { path = "parser/passes/scan.rs" }]

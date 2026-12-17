@@ -15,11 +15,19 @@ let types = select l.id as id, l.file as file, l.child as child, l.ord as ord, r
 let type-parts = select l.id as id, l.file as file, l.ord as ord, l.separator as separator, r.child as child from types as l join "syntax-child" as r on l.child = r.parent;
 let refs = select occurrence, target from "reference";
 let written = select l.id as id, l.file as file, l.ord as ord, l.separator as separator, r.target as target from type-parts as l join refs as r on l.child = r.occurrence;
-let sessions = select file, name from "defines" where kind="struct" and ends_with(name,"Reader") and glob_any(file,"**/passes.rs");
+let candidates = select file, name, id from "defines" where kind="struct" and ends_with(name,"Reader") and glob_any(file,"**/passes.rs");
+let roots = select id from tree where kind="source-file";
+let members-at-root = select r.child as id from roots as l join "syntax-child" as r on l.id=r.parent;
+let sessions = select l.file as file,l.name as name from candidates as l join members-at-root as r on l.id=r.id;
 let declared = replace(from=sessions,text="file",pattern="[.]rs$",replacement="",output="base");
 let targets = select id,file,target from written where ord > separator;
 let bindings = replace(from=targets,text="file",pattern="/[^/]+[.]rs$",replacement="",output="base");
-let owners = select l.id as id from bindings as l join declared as r on l.base=r.base and l.target=r.name;
+let matched = select l.id as id,l.file as file,l.target as name from bindings as l join declared as r on l.base=r.base and l.target=r.name;
+let types-here = select file,name,id from "defines" where glob_any(kind,"{struct,enum,type,type-alias,union}");
+let local-types = select l.file as file,l.name as name from types-here as l join members-at-root as r on l.id=r.id;
+let imports = select file,binding as name from "static-import" where target=concat("super::",binding);
+let local-readers = select l.file as file,l.id as id,l.name as name from matched as l join imports as r on l.file=r.file and l.name=r.name;
+let owners = antijoin(left=local-readers,right=local-types,left-on=["file","name"],right-on=["file","name"]);
 let selected = select l.file as file,l.target as target from written as l join owners as r on l.id=r.id where l.ord < l.separator;
 let implemented = select l.file as path from behaviors as l join selected as r on l.file=r.file and l.name=r.target;
 let missing = antijoin(left=files, right=implemented, left-on=["path"], right-on=["path"]);
@@ -34,7 +42,7 @@ message = "The parser pass must implement its local trait."
 id = "private-traversal"
 scenario = "A parser-specific traversal runs on a shared worker."
 given.files.'passes.rs' = 'pub(super) struct SampleReader;'
-given.files.'passes/scan.rs' = 'pub(super) trait Scan { fn scan(&self); } impl Scan for SampleReader { fn scan(&self) {} }'
+given.files.'passes/scan.rs' = 'use super::SampleReader; pub(super) trait Scan { fn scan(&self); } impl Scan for SampleReader { fn scan(&self) {} }'
 
 [[scenarios]]
 id = "helper"
@@ -65,4 +73,18 @@ id = "wrong-reader"
 scenario = "An identically named reader under another adapter cannot own this traversal."
 given.files.'other/passes.rs' = 'pub(super) struct OtherReader;'
 given.files.'parser/passes/read.rs' = 'trait Visit { fn run(&self); } struct OtherReader; impl Visit for OtherReader { fn run(&self) {} }'
+then.findings = [{ path = "parser/passes/read.rs" }]
+
+[[scenarios]]
+id = "shadow-reader"
+scenario = "An identically named local type cannot replace the borrowed parser session."
+given.files.'parser/passes.rs' = 'pub(super) struct SharedReader;'
+given.files.'parser/passes/read.rs' = 'struct SharedReader; trait Visit { fn run(&self); } impl Visit for SharedReader { fn run(&self) {} }'
+then.findings = [{ path = "parser/passes/read.rs" }]
+
+[[scenarios]]
+id = "imported-reader"
+scenario = "A reader imported from outside this parser does not implement the local contract."
+given.files.'parser/passes.rs' = 'pub(super) struct SharedReader;'
+given.files.'parser/passes/read.rs' = 'use crate::another::SharedReader; trait Visit { fn run(&self); } impl Visit for SharedReader { fn run(&self) {} }'
 then.findings = [{ path = "parser/passes/read.rs" }]

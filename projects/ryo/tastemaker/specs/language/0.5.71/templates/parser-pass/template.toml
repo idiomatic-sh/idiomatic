@@ -4,8 +4,9 @@ content = '''
 {% if scaffold | default(false) -%}
 compile_error!("TM: supply the parser traversal");
 // tastemaker-delete: Wire the private traversal into the parser and remove this reminder.
+use super::ParserReader;
 pub(in super::super) trait TraversalServicePort { fn visit(&mut self); }
-impl TraversalServicePort for super::ParserReader { fn visit(&mut self) {} }
+impl<W> TraversalServicePort for ParserReader<'_, W> { fn visit(&mut self) {} }
 {% endif -%}
 '''
 
@@ -15,8 +16,9 @@ file = 'src/outbound/syntax/adapters/sample/passes/{pass}.rs'
 [[scenarios]]
 id = "present"
 scenario = "The parser declares a traversal."
-given.files.'src/outbound/syntax/adapters/sample/passes/traversal.rs' = '''pub(in super::super) trait TraversalServicePort { fn visit(&mut self); }
-impl TraversalServicePort for super::ParserReader { fn visit(&mut self) {} }'''
+given.files.'src/outbound/syntax/adapters/sample/passes/traversal.rs' = '''use super::ParserReader;
+pub(in super::super) trait TraversalServicePort { fn visit(&mut self); }
+impl<W> TraversalServicePort for ParserReader<'_, W> { fn visit(&mut self) {} }'''
 
 [[scenarios]]
 id = "additional-declarations"

@@ -1,0 +1,28 @@
+description = "Each workload has a benchmark and each benchmark has a workload module."
+why = "A loose file does not exercise a provider."
+query = '''
+let files = select path from "filesystem.file";
+let modules = capture(from=files,path="path",pattern="{*dir}/performance/{name}.rs",captures=["dir","name"]);
+let targets = capture(from=files,path="path",pattern="{*dir}/performance/{name}/bench.rs",captures=["dir","name"]);
+let missing = antijoin(left=modules,right=targets,left-on=["dir","name"],right-on=["dir","name"]);
+let orphan = antijoin(left=targets,right=modules,left-on=["dir","name"],right-on=["dir","name"]);
+let issues = union(left=missing,right=orphan);
+emit issues subject "path" key("path");
+'''
+[diagnostic]
+primary = "path"
+message = "The workload needs its module and bench.rs."
+help = "Declare a module alongside the workload folder and its bench.rs."
+
+[[scenarios]]
+id = "matched"
+scenario = "A split workload has its own file."
+given.files.'provider/performance/read.rs' = 'pub(crate) mod bench;'
+given.files.'provider/performance/read/bench.rs' = 'fn read() {}'
+
+[[scenarios]]
+id = "mixed"
+scenario = "An unrelated workload cannot satisfy another module."
+given.files.'provider/performance/read.rs' = 'pub(crate) mod bench;'
+given.files.'provider/performance/write/bench.rs' = 'fn write() {}'
+then.findings = [{path="provider/performance/read.rs"},{path="provider/performance/write/bench.rs"}]
