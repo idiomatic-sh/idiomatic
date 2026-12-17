@@ -1,7 +1,8 @@
 //! Per-thread size-class column pool and worker share guard.
 
 use super::types::{
-    ActiveShares, CellBudget, PoolRegistry, ShareEntry, ShareId, SizeClass, ThreadPool, ThreadSlot,
+    ActiveShares, CellBudget, PoolRegistry, PoolShare, ShareEntry, ShareId, SharedSlot, SizeClass,
+    ThreadPool, ThreadSlot,
 };
 use crate::column_pool::constants::{
     CLASSES, COLUMN_LIST_CAP, KEEP, POOL_CELLS, POOL_COLUMN_CAP, UNKNOWN_ROOM_MAX_CLASS,
@@ -16,8 +17,7 @@ use ryo_table::table::types::Count;
 use ryo_table::table::types::RowCount;
 use ryo_table::tables::types::WorkerShare;
 use std::marker::PhantomData;
-use std::rc::Rc;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{MutexGuard, PoisonError, RwLockReadGuard, RwLockWriteGuard};
 use std::thread::ThreadId;
 
 /// Build 139's per-thread size-class pool, the one `ColumnPoolServicePort` the edges pass.
@@ -29,7 +29,7 @@ pub(super) struct ColumnPoolService<I> {
     registry: PoolRegistry,
     /// Direct handle to a worker thread's pool slot when bound via `for_share`,
     /// eliminating global `RwLock` registry lookups on every `list`/`take`/`give`.
-    bound_slot: Option<Arc<Mutex<ThreadSlot>>>,
+    bound_slot: Option<SharedSlot>,
 }
 
 impl<I: Instruments> ColumnPoolService<I> {
@@ -46,22 +46,25 @@ impl<I: Instruments> ColumnPoolService<I> {
     /// Returns the current thread's active pool cell limit (for crate-internal tests).
     #[cfg(test)]
     pub(crate) fn current_limit(&self) -> CellBudget {
-        get_slot(&self.registry, std::thread::current().id())
-            .map_or(CellBudget(POOL_CELLS), |slot| lock_slot(&slot).pool.limit)
+        self.registry
+            .get_slot(std::thread::current().id())
+            .map_or(CellBudget(POOL_CELLS), |slot| slot.lock().pool.limit)
     }
 
     /// Returns the current thread's retained pooled cell count (for crate-internal tests).
     #[cfg(test)]
     pub(crate) fn current_pooled_cells(&self) -> CellBudget {
-        get_slot(&self.registry, std::thread::current().id())
-            .map_or(CellBudget(0), |slot| lock_slot(&slot).pool.cells)
+        self.registry
+            .get_slot(std::thread::current().id())
+            .map_or(CellBudget(0), |slot| slot.lock().pool.cells)
     }
 
     /// Returns the current thread's accounted live retained-table cell count (for crate-internal tests).
     #[cfg(test)]
     pub(crate) fn current_retained_cells(&self) -> CellBudget {
-        get_slot(&self.registry, std::thread::current().id())
-            .map_or(CellBudget(0), |slot| lock_slot(&slot).pool.retained_cells)
+        self.registry
+            .get_slot(std::thread::current().id())
+            .map_or(CellBudget(0), |slot| slot.lock().pool.retained_cells)
     }
 
     /// Clears this thread's column pool and list cache (for isolated crate-internal tests).
@@ -69,8 +72,8 @@ impl<I: Instruments> ColumnPoolService<I> {
     pub(crate) fn clear_thread_pool(&self) {
         let mut drained_buckets = None;
         let mut drained_lists = Vec::new();
-        if let Some(slot) = get_slot(&self.registry, std::thread::current().id()) {
-            let mut guard = lock_slot(&slot);
+        if let Some(slot) = self.registry.get_slot(std::thread::current().id()) {
+            let mut guard = slot.lock();
             drained_buckets = Some(core::mem::replace(
                 &mut guard.pool.buckets,
                 [const { Vec::new() }; CLASSES],
@@ -86,7 +89,7 @@ impl<I: Instruments> ColumnPoolService<I> {
     /// Returns the number of thread entries currently retained in the pool registry (for tests).
     #[cfg(test)]
     pub(crate) fn tracked_threads(&self) -> Count {
-        Count::from(read_registry(&self.registry).len())
+        Count::from(self.registry.read().len())
     }
 
     /// Credits `released_retained` cells back to this thread's pool budget and returns `columns`.
@@ -100,7 +103,7 @@ impl<I: Instruments> ColumnPoolService<I> {
         let start = self.kit.enter(PoolPoint::Give.into());
         let mut retained_cells = CellBudget(0_usize);
         let dropped_list = if let Some(slot) = &self.bound_slot {
-            let mut guard = lock_slot(slot);
+            let mut guard = slot.lock();
             guard.pool.retained_cells =
                 CellBudget(guard.pool.retained_cells.0.saturating_sub(released));
             if guard.active_shares.0 == 0 || list.is_empty() {
@@ -108,8 +111,8 @@ impl<I: Instruments> ColumnPoolService<I> {
             } else {
                 give_into_pool(&mut guard.pool, list, &mut retained_cells)
             }
-        } else if let Some(slot) = get_slot(&self.registry, std::thread::current().id()) {
-            let mut guard = lock_slot(&slot);
+        } else if let Some(slot) = self.registry.get_slot(std::thread::current().id()) {
+            let mut guard = slot.lock();
             guard.pool.retained_cells =
                 CellBudget(guard.pool.retained_cells.0.saturating_sub(released));
             if guard.active_shares.0 == 0 || list.is_empty() {
@@ -137,36 +140,48 @@ impl<I: Instruments> ColumnPoolService<I> {
     }
 }
 
-/// Restores the creating thread's previous pool share when dropped.
-///
-/// `PoolShare` is bound to the thread that opened it and cannot be sent across threads:
-///
-/// ```compile_fail,E0277
-/// use instrumentation::Off;
-/// use ryo_table::column_pool::interface::ColumnPoolServicePort;
-/// use ryo_table::table::types::Count;
-/// use ryo_table::tables::types::WorkerShare;
-///
-/// let pool = ryo_column_pool::factory::new(Off);
-/// let share = pool.share(WorkerShare(Count::from(2)));
-/// std::thread::scope(|scope| {
-///     scope.spawn(move || {
-///         let _guard = share;
-///     });
-/// });
-/// ```
-#[derive(Debug)]
-pub(super) struct PoolShare {
-    /// Shared pool registry holding per-thread slots.
-    registry: PoolRegistry,
-    /// Direct handle to this thread's pool slot.
-    slot: Arc<Mutex<ThreadSlot>>,
-    /// Thread whose slot this guard updates on drop.
-    thread_id: ThreadId,
-    /// Unique identifier of this active share entry on its thread so out-of-order drops restore cleanly.
-    share_id: ShareId,
-    /// Marker preventing `PoolShare` from crossing threads.
-    _not_send: PhantomData<Rc<()>>,
+impl SharedSlot {
+    /// Locks this thread's pool slot, recovering cleanly if a prior worker panicked.
+    fn lock(&self) -> MutexGuard<'_, ThreadSlot> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl PoolRegistry {
+    /// Acquires a shared read lock on the per-thread pool registry, recovering cleanly from poison.
+    fn read(&self) -> RwLockReadGuard<'_, FxHashMap<ThreadId, SharedSlot>> {
+        self.0.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Acquires an exclusive write lock on the per-thread pool registry, recovering cleanly from poison.
+    fn write(&self) -> RwLockWriteGuard<'_, FxHashMap<ThreadId, SharedSlot>> {
+        self.0.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Looks up `thread_id`'s slot under a shared read lock without inserting.
+    fn get_slot(&self, thread_id: ThreadId) -> Option<SharedSlot> {
+        self.read().get(&thread_id).cloned()
+    }
+
+    /// Returns `thread_id`'s slot via the read-lock fast path, taking the write lock only for new threads.
+    fn get_or_insert_slot(&self, thread_id: ThreadId) -> SharedSlot {
+        if let Some(existing) = self.get_slot(thread_id) {
+            return existing;
+        }
+        let mut map = self.write();
+        map.entry(thread_id).or_default().clone()
+    }
+
+    /// Removes `thread_id`'s slot when it still has no active shares.
+    fn remove_if_empty(&self, thread_id: ThreadId) {
+        let mut map = self.write();
+        let still_empty = map
+            .get(&thread_id)
+            .is_some_and(|entry| entry.lock().active_shares.0 == 0);
+        if still_empty {
+            let _removed = map.remove(&thread_id);
+        }
+    }
 }
 
 impl Drop for PoolShare {
@@ -175,7 +190,7 @@ impl Drop for PoolShare {
         let mut drained_lists: Vec<Vec<Vec<CellWord>>> = Vec::new();
         let mut evicted: Vec<Vec<CellWord>> = Vec::new();
         let should_remove = {
-            let mut guard = lock_slot(&self.slot);
+            let mut guard = self.slot.lock();
             if let Some(pos) = guard
                 .pool
                 .shares
@@ -208,13 +223,7 @@ impl Drop for PoolShare {
         drop(drained_lists);
         drop(evicted);
         if should_remove {
-            let mut map = write_registry(&self.registry);
-            let still_empty = map
-                .get(&self.thread_id)
-                .is_some_and(|entry| lock_slot(entry).active_shares.0 == 0);
-            if still_empty {
-                let _removed = map.remove(&self.thread_id);
-            }
+            self.registry.remove_if_empty(self.thread_id);
         }
     }
 }
@@ -227,9 +236,9 @@ impl<I: Instruments> ColumnPoolServicePort for ColumnPoolService<I> {
         let next_limit = POOL_CELLS / workers;
         let start = self.kit.enter(PoolPoint::Share.into());
         let thread_id = std::thread::current().id();
-        let slot = get_or_insert_slot(&self.registry, thread_id);
+        let slot = self.registry.get_or_insert_slot(thread_id);
         let share_id = {
-            let mut guard = lock_slot(&slot);
+            let mut guard = slot.lock();
             guard.active_shares = ActiveShares(guard.active_shares.0.saturating_add(1));
             let current = guard.pool.next_share_id;
             guard.pool.next_share_id = ShareId(current.0.wrapping_add(1));
@@ -266,7 +275,7 @@ impl<I: Instruments> ColumnPoolServicePort for ColumnPoolService<I> {
         Self {
             kit: self.kit.clone(),
             registry: self.registry.clone(),
-            bound_slot: Some(Arc::clone(&share.slot)),
+            bound_slot: Some(share.slot.clone()),
         }
     }
 
@@ -274,10 +283,11 @@ impl<I: Instruments> ColumnPoolServicePort for ColumnPoolService<I> {
         let width = usize::from(columns);
         let start = self.kit.enter(PoolPoint::List.into());
         let kept = if let Some(slot) = &self.bound_slot {
-            lock_slot(slot).pool.lists.pop()
+            slot.lock().pool.lists.pop()
         } else {
-            get_slot(&self.registry, std::thread::current().id())
-                .and_then(|slot| lock_slot(&slot).pool.lists.pop())
+            self.registry
+                .get_slot(std::thread::current().id())
+                .and_then(|slot| slot.lock().pool.lists.pop())
         };
         let mut list = match kept {
             Some(mut list) => {
@@ -312,15 +322,15 @@ impl<I: Instruments> ColumnPoolServicePort for ColumnPoolService<I> {
         let start_len = target.len();
         if count > 0 {
             if let Some(slot) = &self.bound_slot {
-                let mut guard = lock_slot(slot);
+                let mut guard = slot.lock();
                 for _ in 0..count {
                     match pop_pooled_column(&mut guard.pool, room) {
                         Some(column) => target.push(column),
                         None => break,
                     }
                 }
-            } else if let Some(slot) = get_slot(&self.registry, std::thread::current().id()) {
-                let mut guard = lock_slot(&slot);
+            } else if let Some(slot) = self.registry.get_slot(std::thread::current().id()) {
+                let mut guard = slot.lock();
                 for _ in 0..count {
                     match pop_pooled_column(&mut guard.pool, room) {
                         Some(column) => target.push(column),
@@ -401,7 +411,7 @@ impl<I: Instruments> ColumnPoolServicePort for ColumnPoolService<I> {
         let target = usize::from(next);
         let mut evicted: Vec<Vec<CellWord>> = Vec::new();
         let charged = if let Some(slot) = &self.bound_slot {
-            let mut guard = lock_slot(slot);
+            let mut guard = slot.lock();
             guard.pool.retained_cells = CellBudget(
                 guard
                     .pool
@@ -412,8 +422,8 @@ impl<I: Instruments> ColumnPoolServicePort for ColumnPoolService<I> {
             );
             evict_excess_pooled(&mut guard.pool, &mut evicted);
             next
-        } else if let Some(slot) = get_slot(&self.registry, std::thread::current().id()) {
-            let mut guard = lock_slot(&slot);
+        } else if let Some(slot) = self.registry.get_slot(std::thread::current().id()) {
+            let mut guard = slot.lock();
             guard.pool.retained_cells = CellBudget(
                 guard
                     .pool
@@ -438,42 +448,6 @@ impl<I: Instruments> ColumnPoolServicePort for ColumnPoolService<I> {
     fn give_retained(&self, retained_cells: Count, columns: PoolColumns) {
         self.give_inner(retained_cells, columns);
     }
-}
-
-/// Acquires a shared read lock on the per-thread pool registry, recovering cleanly from poison.
-fn read_registry(
-    registry: &PoolRegistry,
-) -> RwLockReadGuard<'_, FxHashMap<ThreadId, Arc<Mutex<ThreadSlot>>>> {
-    registry.0.read().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Acquires an exclusive write lock on the per-thread pool registry, recovering cleanly from poison.
-fn write_registry(
-    registry: &PoolRegistry,
-) -> RwLockWriteGuard<'_, FxHashMap<ThreadId, Arc<Mutex<ThreadSlot>>>> {
-    registry.0.write().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Locks one thread's pool slot, recovering cleanly if a prior worker panicked.
-fn lock_slot(slot: &Mutex<ThreadSlot>) -> MutexGuard<'_, ThreadSlot> {
-    slot.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Looks up `thread_id`'s slot under a shared read lock without inserting.
-fn get_slot(registry: &PoolRegistry, thread_id: ThreadId) -> Option<Arc<Mutex<ThreadSlot>>> {
-    read_registry(registry).get(&thread_id).cloned()
-}
-
-/// Returns `thread_id`'s slot via the read-lock fast path, taking the write lock only for new threads.
-fn get_or_insert_slot(registry: &PoolRegistry, thread_id: ThreadId) -> Arc<Mutex<ThreadSlot>> {
-    if let Some(existing) = get_slot(registry, thread_id) {
-        return existing;
-    }
-    let mut map = write_registry(registry);
-    Arc::clone(
-        map.entry(thread_id)
-            .or_insert_with(|| Arc::new(Mutex::new(ThreadSlot::default()))),
-    )
 }
 
 /// Computes the size class `floor(log2(capacity))` for a non-zero capacity.

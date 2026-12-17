@@ -5,6 +5,8 @@ use crate::column_pool::constants::{CLASSES, POOL_CELLS};
 use instrumentation::{CountName, PointName};
 use rustc_hash::FxHashMap;
 use ryo_table::table::types::CellWord;
+use std::marker::PhantomData;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::ThreadId;
 
@@ -75,14 +77,56 @@ pub(crate) struct ThreadSlot {
     pub active_shares: ActiveShares,
 }
 
+/// Shared lock-protected handle to one thread's pool slot.
+#[derive(Debug, Default)]
+pub(crate) struct SharedSlot(pub Arc<Mutex<ThreadSlot>>);
+
+impl Clone for SharedSlot {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
 /// Shared map of per-thread column pool slots owned by one `ColumnPoolService` instance.
 #[derive(Debug, Default)]
-pub(crate) struct PoolRegistry(pub Arc<RwLock<FxHashMap<ThreadId, Arc<Mutex<ThreadSlot>>>>>);
+pub(crate) struct PoolRegistry(pub Arc<RwLock<FxHashMap<ThreadId, SharedSlot>>>);
 
 impl Clone for PoolRegistry {
     fn clone(&self) -> Self {
         Self(Arc::clone(&self.0))
     }
+}
+
+/// Restores the creating thread's previous pool share when dropped.
+///
+/// `PoolShare` is bound to the thread that opened it and cannot be sent across threads:
+///
+/// ```compile_fail,E0277
+/// use instrumentation::Off;
+/// use ryo_table::column_pool::interface::ColumnPoolServicePort;
+/// use ryo_table::table::types::Count;
+/// use ryo_table::tables::types::WorkerShare;
+///
+/// let pool = ryo_column_pool::factory::new(Off);
+/// let share = pool.share(WorkerShare(Count::from(2)));
+/// std::thread::scope(|scope| {
+///     scope.spawn(move || {
+///         let _guard = share;
+///     });
+/// });
+/// ```
+#[derive(Debug)]
+pub(crate) struct PoolShare {
+    /// Shared pool registry holding per-thread slots.
+    pub registry: PoolRegistry,
+    /// Direct handle to this thread's pool slot.
+    pub slot: SharedSlot,
+    /// Thread whose slot this guard updates on drop.
+    pub thread_id: ThreadId,
+    /// Unique identifier of this active share entry on its thread so out-of-order drops restore cleanly.
+    pub share_id: ShareId,
+    /// Marker preventing `PoolShare` from crossing threads.
+    pub _not_send: PhantomData<Rc<()>>,
 }
 
 /// The store's measuring points; each converts to its stable `store.<area>.<name>` identifier.
