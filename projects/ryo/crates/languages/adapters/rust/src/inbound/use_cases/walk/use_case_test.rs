@@ -990,7 +990,11 @@ fn check_path_readers() {
         ryo_language::author::concepts::element_reads::factory::new(kit.clone()),
         ryo_provider_fixtures::cells(kit.clone()),
         contracts::scopes(kit.clone()),
-        crate::lib_test::wiring::roles(kit.clone()).decoded,
+        crate::lib_test::wiring::roles(
+            kit.clone(),
+            ryo_language::author::concepts::keys::factory::new(kit.clone()),
+        )
+        .decoded,
     );
     let source = include_str!("../../../../tests/fixtures/relations/reference/input.rs");
     let expected = crate::fixtures::relation_fixture("reference").rows;

@@ -76,15 +76,35 @@ fn succeeds() {
             elements: ryo_language::author::concepts::element_reads::factory::new(QuietKit),
             cells: ryo_provider_fixtures::cells(QuietKit),
             scopes: crate::fixtures::contracts::scopes(QuietKit),
-            decoded: crate::lib_test::wiring::roles(QuietKit).decoded,
+            decoded: crate::lib_test::wiring::roles(
+                QuietKit,
+                ryo_language::author::concepts::keys::factory::new(QuietKit),
+            )
+            .decoded,
             refinements: crate::domain::refinements::factory::new(QuietKit),
-            names: crate::lib_test::wiring::roles(QuietKit).names,
-            shapes: crate::lib_test::wiring::roles(QuietKit).shapes,
+            names: crate::lib_test::wiring::roles(
+                QuietKit,
+                ryo_language::author::concepts::keys::factory::new(QuietKit),
+            )
+            .names,
+            shapes: crate::lib_test::wiring::roles(
+                QuietKit,
+                ryo_language::author::concepts::keys::factory::new(QuietKit),
+            )
+            .shapes,
             navigation: crate::fixtures::contracts::navigation(QuietKit),
-            keys: crate::lib_test::wiring::roles(QuietKit).index,
+            keys: crate::lib_test::wiring::roles(
+                QuietKit,
+                ryo_language::author::concepts::keys::factory::new(QuietKit),
+            )
+            .index,
             model: crate::domain::model::factory::new(
                 QuietKit,
-                crate::lib_test::wiring::roles(QuietKit).shapes,
+                crate::lib_test::wiring::roles(
+                    QuietKit,
+                    ryo_language::author::concepts::keys::factory::new(QuietKit),
+                )
+                .shapes,
             ),
         },
     );

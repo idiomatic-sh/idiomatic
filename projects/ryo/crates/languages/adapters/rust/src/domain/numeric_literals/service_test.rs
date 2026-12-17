@@ -74,7 +74,11 @@ fn subject(raw: Input) -> Value {
         ryo_provider_fixtures::cells(kit.clone()),
         RewrittenNumber {
             reads: ryo_language::author::concepts::element_reads::factory::new(kit.clone()),
-            decoder: crate::lib_test::wiring::roles(kit.clone()).decoded,
+            decoder: crate::lib_test::wiring::roles(
+                kit.clone(),
+                ryo_language::author::concepts::keys::factory::new(kit.clone()),
+            )
+            .decoded,
             writes: Arc::default(),
             checks: Arc::default(),
         },
@@ -126,7 +130,11 @@ fn succeeds() {
         ),
         ryo_language::author::concepts::element_reads::factory::new(QuietKit),
         ryo_provider_fixtures::cells(QuietKit),
-        crate::lib_test::wiring::roles(QuietKit).decoded,
+        crate::lib_test::wiring::roles(
+            QuietKit,
+            ryo_language::author::concepts::keys::factory::new(QuietKit),
+        )
+        .decoded,
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

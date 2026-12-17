@@ -323,6 +323,7 @@ fn link_provider(workload: Workload<'_, '_>) {
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
+    let keys = ryo_language::author::concepts::keys::factory::new(QuietKit);
     let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
         TextRoles {
             dictionaries: words.clone(),
@@ -330,7 +331,7 @@ fn link_provider(workload: Workload<'_, '_>) {
             cells: ryo_provider_fixtures::cells(observer),
             source: (),
             diagnostics: (),
-            relations: fixture::roles(observer),
+            relations: fixture::roles(observer, keys.clone()),
         }
     });
     let catalog = ryo_provider_fixtures::catalog(kit);

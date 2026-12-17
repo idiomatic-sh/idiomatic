@@ -107,7 +107,11 @@ where
     let adapter = super::factory::new(
         OpaqueMacros(&OPAQUE_MACROS),
         kit.clone(),
-        crate::lib_test::wiring::roles(kit).decoded,
+        crate::lib_test::wiring::roles(
+            kit.clone(),
+            ryo_language::author::concepts::keys::factory::new(kit),
+        )
+        .decoded,
     );
     // Record tree publication separately from parser passes.
     crate::outbound::syntax::fixtures::contract::parsed(&adapter, I::default(), source.as_bytes())
@@ -388,11 +392,22 @@ fn check_invalid_numbers() {
 #[test]
 fn succeeds() {
     check_invalid_numbers();
-    check_numbers(crate::lib_test::wiring::roles(QuietKit).decoded, "10.5");
+    check_numbers(
+        crate::lib_test::wiring::roles(
+            QuietKit,
+            ryo_language::author::concepts::keys::factory::new(QuietKit),
+        )
+        .decoded,
+        "10.5",
+    );
     check_numbers(
         RewrittenNumber {
             reads: ryo_language::author::concepts::element_reads::factory::new(QuietKit),
-            decoder: crate::lib_test::wiring::roles(QuietKit).decoded,
+            decoder: crate::lib_test::wiring::roles(
+                QuietKit,
+                ryo_language::author::concepts::keys::factory::new(QuietKit),
+            )
+            .decoded,
             writes: Arc::default(),
             checks: Arc::default(),
         },
@@ -402,7 +417,11 @@ fn succeeds() {
         super::factory::new(
             opaque,
             QuietKit,
-            crate::lib_test::wiring::roles(QuietKit).decoded,
+            crate::lib_test::wiring::roles(
+                QuietKit,
+                ryo_language::author::concepts::keys::factory::new(QuietKit),
+            )
+            .decoded,
         )
     });
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));

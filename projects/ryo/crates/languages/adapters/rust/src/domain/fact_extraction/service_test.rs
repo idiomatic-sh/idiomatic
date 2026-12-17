@@ -67,7 +67,11 @@ fn subject(scenario: Scenario) -> &'static str {
             let note = super::factory::new(
                 QuietKit,
                 ryo_language::author::concepts::element_reads::factory::new(QuietKit),
-                crate::lib_test::wiring::roles(QuietKit).decoded,
+                crate::lib_test::wiring::roles(
+                    QuietKit,
+                    ryo_language::author::concepts::keys::factory::new(QuietKit),
+                )
+                .decoded,
             )
             .note_of(&tree);
             let cleanliness = if note.clean.0 { "clean" } else { "broken" };
@@ -85,7 +89,11 @@ fn succeeds() {
     check(&super::factory::new(
         kit.clone(),
         ryo_language::author::concepts::element_reads::factory::new(QuietKit),
-        crate::lib_test::wiring::roles(kit.clone()).decoded,
+        crate::lib_test::wiring::roles(
+            kit.clone(),
+            ryo_language::author::concepts::keys::factory::new(kit.clone()),
+        )
+        .decoded,
     ));
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
@@ -106,7 +114,11 @@ fn module_path_uses_the_injected_decoder() -> Value {
         ryo_language::author::concepts::element_reads::factory::new(QuietKit),
         RewrittenText {
             count: &count,
-            decoder: crate::lib_test::wiring::roles(QuietKit).decoded,
+            decoder: crate::lib_test::wiring::roles(
+                QuietKit,
+                ryo_language::author::concepts::keys::factory::new(QuietKit),
+            )
+            .decoded,
         },
     );
     let note = swapped.note_of(&tree);

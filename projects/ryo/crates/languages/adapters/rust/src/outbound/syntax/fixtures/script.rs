@@ -205,7 +205,11 @@ macro_rules! scripted_tree {
 pub(crate) fn table_of(piece: &Piece) -> (Elements, Symbols, String) {
     let text = text_of(piece);
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
-    let builders = crate::lib_test::wiring::roles(QuietKit).builders;
+    let builders = crate::lib_test::wiring::roles(
+        QuietKit,
+        ryo_language::author::concepts::keys::factory::new(QuietKit),
+    )
+    .builders;
     replayed(
         &builders,
         piece,

@@ -170,7 +170,10 @@ fn registered() -> Result<&'static str, FixedNamesError> {
             cells: ryo_provider_fixtures::cells(observer),
             source: (),
             diagnostics: (),
-            relations: wiring::roles(observer),
+            relations: wiring::roles(
+                observer,
+                ryo_language::author::concepts::keys::factory::new(observer),
+            ),
         }
     });
     let name = crate::factory::new(

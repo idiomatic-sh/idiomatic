@@ -24,7 +24,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// Read the index, clear it, and reuse its storage for an empty file.
 fn subject(source: Input) -> Result<Value, Failure> {
     let mut indexes = ReadIndexes::default();
-    let reader = super::factory::new(QuietKit, crate::lib_test::wiring::roles(QuietKit).shapes);
+    let reader = super::factory::new(
+        QuietKit,
+        crate::lib_test::wiring::roles(
+            QuietKit,
+            ryo_language::author::concepts::keys::factory::new(QuietKit),
+        )
+        .shapes,
+    );
     let starts = reader.line_starts(ByteSlice::from(source), &mut indexes);
     let &[initial, after_pair, after_cr, after_lf] = starts else {
         return Err(starts.len());
@@ -54,7 +61,11 @@ fn check(service: &impl ModelServicePort) {
 fn succeeds() {
     check(&super::factory::new(
         QuietKit,
-        crate::lib_test::wiring::roles(QuietKit).shapes,
+        crate::lib_test::wiring::roles(
+            QuietKit,
+            ryo_language::author::concepts::keys::factory::new(QuietKit),
+        )
+        .shapes,
     ));
 
     cases::run(CASES, Word::Succeeds, subject);

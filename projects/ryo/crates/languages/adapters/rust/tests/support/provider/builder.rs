@@ -6,7 +6,6 @@ use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
 use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort;
 use ryo_language::author::concepts::expansion_marks;
 use ryo_language::author::concepts::expansion_marks::interface::ExpansionMarksServicePort;
-use ryo_language::author::concepts::keys;
 use ryo_language::author::concepts::keys::interface::KeysServicePort;
 use ryo_language::author::concepts::names;
 use ryo_language::author::concepts::names::interface::NamesServicePort;
@@ -23,9 +22,10 @@ pub(crate) fn table(kit: impl Instruments) -> impl SymbolTableServicePort + Clon
     symbol_table::factory::new(ryo_provider_fixtures::terms(kit.clone()), kit)
 }
 
-/// Configure expansion and shape classification for one registered Rust worker.
-pub(crate) fn roles(
+/// Configure expansion and shape classification using the supplied `keys` spare pool.
+pub(crate) fn roles<K>(
     kit: impl Instruments,
+    keys: K,
 ) -> ExpansionRoles<
     impl ElementReadsServicePort + Clone + Send + Sync,
     impl DecodedServicePort + Clone + Send + Sync,
@@ -34,10 +34,12 @@ pub(crate) fn roles(
     impl BuildersServicePort + Send + Sync,
     impl ExpansionMarksServicePort + Send + Sync,
     impl ShapesServicePort + Clone + Send + Sync,
-    impl KeysServicePort + Clone + Send + Sync,
-> {
+    K,
+>
+where
+    K: KeysServicePort + Clone + Send + Sync + 'static,
+{
     let reads = element_reads::factory::new(kit.clone());
-    let keys = keys::factory::new(kit.clone());
     let symbols = table(kit.clone());
     ExpansionRoles {
         expansion_marks: expansion_marks::factory::new(kit.clone(), reads.clone()),

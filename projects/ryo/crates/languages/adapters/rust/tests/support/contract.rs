@@ -696,6 +696,7 @@ where
     let trees = ryo_provider_fixtures::trees(kit.clone());
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
+    let keys = ryo_language::author::concepts::keys::factory::new(kit.clone());
     let selected =
         ryo_language::factory::new(kit.clone(), dependencies, move |observer: I| TextRoles {
             dictionaries: words.clone(),
@@ -703,7 +704,7 @@ where
             cells: ryo_provider_fixtures::cells(observer.clone()),
             source: (),
             diagnostics: (),
-            relations: wiring::roles(observer),
+            relations: wiring::roles(observer, keys.clone()),
         });
     ryo_rust::factory::new(
         selected,

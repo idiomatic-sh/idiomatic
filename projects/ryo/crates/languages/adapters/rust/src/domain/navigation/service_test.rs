@@ -32,9 +32,12 @@ fn check(service: &impl NavigationServicePort) -> Value {
     };
 
     let from = service.stage_collapsed(&tree, &mut symbols, Position::from(0_u32));
-    let written = wiring::roles(QuietKit)
-        .names
-        .end_name(&mut symbols, tree.source, from);
+    let written = wiring::roles(
+        QuietKit,
+        ryo_language::author::concepts::keys::factory::new(QuietKit),
+    )
+    .names
+    .end_name(&mut symbols, tree.source, from);
     let SymbolText::Text(text) = wiring::table(QuietKit).text_of(&symbols, tree.source, written)
     else {
         return "missing";

@@ -75,9 +75,17 @@ fn subject(scenario: Scenario) -> &'static str {
             let reader = shapes(
                 QuietKit,
                 ryo_language::author::concepts::element_reads::factory::new(QuietKit),
-                crate::lib_test::wiring::roles(QuietKit).decoded,
+                crate::lib_test::wiring::roles(
+                    QuietKit,
+                    ryo_language::author::concepts::keys::factory::new(QuietKit),
+                )
+                .decoded,
                 intern,
-                crate::lib_test::wiring::roles(QuietKit).shapes,
+                crate::lib_test::wiring::roles(
+                    QuietKit,
+                    ryo_language::author::concepts::keys::factory::new(QuietKit),
+                )
+                .shapes,
             );
             let prepared = matches!(
                 reader.prepare(&tree, &model, &mut symbols),
@@ -97,9 +105,17 @@ fn succeeds() {
     check(&shapes(
         kit.clone(),
         ryo_language::author::concepts::element_reads::factory::new(QuietKit),
-        crate::lib_test::wiring::roles(QuietKit).decoded,
+        crate::lib_test::wiring::roles(
+            QuietKit,
+            ryo_language::author::concepts::keys::factory::new(QuietKit),
+        )
+        .decoded,
         intern,
-        crate::lib_test::wiring::roles(kit.clone()).shapes,
+        crate::lib_test::wiring::roles(
+            kit.clone(),
+            ryo_language::author::concepts::keys::factory::new(kit.clone()),
+        )
+        .shapes,
     ));
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
@@ -107,9 +123,17 @@ fn succeeds() {
     check(&shapes(
         QuietKit,
         ryo_language::author::concepts::element_reads::factory::new(QuietKit),
-        crate::lib_test::wiring::roles(QuietKit).decoded,
+        crate::lib_test::wiring::roles(
+            QuietKit,
+            ryo_language::author::concepts::keys::factory::new(QuietKit),
+        )
+        .decoded,
         intern,
-        crate::lib_test::wiring::roles(QuietKit).shapes,
+        crate::lib_test::wiring::roles(
+            QuietKit,
+            ryo_language::author::concepts::keys::factory::new(QuietKit),
+        )
+        .shapes,
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
@@ -128,10 +152,18 @@ fn shape_keys_consult_the_selected_decoder() -> Value {
         ryo_language::author::concepts::element_reads::factory::new(QuietKit),
         RewrittenText {
             count: &count,
-            decoder: crate::lib_test::wiring::roles(QuietKit).decoded,
+            decoder: crate::lib_test::wiring::roles(
+                QuietKit,
+                ryo_language::author::concepts::keys::factory::new(QuietKit),
+            )
+            .decoded,
         },
         intern,
-        crate::lib_test::wiring::roles(QuietKit).shapes,
+        crate::lib_test::wiring::roles(
+            QuietKit,
+            ryo_language::author::concepts::keys::factory::new(QuietKit),
+        )
+        .shapes,
     );
     assert!(matches!(
         swapped.prepare(&tree, &ReadIndexes::default(), &mut symbols),
@@ -151,9 +183,12 @@ impl PartialEq<Representatives> for PreparedShapes<'_> {
             return false;
         };
         (0_u32..5).zip(other.0).all(|(at, class)| {
-            crate::lib_test::wiring::roles(QuietKit)
-                .shapes
-                .shape_class_at(classes, Position::from(at))
+            crate::lib_test::wiring::roles(
+                QuietKit,
+                ryo_language::author::concepts::keys::factory::new(QuietKit),
+            )
+            .shapes
+            .shape_class_at(classes, Position::from(at))
                 == class
         })
     }
@@ -201,7 +236,11 @@ fn shapes(
         spell,
         index.clone(),
     );
-    let keys = crate::lib_test::wiring::roles(kit.clone()).index;
+    let keys = crate::lib_test::wiring::roles(
+        kit.clone(),
+        ryo_language::author::concepts::keys::factory::new(kit.clone()),
+    )
+    .index;
     super::factory::new(kit.clone(), index, move |tree, indexes, symbols| {
         let mut session = ryo_language::author::concepts::shape_classes::factory::new(
             kit.clone(),

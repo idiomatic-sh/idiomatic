@@ -241,8 +241,13 @@ impl<I, B: OutputServicePort> ArgumentStepServicePort for RustPassesReader<'_, I
                 && let Some(done) = walker.held.take()
             {
                 walker.open.truncate(walker.open.len().saturating_sub(1));
-                if let Some(arguments) = arguments::called(&done, walker, text, cursor.position)
-                    && !arguments.is_empty()
+                if let Some(arguments) = arguments::called(
+                    &done,
+                    walker.opaque,
+                    &mut walker.buffer,
+                    text,
+                    cursor.position,
+                ) && !arguments.is_empty()
                 {
                     walker.found.push(Expansion {
                         host: done.host,

@@ -34,7 +34,10 @@ fn check(service: &impl StructuralKeysServicePort) -> Value {
         file: FileId::from(0_u32),
     };
 
-    let roles = wiring::roles(QuietKit);
+    let roles = wiring::roles(
+        QuietKit,
+        ryo_language::author::concepts::keys::factory::new(QuietKit),
+    );
     let index = ShapeIndex::default();
     let mut session = ryo_language::author::concepts::shape_classes::factory::new(
         QuietKit,
@@ -61,7 +64,7 @@ fn check(service: &impl StructuralKeysServicePort) -> Value {
 fn subject((): Input) -> Value {
     let kit = QuietKit;
     let service = {
-        let roles = wiring::roles(kit);
+        let roles = wiring::roles(kit, ryo_language::author::concepts::keys::factory::new(kit));
         let table = roles.symbols;
         super::factory::new(
             kit,
@@ -79,7 +82,10 @@ fn succeeds() {
     let probe = PointProbe::new(name);
     let kit = probe.worker().at_point(name);
     let service = {
-        let roles = wiring::roles(kit.clone());
+        let roles = wiring::roles(
+            kit.clone(),
+            ryo_language::author::concepts::keys::factory::new(kit.clone()),
+        );
         let table = roles.symbols;
         super::factory::new(
             kit,

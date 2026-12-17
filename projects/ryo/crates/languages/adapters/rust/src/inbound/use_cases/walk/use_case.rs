@@ -15,7 +15,7 @@ use crate::domain::mention::interface::MentionServicePort;
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::syntax::types::{Kind, Leaf, ParserScratch, TokenBitWord};
 use ryo_language::author::concepts::element_reads::types::TableBuilder;
-use ryo_language::author::types::{SourcePath, SyntaxCompleteness};
+use ryo_language::author::types::{Bytes, SourcePath, SyntaxCompleteness};
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort, NamedFills,
 };
@@ -66,6 +66,7 @@ use std::ops::Range;
 use strum::EnumCount as _;
 
 /// Worker that retains the caller's ports across files.
+#[derive(Debug)]
 pub(super) struct WalkProviderService<P, Reset> {
     /// Parser, relation services and vocabulary selected at the provider edge.
     ports: P,
@@ -81,191 +82,9 @@ impl<P, Reset> WalkProviderService<P, Reset> {
     }
 }
 
-/// Macro expansion call-site origin attached to every element of an embedded segment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ExpansionOrigin {
-    /// Call-site `MACRO_CALL` host position.
-    host: Position,
-    /// Monotonic expansion identifier for the host call.
-    id: ExpansionId,
-}
-
-/// Walked file lent to `Fillers`, pairing the finished `FileColumns` with lazily hydrated `RustFile`
-/// buffers and the worker collaborators used during deferred hydration.
-#[derive(Debug)]
-pub(crate) struct WalkFile<'f, P> {
-    /// Worker collaborators available to deferred hydration and relation fills.
-    pub(crate) ports: &'f P,
-    /// Finished syntax tree written during the walk.
-    pub(crate) tree: &'f FileColumns,
-    /// Bitset marking which positions in `tree` were emitted as tokens.
-    pub(crate) token_bits: &'f [TokenBitWord],
-    /// Reusable open-node stack for lazy `Elements` hydration.
-    pub(crate) hydrate_open: &'f mut Vec<OpenHydrateFrame>,
-    /// Whether `view.elements` and `view.symbols` have been hydrated for the current file.
-    pub(crate) elements_ready: Flag,
-    /// Domain view over the walked file's elements, symbols, and reusable indexes.
-    pub(crate) view: RustFile<'f>,
-}
-
-impl<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y> WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>
-where
-    Q: TreeLookup,
-    I: Instruments,
-    B: Builders,
-    X: ExpansionMarks,
-    A: FieldsServicePort<Instruments = I>,
-{
-    /// Replays one contiguous preorder slice `[start..end)` of `tree` into `table_builder`.
-    fn hydrate_segment(
-        &self,
-        tree: &FileColumns,
-        token_bits: &[TokenBitWord],
-        open: &mut Vec<OpenHydrateFrame>,
-        table_builder: &mut TableBuilder<'_>,
-        range: Range<Position>,
-        expansion: Option<ExpansionOrigin>,
-    ) {
-        open.clear();
-        for raw in u32::from(range.start)..u32::from(range.end) {
-            let pos = Position::from(raw);
-            while open.last().is_some_and(|frame| frame.subtree_end <= pos) {
-                if let Some(frame) = open.pop() {
-                    self.builders.leave_node(table_builder, frame.end);
-                }
-            }
-            if let Some(origin) = expansion {
-                self.expansion_marks
-                    .mark_expansion(table_builder, pos, origin.host, origin.id);
-            }
-            let element = Element::from((tree, pos));
-            let kind = element.kind;
-            let span = element.span;
-            if self.fields.leaf_at(token_bits, pos) == Leaf::Token {
-                match self.lookup.property_of(tree, pos, PropertyId::from(0_u16)) {
-                    PropertyText::Recorded(decoded) => {
-                        self.builders.decoded_token(
-                            table_builder,
-                            kind,
-                            span.start,
-                            span.end,
-                            decoded,
-                        );
-                    }
-                    PropertyText::Unrecorded => {
-                        self.builders
-                            .token(table_builder, kind, span.start, span.end);
-                    }
-                }
-            } else {
-                self.builders.enter_node(table_builder, kind, span.start);
-                if syntax_types::kind_of(kind) == Kind::Node(Node::Literal) {
-                    for prop in [NUMERIC_KIND, NUMERIC_VALUE, NUMERIC_SUFFIX] {
-                        if let PropertyText::Recorded(val) =
-                            self.lookup.property_of(tree, pos, prop)
-                        {
-                            self.builders.node_property(table_builder, prop, val);
-                        }
-                    }
-                }
-                open.push(OpenHydrateFrame {
-                    subtree_end: element.subtree_end,
-                    end: span.end,
-                });
-            }
-        }
-        while let Some(frame) = open.pop() {
-            self.builders.leave_node(table_builder, frame.end);
-        }
-    }
-}
-impl<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>
-    WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>>
-where
-    Q: TreeLookup,
-    B: Builders,
-    X: ExpansionMarks,
-    A: FieldsServicePort<Instruments = I>,
-    I: Instruments,
-{
-    /// Lazily hydrates `self.view.elements` and `self.view.symbols` from `self.tree` on the first
-    /// semantic fill, named relation fill, or note request for the current file.
-    fn ensure_elements(&mut self) {
-        if self.elements_ready == Flag::Raised {
-            return;
-        }
-        let mut table_builder = self.ports.builders.table_builder(
-            self.view.elements,
-            self.view.symbols,
-            self.view.source,
-        );
-        for diagnostic in FileDiagnostics::from(self.tree) {
-            self.ports.builders.diagnose(
-                &mut table_builder,
-                ReportText::from(<&str>::from(diagnostic.message)),
-                diagnostic.start,
-                diagnostic.end,
-            );
-        }
-        let total = Position::from(
-            u32::try_from(usize::from(FileSummary::from(self.tree).elements)).unwrap_or(u32::MAX),
-        );
-        let own_end = EmbeddedSpans::from(self.tree)
-            .next()
-            .map_or(total, |seg| seg.root);
-        self.ports.hydrate_segment(
-            self.tree,
-            self.token_bits,
-            self.hydrate_open,
-            &mut table_builder,
-            Position::from(0_u32)..own_end,
-            None,
-        );
-        let marks = &self.ports.expansion_marks;
-        let mut exp_number = 0_u32;
-        let mut last_host: Option<Position> = None;
-        for seg in EmbeddedSpans::from(self.tree) {
-            let exp_id = if last_host == Some(seg.host) {
-                ExpansionId::from(exp_number.saturating_sub(1_u32))
-            } else {
-                let id = ExpansionId::from(exp_number);
-                exp_number = exp_number.saturating_add(1_u32);
-                last_host = Some(seg.host);
-                id
-            };
-            marks.adopt(&mut table_builder, seg.host);
-            self.ports.hydrate_segment(
-                self.tree,
-                self.token_bits,
-                self.hydrate_open,
-                &mut table_builder,
-                seg.root..seg.end,
-                Some(ExpansionOrigin {
-                    host: seg.host,
-                    id: exp_id,
-                }),
-            );
-            marks.release(&mut table_builder);
-        }
-        self.elements_ready = Flag::Raised;
-    }
-}
-
-/// Collaborators lent together when the visitor requests project notes.
-#[derive(Debug)]
-pub(crate) struct WalkNotes<N, F> {
-    /// Extract file facts using the linked provider's instruments.
-    pub(crate) facts: F,
-    /// Encode the extracted facts.
-    pub(crate) codec: N,
-}
-
 /// Collaborators injected into the Rust walk use case.
 #[derive(Debug)]
-pub(super) struct WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>
-where
-    I: Instruments,
-{
+pub(super) struct WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y> {
     /// Read selected parser properties.
     pub(crate) lookup: Q,
     /// Writes lazy semantic elements.
@@ -290,10 +109,197 @@ where
     pub(crate) syntax: S,
     /// Source screening metadata supplied by this parser.
     pub(crate) source_words: SourceWords,
-    /// Per-file project note collaborators, composed once at link time.
-    pub(crate) notes: WalkNotes<N, F>,
+    /// Extract file facts using the linked provider's instruments.
+    pub(crate) facts: F,
+    /// Encode the extracted facts.
+    pub(crate) codec: N,
     /// Measuring kit injected at link time.
     pub(crate) instruments: I,
+}
+
+/// Macro expansion call-site origin attached to every element of an embedded segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ExpansionOrigin {
+    /// Call-site `MACRO_CALL` host position.
+    host: Position,
+    /// Monotonic expansion identifier for the host call.
+    id: ExpansionId,
+}
+
+/// Per-file syntax tree and lazily hydrated buffers lent during a file visit.
+#[derive(Debug)]
+pub(crate) struct WalkFile<'f> {
+    /// Finished syntax tree written during the walk.
+    pub(crate) tree: &'f FileColumns,
+    /// Bitset marking which positions in `tree` were emitted as tokens.
+    pub(crate) token_bits: &'f [TokenBitWord],
+    /// Reusable open-node stack for lazy `Elements` hydration.
+    pub(crate) hydrate_open: &'f mut Vec<OpenHydrateFrame>,
+    /// Whether `view.elements` and `view.symbols` have been hydrated for the current file.
+    pub(crate) elements_ready: Flag,
+    /// Domain view over the walked file's elements, symbols, and reusable indexes.
+    pub(crate) view: RustFile<'f>,
+}
+
+impl<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y, Reset>
+    WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>, Reset>
+where
+    Q: TreeLookup,
+    I: Instruments,
+    B: Builders,
+    X: ExpansionMarks,
+    A: FieldsServicePort<Instruments = I>,
+{
+    /// Replays one contiguous preorder slice `[start..end)` of `tree` into `table_builder`.
+    fn hydrate_segment(
+        &self,
+        tree: &FileColumns,
+        token_bits: &[TokenBitWord],
+        open: &mut Vec<OpenHydrateFrame>,
+        table_builder: &mut TableBuilder<'_>,
+        range: Range<Position>,
+        expansion: Option<ExpansionOrigin>,
+    ) {
+        open.clear();
+        for raw in u32::from(range.start)..u32::from(range.end) {
+            let pos = Position::from(raw);
+            while open.last().is_some_and(|frame| frame.subtree_end <= pos) {
+                if let Some(frame) = open.pop() {
+                    self.ports.builders.leave_node(table_builder, frame.end);
+                }
+            }
+            if let Some(origin) = expansion {
+                self.ports.expansion_marks.mark_expansion(
+                    table_builder,
+                    pos,
+                    origin.host,
+                    origin.id,
+                );
+            }
+            let element = Element::from((tree, pos));
+            let kind = element.kind;
+            let span = element.span;
+            if self.ports.fields.leaf_at(token_bits, pos) == Leaf::Token {
+                match self
+                    .ports
+                    .lookup
+                    .property_of(tree, pos, PropertyId::from(0_u16))
+                {
+                    PropertyText::Recorded(decoded) => {
+                        self.ports.builders.decoded_token(
+                            table_builder,
+                            kind,
+                            span.start,
+                            span.end,
+                            decoded,
+                        );
+                    }
+                    PropertyText::Unrecorded => {
+                        self.ports
+                            .builders
+                            .token(table_builder, kind, span.start, span.end);
+                    }
+                }
+            } else {
+                self.ports
+                    .builders
+                    .enter_node(table_builder, kind, span.start);
+                if syntax_types::kind_of(kind) == Kind::Node(Node::Literal) {
+                    for prop in [NUMERIC_KIND, NUMERIC_VALUE, NUMERIC_SUFFIX] {
+                        if let PropertyText::Recorded(val) =
+                            self.ports.lookup.property_of(tree, pos, prop)
+                        {
+                            self.ports.builders.node_property(table_builder, prop, val);
+                        }
+                    }
+                }
+                open.push(OpenHydrateFrame {
+                    subtree_end: element.subtree_end,
+                    end: span.end,
+                });
+            }
+        }
+        while let Some(frame) = open.pop() {
+            self.ports.builders.leave_node(table_builder, frame.end);
+        }
+    }
+
+    /// Lazily hydrates `state.view.elements` and `state.view.symbols` from `state.tree` on the
+    /// first semantic fill, named relation fill, or note request for the current file.
+    fn ensure_elements(&self, state: &mut WalkFile<'_>) {
+        if state.elements_ready == Flag::Raised {
+            return;
+        }
+        let mut table_builder = self.ports.builders.table_builder(
+            state.view.elements,
+            state.view.symbols,
+            state.view.source,
+        );
+        for diagnostic in FileDiagnostics::from(state.tree) {
+            self.ports.builders.diagnose(
+                &mut table_builder,
+                ReportText::from(<&str>::from(diagnostic.message)),
+                diagnostic.start,
+                diagnostic.end,
+            );
+        }
+        let total = Position::from(
+            u32::try_from(usize::from(FileSummary::from(state.tree).elements)).unwrap_or(u32::MAX),
+        );
+        let own_end = EmbeddedSpans::from(state.tree)
+            .next()
+            .map_or(total, |seg| seg.root);
+        self.hydrate_segment(
+            state.tree,
+            state.token_bits,
+            state.hydrate_open,
+            &mut table_builder,
+            Position::from(0_u32)..own_end,
+            None,
+        );
+        let mut exp_number = 0_u32;
+        let mut last_host: Option<Position> = None;
+        for seg in EmbeddedSpans::from(state.tree) {
+            let exp_id = if last_host == Some(seg.host) {
+                ExpansionId::from(exp_number.saturating_sub(1_u32))
+            } else {
+                let id = ExpansionId::from(exp_number);
+                exp_number = exp_number.saturating_add(1_u32);
+                last_host = Some(seg.host);
+                id
+            };
+            self.ports
+                .expansion_marks
+                .adopt(&mut table_builder, seg.host);
+            self.hydrate_segment(
+                state.tree,
+                state.token_bits,
+                state.hydrate_open,
+                &mut table_builder,
+                seg.root..seg.end,
+                Some(ExpansionOrigin {
+                    host: seg.host,
+                    id: exp_id,
+                }),
+            );
+            self.ports.expansion_marks.release(&mut table_builder);
+        }
+        state.elements_ready = Flag::Raised;
+    }
+
+    /// Hydrates elements if needed, extracts the file's project note, and encodes it into `out`.
+    fn write_notes(&self, state: &mut WalkFile<'_>, out: &mut Bytes)
+    where
+        V: FileViewServicePort,
+        F: FactExtractionServicePort,
+        N: NotesOutboundPort,
+    {
+        self.ensure_elements(state);
+        let FileParts { tree, .. } = self.ports.files.split(&mut state.view);
+        self.ports
+            .codec
+            .write(&self.ports.facts.note_of(&tree), out);
+    }
 }
 
 impl<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y, Reset, Buffers> WalkProviderServicePort
@@ -479,12 +485,10 @@ where
                 "the measured Rust element count must include every written node and token"
             );
             let mut file = WalkFile {
-                ports: &provider.ports,
                 tree: finished_tree,
                 token_bits: &scratch.parser.token_bits,
                 hydrate_open: &mut scratch.hydrate_open,
                 elements_ready: Flag::Lowered,
-
                 view: RustFile {
                     elements: &mut scratch.elements,
                     source: request.source,
@@ -524,7 +528,7 @@ macro_rules! forward {
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
                 self.ports.fills.$module(|| {
-                    file.ensure_elements();
+                    self.ensure_elements(file);
                     self.ports.files.fill_relation(&mut file.view)
                 }, words, demand, rows)
             }
@@ -574,7 +578,7 @@ where
         &self.ports.instruments
     }
     type File<'f>
-        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>>
+        = WalkFile<'f>
     where
         Self: 'f;
 
@@ -680,7 +684,7 @@ where
                 };
                 replies.push(
                     if relation.name == MENTION.name && relation.columns == MENTION.columns {
-                        file.ensure_elements();
+                        worker.ensure_elements(file);
                         let mut occurrences = sink.take();
                         let mut owners = sink.take();
                         let mut targets = sink.take();
@@ -709,11 +713,8 @@ where
     }
 
     fn notes(&self) -> FileNotes<Self> {
-        FileNotes::FromFile(|_, file, out| {
-            file.ensure_elements();
-            let notes = &file.ports.notes;
-            let FileParts { tree, .. } = file.ports.files.split(&mut file.view);
-            notes.codec.write(&notes.facts.note_of(&tree), out);
+        FileNotes::FromFile(|worker, file, out| {
+            worker.write_notes(file, out);
         })
     }
 

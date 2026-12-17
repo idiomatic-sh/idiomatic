@@ -1,6 +1,6 @@
 //! Bind the worker to the ports selected at the provider edge.
 use super::readers::fills::interface::FillsServicePort;
-use super::use_case::{WalkNotes, WalkPorts, WalkProviderService};
+use super::use_case::{WalkPorts, WalkProviderService};
 use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::fact_extraction::interface::FactExtractionServicePort;
 use crate::domain::fields::interface::FieldsServicePort;
@@ -245,10 +245,8 @@ where
             language: language(kit()),
             source_words: *syntax.as_ref(),
             syntax,
-            notes: WalkNotes {
-                facts: facts(kit(), elements, decoded),
-                codec: codec(kit()),
-            },
+            facts: facts(kit(), elements, decoded),
+            codec: codec(kit()),
             instruments,
         },
         reset,

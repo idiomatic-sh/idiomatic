@@ -14,7 +14,6 @@ use super::super::types::NodeChildren;
 use super::super::types::RustText;
 use super::super::types::Step;
 use super::super::types::StringLiteral;
-use super::super::types::Walker;
 use super::RustPassesReader;
 use crate::domain::numeric_literals::types::DecodedNumber;
 use crate::domain::syntax::types::OpaqueMacros;
@@ -37,7 +36,8 @@ use std::collections::VecDeque;
 /// The arguments of the call whose token tree `done` held, ending at `end` of `text`.
 pub(in super::super) fn called(
     done: &HeldMacro,
-    walker: &mut Walker,
+    opaque: OpaqueMacros<'_>,
+    buffer: &mut ArgumentList,
     text: RustText<'_>,
     end: Offset,
 ) -> Option<Vec<MacroArgument>> {
@@ -50,11 +50,11 @@ pub(in super::super) fn called(
     if !closed {
         return None;
     }
-    let grammar = grammar_of(&done.name, walker.opaque)?;
+    let grammar = grammar_of(&done.name, opaque)?;
     let written = text
         .0
         .get(usize::from(index(done.start))..usize::from(index(end)))?;
-    arguments(grammar, RustText(written), done.start, &mut walker.buffer)
+    arguments(grammar, RustText(written), done.start, buffer)
 }
 
 /// The grammar the arguments of a call of the macro `name` are read by.

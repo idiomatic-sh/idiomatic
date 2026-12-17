@@ -107,7 +107,11 @@ fn check_writer_selection() {
         ),
         ryo_language::author::concepts::element_reads::factory::new(QuietKit),
         ryo_provider_fixtures::cells(QuietKit),
-        crate::lib_test::wiring::roles(QuietKit).decoded,
+        crate::lib_test::wiring::roles(
+            QuietKit,
+            ryo_language::author::concepts::keys::factory::new(QuietKit),
+        )
+        .decoded,
     );
     assert_eq!(fill_with(writer).partials, []);
     assert_eq!(
