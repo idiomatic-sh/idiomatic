@@ -149,6 +149,7 @@ fn intersection_advances_from_primary_to_secondary_then_stops_pulling() {
         output: NodeTable::Absent,
     };
     let mut execution = kernels.execution(&mut frame);
+    let malformed = malformed_intersection();
     let mut extras = [None; 3];
     assert_eq!(
         execution
@@ -168,6 +169,19 @@ fn intersection_advances_from_primary_to_secondary_then_stops_pulling() {
             .standard(Some(&primary), extras)
             .next_pull(AxisPlan::Empty, node),
         Ok(PullRequest::Ready)
+    );
+    // A new loan starts without either reader. A failed lookup must not retain the previous pair.
+    assert_eq!(
+        execution
+            .standard(None, [None; 3])
+            .next_pull(AxisPlan::Empty, &malformed),
+        Err(OperatorFault::MissingInput)
+    );
+    assert_eq!(
+        execution
+            .standard(None, [None; 3])
+            .next_pull(AxisPlan::Empty, node),
+        Ok(PullRequest::Primary(0.into()))
     );
 }
 
@@ -220,10 +234,7 @@ where
         absent.run_standard(AxisPlan::Empty, node, step),
         Err(OperatorFault::MissingInput)
     );
-    assert_eq!(
-        absent.run_standard(AxisPlan::Empty, &render, wrong),
-        Err(OperatorFault::WrongOperation)
-    );
+    check_wrong_operation(&mut absent, &render, wrong);
     drop(absent);
     assert!(matches!(frame.output, NodeTable::Absent));
     let primary = source.reader();
@@ -251,7 +262,19 @@ where
         Some(&primary),
         extras,
     ));
-    check_ready(&mut complete, node, step, wrong);
+    assert_eq!(
+        complete.check_step_ready(step).map(|bound| bound.lifetime),
+        Ok(StepScope::PerFile)
+    );
+    assert_eq!(
+        complete.check_step_ready(wrong).map(|bound| bound.lifetime),
+        Err(OperatorFault::WrongOperation)
+    );
+    assert_eq!(
+        complete.check_step_ready(step).map(|bound| bound.lifetime),
+        Ok(StepScope::PerFile)
+    );
+    check_ready(&mut complete, node, step);
     assert_eq!(complete.run_render(&render, render_args), Ok(()));
     check_missing_inputs(&mut complete, &axis, &render);
     drop(complete);
@@ -275,7 +298,11 @@ where
     ));
     assert_eq!(standard.run_standard(AxisPlan::Empty, node, step), Ok(()));
     drop(standard);
-    let NodeTable::Materialized(TableHandle::Owned(table)) = frame.output else {
+    check_projection(&frame.output);
+}
+
+fn check_projection(output: &NodeTable<TableHandle<TestTable>>) {
+    let NodeTable::Materialized(TableHandle::Owned(table)) = output else {
         panic!("expected projected rows")
     };
     assert_eq!(table.rows_as_words(), [[0, 0], [0, 1], [1, 2]]);
@@ -377,20 +404,22 @@ fn check_missing_inputs<'frame>(
     );
 }
 
+fn check_wrong_operation<'frame>(
+    service: &mut impl ExecuteSessionServicePort<'frame>,
+    render: &BoundNode,
+    step: &PreparedStep,
+) {
+    assert_eq!(
+        service.run_standard(AxisPlan::Empty, render, step),
+        Err(OperatorFault::WrongOperation)
+    );
+}
+
 fn check_ready<'frame>(
     service: &mut impl ExecuteSessionServicePort<'frame>,
     node: &BoundNode,
     step: &PreparedStep,
-    wrong: &PreparedStep,
 ) {
-    assert_eq!(
-        service.check_step_ready(step).map(|bound| bound.lifetime),
-        Ok(StepScope::PerFile)
-    );
-    assert_eq!(
-        service.check_step_ready(wrong).map(|bound| bound.lifetime),
-        Err(OperatorFault::WrongOperation)
-    );
     assert_eq!(
         service.next_pull(AxisPlan::Empty, node),
         Ok(PullRequest::Ready)

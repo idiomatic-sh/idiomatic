@@ -47,6 +47,7 @@ use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use regex::bytes::Regex;
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
@@ -580,6 +581,23 @@ where
         capture_dictionary::factory::new(kit.clone(), capture_walk::factory::new(kit.clone())),
         occurrence_sink::factory::new(kit),
     )
+}
+
+#[test]
+fn unary_literals_use_the_selected_interner_across_dictionary_layers() {
+    let words = Recorder::default();
+    let scan = Recorder::default();
+    let selected = worker(ryo_symbols::factory::new(words.clone()), scan.clone());
+    let seed = ryo_symbols::factory::new(Off);
+    let mut base = seed.layer(&FrozenDictionary::default());
+    let inherited = b"base".as_slice().into();
+    assert_eq!(seed.intern(&mut base, inherited), 0.into());
+    let mut layer = selected.literals().layer(&seed.freeze(base));
+    let added = b"local".as_slice().into();
+    assert_eq!(selected.literals().intern(&mut layer, added), 1.into());
+    assert_eq!(selected.literals().intern(&mut layer, inherited), 0.into());
+    assert_eq!(words, Calls("symbols.intern", 2));
+    assert_eq!(scan, Calls("symbols.intern", 0));
 }
 
 #[test]

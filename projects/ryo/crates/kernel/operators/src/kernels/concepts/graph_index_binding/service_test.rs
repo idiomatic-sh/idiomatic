@@ -314,23 +314,24 @@ fn index_and_walk_share_open_columns_but_cycles_keep_input_order() {
     let physical = reads.snapshot().unwrap();
     let reader_points = &physical.threads[&std::thread::current().id()].points;
     let read = "ryo_operators::kernels::concepts::graph_read_binding::service::read";
-    assert_eq!(reader_points[read].calls, 2);
+    // Both index and component loans open the physical reader on failure and recovery.
+    assert_eq!(reader_points[read].calls, 4);
     assert!(!reader_points.contains_key("graph.index.observer"));
     assert!(!points.contains_key(read));
     assert_eq!(points["graph.index.observer"].calls, 1);
     for (name, calls) in [
-        ("operators.kernel.closure.adjacency", 1),
+        ("operators.kernel.closure.adjacency", 2),
         (
             "ryo_operators::kernels::concepts::graph_index_binding::service::reset_search",
             1,
         ),
         (
             "ryo_operators::kernels::concepts::graph_index_binding::service::write_graph",
-            1,
+            4,
         ),
         (
             "ryo_operators::kernels::concepts::graph_index_binding::service::component_edges",
-            1,
+            2,
         ),
     ] {
         assert_eq!(points[name].calls, calls, "{name}");
@@ -342,41 +343,120 @@ where
     W: GraphIndexBindingServicePort<Kit = ScanRecorder>,
 {
     assert_eq!(worker.observer().scope, "graph index");
-    let shape = test_dispatch::numeric_shape(2);
+    let shape = worker
+        .observer()
+        .measure("graph.index.observer".into(), || {
+            test_dispatch::numeric_shape(2)
+        });
     let source = TestTable::from_rows(&shape, &[&[3, 7], &[1, 3], &[3, 7]]);
     let table = source.reader();
     let endpoints = Endpoints {
         start: &"0".to_owned().into(),
         end: &"1".to_owned().into(),
     };
+    let missing = Endpoints {
+        start: endpoints.start,
+        end: &"absent".to_owned().into(),
+    };
+    let absent = || {
+        GraphFault::Table(TableError::NoSuchColumn {
+            name: "absent".to_owned().into(),
+            shape: shape.clone(),
+        })
+    };
     let mut scratch = GraphScratch::default();
-    let columns = W::Index::from((worker, &table, &mut scratch))
+    let invalid_index = W::Index::from((worker, &table, &mut scratch));
+    assert_eq!(
+        invalid_index
+            .index_graph(missing, &[], &shape, Destinations::Reachable)
+            .err(),
+        Some(absent())
+    );
+    let index = W::Index::from((worker, &table, &mut scratch));
+    let columns = index
         .index_graph(endpoints, &[], &shape, Destinations::Reachable)
         .unwrap();
     assert_eq!(u64::from(columns.destination.at(0.into())), 7);
+    assert_eq!(u64::from(columns.destination.at(1.into())), 3);
+
     let mut values = Vec::new();
-    W::Walk::from((worker, &columns, &mut scratch, |word: CellWord| {
+    let wrong_width = [0_u64.into()];
+    let unpartitioned = [];
+    let origin = 1_u64.into();
+    let initial = W::Walk::from((worker, &columns, &mut scratch, |word: CellWord| {
         values.push(u64::from(word));
-    }))
-    .reachable_from(&[], 1_u64.into())
-    .unwrap();
+    }));
+    assert_eq!(initial.reachable_from(&unpartitioned, origin), Ok(()));
     assert_eq!(values, [3, 7]);
-    let mut output = TestWriter::new(&shape);
-    W::Publish::from((worker, &columns, &mut scratch, &mut output))
-        .write_graph(Destinations::Reachable)
-        .unwrap();
-    assert_eq!(output.finish().rows_as_words(), [[3, 7], [1, 3], [1, 7]]);
+
+    values.clear();
+    let rejected_walk = W::Walk::from((worker, &columns, &mut scratch, |word: CellWord| {
+        values.push(u64::from(word));
+    }));
     assert_eq!(
-        W::Edges::from((worker, &table))
+        rejected_walk.reachable_from(&wrong_width, origin),
+        Err(GraphFault::ShapeMismatch)
+    );
+    assert!(values.is_empty());
+    let walk = W::Walk::from((worker, &columns, &mut scratch, |word: CellWord| {
+        values.push(u64::from(word));
+    }));
+    assert_eq!(walk.reachable_from(&unpartitioned, origin), Ok(()));
+    assert_eq!(values, [3, 7]);
+
+    check_publication(worker, &columns, &mut scratch, &shape);
+    let invalid_edges = W::Edges::from((worker, &table));
+    assert_eq!(
+        invalid_edges.component_edges(missing, &shape).err(),
+        Some(absent())
+    );
+    let edges = W::Edges::from((worker, &table));
+    assert_eq!(
+        edges
             .component_edges(endpoints, &shape)
             .unwrap()
             .collect::<Vec<_>>(),
         [(3_u64, 7_u64), (1, 3), (3, 7)]
             .map(|(from, to)| DirectedEdge::from((CellWord::from(from), CellWord::from(to))))
     );
-    worker
-        .observer()
-        .measure("graph.index.observer".into(), || ());
+}
+
+fn check_publication<W, C>(
+    worker: &W,
+    columns: &GraphColumns<C, W::State>,
+    scratch: &mut GraphScratch,
+    shape: &Shape,
+) where
+    W: GraphIndexBindingServicePort,
+    C: ColumnReadServicePort,
+{
+    let expected = [[3_u64, 7], [1, 3], [1, 7]];
+    let mut output = TestWriter::new(shape);
+    let first = W::Publish::from((worker, columns, &mut *scratch, &mut output));
+    assert_eq!(first.write_graph(Destinations::Reachable), Ok(()));
+    assert_eq!(output.finish().rows_as_words(), expected);
+
+    // The origin slots remain indexed while their backing adjacency is unavailable.
+    let outgoing = std::mem::take(&mut scratch.edges.outgoing);
+    let mut rejected = TestWriter::new(shape);
+    let damaged = W::Publish::from((worker, columns, &mut *scratch, &mut rejected));
+    assert_eq!(
+        damaged.write_graph(Destinations::Reachable),
+        Err(GraphFault::ShapeMismatch)
+    );
+    assert!(rejected.finish().rows_as_words().is_empty());
+    scratch.edges.outgoing = outgoing;
+
+    let mut recovered = TestWriter::new(shape);
+    let publisher = W::Publish::from((worker, columns, &mut *scratch, &mut recovered));
+    assert_eq!(publisher.write_graph(Destinations::Reachable), Ok(()));
+    assert_eq!(recovered.finish().rows_as_words(), expected);
+
+    // This table has reachable destinations but no self-edges.
+    let mut fixed_points = TestWriter::new(shape);
+    let fixed = W::Publish::from((worker, columns, scratch, &mut fixed_points));
+    assert_eq!(fixed.write_graph(Destinations::Fixed), Ok(()));
+    assert!(fixed_points.finish().rows_as_words().is_empty());
 }
 
 #[test]

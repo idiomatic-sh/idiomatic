@@ -853,11 +853,11 @@ fn counted_outputs_preserve_the_writer_contract_and_count_every_loan() {
         calls: Arc::new(AtomicUsize::new(0)),
     };
     crate::run::concepts::writers::service_test::check(&writers);
-    // Seven lazy probes, an empty control, one column write and one refusal.
-    assert_eq!(writers.calls.load(Ordering::Relaxed), 10);
+    // Seven lazy probes and two sets of empty, populated and refused outputs.
+    assert_eq!(writers.calls.load(Ordering::Relaxed), 13);
     crate::run::concepts::writers::service_test::physical::test::check(&writers);
     // The physical publications add an empty control, four writes, four refusals and a retry.
-    assert_eq!(writers.calls.load(Ordering::Relaxed), 20);
+    assert_eq!(writers.calls.load(Ordering::Relaxed), 23);
     assert_eq!(writers.sessions.load(Ordering::Relaxed), 2);
     let mut frame = FileBuffers::from(Store::<false>::default());
     let shape = crate::test_dispatch::numeric_shape(1);
@@ -868,7 +868,15 @@ fn counted_outputs_preserve_the_writer_contract_and_count_every_loan() {
     assert_eq!(slot, PreparedShapeId(0));
     assert_eq!(session.prepared_shape(node), Ok(PreparedShapeId(0)));
     assert_eq!(writers.sessions.load(Ordering::Relaxed), 3);
-    assert_eq!(writers.calls.load(Ordering::Relaxed), 20);
+    assert_eq!(writers.calls.load(Ordering::Relaxed), 23);
+
+    crate::run::concepts::writers::service_test::check_prepared(&writers);
+    // Each of the two stores takes four preparation, four gather and eight publication loans.
+    assert_eq!(
+        writers.sessions.load(Ordering::Relaxed),
+        3 + 2 * (4 + 4 + 8)
+    );
+    assert_eq!(writers.calls.load(Ordering::Relaxed), 23);
 }
 
 /// Prefer probing the left input when the caller gives no preference.

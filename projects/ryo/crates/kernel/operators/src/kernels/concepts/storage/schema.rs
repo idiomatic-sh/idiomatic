@@ -4,7 +4,7 @@ use ryo_table::table::errors::TableError;
 use ryo_table::table::types::{CellWord, RowNumber};
 
 /// A fault resolving input against the supplied table or addressing an inconsistent graph.
-#[derive(Debug)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum GraphFault {
     /// A named source column was absent from the input shape.
     Table(TableError),

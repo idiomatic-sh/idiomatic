@@ -213,10 +213,14 @@ fn check_rows(writer: &mut impl RowWriteServicePort, shape: &Shape) {
 
 #[test]
 fn prepared_outputs_require_a_slot_and_reuse_it_for_gathered_keys() {
-    let writers = super::factory::new(Off);
-    check_store(&writers, &mut FileBuffers::from(Store::<true>::default()));
+    check_prepared(&super::factory::new(Off));
+}
+
+/// The same selected policy must preserve both cursor and direct column reads.
+pub(crate) fn check_prepared(writers: &impl WritersServicePort) {
+    check_store(writers, &mut FileBuffers::from(Store::<true>::default()));
     check_store(
-        &writers,
+        writers,
         &mut FileBuffers::from(Store::<true, true>::default()),
     );
 }
@@ -332,10 +336,16 @@ fn check_gathered_rows<W: WritersServicePort, S>(
     // The failed gathers must leave no stale row positions in the next probe.
     let retry = TestTable::from_rows(shape, &[&[0, 6]]);
     let keys = buffers.store.each_key(&retry, column);
+    // Every probe id is zero, while the source ids run from 11 through 15.
+    let absent = buffers.store.each_key(&probe, 0.into());
+    let mut recovered = W::Session::from((writers, FrameLoan(&mut *buffers)));
     assert_eq!(
-        W::Session::from((writers, FrameLoan(&mut *buffers)))
-            .gather_keys(shape, &reader, column, keys),
+        recovered.gather_keys(shape, &reader, column, keys),
         Ok(TestTable::from_rows(shape, &[&[13, 6]]))
+    );
+    assert_eq!(
+        recovered.gather_keys_ordered(shape, &reader, 0.into(), absent, NullKeyPolicy::KeepNull),
+        Ok(TestTable::from_rows(shape, &[]))
     );
 }
 
@@ -359,8 +369,7 @@ fn check_store_publication<W: WritersServicePort, S>(
     assert_eq!(
         buffers
             .store
-            .finish_output(failed, Err(OperatorFault::DuplicateOrder))
-            .map(|table| table.rows_as_words()),
+            .finish_output(failed, Err(OperatorFault::DuplicateOrder)),
         Err(OperatorFault::DuplicateOrder)
     );
     assert_eq!(PORTS.replace(prior).unwrap(), [PortCall::Release(recycled)]);
@@ -368,14 +377,16 @@ fn check_store_publication<W: WritersServicePort, S>(
         .writer(node, 1.into())
         .unwrap();
     TableWriteServicePort::row(&mut retry, &[17.into(), 4.into()]);
+    let prior = PORTS.replace(Some(Vec::new()));
     let completed = buffers.store.finish_output(retry, Ok(())).unwrap();
     let NodeTable::Materialized(TableHandle::Owned(published)) =
         buffers.store.publish_output(Some(completed))
     else {
         panic!("the retry must publish an owned table");
     };
+    assert_eq!(PORTS.replace(prior).unwrap(), [PortCall::Read(recycled)]);
     assert_eq!(Arc::as_ptr(published.as_ref()).addr(), recycled);
-    assert_eq!(published.rows_as_words(), [[17, 4]]);
+    assert_eq!(published, TestTable::from_rows(shape, &[&[17, 4]]));
     let temp = W::Session::from((writers, FrameLoan(&mut *buffers)))
         .temporary_writer(WriterSlot::Source, shape, 0.into())
         .unwrap();
@@ -399,6 +410,7 @@ fn check_store_publication<W: WritersServicePort, S>(
         .unwrap();
     assert_eq!(usize::from(empty.rows()), 0);
     assert_eq!(usize::from(empty.width()), 2);
+    assert_eq!(empty, TestTable::from_rows(shape, &[]));
     assert_eq!(buffers.scratch.temporaries.len(), 1);
     assert!(Arc::ptr_eq(
         empty.as_ref(),
@@ -478,7 +490,6 @@ where
     let symbol = field("id", CellKind::Symbol);
     let first = WriterSlot::Output(7.into());
     let second = WriterSlot::Output(4.into());
-    let third = WriterSlot::Output(9.into());
     let prior = PORTS.replace(Some(Vec::new()));
     let mut session = W::Session::from((service, FrameLoan(&mut buffers)));
     assert_eq!(session.ensure_output_slot(first, &id), PreparedShapeId(0));
@@ -497,22 +508,7 @@ where
     assert_eq!(session.prepared_shape(4.into()), Ok(PreparedShapeId(1)));
     let writer = session.writer(7.into(), 0.into()).expect("prepared id");
     assert_eq!(writer.finish(), TestTable::from_rows(&id, &[]));
-    let same_symbol = field("id", CellKind::Symbol);
-    let mut next = W::Session::from((service, FrameLoan(&mut buffers)));
-    assert_eq!(
-        next.ensure_output_slot(third, &same_symbol),
-        PreparedShapeId(2)
-    );
-    assert_eq!(next.prepared_shape(7.into()), Ok(PreparedShapeId(0)));
-    assert_eq!(next.prepared_shape(9.into()), Ok(PreparedShapeId(2)));
-    assert_eq!(next.prepared_shape(7.into()), Ok(PreparedShapeId(0)));
-    assert_eq!(
-        next.empty_source(9.into(), &symbol),
-        Ok(TestTable::from_rows(&symbol, &[]))
-    );
-    let mut writer = next.writer(4.into(), 1.into()).expect("prepared parent");
-    TableWriteServicePort::row(&mut writer, &[31.into()]);
-    assert_eq!(writer.finish(), TestTable::from_rows(&parent, &[&[31]]));
+    check_reuse(service, &mut buffers, &parent, &symbol);
     assert_eq!(PORTS.replace(prior).unwrap(), [PortCall::Prepare; 3]);
     assert_eq!(buffers.scratch.prepared_shapes, [id, parent, symbol]);
     check_lazy(service);
@@ -543,6 +539,62 @@ where
         Err(OperatorFault::WrongBinding)
     );
     assert_eq!(failed_store.pooled_tables(), 1);
+
+    // The same prepared shape may be left absent or materialized, depending on emission.
+    let mut absent_store = Store::<true>::default();
+    let absent = W::Writer::from((service, &mut absent_store, &shape, room));
+    assert_eq!(
+        absent.finish_lazy(Ok(())).map(Option::<TestTable>::from),
+        Ok(None)
+    );
+
+    let mut populated_store = Store::<true>::default();
+    let mut populated = W::Writer::from((service, &mut populated_store, &shape, room));
+    populated.row(&[101.into()]);
+    assert_eq!(
+        populated
+            .finish_lazy(Ok(()))
+            .map(Option::<TestTable>::from)
+            .unwrap()
+            .unwrap(),
+        [[101]]
+    );
+
+    let mut cancelled_store = Store::<true>::default();
+    let mut cancelled = W::Writer::from((service, &mut cancelled_store, &shape, room));
+    cancelled.row(&[103.into()]);
+    assert_eq!(
+        cancelled
+            .finish_lazy(Err(OperatorFault::NotRun))
+            .map(Option::<TestTable>::from),
+        Err(OperatorFault::NotRun)
+    );
+    assert_eq!(cancelled_store.pooled_tables(), 1);
+}
+
+fn check_reuse<W: WritersServicePort>(
+    service: &W,
+    buffers: &mut FileBuffers<Store<true>>,
+    parent: &Shape,
+    symbol: &Shape,
+) {
+    let third = WriterSlot::Output(9.into());
+    let same_symbol = Shape::from(symbol.as_ref().to_vec());
+    let mut next = W::Session::from((service, FrameLoan(&mut *buffers)));
+    assert_eq!(
+        next.ensure_output_slot(third, &same_symbol),
+        PreparedShapeId(2)
+    );
+    assert_eq!(next.prepared_shape(7.into()), Ok(PreparedShapeId(0)));
+    assert_eq!(next.prepared_shape(9.into()), Ok(PreparedShapeId(2)));
+    assert_eq!(next.prepared_shape(7.into()), Ok(PreparedShapeId(0)));
+    assert_eq!(
+        next.empty_source(9.into(), symbol),
+        Ok(TestTable::from_rows(symbol, &[]))
+    );
+    let mut writer = next.writer(4.into(), 1.into()).expect("prepared parent");
+    TableWriteServicePort::row(&mut writer, &[31.into()]);
+    assert_eq!(writer.finish(), TestTable::from_rows(parent, &[&[31]]));
 }
 
 fn check_lazy<W>(service: &W)
