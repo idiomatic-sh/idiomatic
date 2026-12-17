@@ -1,3 +1,12 @@
+## 0.5.71
+
+Keep parser-specific extensions on the same private syntax port, and require active module-level imports of borrowed readers.
+
+Model private passes of external parsers as a flat collection with a local contract and implementation in each file.
+Bind every traversal to its adapter’s own borrowed reader and require a top-level module for each pass. Pin keyed lookup inputs independently of expected results.
+
+Keep syntax and manifest oracles in typed fixture collections. Pin malformed input and manifest text independently of the expected note bytes and analyzed answers.
+
 ## 0.5.70
 
 Derive both workers from one registration kit, bind FillBindingServicePort readers and the selected registrar, and check typed replay routing, test builders and parser adapters.

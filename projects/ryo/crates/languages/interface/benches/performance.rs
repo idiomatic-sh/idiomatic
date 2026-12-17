@@ -691,7 +691,7 @@ impl<const PROJECT: bool> BindingReplay<PROJECT> {
 impl WalkRequestsKeyReplay {
     /// Select a typed key ordinal for the captured provider declaration.
     pub(crate) fn measure_key(kit: &ComponentKit, declared: &[Column], requested: Column) -> Count {
-        ryo_language::walk::factory::new(kit).key_ordinal(declared, requested)
+        ryo_language::walk::factory::new(kit.clone()).key_ordinal(declared, requested)
     }
 }
 

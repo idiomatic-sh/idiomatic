@@ -1,0 +1,23 @@
+description = "Extend a parser with language-specific operations using its retained state."
+why = "The parser can supply additional facts from the same tree without choosing another concrete adapter."
+content = '''
+pub(crate) trait SyntaxOutboundPort {
+{% if scaffold | default(false) -%}
+    // tastemaker-delete: Describe only the provider-specific operations sharing this parser.
+    compile_error!("TM: declare the additional syntax operation");
+{% endif -%}
+}
+'''
+[given]
+file = "src/outbound/syntax/interface.rs"
+count = { min = 1 }
+
+[[scenarios]]
+id = "contract"
+scenario = "The existing parser exposes a typed language-specific operation."
+given.files."src/outbound/syntax/interface.rs" = "pub(crate) trait SyntaxOutboundPort { fn facts(&self) -> Facts; }"
+
+[[scenarios]]
+id = "missing"
+scenario = "An extension placement requires its port."
+then.findings = [{ rule = "syntax-extension#count", path = "." }]

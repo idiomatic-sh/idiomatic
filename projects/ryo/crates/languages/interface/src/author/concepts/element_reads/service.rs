@@ -48,6 +48,7 @@ impl<'a> ElementCompletion<'a> {
 }
 
 /// Read positions and properties from a worker’s elements.
+#[derive(Clone)]
 pub(super) struct ElementReadsService<I> {
     /// Caller-selected worker instruments.
     instruments: I,
