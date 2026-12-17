@@ -1,3 +1,7 @@
+## 0.2.4
+
+Detect concrete collaborators structurally via non-standard behavior trait implementations and retained collaborator/stateful fields instead of `param concrete` name lists. Resolve opaque factory trait aliases and catch traitless retained-collaborator structs inside dispatch.
+
 ## 0.2.3
 
 Let the final caller select domain collaborators and verify direct constructor forwarding.

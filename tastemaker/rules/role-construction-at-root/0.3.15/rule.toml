@@ -1,8 +1,7 @@
 description = "Only the owning component’s factory constructs a concrete collaborator. Consumers use contracts."
-why = "A component factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations for shared and exclusive references. Follow parentheses and references to the outer type only. Generic arguments and data borrowed in a trait argument remain independent. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. A type parameter belongs to its declaring item and its associated items. An enum can prove its variant in the same lexical module, through an explicit inline module or a resolved Self type. For explicit imports through crate, super or super::super, require a unique chain of unconditional flat file modules from src/lib.rs to the consumer and to the exact enum. Package layouts with custom library roots or mod.rs need separate evidence. An imported enum proves its own type only at a resolved binding and its values only at exact declared variants. Keep constructor calls, suffix checks, alternate roots, redirects, re-exports and uncertain bindings visible. Local imports can shadow a parameter in their enclosing block. The head of a trait bound names a contract. Check the types supplied to that contract separately, including associated type bindings. A lifetime-bearing associated type may name its local operation when a reciprocal role implementation substitutes its owner for Self. Require both roles to resolve to declarations in the same module. Match the owner’s type tokens in order and require each argument position to forward a declared lifetime, Self or a type parameter. A reverse lifetime must be anonymous or declared on that implementation. For a private operation storing a shared owner borrow directly or inside Option, require the exact specialization in the field and both signatures of one local From conversion. A generic operation may instead retain a shared reference to a declared associated type of its worker. Require Self at the owner position, the worker contract on the conversion parameter and that parameter at the head of both input tuples. The conversion must directly pass a getter on this worker as the first constructor argument. Match the getter’s shared result to the projected type. Match the tuple position, declared lifetime, generic slots and receiving role. Resolve From and Option within the module. A competing binding or unresolved glob prevents proof through the prelude. Other concrete selections in the same items remain subject to the factory boundary. Only the same written unary visitor bound on a forwarded parameter can repeat the owner. This checks the written relationship and does not infer borrowing or type equivalence. An associated declaration can also map two roles declared in the same lexical module (both visible at most to the parent module) when a receiver method in that implementation directly emits the associated handle. Require an unqualified local declaration, a matching implementation, and only forwarded lifetimes and type parameters. Reject associated dependencies in parameters, generic bounds, where clauses, associated constants and receiverless results on the same resolved owner, including qualified projections. Keep nested roles visible. A directly imported empty enum can declare the absence of an associated reader. Require a Cargo dependency binding to the declaring package, the exact module path behind the import, an unconditional variant list with no members, and every known role implementation resolved to the same declaration with receiver methods only. Keep value selections, implementation suffixes and nested arguments visible. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. A unique unconditional record declared in the source module can supply its own type and value only when every matching role owner resolves to a declaration in a different package. Preserve selections through qualified external names, shadowing imports and the implementation suffixes. A crate-qualified variant requires the exact linked data enum and member. For a projected record alias in a block, require all matching implementations to bind to explicitly package-restricted records in another package. Accept only resolved declarations or imports from linked sibling modules for that proof. A projected record must have one active binding without competing imports. A matching unit struct in another package does not establish the identity of an external path. Outside these proofs, identical leaf names can still match across crates. For macro arguments that the Rust provider can parse, anchor each path reference at its written token so that the same scope and factory checks apply. This syntax check does not resolve inferred types, opaque macro grammars or paths generated by macro expansion."
+why = "A component factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations for shared and exclusive references. Follow parentheses and references to the outer type only. Generic arguments and data borrowed in a trait argument remain independent. Detect roles structurally across the workspace from non-standard behavior trait implementations (excluding standard/serde/marker traits, generic wrappers, and blanket parameters) and from encapsulated or behavioral structs retaining trait-bounded collaborators, closures, interior mutability, or transitive collaborators. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. A type parameter belongs to its declaring item and its associated items. An enum can prove its variant in the same lexical module, through an explicit inline module or a resolved Self type. For explicit imports through crate, super or super::super, require a unique chain of unconditional flat file modules from src/lib.rs to the consumer and to the exact enum. Package layouts with custom library roots or mod.rs need separate evidence. An imported enum proves its own type only at a resolved binding and its values only at exact declared variants. Keep constructor calls, alternate roots, redirects, re-exports and uncertain bindings visible. Local imports can shadow a parameter in their enclosing block. The head of a trait bound names a contract. Check the types supplied to that contract separately, including associated type bindings. A lifetime-bearing associated type may name its local operation when a reciprocal role implementation substitutes its owner for Self. Require both roles to resolve to declarations in the same module. Match the owner’s type tokens in order and require each argument position to forward a declared lifetime, Self or a type parameter. A reverse lifetime must be anonymous or declared on that implementation. For a private operation storing a shared owner borrow directly or inside Option, require the exact specialization in the field and both signatures of one local From conversion. A generic operation may instead retain a shared reference to a declared associated type of its worker. Require Self at the owner position, the worker contract on the conversion parameter and that parameter at the head of both input tuples. The conversion must directly pass a getter on this worker as the first constructor argument. Match the getter’s shared result to the projected type. Match the tuple position, declared lifetime, generic slots and receiving role. Resolve From and Option within the module. A competing binding or unresolved glob prevents proof through the prelude. Other concrete selections in the same items remain subject to the factory boundary. Only the same written unary visitor bound on a forwarded parameter can repeat the owner. This checks the written relationship and does not infer borrowing or type equivalence. An associated declaration can also map two roles declared in the same lexical module (both visible at most to the parent module) when a receiver method in that implementation directly emits the associated handle. Require an unqualified local declaration, a matching implementation, and only forwarded lifetimes and type parameters. Reject associated dependencies in parameters, generic bounds, where clauses, associated constants and receiverless results on the same resolved owner, including qualified projections. Keep nested roles visible. A directly imported empty enum can declare the absence of an associated reader. Require a Cargo dependency binding to the declaring package, the exact module path behind the import, an unconditional variant list with no members, and every known role implementation resolved to the same declaration with receiver methods only. Keep value selections and nested arguments visible. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. A unique unconditional record declared in the source module can supply its own type and value only when every matching role owner resolves to a declaration in a different package. Preserve selections through qualified external names and shadowing imports. A crate-qualified variant requires the exact linked data enum and member. For a projected record alias in a block, require all matching implementations to bind to explicitly package-restricted records in another package. Accept only resolved declarations or imports from linked sibling modules for that proof. A projected record must have one active binding without competing imports. A matching unit struct in another package does not establish the identity of an external path. Outside these proofs, identical leaf names can still match across crates. For macro arguments that the Rust provider can parse, anchor each path reference at its written token so that the same scope and factory checks apply. This syntax check does not resolve inferred types, opaque macro grammars or paths generated by macro expansion."
 
 query = '''
-param roles: set<string>;
 let tree = project(from="syntax-tree", columns=["id","kind","text"]);
 let cfg-metas = select id from tree where kind = "cfg-meta";
 let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
@@ -23,10 +22,16 @@ let cfg-roots = select id from metas;
 let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
 let tests = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
 let nodes = select id, kind, file from "syntax-tree" where text = "";
+let children-full = select l.parent as parent, l.ordinal as pos, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let raw-declarations = select id from nodes where kind = "impl" and not glob_any(file, "{**/*_test.rs,*_test.rs,**/*_test/**,*_test/**,**/test.rs,test.rs,**/tests.rs,tests.rs,**/tests/**,tests/**,benches/**,**/benches/**,**/fixtures.rs,fixtures.rs,**/fixtures/**,fixtures/**,**/acceptance.rs,acceptance.rs,**/cases.rs,cases.rs}");
 let declarations = select id from nodes where kind = "impl";
 let test-impls = axis(from=tests, relation="syntax-child", direction=descendant, domain=declarations);
 let non-test-modules = antijoin(left=declarations, right=test-impls, left-on=["id"], right-on=["related"]);
 let impls = antijoin(left=non-test-modules, right=tests, left-on=["id"], right-on=["id"]);
+let prod-impls = select l.id as id from impls as l join raw-declarations as r on l.id = r.id;
+let bang-tokens = select id from tree where text = "!";
+let neg-impls = select l.parent as id from "syntax-child" as l join bang-tokens as r on l.child = r.id;
+let pos-impls = antijoin(left=prod-impls, right=neg-impls, left-on=["id"], right-on=["id"]);
 let parts = select l.id as impl, r.child as child, r.ordinal as pos from impls as l join "syntax-child" as r on l.id = r.parent;
 let owner-shells = select id from nodes where kind = "ref-type" or kind = "paren-type";
 let owner-steps = select l.id as src, r.child as dst from owner-shells as l join "syntax-child" as r on l.id = r.parent;
@@ -36,6 +41,9 @@ let header-parts = union(left=parts, right=wrapped-parts);
 let headers = select l.impl as impl, l.pos as pos, r.id as ty from header-parts as l join nodes as r on l.child = r.id where r.kind = "path-type";
 let paths = select l.impl as impl, l.pos as pos, r.child as id from headers as l join "syntax-child" as r on l.ty = r.parent;
 let written = select l.impl as impl, l.pos as pos, r.file as file, r.target as target from paths as l join "reference" as r on l.id = r.occurrence;
+let all-imports-raw = select occurrence as id, file, binding, target from "static-import";
+let test-imports = axis(from=tests, relation="syntax-child", direction=descendant, domain=all-imports-raw);
+let live-imports-all = antijoin(left=all-imports-raw, right=test-imports, left-on=["id"], right-on=["related"]);
 let imports = select file, binding, target from "static-import";
 let renamed = select l.impl as impl, l.pos as pos, l.file as file, r.target as target from written as l join imports as r on l.file = r.file and l.target = r.binding;
 let direct = antijoin(left=written, right=renamed, left-on=["impl","pos"], right-on=["impl","pos"]);
@@ -43,13 +51,36 @@ let resolved = union(left=direct, right=renamed);
 let names = replace(from=resolved, text="target", pattern="^.*::", replacement="", output="leaf");
 let earlier = select l.impl as impl, l.pos as pos from names as l join names as r on l.impl = r.impl where l.pos < r.pos;
 let owners = antijoin(left=names, right=earlier, left-on=["impl","pos"], right-on=["impl","pos"]);
-let pairs = select l.impl as impl, l.file as file, l.leaf as trait, r.leaf as leaf from names as l join owners as r on l.impl = r.impl where l.pos < r.pos and not glob_any(r.leaf, "{Arc,Box,Rc,Option,Result,Vec,Mutex,RwLock,Cell,RefCell,OnceCell,OnceLock,Pin,Cow}");
-let contracts = select impl, leaf from pairs where glob_any(trait, $roles);
-let placed = select impl, file, leaf from pairs where glob_any(file, "{**/adapter.rs,**/use_case.rs}") and not glob_any(trait, "{From,FromStr,Serialize,Deserialize,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync}");
-let designated = select file from pairs where glob_any(leaf, "{?*Adapter,?*UseCaseImpl}") or glob_any(trait, $roles);
-let unmarked = antijoin(left=placed, right=designated, left-on=["file"], right-on=["file"]);
-let inferred-roles = select impl, leaf from unmarked;
-let links = union(left=contracts, right=inferred-roles);
+let pairs = select l.impl as impl, l.file as file, l.target as trait_target, l.leaf as trait, r.leaf as leaf from names as l join owners as r on l.impl = r.impl where l.pos < r.pos and not glob_any(r.target, "{std::*,core::*,alloc::*,::std::*,::core::*,::alloc::*}") and not glob_any(r.leaf, "{Arc,Box,Rc,Weak,Option,Result,Vec,VecDeque,LinkedList,HashMap,BTreeMap,HashSet,BTreeSet,BinaryHeap,Mutex,RwLock,Cell,RefCell,UnsafeCell,OnceCell,OnceLock,Pin,Cow,String,str,Path,PathBuf,OsStr,OsString,CStr,CString,Duration,Instant,SystemTime,PhantomData,bool,char,u8,u16,u32,u64,u128,usize,i8,i16,i32,i64,i128,isize,f32,f64}");
+let pos-pairs = select l.impl as impl, l.file as file, l.trait_target as trait_target, l.trait as trait, l.leaf as leaf from pairs as l join pos-impls as r on l.impl = r.id;
+
+let all-trait-decls = select id, name as trait from "defines" where kind = "trait" and not glob_any(file, "{**/*_test.rs,*_test.rs,**/*_test/**,*_test/**,**/test.rs,test.rs,**/tests.rs,tests.rs,**/tests/**,tests/**,benches/**,**/benches/**,**/fixtures.rs,fixtures.rs,**/fixtures/**,fixtures/**,**/acceptance.rs,acceptance.rs,**/cases.rs,cases.rs}");
+let live-trait-decls = antijoin(left=all-trait-decls, right=tests, left-on=["id"], right-on=["id"]);
+let tr-lists = select l.id as tr, r.id as list from live-trait-decls as l join children-full as r on l.id = r.parent where r.kind = "assoc-item-list";
+let tr-items = select l.tr as tr from tr-lists as l join children-full as r on l.list = r.parent where glob_any(r.kind, "{fn,type-alias,const}");
+let tr-inline-supers = select l.id as tr, r.id as bl from live-trait-decls as l join children-full as r on l.id = r.parent where r.kind = "type-bound-list";
+let tr-wcs = select l.id as tr, r.id as wc from live-trait-decls as l join children-full as r on l.id = r.parent where r.kind = "where-clause";
+let tr-wps = select l.tr as tr, r.id as wp from tr-wcs as l join children-full as r on l.wc = r.parent where r.kind = "where-pred";
+let tr-wp-bls = select l.tr as tr, r.id as bl from tr-wps as l join children-full as r on l.wp = r.parent where r.kind = "type-bound-list";
+let tr-all-bls = union(left=tr-inline-supers, right=tr-wp-bls);
+let tr-tbs = select l.tr as tr, r.id as tb from tr-all-bls as l join children-full as r on l.bl = r.parent where r.kind = "type-bound";
+let tr-tb-pts = select l.tr as tr, r.id as pt from tr-tbs as l join children-full as r on l.tb = r.parent where r.kind = "path-type";
+let tr-tb-ps = select l.tr as tr, l.pt as pt, r.id as p from tr-tb-pts as l join children-full as r on l.pt = r.parent where r.kind = "path";
+let tr-tb-refs = select l.tr as tr, l.pt as pt, r.file as file, r.target as target from tr-tb-ps as l join "reference" as r on l.p = r.occurrence;
+let tr-tb-imp = select l.tr as tr, l.pt as pt, r.target as target from tr-tb-refs as l join live-imports-all as r on l.file = r.file and l.target = r.binding;
+let tr-tb-dir = antijoin(left=tr-tb-refs, right=tr-tb-imp, left-on=["pt"], right-on=["pt"]);
+let tr-tb-dir-p = project(from=tr-tb-dir, columns=["tr","pt","target"]);
+let tr-tb-res = union(left=tr-tb-imp, right=tr-tb-dir-p);
+let tr-tb-leaf = replace(from=tr-tb-res, text="target", pattern="^.*::", replacement="", output="super");
+let tr-nonstd-supers = select tr from tr-tb-leaf where not glob_any(target, "{std::*,core::*,alloc::*,serde::*,thiserror::*,::std::*,::core::*,::alloc::*,::serde::*,::thiserror::*}") and not glob_any(super, "{From,FromStr,Serialize,Deserialize,Serializer,Deserializer,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Binary,Octal,LowerHex,UpperHex,Pointer,LowerExp,UpperExp,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync,Unpin,Sized,Any,ToOwned,ToString,BitAnd,BitOr,BitXor,Not,Neg,Add,Sub,Mul,Div,Rem,Shl,Shr,BitAndAssign,BitOrAssign,BitXorAssign,AddAssign,SubAssign,MulAssign,DivAssign,RemAssign,ShlAssign,ShrAssign,Fn,FnMut,FnOnce,AsyncFn,AsyncFnMut,AsyncFnOnce,Future,IntoFuture,Termination,UnwindSafe,RefUnwindSafe,RangeBounds}");
+let nonmarker-trait-ids = union(left=tr-items, right=tr-nonstd-supers);
+let marker-trait-ids = antijoin(left=live-trait-decls, right=nonmarker-trait-ids, left-on=["id"], right-on=["tr"]);
+let nonmarker-names = select l.trait as trait from live-trait-decls as l join nonmarker-trait-ids as r on l.id = r.tr;
+let marker-only-names = antijoin(left=marker-trait-ids, right=nonmarker-names, left-on=["trait"], right-on=["trait"]);
+
+let nonstd-pairs = select impl, file, trait, leaf from pos-pairs where not glob_any(trait_target, "{std::*,core::*,alloc::*,serde::*,thiserror::*,::std::*,::core::*,::alloc::*,::serde::*,::thiserror::*}") and not glob_any(trait, "{From,FromStr,Serialize,Deserialize,Serializer,Deserializer,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Binary,Octal,LowerHex,UpperHex,Pointer,LowerExp,UpperExp,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync,Unpin,Sized,Any,ToOwned,ToString,BitAnd,BitOr,BitXor,Not,Neg,Add,Sub,Mul,Div,Rem,Shl,Shr,BitAndAssign,BitOrAssign,BitXorAssign,AddAssign,SubAssign,MulAssign,DivAssign,RemAssign,ShlAssign,ShrAssign,Fn,FnMut,FnOnce,AsyncFn,AsyncFnMut,AsyncFnOnce,Future,IntoFuture,Termination,UnwindSafe,RefUnwindSafe,RangeBounds}");
+let role-trait-pairs = antijoin(left=nonstd-pairs, right=marker-only-names, left-on=["trait"], right-on=["trait"]);
+let links = select impl, leaf from role-trait-pairs;
 let params = select l.impl as impl, r.child as id from parts as l join "syntax-child" as r on l.child = r.parent;
 let generics = select l.impl as impl, r.id as id from params as l join nodes as r on l.id = r.id where r.kind = "type-param";
 let labels = select l.impl as impl, r.child as id from generics as l join "syntax-child" as r on l.id = r.parent;
@@ -57,7 +88,103 @@ let identifiers = select l.impl as impl, r.id as id from labels as l join nodes 
 let words = select l.impl as impl, r.child as id from identifiers as l join "syntax-child" as r on l.id = r.parent;
 let variables = select l.impl as impl, r.text as leaf from words as l join "syntax-tree" as r on l.id = r.id;
 let implementations = antijoin(left=links, right=variables, left-on=["impl","leaf"], right-on=["impl","leaf"]);
-let selected = select leaf from implementations;
+let trait-selected = select leaf from implementations;
+
+let all-structs = select id, name, file from "defines" where kind = "struct" and not glob_any(file, "{**/*_test.rs,*_test.rs,**/*_test/**,*_test/**,**/test.rs,test.rs,**/tests.rs,tests.rs,**/tests/**,tests/**,benches/**,**/benches/**,**/fixtures.rs,fixtures.rs,**/fixtures/**,fixtures/**,**/acceptance.rs,acceptance.rs,**/cases.rs,cases.rs}");
+let live-structs = antijoin(left=all-structs, right=tests, left-on=["id"], right-on=["id"]);
+let non-data-structs = select id, name, file from live-structs where not glob_any(file, "{**/types.rs,types.rs,**/schema.rs,schema.rs,**/errors.rs,errors.rs,**/constants.rs,constants.rs}");
+let s-gpls = select l.id as sid, r.id as gpl from non-data-structs as l join children-full as r on l.id = r.parent where r.kind = "generic-param-list";
+let s-lts = select l.sid as sid from s-gpls as l join children-full as r on l.gpl = r.parent where r.kind = "lifetime-param";
+let own-structs = antijoin(left=non-data-structs, right=s-lts, left-on=["id"], right-on=["sid"]);
+
+let for-kws = select l.parent as impl from "syntax-child" as l join tree as r on l.child = r.id where r.kind = "for-kw";
+let true-inh-impls = antijoin(left=pos-impls, right=for-kws, left-on=["id"], right-on=["impl"]);
+let own-struct-pkgs = replace(from=own-structs, text="file", pattern="(^|/)src/.*$", replacement="", output="package");
+let owner-pkgs = replace(from=owners, text="file", pattern="(^|/)src/.*$", replacement="", output="package");
+let inh-matched = select l.impl as impl, r.id as sid from owner-pkgs as l join own-struct-pkgs as r on l.leaf = r.name and l.package = r.package;
+let inh-impl-matched = select l.impl as impl, l.sid as sid from inh-matched as l join true-inh-impls as r on l.impl = r.id;
+
+let s-flists = select l.id as sid, r.id as flist from own-structs as l join children-full as r on l.id = r.parent where glob_any(r.kind, "{record-field-list,tuple-field-list}");
+let s-fields = select l.sid as sid, r.id as field from s-flists as l join children-full as r on l.flist = r.parent where glob_any(r.kind, "{record-field,tuple-field}");
+let pub-vis = select declaration as id from "visibility" where text = "pub";
+let priv-fields = antijoin(left=s-fields, right=pub-vis, left-on=["field"], right-on=["id"]);
+let has-priv = select sid as id from priv-fields;
+let has-inh = select sid as id from inh-impl-matched;
+let enc-ids = union(left=has-priv, right=has-inh);
+let enc-structs = select l.id as id, l.name as name, l.file as file from own-structs as l join enc-ids as r on l.id = r.id;
+
+let pt-all = select id from nodes where kind = "path-type";
+let pt-paths = select l.id as ptype, r.id as path from pt-all as l join children-full as r on l.id = r.parent where r.kind = "path";
+let pt-raw = select l.ptype as ptype, r.file as file, r.target as target from pt-paths as l join "reference" as r on l.path = r.occurrence;
+let pt-imp = select l.ptype as ptype, r.target as target from pt-raw as l join live-imports-all as r on l.file = r.file and l.target = r.binding;
+let pt-dir = antijoin(left=pt-raw, right=pt-imp, left-on=["ptype"], right-on=["ptype"]);
+let pt-dir-p = project(from=pt-dir, columns=["ptype","target"]);
+let pt-res = union(left=pt-imp, right=pt-dir-p);
+let pt-leaf = replace(from=pt-res, text="target", pattern="^.*::", replacement="", output="leaf");
+
+let f-roots = select field as id from s-fields;
+let f-desc = axis(from=f-roots, relation="syntax-child", direction=descendant, domain=nodes);
+let f-nodes = select l.sid as sid, l.field as field, r.related as node from s-fields as l join f-desc as r on l.field = r.id;
+let ph-ptypes = select ptype as id from pt-leaf where leaf = "PhantomData";
+let ph-desc = axis(from=ph-ptypes, relation="syntax-child", direction=descendant, domain=nodes);
+let ph-nodes = select related as node from ph-desc;
+let nonph-nodes = antijoin(left=f-nodes, right=ph-nodes, left-on=["node"], right-on=["node"]);
+
+let f-dyn-pts = select l.sid as sid, r.id as obj from nonph-nodes as l join nodes as r on l.node = r.id where glob_any(r.kind, "{dyn-trait-type,impl-trait-type}");
+let f-fn-ptr = select l.sid as sid from nonph-nodes as l join nodes as r on l.node = r.id where r.kind = "fn-ptr-type";
+let f-dyn-bls = select l.sid as sid, r.id as bl from f-dyn-pts as l join children-full as r on l.obj = r.parent where r.kind = "type-bound-list";
+let f-dyn-tbs = select l.sid as sid, r.id as tb from f-dyn-bls as l join children-full as r on l.bl = r.parent where r.kind = "type-bound";
+let f-dyn-pts2 = select l.sid as sid, r.id as pt from f-dyn-tbs as l join children-full as r on l.tb = r.parent where r.kind = "path-type";
+let f-dyn-nonstd = select l.sid as sid, r.leaf as tr from f-dyn-pts2 as l join pt-leaf as r on l.pt = r.ptype where not glob_any(r.target, "{std::*,core::*,alloc::*,serde::*,thiserror::*,::std::*,::core::*,::alloc::*,::serde::*,::thiserror::*}") and not glob_any(r.leaf, "{From,FromStr,Serialize,Deserialize,Serializer,Deserializer,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Binary,Octal,LowerHex,UpperHex,Pointer,LowerExp,UpperExp,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync,Unpin,Sized,Any,ToOwned,ToString,BitAnd,BitOr,BitXor,Not,Neg,Add,Sub,Mul,Div,Rem,Shl,Shr,BitAndAssign,BitOrAssign,BitXorAssign,AddAssign,SubAssign,MulAssign,DivAssign,RemAssign,ShlAssign,ShrAssign,Fn,FnMut,FnOnce,AsyncFn,AsyncFnMut,AsyncFnOnce,Future,IntoFuture,Termination,UnwindSafe,RefUnwindSafe,RangeBounds}");
+let f-dyn-beh = antijoin(left=f-dyn-nonstd, right=marker-only-names, left-on=["tr"], right-on=["trait"]);
+let f-dyn-sids = select sid from f-dyn-beh;
+let f-dyn = union(left=f-dyn-sids, right=f-fn-ptr);
+let f-imut = select l.sid as sid from nonph-nodes as l join pt-leaf as r on l.node = r.ptype where glob_any(r.leaf, "{Mutex,RwLock,RefCell,Cell,OnceCell,OnceLock,AtomicBool,AtomicI8,AtomicI16,AtomicI32,AtomicI64,AtomicIsize,AtomicU8,AtomicU16,AtomicU32,AtomicU64,AtomicUsize,AtomicPtr,Fn,FnMut,FnOnce,AsyncFn,AsyncFnMut,AsyncFnOnce}");
+
+let st-gpls = select l.id as sid, l.id as scope, r.id as gpl from enc-structs as l join children-full as r on l.id = r.parent where r.kind = "generic-param-list";
+let inh-gpls = select l.sid as sid, l.impl as scope, r.id as gpl from inh-impl-matched as l join children-full as r on l.impl = r.parent where r.kind = "generic-param-list";
+let all-gpls = union(left=st-gpls, right=inh-gpls);
+let all-tps = select l.sid as sid, l.scope as scope, r.id as tp from all-gpls as l join children-full as r on l.gpl = r.parent where r.kind = "type-param";
+let all-tp-n = select l.sid as sid, l.scope as scope, l.tp as tp, r.id as nnode from all-tps as l join children-full as r on l.tp = r.parent where r.kind = "name";
+let all-tp-k = select l.sid as sid, l.scope as scope, l.tp as tp, r.child as tok from all-tp-n as l join "syntax-child" as r on l.nnode = r.parent;
+let all-tp-names = select l.sid as sid, l.scope as scope, l.tp as tp, r.text as pname from all-tp-k as l join tree as r on l.tok = r.id;
+
+let inl-bl = select l.sid as sid, l.pname as pname, r.id as bl from all-tp-names as l join children-full as r on l.tp = r.parent where r.kind = "type-bound-list";
+let st-wcs = select l.id as sid, l.id as scope, r.id as wc from enc-structs as l join children-full as r on l.id = r.parent where r.kind = "where-clause";
+let inh-wcs = select l.sid as sid, l.impl as scope, r.id as wc from inh-impl-matched as l join children-full as r on l.impl = r.parent where r.kind = "where-clause";
+let all-wcs = union(left=st-wcs, right=inh-wcs);
+let all-wps = select l.sid as sid, l.scope as scope, r.id as wp from all-wcs as l join children-full as r on l.wc = r.parent where r.kind = "where-pred";
+let wp-pts = select l.sid as sid, l.scope as scope, l.wp as wp, r.id as pt from all-wps as l join children-full as r on l.wp = r.parent where r.kind = "path-type";
+let wp-names = select l.sid as sid, l.scope as scope, l.wp as wp, r.target as pname from wp-pts as l join pt-raw as r on l.pt = r.ptype;
+let wp-matched = select l.sid as sid, l.pname as pname, l.wp as wp from wp-names as l join all-tp-names as r on l.scope = r.scope and l.pname = r.pname;
+let wp-bl = select l.sid as sid, l.pname as pname, r.id as bl from wp-matched as l join children-full as r on l.wp = r.parent where r.kind = "type-bound-list";
+let all-bls = union(left=inl-bl, right=wp-bl);
+let tbs = select l.sid as sid, l.pname as pname, r.id as tb from all-bls as l join children-full as r on l.bl = r.parent where r.kind = "type-bound";
+let tb-pts = select l.sid as sid, l.pname as pname, r.id as pt from tbs as l join children-full as r on l.tb = r.parent where r.kind = "path-type";
+let tb-nonstd = select l.sid as sid, l.pname as pname, r.leaf as tr from tb-pts as l join pt-leaf as r on l.pt = r.ptype where not glob_any(r.target, "{std::*,core::*,alloc::*,serde::*,thiserror::*,::std::*,::core::*,::alloc::*,::serde::*,::thiserror::*}") and not glob_any(r.leaf, "{From,FromStr,Serialize,Deserialize,Serializer,Deserializer,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Binary,Octal,LowerHex,UpperHex,Pointer,LowerExp,UpperExp,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync,Unpin,Sized,Any,ToOwned,ToString,BitAnd,BitOr,BitXor,Not,Neg,Add,Sub,Mul,Div,Rem,Shl,Shr,BitAndAssign,BitOrAssign,BitXorAssign,AddAssign,SubAssign,MulAssign,DivAssign,RemAssign,ShlAssign,ShrAssign,Fn,FnMut,FnOnce,AsyncFn,AsyncFnMut,AsyncFnOnce,Future,IntoFuture,Termination,UnwindSafe,RefUnwindSafe,RangeBounds}");
+let tb-nonmarker = antijoin(left=tb-nonstd, right=marker-only-names, left-on=["tr"], right-on=["trait"]);
+let f-bare-tp = select l.sid as sid, r.target as pname from nonph-nodes as l join pt-raw as r on l.node = r.ptype where not glob_any(r.target, "*::*");
+let f-gen = select l.sid as sid from tb-nonmarker as l join f-bare-tp as r on l.sid = r.sid and l.pname = r.pname;
+
+let f-type-leaves = select l.sid as sid, r.leaf as leaf from nonph-nodes as l join pt-leaf as r on l.node = r.ptype;
+let f-role-direct = select l.sid as sid, r.leaf as rleaf from f-type-leaves as l join trait-selected as r on l.leaf = r.leaf;
+let f-role-self = select l.sid as sid from f-role-direct as l join enc-structs as r on l.sid = r.id where r.name != l.rleaf;
+let f-seed-a = union(left=f-dyn, right=f-imut);
+let f-seed-b = union(left=f-seed-a, right=f-gen);
+let f-seed = union(left=f-seed-b, right=f-role-self);
+let field-struct-edges = select l.sid as src, r.id as dst from f-type-leaves as l join enc-structs as r on l.leaf = r.name where l.sid != r.id;
+let field-reach = closure(edges=field-struct-edges, source="src", destination="dst");
+let seeded-role-sids = select r.id as sid from trait-selected as l join enc-structs as r on l.leaf = r.name;
+let all-seed-sids = union(left=f-seed, right=seeded-role-sids);
+let transitive-sids = select l.src as sid from field-reach as l join all-seed-sids as r on l.dst = r.sid;
+let field-collab-sids = union(left=f-seed, right=transitive-sids);
+
+let traitless-collab-structs = select l.id as sid, l.name as leaf, l.file as decl_file from enc-structs as l join field-collab-sids as r on l.id = r.sid;
+let traitless-no-trait = antijoin(left=traitless-collab-structs, right=trait-selected, left-on=["leaf"], right-on=["leaf"]);
+let traitless-with-inh = select l.sid as sid, l.leaf as leaf, l.decl_file as decl_file from traitless-no-trait as l join has-inh as r on l.sid = r.id;
+let traitless-without-inh = antijoin(left=traitless-no-trait, right=has-inh, left-on=["sid"], right-on=["id"]);
+let traitless-inh-leaves = select leaf from traitless-with-inh;
+let selected = union(left=trait-selected, right=traitless-inh-leaves);
 
 let generic-lists = select id from nodes where kind = "generic-param-list";
 let declaring-items = select l.id as list, r.parent as item from generic-lists as l join "syntax-child" as r on l.id = r.child;
@@ -140,7 +267,10 @@ let unaliased-owners = antijoin(left=direct-owners, right=renamed-owners, left-o
 let written-owners = union(left=unaliased-owners, right=renamed-owners);
 let named-owners = replace(from=written-owners, text="target", pattern="^.*::", replacement="", output="leaf");
 let impl-locations = replace(from=owners, text="file", pattern="(^|/)src/.*$", replacement="", output="package");
-let role-owners = select l.leaf as leaf, r.package as package from implementations as l join impl-locations as r on l.impl = r.impl;
+let trait-role-owners = select l.leaf as leaf, r.package as package from implementations as l join impl-locations as r on l.impl = r.impl;
+let traitless-locations = replace(from=traitless-no-trait, text="decl_file", pattern="(^|/)src/.*$", replacement="", output="package");
+let traitless-role-owners = select leaf, package from traitless-locations;
+let role-owners = union(left=trait-role-owners, right=traitless-role-owners);
 let other-owners = select l.leaf as leaf from role-owners as l join role-owners as r on l.leaf = r.leaf where l.package != r.package;
 let unique-roles = antijoin(left=role-owners, right=other-owners, left-on=["leaf"], right-on=["leaf"]);
 let role-impls = select l.impl as impl, l.leaf as leaf from impl-locations as l join unique-roles as r on l.leaf = r.leaf and l.package = r.package;
@@ -217,7 +347,9 @@ let aliases = select l.id as id, l.file as file, l.span as span, r.target as tar
 let original = antijoin(left=values, right=aliases, left-on=["id"], right-on=["id"]);
 let concrete = union(left=original, right=aliases);
 let leaves = replace(from=concrete, text="target", pattern="^.*::", replacement="", output="leaf");
-let constructed = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from leaves as l join selected as r on l.leaf = r.leaf;
+let constructed-strict = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from leaves as l join selected as r on l.leaf = r.leaf;
+let constructed-xfile = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from leaves as l join traitless-without-inh as r on l.leaf = r.leaf where l.file != r.decl_file;
+let constructed = union(left=constructed-strict, right=constructed-xfile);
 let type-refs = select occurrence as id, file, span, target from "reference";
 let trait-bounds = select id from nodes where kind = "type-bound";
 let trait-heads = select r.child as id from trait-bounds as l join "syntax-child" as r on l.id = r.parent;
@@ -235,9 +367,9 @@ let projections = union(left=anchored-paths, right=qualified-paths);
 let ordinary = antijoin(left=resolved-types, right=projections, left-on=["id"], right-on=["id"]);
 let nominal = select id, file, span, target from ordinary where not glob_any(target, "[A-Z]*::*");
 let type-names = replace(from=nominal, text="target", pattern="^.*::", replacement="", output="leaf");
-let named = select id, file, span, leaf from type-names where glob_any(leaf, "{?*Service,?*Adapter,?*UseCaseImpl}");
-let discovered = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from type-names as l join selected as r on l.leaf = r.leaf;
-let dependencies = union(left=named, right=discovered);
+let discovered-strict = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from type-names as l join selected as r on l.leaf = r.leaf;
+let discovered-xfile = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from type-names as l join traitless-without-inh as r on l.leaf = r.leaf where l.file != r.decl_file;
+let dependencies = union(left=discovered-strict, right=discovered-xfile);
 let slots = select id from nodes where glob_any(kind, "{record-field,tuple-field,param,ret-type,type-alias,type-param,let-stmt,type-arg,assoc-type-arg,type-anchor,cast-expr}");
 let exposed = axis(from=dependencies, relation="syntax-child", direction=ancestor, domain=slots);
 let annotated = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from dependencies as l join exposed as r on l.id = r.id;
@@ -253,7 +385,7 @@ let qualified-types = select l.method as method, r.child as related from anchor-
 let qualified-names = select l.related as id, l.method as method, r.leaf as leaf from qualified-types as l join dependencies as r on l.related = r.id;
 let operating = select l.id as id from qualified-names as l join operations as r on l.leaf = r.leaf and l.method = r.method;
 let typed = antijoin(left=annotated, right=operating, left-on=["id"], right-on=["id"]);
-let role-pairs = select l.impl as impl, l.file as file, l.leaf as leaf, l.trait as trait from pairs as l join implementations as r on l.impl = r.impl;
+let role-pairs = select l.impl as impl, l.file as file, l.leaf as leaf, l.trait as trait from role-trait-pairs as l join implementations as r on l.impl = r.impl and l.leaf = r.leaf;
 let factory-functions = select id, file, name from "defines" where kind = "function";
 let top-items = antijoin(left=root-items, right=tests, left-on=["id"], right-on=["id"]);
 let local-builders = select l.id as id from top-items as l join "visibility" as r on l.id = r.declaration where r.text = "pub(crate)";
@@ -273,7 +405,11 @@ let bounds = select l.id as id, r.id as list from opaque as l join children-of a
 let bounds-of = select l.id as id, r.id as bound from bounds as l join children-of as r on l.list = r.parent where r.kind = "type-bound";
 let bound-types = select l.id as id, r.id as ty from bounds-of as l join children-of as r on l.bound = r.parent where r.kind = "path-type";
 let bound-paths = select l.id as id, r.id as path from bound-types as l join children-of as r on l.ty = r.parent where r.kind = "path";
-let offered = select l.id as id, r.target as target from bound-paths as l join "reference" as r on l.path = r.occurrence;
+let offered-raw = select l.id as id, l.path as path, r.file as file, r.target as target from bound-paths as l join "reference" as r on l.path = r.occurrence;
+let offered-aliased = select l.id as id, l.path as path, r.target as target from offered-raw as l join imports as r on l.file = r.file and l.target = r.binding;
+let offered-plain = antijoin(left=offered-raw, right=offered-aliased, left-on=["id","path"], right-on=["id","path"]);
+let offered-plain-p = project(from=offered-plain, columns=["id","path","target"]);
+let offered = union(left=offered-aliased, right=offered-plain-p);
 let returned = replace(from=offered, text="target", pattern="^.*::", replacement="", output="trait");
 let declared-types = select l.file as file, l.name as leaf from "defines" as l join top-items as r on l.id = r.id where glob_any(l.kind, "{struct,enum}");
 let implemented = select l.file as file, l.leaf as leaf, l.trait as trait from role-pairs as l join top-items as r on l.impl = r.id;
@@ -806,7 +942,7 @@ let resolved-paths = select r.child as id, l.binding as binding, l.leaf as leaf 
 let bound-types-only = select l.id as id, l.leaf as leaf from resolved-paths as l join written-types as r on l.id = r.id and l.binding = r.target;
 let type-scopes = axis(from=bound-types-only, relation="syntax-child", direction=nearest-ancestor, domain=module-scopes);
 let enum-type-paths = select l.id as id, l.leaf as leaf from type-scopes as l join source-files as r on l.related = r.id;
-let non-suffix = antijoin(left=enum-type-paths, right=named, left-on=["id"], right-on=["id"]);
+let non-suffix = select id, leaf from enum-type-paths;
 let hidden-types = axis(from=non-suffix, relation="syntax-child", direction=ancestor, domain=glob-scopes);
 let imported-types-only = antijoin(left=non-suffix, right=hidden-types, left-on=["id"], right-on=["id"]);
 let local-data = union(left=imported-values, right=imported-types-only);
@@ -817,7 +953,7 @@ let definite = antijoin(left=records, right=gates, left-on=["id"], right-on=["id
 let unique-records = antijoin(left=definite, right=ambiguous-definitions, left-on=["file","name"], right-on=["file","name"]);
 let unaliased-records = antijoin(left=unique-records, right=written-imports, left-on=["file","name"], right-on=["file","binding"]);
 let placed-role-records = replace(from=unaliased-records, text="file", pattern="(^|/)src/.*$", replacement="", output="package");
-let located-records = select l.id as id, l.name as name, l.file as file, l.package as package from placed-role-records as l join violations as r on l.file = r.file and l.name = r.leaf where not glob_any(l.name,"{?*Service,?*Adapter,?*UseCaseImpl}");
+let located-records = select l.id as id, l.name as name, l.file as file, l.package as package from placed-role-records as l join violations as r on l.file = r.file and l.name = r.leaf;
 let proven-owners = select l.impl as impl, r.name as leaf from resolved-impls as l join definitions as r on l.declaration = r.id;
 let uncertain-owners = antijoin(left=implementations, right=proven-owners, left-on=["impl","leaf"], right-on=["impl","leaf"]);
 let distinct-records = antijoin(left=located-records, right=uncertain-owners, left-on=["name"], right-on=["leaf"]);
@@ -881,10 +1017,6 @@ let findings = antijoin(left=violations, right=non-roles, left-on=["id","leaf"],
 emit findings subject "file" key("span");
 '''
 
-[params.roles]
-type = "set<string>"
-description = "Trait names or glob patterns for collaborator roles."
-
 [diagnostic]
 primary = "span"
 message = "concrete role implementation `{leaf}` selected outside its component factory"
@@ -892,7 +1024,6 @@ help = "Call the component factory from the crate factory. Inject the returned c
 
 [given]
 include = ["crates/**/src/**/*.rs"]
-params = { roles = ["*Factory", "*Port", "*UseCase"] }
 
 [[scenarios]]
 id = "unregistered-implementations"
@@ -934,6 +1065,7 @@ then.findings = [{ path = "crates/edge/src/service.rs", line = 1 }, { path = "cr
 [[scenarios]]
 id = "owner-and-data"
 scenario = "An implementation can construct itself and ordinary data. Conditional test code neither defines a production role nor selects one."
+given.files.'crates/store/src/types.rs' = 'pub trait Tables {}'
 given.files.'crates/store/src/service.rs' = '''
 impl<T> Pool<T> { fn new(input: T) -> Self { Pool(input) } }
 impl<T> ScratchFactory for Pool<T> { fn worker(&self) { Scratch::new(); } }
@@ -971,7 +1103,11 @@ then.findings = []
 [[scenarios]]
 id = "concrete-dependencies"
 scenario = "An unfamiliar role in an adapter module is discoverable without a naming convention. Direct imports, nested wrappers and qualified paths all bind the consumer."
-given.files.'crates/provider/src/adapter.rs' = 'impl Tide for LocalCurrent {}'
+given.files.'crates/provider/src/adapter.rs' = '''
+impl Tide for LocalCurrent {}
+impl ReaderPort for ReaderService {}
+impl FilePort for FileAdapter {}
+'''
 given.files.'crates/client/src/service.rs' = '''
 use provider::LocalCurrent as Current;
 type Fixed = Box<Current>;
@@ -1024,6 +1160,7 @@ then.findings = []
 [[scenarios]]
 id = "helper-in-role-module"
 scenario = "A use case can define worker-local scratch data beside the designated role."
+given.files.'crates/client/src/ports.rs' = 'pub trait WalkUseCase { fn walk(&self); } pub trait ScratchSpace {}'
 given.files.'crates/client/src/use_case.rs' = '''
 impl WalkUseCase for Walker {}
 impl ScratchSpace for Buffer {}
@@ -1063,6 +1200,7 @@ impl ChannelPort for Beacon {}
 impl From<Settings> for Beacon { fn from(settings: Settings) -> Self { Self(settings) } }
 impl TryFrom<Row> for Beacon { fn try_from(row: Row) -> Result<Self, Error> { todo!() } }
 impl FromStr for Beacon { fn from_str(text: &str) -> Result<Self, Error> { todo!() } }
+impl DiskPort for DiskAdapter {}
 '''
 given.files.'crates/client/src/service.rs' = '''
 use provider::Beacon as Signal;
@@ -1177,7 +1315,7 @@ impl Assemble for Beacon {
     fn share(input: Settings) -> Arc<Self> { todo!() }
     fn copy(&self) -> Box<Self> { todo!() }
 }
-impl Assemble for Packet { fn assemble(input: Settings) -> Self { Self(input) } }
+impl Packet { fn assemble(input: Settings) -> Self { Self(input) } }
 '''
 given.files.'crates/client/src/service.rs' = '''
 use provider::Beacon as Signal;
@@ -2162,14 +2300,15 @@ then.findings = [
 
 [[scenarios]]
 id = "record-shadowing"
-scenario = "A scoped import or local alias cannot use the enclosing record as evidence. Concrete dependency suffixes keep their separate obligation."
+scenario = "A scoped import or local alias cannot use the enclosing record as evidence. A sibling role retains its separate obligation."
 given.files.'crates/provider/src/lib.rs' = 'pub struct Mineral; impl ClockPort for Mineral {}'
+given.files.'crates/other/src/service.rs' = 'use super::types::AlarmClock; impl ClockPort for AlarmClock {}'
 given.files.'crates/other/src/types.rs' = '''
 pub struct Mineral;
 fn explicit() { use provider::Mineral; let _ = Mineral::new(); }
 fn wildcard() { use provider::*; let _ = Mineral::new(); }
-pub struct AlarmService;
-pub fn alarm() -> AlarmService { AlarmService }
+pub struct AlarmClock;
+pub fn alarm() -> AlarmClock { todo!() }
 '''
 then.findings = [
   { path = "crates/other/src/types.rs", line = 2 },
@@ -2200,7 +2339,7 @@ then.findings = [
 id = "foreign-impl"
 scenario = "The package supplying the role can implement its own trait on another crate's record by path or by alias."
 given.files.'crates/provider/src/lib.rs' = '''
-pub trait ClockPort {}
+pub trait ClockPort { fn now(&self); }
 impl ClockPort for other::Mineral {}
 use other::Element as Stored;
 impl ClockPort for Stored {}
@@ -4164,3 +4303,111 @@ pub(crate) fn new(data: Data) -> impl EnginePort { super::adapter::Owner::new(da
 impl Views for Owner { type Output<'a> = View<'a>; }
 '''
 then.findings = [{ path = "crates/sample/src/local/factory.rs", line = 4 }]
+
+[[scenarios]]
+id = "frontier-publisher-no-trait"
+scenario = "A traitless collaborator retaining a generic trait-bounded collaborator or another component is flagged inside dispatch."
+given.files.'crates/engine/src/ports.rs' = """
+pub trait Emit { fn emit(&self); }
+pub trait SendEvent { fn send(&self); }
+"""
+given.files.'crates/engine/src/channel.rs' = """
+use crate::ports::SendEvent;
+pub struct Channel;
+impl SendEvent for Channel { fn send(&self) {} }
+"""
+given.files.'crates/engine/src/outcomes.rs' = """
+use crate::ports::Emit;
+use crate::channel::Channel;
+pub struct FrontierPublisher<S> { sink: S }
+impl<S: Emit> FrontierPublisher<S> {
+    pub fn new(sink: S) -> Self { Self { sink } }
+}
+pub struct Relay { channel: Channel }
+impl Relay {
+    pub fn open(channel: Channel) -> Self { Self { channel } }
+}
+"""
+given.files.'crates/engine/src/dispatch.rs' = """
+use crate::outcomes::{FrontierPublisher, Relay};
+pub fn run<S: crate::ports::Emit>(sink: S, channel: crate::channel::Channel) {
+    let _p = FrontierPublisher::new(sink);
+    let _r = Relay::open(channel);
+}
+"""
+then.findings = [
+  { path = "crates/engine/src/outcomes.rs", line = 7 },
+  { path = "crates/engine/src/outcomes.rs", line = 9 },
+  { path = "crates/engine/src/dispatch.rs", line = 2 },
+  { path = "crates/engine/src/dispatch.rs", line = 3 },
+  { path = "crates/engine/src/dispatch.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "arbitrary-names"
+scenario = "Arbitrary role and collaborator names fail outside their component factory across direct calls, struct literals, aliases and turbofish generics."
+given.files.'crates/provider/src/a.rs' = """
+pub trait Work { fn run(&self); }
+pub struct Pool<K> { pub kit: K }
+impl<K> Work for Pool<K> { fn run(&self) {} }
+"""
+given.files.'crates/consumer/src/wire.rs' = """
+use provider::a::Pool;
+use provider::a::Pool as P;
+fn wire<K>(kit: K) {
+    let _ = Pool::new(kit);
+    let _ = Pool { kit };
+    let _ = P::new(kit);
+    let _ = Pool::<K>::new(kit);
+}
+"""
+then.findings = [
+  { path = "crates/consumer/src/wire.rs", line = 4 },
+  { path = "crates/consumer/src/wire.rs", line = 5 },
+  { path = "crates/consumer/src/wire.rs", line = 6 },
+  { path = "crates/consumer/src/wire.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "plain-data-passes"
+scenario = "Plain structs and enums with standard trait implementations constructed anywhere produce no findings."
+given.files.'crates/model/src/data.rs' = """
+#[derive(Clone, Debug, PartialEq)]
+pub struct Record { pub count: usize, pub label: String }
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status { Ready, Failed }
+impl From<usize> for Record {
+    fn from(count: usize) -> Self { Self { count, label: String::new() } }
+}
+impl std::fmt::Display for Status {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }
+}
+pub trait Marker {}
+impl Marker for Record {}
+"""
+given.files.'crates/consumer/src/wire.rs' = """
+use model::data::{Record, Status};
+fn build() {
+    let _a = Record { count: 1, label: String::from("ok") };
+    let _b = Record::from(2);
+    let _c = Status::Ready;
+}
+"""
+then.findings = []
+
+[[scenarios]]
+id = "own-factory-passes"
+scenario = "Construction inside the component sibling factory returning impl Work is allowed."
+given.files.'crates/provider/src/pool/service.rs' = """
+pub trait Work { fn run(&self); }
+pub(super) struct Pool<K>(K);
+impl<K> Work for Pool<K> { fn run(&self) {} }
+impl<K> Pool<K> { pub(super) fn new(kit: K) -> Self { Self(kit) } }
+"""
+given.files.'crates/provider/src/pool/factory.rs' = """
+use super::service::Work;
+pub(crate) fn new<K>(kit: K) -> impl Work {
+    super::service::Pool::new(kit)
+}
+"""
+then.findings = []

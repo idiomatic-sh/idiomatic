@@ -1,3 +1,7 @@
+## 0.3.15
+
+Replace `param roles` and type-name suffix fallbacks with structural role detection across non-standard behavior trait implementations (excluding standard/serde/marker traits, generic wrappers, and blanket parameters) and traitless encapsulated or behavioral structs retaining collaborator/stateful fields. Resolve opaque factory return trait aliases and catch traitless retained-collaborator construction inside dispatch.
+
 ## 0.3.14
 
 Allow a component factory to bind a lifetime-indexed session on a local owner. Require a sibling declaration, explicit imports, and the same lifetime on the borrowed session. Keep calls, foreign types, owned aliases and ordinary operations subject to the construction boundary.
