@@ -1232,7 +1232,7 @@ fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
             source: FileId::from(1_u32),
             instruments: kit.clone(),
         };
-        let selector = crate::walk::factory::new(&kit);
+        let selector = crate::walk::factory::new(kit.clone());
         crate::fills!(@bind_keyed &links,&mut rows,&selector).fill_key(
             &mut file,
             &mut words,

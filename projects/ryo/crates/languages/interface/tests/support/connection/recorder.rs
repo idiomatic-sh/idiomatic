@@ -450,7 +450,7 @@ impl<I: Instruments, D: Dictionaries> Fillers for ConnWalk<I, D> {
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
         crate::suites::connection::keyed_links(
-            &mut ryo_language::fills!(@bind &self.0,rows,ryo_language::walk::factory::new(self.instruments())),
+            &mut ryo_language::fills!(@bind &self.0,rows,ryo_language::walk::factory::new(self.instruments().clone())),
             file,
             words,
             demand,
