@@ -2,13 +2,13 @@
 //! and scan measurement window closing.
 use super::interface::{FileLendServicePort, NoLendServicePort, ReaderLendServicePort};
 use super::types::WorkerFile;
+use crate::file_visit::types::{FileDemand, ScanScratch};
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::scan::concepts::evaluation::interface::{
     EvaluationServicePort, EvaluationSessionServicePort,
 };
 use crate::scan::concepts::fact_access::interface::FactAccessServicePort;
-use crate::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::errors::ScanError;
 use crate::scan::interface::CrossFileSinkServicePort;

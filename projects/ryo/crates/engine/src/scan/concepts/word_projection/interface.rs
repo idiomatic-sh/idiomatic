@@ -1,6 +1,6 @@
 //! Per-file grouping and grammar word projection.
-use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::file_visit::types::{FrozenScan, GroupKey};
+use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::screening_pass::types::{FieldVocabulary, FileLend};
 use crate::scan::concepts::upfront_fill::types::GroupRuleEntry;
 use crate::scan::types::ScanFile;

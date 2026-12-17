@@ -1,7 +1,7 @@
 //! Caller-selected budget measurements are isolated per engine.
 use crate::recorder::PointLog;
-use crate::subject::rule_budget::types::BudgetCheck;
 use crate::subject::rule_budget::interface::RuleBudgetServicePort as _;
+use crate::subject::rule_budget::types::BudgetCheck;
 
 #[test]
 fn public_contract() {

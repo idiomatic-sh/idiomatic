@@ -1,10 +1,8 @@
 //! Shared per-file rule dispatch contexts, queued frontiers, and populated project layouts.
 
+use crate::file_visit::types::{FrozenScan, GroupKey, GroupWorkerState, PreparedGroup};
 use crate::scan::concepts::crossing_origins::types::CarryBatch;
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, NamedEntry, NamedReadResult};
-use crate::file_visit::types::{
-    FrozenScan, GroupKey, GroupWorkerState, PreparedGroup,
-};
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::FileAnswers;

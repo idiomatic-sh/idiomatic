@@ -1,9 +1,9 @@
 //! Per-language readers retained by a scan worker.
 use ryo_operators::run::interface::RunServicePort;
 
+use crate::file_visit::types::{FileDemand, ScanScratch};
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::project_tables::interface::ProjectTablesServicePort;
-use crate::file_visit::types::{FileDemand, ScanScratch};
 use crate::scan::interface::CrossFileSinkServicePort;
 use crate::scan::types::ScanFile;
 use crate::scan::types::{FileAnswers, ScanResult};

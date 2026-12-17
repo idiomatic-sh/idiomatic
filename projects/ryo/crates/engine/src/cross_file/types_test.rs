@@ -7,8 +7,8 @@ use super::types::{
 use crate::rule_budget::types::BudgetCheck;
 use crate::scan::types::RowKeeping;
 
-use crate::scan::types::PartialRelation;
 use crate::scan::errors::PartialCause;
+use crate::scan::types::PartialRelation;
 use crate::scan::types::{BindingPlace, PartialRead};
 use crate::scan::types::{FileBytes, RequestPlace};
 use ryo_language::author::types::FilePath;

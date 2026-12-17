@@ -1,10 +1,10 @@
 //! Bind worker state to a single file evaluation.
-use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::file_visit::types::{FileDemand, ScanScratch};
-use crate::scan::types::{FileAnswers, ScanResult};
+use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::interface::CrossFileSinkServicePort;
 use crate::scan::types::ScanFile;
+use crate::scan::types::{FileAnswers, ScanResult};
 use instrumentation::Instruments;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;

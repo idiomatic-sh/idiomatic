@@ -3,8 +3,8 @@ use crate::cross_file::concepts::joined::types::{LanguageNotes, OwnedCutFrontier
 use crate::cross_file::types::Handover;
 use crate::scan::types::AbsentWord;
 
-use crate::scan::types::CarriedBlock;
 use crate::scan::types::BindingPlace;
+use crate::scan::types::CarriedBlock;
 
 use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;

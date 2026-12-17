@@ -1,7 +1,7 @@
 //! Cross-file joined handover state (`JoinedHandovers`) and operator phase input/resource types.
 
-use crate::scan::types::{CarriedBlock, CarriedInput};
 use crate::scan::types::{BindingPlace, PartialRead};
+use crate::scan::types::{CarriedBlock, CarriedInput};
 
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::RequestPlace;

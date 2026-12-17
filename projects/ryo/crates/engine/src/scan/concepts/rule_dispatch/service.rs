@@ -11,6 +11,7 @@ use crate::answers::types::AnswerPlace;
 use crate::answers::types::CertifiedLocationContext;
 use crate::completeness::interface::CompletenessServicePort as _;
 use crate::completeness::types::NamedPartial;
+use crate::file_visit::types::{FrozenScan, GroupKey, GroupWorkerState};
 use crate::scan::concepts::crossing_origins::service as crossing_origins;
 use crate::scan::concepts::crossing_origins::service::FilteredCrossing;
 use crate::scan::concepts::crossing_origins::types::{
@@ -18,7 +19,6 @@ use crate::scan::concepts::crossing_origins::types::{
     NodeColumnRole, NodeKeyFilter, StageCarry,
 };
 use crate::scan::concepts::file_relations::types::ExtentBounds;
-use crate::file_visit::types::{FrozenScan, GroupKey, GroupWorkerState};
 use crate::scan::concepts::outcomes::service as outcomes;
 use crate::scan::concepts::outcomes::service::FrontierPublisher;
 use crate::scan::concepts::rule_eval::interface::NodeWorkerServicePort as _;
@@ -1127,7 +1127,7 @@ where
         {
             Ok(emit) => emit,
             Err(err) => {
-                let answer=self.refuse_binding(BindingRefusal::from(err.to_string()));
+                let answer = self.refuse_binding(BindingRefusal::from(err.to_string()));
                 instruments.leave(rule_eval_start, &[]);
                 return answer;
             }

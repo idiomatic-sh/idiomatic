@@ -16,6 +16,7 @@ use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_table::table::types::Count;
 
 use crate::completeness::types::{IncompleteRead, IncompleteScope};
+use crate::file_visit::types::GroupWorkerState;
 use crate::scan::concepts::catalog_snapshot::types::CapturedName;
 use crate::scan::concepts::catalog_snapshot::types::CatalogView;
 use crate::scan::concepts::crossing_origins::service as crossing_origins;
@@ -26,7 +27,6 @@ use crate::scan::concepts::file_inputs::types::{
     FileFactCache, FileInputs, FileResources, LentProvider, RunWordsView,
 };
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
-use crate::file_visit::types::GroupWorkerState;
 use crate::scan::concepts::screening_pass::types::LentWalk;
 use crate::scan::constants::NULL_WORD;
 use crate::scan::errors::FileRefusal;

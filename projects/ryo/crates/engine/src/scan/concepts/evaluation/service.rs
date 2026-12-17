@@ -4,6 +4,10 @@
 //! rule dispatch, carry/frontier flushing, and scoped lazy-fill refusal propagation.
 use super::interface::{EvaluationServicePort, EvaluationSessionServicePort};
 use super::types::{DispatchedRules, EvalFileView};
+use crate::file_visit::types::{
+    FileDemand, FrozenScan, GroupKey, GroupWorkerState, ReleaseSchedule, ReleaseTurn, ScanScratch,
+    ScanScratchCore,
+};
 use crate::project_tables::interface::{FileTablesServicePort, ProjectTablesServicePort};
 use crate::project_tables::types::FileTablesRequest;
 use crate::scan::concepts::catalog_snapshot::types::CapturedExtent;
@@ -22,10 +26,6 @@ use crate::scan::concepts::file_relations::interface::{
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, GroupTableCopy, LanguageWalkSnapshot, NamedEntry,
     NamedReadBuffers, NamedReadContext, NamedReadResult,
-};
-use crate::file_visit::types::{
-    FileDemand, FrozenScan, GroupKey, GroupWorkerState, ReleaseSchedule, ReleaseTurn, ScanScratch,
-    ScanScratchCore,
 };
 use crate::scan::concepts::rule_dispatch::interface::RuleDispatchServicePort as _;
 use crate::scan::concepts::rule_dispatch::service as rule_dispatch;

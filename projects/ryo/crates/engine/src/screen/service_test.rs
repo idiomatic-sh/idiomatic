@@ -64,7 +64,6 @@ use ryo_operators::file_resources::interface::FileResourcesServicePort as Resour
 use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::file_resources::types::OpenFileBytes;
 use ryo_operators::file_run::interface::FileSessionServicePort as _;
-use ryo_operators::run::interface::RunServicePort as _;
 use ryo_operators::operands::types::CountMark;
 use ryo_operators::operands::types::ProbeMark;
 use ryo_operators::operands::types::RowCondition;
@@ -99,6 +98,7 @@ use ryo_operators::relation_fill::interface::RelationFillServicePort;
 use ryo_operators::render_rows::interface::RenderRowsServicePort as RenderRows;
 use ryo_operators::render_rows::types::RenderOutcome;
 use ryo_operators::render_rows::types::RenderRequest;
+use ryo_operators::run::interface::RunServicePort as _;
 use ryo_operators::run::types::FactRows;
 use ryo_operators::run::types::HeldRows;
 use ryo_operators::run::types::NativeExtent;

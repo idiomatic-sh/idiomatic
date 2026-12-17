@@ -4,8 +4,8 @@ use super::types::{ReaderItem, RepeatEligibility};
 use crate::cross_file::concepts::joined::types::{
     BlockKey, BlockPresence, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
-use crate::scan::types::{CarriedBlock, CarriedInput};
 use crate::scan::types::BindingPlace;
+use crate::scan::types::{CarriedBlock, CarriedInput};
 use std::sync::Arc;
 
 use crate::scan::service_test::fake_store::Store;

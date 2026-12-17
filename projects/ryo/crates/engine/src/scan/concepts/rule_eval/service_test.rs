@@ -7,6 +7,9 @@ use super::types::{LentFile, NodeEvalContext};
 use crate::answers::types::{AnswerPlace, AnswerWords};
 use crate::completeness::service_test::classified;
 use crate::completeness::types::IncompleteScope;
+use crate::file_visit::types::{
+    GroupWorkerState, PreparedGroup, ReleaseSchedule, UpfrontRelationIndex,
+};
 use crate::scan::concepts::catalog_snapshot::types::CatalogView;
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::fact_access::service_test::RefusingFile;
@@ -14,9 +17,6 @@ use crate::scan::concepts::file_inputs::interface::FileInputsServicePort;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
 use crate::scan::concepts::file_relations::types::{
     ExtentBounds, LanguageWalkSnapshot, NamedEntry, WordTranslationCache,
-};
-use crate::file_visit::types::{
-    GroupWorkerState, PreparedGroup, ReleaseSchedule, UpfrontRelationIndex,
 };
 use crate::scan::errors::{FileRefusal, PartialCause, ProviderFault};
 use crate::scan::service_test::fake_store::Store;

@@ -1,8 +1,8 @@
 //! The selected policy distinguishes a negative right input from a direct read.
 use crate::recorder::PointLog;
-use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::completeness::interface::CompletenessServicePort as _;
 use ryo_operators::completeness::types::AbsenceSensitivity;
+use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_table::table::types::Count;
 
 #[test]

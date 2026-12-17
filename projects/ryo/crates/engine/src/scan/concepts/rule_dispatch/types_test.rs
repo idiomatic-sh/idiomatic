@@ -1,16 +1,16 @@
 //! Unit tests for `rule_dispatch::types` (`RuleLoopContext` and `QueuedFrontier`).
 
 use super::types::{PopulatedLayouts, QueuedFrontier, QueuedFrontierKind, RuleLoopContext};
-use crate::scan::types::BindingPlace;
 use crate::scan::service_test::fake_store::Store;
+use crate::scan::types::BindingPlace;
 use crate::scan::types::{
     EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead, ProjectNotes,
     RequestPlace, ScanFile, SelectionNumber,
 };
 use rustc_hash::FxHashMap;
-use ryo_language::connection::types::LanguageNaming;
 use ryo_language::author::types::RootPath;
 use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::LanguageNaming;
 use ryo_relations::{cells::types::FileId, description::types::LanguageName};
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::Presence;

@@ -5,9 +5,9 @@ use crate::cross_file::types::TransferVocabulary;
 use crate::scan::interface::CarryWriterServicePort as _;
 use crate::scan::types::AbsentWord;
 
-use crate::scan::types::{CarriedBlock, CarrySource, CarryTable};
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileLanguage;
+use crate::scan::types::{CarriedBlock, CarrySource, CarryTable};
 use instrumentation::Off;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;

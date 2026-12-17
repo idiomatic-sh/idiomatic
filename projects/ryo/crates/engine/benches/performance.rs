@@ -7,10 +7,10 @@ use dispatch::{
     AdmitEvaluation, BindAtoms, BindClauses, CaptureCatalog, CompactWitness, CompilePattern,
     CompileRoots, EvaluateFold, FactWords, FillCatalog, FinalizeProofs, FrameProgram, GroupEntries,
     JoinHandovers, JoinRequests, LastReaders, LocateCandidates, LocateFold, NumberFiles,
-    OpenWorker, ProjectFiles, ProjectTable, PublishFrontier, RecoveredGuards, RegisterCrossings,
-    ResetFacts, ResolveDemand, RuleCoverage, ScanCheck, ScanEvaluation, ScanMatch, ScanMiss,
-    ScanPublish, ScanRead, ScreenContents, ScreenMatch, ScreenMiss, ScreenOrder, ScreenPlan,
-    OpenProjectTables, PackCarried, ScreenRecovery, SpreadJobs, UpfrontIndex,
+    OpenProjectTables, OpenWorker, PackCarried, ProjectFiles, ProjectTable, PublishFrontier,
+    RecoveredGuards, RegisterCrossings, ResetFacts, ResolveDemand, RuleCoverage, ScanCheck,
+    ScanEvaluation, ScanMatch, ScanMiss, ScanPublish, ScanRead, ScreenContents, ScreenMatch,
+    ScreenMiss, ScreenOrder, ScreenPlan, ScreenRecovery, SpreadJobs, UpfrontIndex,
 };
 use divan::{Bencher, Divan};
 use ryo_replay::{ReplayError, Suite};
@@ -33,10 +33,10 @@ mod dispatch;
 mod fake_store;
 #[path = "../tests/support/graph/builder.rs"]
 mod graph;
-#[path = "../tests/support/scan_worker/builder.rs"]
-mod scan_worker;
 #[path = "../tests/support/prepare/builder.rs"]
 mod prepare;
+#[path = "../tests/support/scan_worker/builder.rs"]
+mod scan_worker;
 #[path = "../tests/support/worker/builder.rs"]
 mod worker;
 

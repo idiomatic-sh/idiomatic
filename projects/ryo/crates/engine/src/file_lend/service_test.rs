@@ -1,6 +1,9 @@
 //! Unit tests for `FileLendService::visit_with_reader` and live note demand.
 use super::interface::{FileLendServicePort, NoLendServicePort as _, ReaderLendServicePort as _};
 
+use crate::file_visit::interface::{FilePreparationServicePort as _, FileVisitServicePort};
+use crate::file_visit::types::GroupPreparation;
+use crate::file_visit::types::{FileDemand, FilePreparation, ScanScratch};
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
 use crate::project_tables::interface::ProjectTablesServicePort;
@@ -11,11 +14,6 @@ use crate::project_tables::types::WitnessAvailability;
 use crate::scan::concepts::evaluation::interface::{
     EvaluationServicePort, EvaluationSessionServicePort,
 };
-use crate::file_visit::interface::{
-    FilePreparationServicePort as _, FileVisitServicePort,
-};
-use crate::file_visit::types::GroupPreparation;
-use crate::file_visit::types::{FileDemand, FilePreparation, ScanScratch};
 use crate::scan::concepts::rule_eval::types::LentFile;
 use crate::scan::errors::{FileRefusal, ScanError};
 use crate::scan::interface::CrossFileSinkServicePort;

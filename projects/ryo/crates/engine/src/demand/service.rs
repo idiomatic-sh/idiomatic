@@ -4,11 +4,11 @@
 //! shared tables or caching key-narrowed rows.
 use super::interface::DemandServicePort;
 use crate::answers::types::AnswerText;
-use crate::scan::concepts::catalog_snapshot::types::CatalogView;
-use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::file_visit::types::{
     FileDemand, FrozenScan, GroupKey, InitialRefusal, PreparedGroup, SelectionKey,
 };
+use crate::scan::concepts::catalog_snapshot::types::CatalogView;
+use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::constants::{
     MSG_BINDING_MISSING, MSG_BINDING_OUT_OF_RANGE, MSG_TARGET_NOT_PREPARED,
 };

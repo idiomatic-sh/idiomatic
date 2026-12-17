@@ -3,9 +3,7 @@ use super::interface::RuleDispatchServicePort as _;
 use super::service;
 use crate::answers::interface::AnswersServicePort;
 use crate::completeness::interface::CompletenessServicePort;
-use crate::file_visit::{
-    interface::FilePreparationServicePort as _, types::GroupPreparation,
-};
+use crate::file_visit::{interface::FilePreparationServicePort as _, types::GroupPreparation};
 use crate::scan::concepts::{
     catalog_snapshot, crossing_origins, file_inputs, file_relations, rule_eval, upfront_fill,
 };
@@ -30,17 +28,17 @@ use super::types::{
     PopulatedLayouts, QueuedFrontier, QueuedFrontierKind, RuleDispatchState, RuleLoopContext,
 };
 use crate::answers::types::AnswerPlace;
+use crate::file_visit::interface::FileVisitServicePort;
+use crate::file_visit::types::{
+    FilePreparation, FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, ReleaseSchedule,
+    ScanScratchCore, UpfrontRelationIndex,
+};
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::fact_access::service_test::RefusingFile as NoFactSource;
 use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::file_relations::types::LanguageWalkSnapshot;
-use crate::file_visit::interface::FileVisitServicePort;
-use crate::file_visit::types::{
-    FilePreparation, FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, ReleaseSchedule,
-    ScanScratchCore, UpfrontRelationIndex,
-};
 use crate::scan::concepts::rule_eval::interface::{
     NodeFactoryServicePort, NodeWorkerServicePort, RuleEvalServicePort,
 };
@@ -607,8 +605,7 @@ fn dispatch_group() -> PreparedGroup {
         dictionary: FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
-        reserved: fake_store::table(Off)
-            .reserved_words(CellWord::from(0_u64)),
+        reserved: fake_store::table(Off).reserved_words(CellWord::from(0_u64)),
         kind_words: WordSlice::default(),
         fixed_field_words: WordSlice::default(),
         text_kinds: Box::new([]),

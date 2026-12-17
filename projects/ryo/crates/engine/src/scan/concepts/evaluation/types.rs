@@ -1,7 +1,7 @@
 //! Per-file evaluation view and rule dispatch accumulator types.
 
-use crate::scan::concepts::crossing_origins::types::CarryBatch;
 use crate::file_visit::types::{FileDemand, GroupKey};
+use crate::scan::concepts::crossing_origins::types::CarryBatch;
 use crate::scan::concepts::rule_dispatch::types::QueuedFrontier;
 use crate::scan::types::{FileBytes, ScanFile};
 use crate::screen::types::Verdict;

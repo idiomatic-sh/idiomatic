@@ -3,8 +3,8 @@ use super::service::{ScanPolicies, ScanService};
 use crate::demand::interface::DemandServicePort;
 use crate::file_lend::interface::FileLendServicePort;
 use crate::file_visit::interface::FileVisitServicePort;
-use crate::scan_family::interface::ScanFamilyServicePort;
 use crate::scan::interface::ScanServicePort;
+use crate::scan_family::interface::ScanFamilyServicePort;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 
 /// Bind file admission, preparation, delivery, reader selection and recording for one scan.

@@ -1,16 +1,16 @@
 //! Construction and inspection helpers for [`crate::scan::types::PartialRelation`],
 //! [`crate::scan::types::PartialRead`], and [`crate::scan::types::FileAnswers`].
-use crate::scan::types::FileAnswers;
-use crate::scan::types::PartialRead;
-use crate::scan::types::PartialRelation;
-use crate::scan::types::RuleAnswer;
-use crate::scan::types::RuleCount;
-use crate::scan::types::CarriedInput;
 use crate::file_visit::types::GroupKey;
 use crate::scan::concepts::rule_dispatch::types::{
     QueuedFrontier, QueuedFrontierKind, RuleOutputs,
 };
 use crate::scan::errors::{FileRefusal, PartialCause};
+use crate::scan::types::CarriedInput;
+use crate::scan::types::FileAnswers;
+use crate::scan::types::PartialRead;
+use crate::scan::types::PartialRelation;
+use crate::scan::types::RuleAnswer;
+use crate::scan::types::RuleCount;
 use crate::scan::types::{EnabledRule, ScanPoint};
 use instrumentation::Instruments;
 use ryo_relations::catalog::types::Relation;
