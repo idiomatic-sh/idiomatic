@@ -1,5 +1,5 @@
 description = "Forward the caller's project dependencies once at provider registration."
-why = "Replacing a project dependency at registration disconnects the caller's selection. The second parameter of new supplies the project inputs directly or through its project() method. Check the written binding and call in the entry body. The provider composition rule checks that the resulting project reaches the registrar. Use a bare receiver for project(). Parenthesized and borrowed alternatives are outside the scaffold. Macros are not expanded."
+why = "Replacing a project dependency at registration disconnects the caller's selection. The first parameter of new supplies the project inputs directly or through its project() method. Check the written binding and call in the entry body. The provider composition rule checks that the resulting project reaches the registrar. Use a bare receiver for project(). Parenthesized and borrowed alternatives are outside the scaffold. Macros are not expanded."
 query = '''
 let nodes = select id, kind from "syntax-tree" where text = "";
 let children = select l.parent as parent, l.ordinal as pos, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
@@ -73,10 +73,12 @@ let ordinary = select owner from arity where total = 2;
 let third = select p.owner as owner,p.id as id from positions as p join arity as a on p.owner=a.owner where p.before=2 and a.total=3;
 let tails = select t.owner as owner, l.id as id from third as t join children as l on t.id=l.parent where l.kind="path";
 let final-params = antijoin(left=slots,right=prior,left-on=["owner","id"],right-on=["owner","earlier"]);
-let final-bindings = select p.owner as owner,c.id as pat from final-params as p join children as c on p.id=c.parent where c.kind="ident-pat";
+let references = select parent as id from children where kind="ref-type";
+let borrowed = select p.owner as owner,p.id as id from final-params as p join references as r on p.id = r.id;
+let final-bindings = select p.owner as owner,c.id as pat from borrowed as p join children as c on p.id=c.parent where c.kind="ident-pat";
 let stable = antijoin(left=final-bindings,right=mutable,left-on=["pat"],right-on=["pat"]);
 let anchors = select s.owner as owner,n.name as name from stable as s join named as n on s.pat=n.pat;
-let registrars = select a.owner as owner,a.name as name from anchors as a join counts as c on a.owner=c.owner and a.name=c.name where c.total=1;
+let registrars = select a.owner as owner,a.name as name from anchors as a join counts as c on a.owner=c.owner and a.name=c.name where c.total=1 and a.name="registrar";
 let extra = select t.owner as owner,r.target as name from tails as t join "reference" as r on t.id=r.occurrence;
 let registered = select e.owner as owner from extra as e join registrars as a on e.owner=a.owner and e.name=a.name;
 let allowed = union(left=ordinary,right=registered);
@@ -88,8 +90,8 @@ emit missing subject "file" key("span");
 
 [diagnostic]
 primary = "span"
-message = "Provider new must pass its second input or its project() result unchanged to one build_project call."
-help = "Forward inputs in the second slot of build_project, followed only by the caller’s registrar when needed. Use the caller's immutable dependency parameter or a fresh immutable binding from dependencies.project()."
+message = "Forward the dependency parameter or its project() result unchanged as the second argument of build_project."
+help = "Forward inputs in the second slot of build_project, followed only by the borrowed registrar forwarded to link! when needed. Use the caller's immutable dependency parameter or a fresh immutable binding from dependencies.project()."
 
 [given]
 include = ["src/factory.rs"]
@@ -259,4 +261,28 @@ then.findings = [{ path = "src/factory.rs", line = 1 }]
 id = "shadowed-policy"
 scenario = "A local binding cannot stand in for the caller."
 given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let inputs = selected.project(); let registrar = other; let project = build_project(kit, inputs, registrar); }'
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "local-policy"
+scenario = "Reject an unrelated trailing parameter."
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T) { let inputs = selected.project(); let project = build_project(kit, inputs, other); }'
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "unborrowed"
+scenario = "The extra input must borrow the registrar."
+given.files."src/factory.rs" = 'pub fn new(selected: D, registrar: R) { let inputs = selected.project(); let project = build_project(kit, inputs, registrar); }'
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-role"
+scenario = "Reject a borrowed value outside the registration role."
+given.files."src/factory.rs" = 'pub fn new(selected: D, replacement: &R) { let inputs = selected.project(); let project = build_project(kit, inputs, replacement); }'
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "mutable-binding"
+scenario = "Reject bindings the provider may replace."
+given.files."src/factory.rs" = 'pub fn new(selected: D, mut registrar: &R) { let inputs = selected.project(); let project = build_project(kit, inputs, registrar); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
