@@ -39,7 +39,15 @@ let a-self-path-edges = select r."child" as "child", l."id" as "impl" from a-sel
 let a-self-paths = select l."impl" as "impl", r."id" as "pathnode" from a-self-path-edges as l join a-paths as r on l."child" = r."id";
 let a-impl-self = select l."impl" as "impl", r."name" as "self" from a-self-paths as l join a-path-names as r on l."pathnode" = r."pathnode";
 let written = select l.impl as impl, l.file as file, r.target as target from a-trait-paths as l join "reference" as r on l.pathnode = r.occurrence;
-let imported = select l.impl as impl, l.file as file, r.target as target from written as l join "static-import" as r on l.file = r.file and l.target = r.binding;
+let all-use-ids = select occurrence as id from "static-import";
+let gates = select declaration as id from "decorates" where glob_any(target,"{cfg,cfg_attr}");
+let gated-uses = axis(from=gates,relation="syntax-child",direction=descendant,domain=all-use-ids);
+let conditional = select related as id from gated-uses;
+let disabled = union(left=gates,right=conditional);
+let candidates-imported = antijoin(left="static-import",right=disabled,left-on=["occurrence"],right-on=["id"]);
+let binding-counts = group-count(from="static-import",keys=["file","binding"],count="n",distinct="occurrence");
+let actual-imports = select i.file as file,i.binding as binding,i.target as target from candidates-imported as i join binding-counts as c on i.file=c.file and i.binding=c.binding where c.n=1;
+let imported = select l.impl as impl, l.file as file, r.target as target from written as l join actual-imports as r on l.file = r.file and l.target = r.binding;
 let direct = antijoin(left=written, right=imported, left-on=["impl"], right-on=["impl"]);
 let resolved = union(left=direct, right=imported);
 let port-impls = select impl, file from resolved where glob_any(target,"?*OutboundPort") or (glob_any(file,"**/outbound/syntax/adapters/*/adapter.rs") and target = "ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort");

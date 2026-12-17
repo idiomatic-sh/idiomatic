@@ -7,7 +7,7 @@ specs = [
   { spec = "idiomatic.ryo/file-recognition@0.1.9", include = ["src/domain/language"], params = { lang = { param = "lang" } }, description = "Native path classification with the shared domain concept checks." },
   { alias = "syntax-adapter", spec = "idiomatic.ryo/provider-adapter@0.1.5", include = ["src/outbound/syntax/adapters/{implementation}"], count = { min = 0 }, params = { contracts = ["SyntaxReadServicePort"] }, description = "Bind the parser only through the SDK syntax reader contract." },
   { spec = "idiomatic.ryo/provider-adapter@0.1.5", include = ["src/outbound/{port}/adapters/{implementation}"], exclude = ["src/outbound/syntax/adapters/*"], count = { min = 0 }, params = { contracts = ["*OutboundPort"] }, description = "Discover each adapter and apply the same shared contract proof to every port." },
-  { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.16", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/manifests", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort", "manifests=ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort", "links=ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort"], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the five this spec places itself (the extras, the nodes, the relations, the syntax and the tokens) are left to it." },
+  { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.16", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/manifests", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort", "links=ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort"], implements = [], contracts = [] }, description = "Apply the standard domain contract outside the dedicated provider concepts." },
   { spec = "idiomatic.ryo/manifest-domain@0.1.0", include = ["src/domain/manifests"], count = { min = 0 }, description = "A manifest worker selects dependencies once for all its stateless relation routes." },
   { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.23", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
   { alias = "walk-contract", spec = "idiomatic.ryo/contract@0.8.32", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" }, description = "The provider implements `WalkServicePort` for file visits and lazy syntax facts." },
@@ -1503,8 +1503,8 @@ pub(crate) fn linked() -> Result<
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
@@ -3263,9 +3263,16 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         .collect()
 }
 
-/// Verify the linked worker can answer exactly the planned non-tree relations.
+/// Check every required answer and reject extra answers from the non-tree catalog.
 fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
+    for (relation, _) in &reads {
+        assert_eq!(
+            walk.coverage(*relation) == Coverage::Answers,
+            EXPECTED_RELATIONS.contains(relation),
+            "unexpected coverage for {relation:?}"
+        );
+    }
+    reads.retain(|(relation, _)| EXPECTED_RELATIONS.contains(relation));
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -3385,8 +3392,8 @@ fn link_provider(workload: Workload<'_, '_>) {
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
@@ -5637,9 +5644,16 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         .collect()
 }
 
-/// Verify the linked worker can answer exactly the planned non-tree relations.
+/// Check every required answer and reject extra answers from the non-tree catalog.
 fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
+    for (relation, _) in &reads {
+        assert_eq!(
+            walk.coverage(*relation) == Coverage::Answers,
+            EXPECTED_RELATIONS.contains(relation),
+            "unexpected coverage for {relation:?}"
+        );
+    }
+    reads.retain(|(relation, _)| EXPECTED_RELATIONS.contains(relation));
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -5759,8 +5773,8 @@ fn link_provider(workload: Workload<'_, '_>) {
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
@@ -6383,9 +6397,16 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         .collect()
 }
 
-/// Verify the linked worker can answer exactly the planned non-tree relations.
+/// Check every required answer and reject extra answers from the non-tree catalog.
 fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
+    for (relation, _) in &reads {
+        assert_eq!(
+            walk.coverage(*relation) == Coverage::Answers,
+            EXPECTED_RELATIONS.contains(relation),
+            "unexpected coverage for {relation:?}"
+        );
+    }
+    reads.retain(|(relation, _)| EXPECTED_RELATIONS.contains(relation));
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -6505,8 +6526,8 @@ fn link_provider(workload: Workload<'_, '_>) {
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
@@ -6970,9 +6991,16 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         .collect()
 }
 
-/// Verify the linked worker can answer exactly the planned non-tree relations.
+/// Check every required answer and reject extra answers from the non-tree catalog.
 fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
+    for (relation, _) in &reads {
+        assert_eq!(
+            walk.coverage(*relation) == Coverage::Answers,
+            EXPECTED_RELATIONS.contains(relation),
+            "unexpected coverage for {relation:?}"
+        );
+    }
+    reads.retain(|(relation, _)| EXPECTED_RELATIONS.contains(relation));
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -7092,8 +7120,8 @@ fn link_provider(workload: Workload<'_, '_>) {
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
@@ -7659,9 +7687,16 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         .collect()
 }
 
-/// Verify the linked worker can answer exactly the planned non-tree relations.
+/// Check every required answer and reject extra answers from the non-tree catalog.
 fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
+    for (relation, _) in &reads {
+        assert_eq!(
+            walk.coverage(*relation) == Coverage::Answers,
+            EXPECTED_RELATIONS.contains(relation),
+            "unexpected coverage for {relation:?}"
+        );
+    }
+    reads.retain(|(relation, _)| EXPECTED_RELATIONS.contains(relation));
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -7781,8 +7816,8 @@ fn link_provider(workload: Workload<'_, '_>) {
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
@@ -11660,9 +11695,16 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         .collect()
 }
 
-/// Verify the linked worker can answer exactly the planned non-tree relations.
+/// Check every required answer and reject extra answers from the non-tree catalog.
 fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
+    for (relation, _) in &reads {
+        assert_eq!(
+            walk.coverage(*relation) == Coverage::Answers,
+            EXPECTED_RELATIONS.contains(relation),
+            "unexpected coverage for {relation:?}"
+        );
+    }
+    reads.retain(|(relation, _)| EXPECTED_RELATIONS.contains(relation));
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -11782,8 +11824,8 @@ fn link_provider(workload: Workload<'_, '_>) {
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
@@ -12408,9 +12450,16 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         .collect()
 }
 
-/// Verify the linked worker can answer exactly the planned non-tree relations.
+/// Check every required answer and reject extra answers from the non-tree catalog.
 fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
+    for (relation, _) in &reads {
+        assert_eq!(
+            walk.coverage(*relation) == Coverage::Answers,
+            EXPECTED_RELATIONS.contains(relation),
+            "unexpected coverage for {relation:?}"
+        );
+    }
+    reads.retain(|(relation, _)| EXPECTED_RELATIONS.contains(relation));
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -12530,8 +12579,8 @@ fn link_provider(workload: Workload<'_, '_>) {
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
@@ -13164,9 +13213,16 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         .collect()
 }
 
-/// Verify the linked worker can answer exactly the planned non-tree relations.
+/// Check every required answer and reject extra answers from the non-tree catalog.
 fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
+    for (relation, _) in &reads {
+        assert_eq!(
+            walk.coverage(*relation) == Coverage::Answers,
+            EXPECTED_RELATIONS.contains(relation),
+            "unexpected coverage for {relation:?}"
+        );
+    }
+    reads.retain(|(relation, _)| EXPECTED_RELATIONS.contains(relation));
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -13286,8 +13342,8 @@ fn link_provider(workload: Workload<'_, '_>) {
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
@@ -13914,9 +13970,16 @@ fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
         .collect()
 }
 
-/// Verify the linked worker can answer exactly the planned non-tree relations.
+/// Check every required answer and reject extra answers from the non-tree catalog.
 fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
+    for (relation, _) in &reads {
+        assert_eq!(
+            walk.coverage(*relation) == Coverage::Answers,
+            EXPECTED_RELATIONS.contains(relation),
+            "unexpected coverage for {relation:?}"
+        );
+    }
+    reads.retain(|(relation, _)| EXPECTED_RELATIONS.contains(relation));
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -14036,8 +14099,8 @@ fn link_provider(workload: Workload<'_, '_>) {
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
     let cells = wiring::cells(kit);
-    let worker_cells = cells.clone();
     let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
+        let worker_cells = wiring::cells(observer);
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),

@@ -1,18 +1,25 @@
 description = "Register the relation routes."
 why = "The SDK plan names the marker directly. The worker owns its selected dependencies."
 content = '''
-{% for name in captures.route | default(["files"]) %}
+{% for name in captures.route | default([]) %}
 pub(crate) mod {{ name }};
+{% else %}
+{% if initial_route is defined %}
+pub(crate) mod {{ initial_route }};
+{% endif %}
 {% endfor %}
 '''
 
+[params]
+initial-route = { type = "identifier", description = "Name a first route when rendering the registry alone." }
+
 [given]
+params = { initial-route = "files" }
 file = "collections/manifests.rs"
 
 [[scenarios]]
 id = "declared"
-scenario = "Register the relation routes."
-given.files."collections/manifests/files.rs" = "pub(crate) mod item;"
+scenario = "Expose the first route."
 given.files."collections/manifests.rs" = '''pub(crate) mod files;'''
 
 [[scenarios]]
