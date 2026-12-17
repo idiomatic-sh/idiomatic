@@ -1,12 +1,8 @@
 //! Classify the captured cross-file emit step by its operator identity.
 use crate::{corpus, programs};
-use ryo_engine::completeness::types::CompletenessInputs;
-use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::completeness::types::AbsenceSensitivity;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
-use ryo_operators::OperatorCatalogService;
-use ryo_operators::OperatorItems;
 use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
@@ -24,8 +20,8 @@ impl CompletenessReplay {
         impl OperatorCatalog + use<>,
     ) {
         let instruments = kit.at_point("engine.completeness.sensitivity_of");
-        let policy = ryo_engine::factory::new(CompletenessInputs { instruments }).completeness();
-        let operators = OperatorCatalogService::new(OperatorItems::all(), kit.clone());
+        let policy = ryo_engine::completeness::factory::new(instruments);
+        let operators = crate::graph::operators(kit.clone());
         (policy, operators)
     }
 }

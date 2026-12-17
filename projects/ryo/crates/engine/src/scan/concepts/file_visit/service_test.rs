@@ -13,7 +13,6 @@ use crate::scan::concepts::{
     catalog_snapshot, crossing_origins, file_inputs, file_relations, upfront_fill,
 };
 use crate::scan::errors::FileRefusal;
-use crate::scan::interface::WorkerStateServicePort as _;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::service_test::{dictionaries, fake_store, graph, runner};
 use crate::scan::types::BindingPlace;
@@ -282,10 +281,10 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
     let scratch: ScanScratch<'_, _, _, _, (), RecordingInstruments, _> =
         ScanScratch::from_parts(Some(core), counters, Vec::new(), recorder.clone());
     assert_eq!(
-        scratch.open_counters().requirement_bindings,
+        scratch.counters_snapshot().requirement_bindings,
         Count::from(0_usize)
     );
-    scratch.close();
+    scratch.release_scratch();
 
     let entered = recorder.entered.lock().expect("entered lock");
     let left = recorder.left.lock().expect("left lock");
@@ -427,7 +426,7 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
     let counters = core.open_counters;
     let scratch: ScanScratch<'_, _, _, _, (), Off, _> =
         ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);
-    scratch.close();
+    scratch.release_scratch();
 }
 
 struct CountingHost {
@@ -567,7 +566,7 @@ fn share_with_hosts_materializes_host_tables_once_per_group_across_workers() {
         let counters = core.open_counters;
         let scratch: ScanScratch<'_, _, _, _, (), Off, _> =
             ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);
-        scratch.close();
+        scratch.release_scratch();
     }
     assert_eq!(hosts[0].fills.load(Ordering::SeqCst), 2_usize);
 }
@@ -659,7 +658,7 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
     let counters = core.open_counters;
     let scratch: ScanScratch<'_, _, _, _, (), Off, _> =
         ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);
-    scratch.close();
+    scratch.release_scratch();
 }
 
 #[test]
@@ -745,7 +744,7 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
     assert_eq!(core_ref.groups.len(), 1_usize);
     assert!(core_ref.groups.contains_key(&k1));
     assert!(!core_ref.groups.contains_key(&k0));
-    scratch.close();
+    scratch.release_scratch();
 }
 
 #[test]
@@ -794,34 +793,34 @@ fn check(service: &impl FileVisitServicePort<Store>) {
     };
     let expected = FxHashSet::from_iter([FileLanguage::Unclaimed]);
     assert_eq!(
-        prepare_visit(&service, &[] as &[NoopHost])
+        prepare_visit(service, &[] as &[NoopHost])
             .share(inputs(&targets))
             .target_languages,
         expected
     );
     assert_eq!(
-        prepare_visit(&service, &[] as &[NoopHost])
+        prepare_visit(service, &[] as &[NoopHost])
             .share_with_hosts(inputs(&targets))
             .frozen
             .target_languages,
         expected
     );
     assert_eq!(
-        prepare_visit(&service, &[] as &[NoopHost])
+        prepare_visit(service, &[] as &[NoopHost])
             .share_with_hosts(inputs(&[]))
             .frozen
             .target_languages,
         FxHashSet::default()
     );
     let share = WorkerShare(Count::from(1_usize));
-    let frozen = prepare_visit(&service, &[] as &[NoopHost]).share(inputs(&targets));
+    let frozen = prepare_visit(service, &[] as &[NoopHost]).share(inputs(&targets));
     assert_eq!(
         service
             .open_core(&frozen, share, JobRules(&places))
             .open_counters,
         OpenCounters::default()
     );
-    let shared = prepare_visit(&service, &[] as &[NoopHost]).share_with_hosts(inputs(&targets));
+    let shared = prepare_visit(service, &[] as &[NoopHost]).share_with_hosts(inputs(&targets));
     assert_eq!(
         service
             .open_core_with_hosts(&shared, share, JobRules(&places))

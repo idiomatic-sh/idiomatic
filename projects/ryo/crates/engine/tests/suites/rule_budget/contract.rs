@@ -1,15 +1,14 @@
 //! Caller-selected budget measurements are isolated per engine.
 use crate::recorder::PointLog;
-use crate::subject::BudgetCheck;
+use crate::subject::rule_budget::types::BudgetCheck;
 use crate::subject::rule_budget::interface::RuleBudgetServicePort as _;
-use crate::subject::selection::interface::SelectionServicePort as _;
 
 #[test]
 fn public_contract() {
     let first = PointLog::default();
     let second = PointLog::default();
-    let left = crate::subject::factory::new(first.clone()).budget();
-    let right = crate::subject::factory::new(second.clone()).budget();
+    let left = crate::subject::rule_budget::factory::new(first.clone());
+    let right = crate::subject::rule_budget::factory::new(second.clone());
     assert_eq!(left.check(0_u32.into()), Ok(BudgetCheck::Fits));
     assert_eq!(left.check(1_u32.into()), Ok(BudgetCheck::Fits));
     assert_eq!(right.check(0_u32.into()), Ok(BudgetCheck::Fits));

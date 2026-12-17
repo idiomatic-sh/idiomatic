@@ -1,5 +1,4 @@
 //! Classifying an already resolved operator name allocates no heap storage.
-use crate::subject::selection::interface::SelectionServicePort as _;
 use dhat::HeapStats;
 use instrumentation::Off;
 use ryo_operators::completeness::interface::CompletenessServicePort as _;
@@ -11,8 +10,8 @@ fn allocation_budget() {
     if !crate::isolated(concat!(module_path!(), "::allocation_budget")) {
         return;
     }
-    let (inputs, negative) = crate::completeness_builder::negative(Off);
-    let policy = crate::subject::factory::new(inputs).completeness();
+    let negative = crate::completeness_builder::negative(Off);
+    let policy = crate::subject::completeness::factory::new(Off);
     let _profiler = crate::profile("completeness/sensitivity_of");
     let before = HeapStats::get();
     for _ in 0_u32..1024 {

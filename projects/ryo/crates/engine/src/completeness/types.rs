@@ -33,13 +33,6 @@ pub struct CompletenessParts<R, P, Op> {
     pub classifier: P,
 }
 
-/// Caller-selected recorder for classifying incomplete reads.
-#[derive(Clone, Debug)]
-pub struct CompletenessInputs<I> {
-    /// Recorder shared with the evaluation worker.
-    pub instruments: I,
-}
-
 /// Measurements belonging to the shared classifier.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum CompletenessPoint {

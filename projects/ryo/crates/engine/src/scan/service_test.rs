@@ -245,7 +245,7 @@ impl From<(&Self, &mut ScreenScratch)> for StubScreen {
 }
 impl ScreenSessionServicePort for StubScreen {
     fn contents(&mut self, _: &Screens, _: &[BindingNumber], verdicts: &mut [Verdict]) {
-        verdicts.fill(Verdict::Skip);
+        verdicts.fill(Verdict::Run);
     }
     fn checks(&mut self, _: &Screens, _: &[BindingNumber], _: &mut [Verdict]) {}
 }
@@ -595,14 +595,6 @@ pub(crate) fn lower_service(
         graph::passes(kit.clone()),
         graph::partition(kit),
     )
-}
-pub(crate) fn test_kernels() -> impl ryo_operators::kernels::interface::KernelsServicePort<Store> {
-    kernels_with(dictionaries(Off))
-}
-pub(crate) fn kernels_with(
-    dictionaries: impl InternServicePort<Instruments = Off>,
-) -> impl ryo_operators::kernels::interface::KernelsServicePort<Store> {
-    workers::kernels(dictionaries, Off)
 }
 pub(crate) fn worker<S: ryo_table::worker_tables::interface::WorkerTablesServicePort>(
     store: S,

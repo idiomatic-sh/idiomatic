@@ -308,8 +308,9 @@ fn dispatch_visit(
         hosts,
         move |store| {
             let prefix = workers::worker(Off, trees.lookup().clone()).prefix();
-            workers::runner_with_sessions(store, Off, prefix, dictionaries(Off), |_| {
-                Interrupt(calls.clone())
+            let calls = calls.clone();
+            workers::runner_with_sessions(store, Off, prefix, dictionaries(Off), move |_| {
+                Interrupt(calls)
             })
         },
         Off,
