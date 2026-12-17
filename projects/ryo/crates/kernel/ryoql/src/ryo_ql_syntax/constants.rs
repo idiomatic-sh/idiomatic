@@ -1,92 +1,13 @@
 //! The names of the winnow adapter: the words and marks RyoQL is written with. Text enters the
 //! engine here; the parsers match on these variants, never on text of their own.
+use crate::query_tokens::schema::QueryCursor;
+use crate::query_tokens::types::GrammarFault;
+use crate::query_tokens::types::Keyword;
+use crate::query_tokens::types::Mark;
 use crate::query_tokens::types::QueryView;
-
-/// A word of the grammar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Keyword {
-    /// `param`.
-    Param,
-    /// `import`.
-    Import,
-    /// `input`.
-    Input,
-    /// `output`.
-    Output,
-    /// `return`.
-    Return,
-    /// `relation`.
-    Relation,
-    /// `let`.
-    Let,
-    /// `emit`.
-    Emit,
-    /// `observe`.
-    Observe,
-    /// `subject`.
-    Subject,
-    /// `key`.
-    Key,
-    /// `select`.
-    Select,
-    /// `from`.
-    From,
-    /// `as`.
-    As,
-    /// `join`.
-    Join,
-    /// `on`.
-    On,
-    /// `where`.
-    Where,
-    /// `and`.
-    And,
-    /// `or`.
-    Or,
-    /// `not`.
-    Not,
-    /// `in`.
-    In,
-    /// `glob_any`.
-    GlobAny,
-    /// `float_text_gte`.
-    FloatTextGte,
-    /// `numeric_gte`.
-    NumericGte,
-    /// `integer_successor`.
-    IntegerSuccessor,
-    /// `starts_with`.
-    StartsWith,
-    /// `matches`.
-    Matches,
-    /// `ends_with`.
-    EndsWith,
-    /// `concat`.
-    Concat,
-    /// `pascal`.
-    Pascal,
-    /// `camel`.
-    Camel,
-    /// `snake`.
-    Snake,
-    /// `kebab`.
-    Kebab,
-    /// `lower`.
-    Lower,
-    /// `natural_lt`.
-    NaturalLt,
-}
-
-/// A mark of the grammar made of more than one character.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Mark {
-    /// `!=`.
-    Different,
-    /// `<=`.
-    AtMost,
-    /// `>=`.
-    AtLeast,
-}
+use winnow::ModalResult;
+use winnow::error::{ContextError, ErrMode};
+use winnow::stream::{LocatingSlice, Location as _, Stream as _};
 
 /// The text of a keyword.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
@@ -238,7 +159,7 @@ pub(crate) enum SyntaxPathColumn {
     Parent,
     /// Edge child node (`child`).
     Child,
-    /// Syntax node kind (`kind`).
+    /// `Syntax` node kind (`kind`).
     Kind,
     /// Source file (`file`).
     File,
@@ -260,4 +181,59 @@ pub(crate) fn syntax_path_column_text(column: SyntaxPathColumn) -> &'static str 
         SyntaxPathColumn::Span => "span",
         SyntaxPathColumn::Text => "text",
     }
+}
+
+/// Restore the absolute input offset only at a valid UTF-8 boundary.
+pub(crate) fn stream(cursor: QueryCursor<'_>) -> Result<LocatingSlice<&str>, GrammarFault> {
+    let original = <&str>::from(cursor.original);
+    let offset = usize::from(cursor.position);
+    if !original.is_char_boundary(offset) {
+        return Err(GrammarFault::Cut);
+    }
+    let mut input = LocatingSlice::new(original);
+    let _prefix = input.next_slice(offset);
+    Ok(input)
+}
+
+impl<'i> From<LocatingSlice<&'i str>> for QueryCursor<'i> {
+    fn from(mut input: LocatingSlice<&'i str>) -> Self {
+        let position = input.current_token_start().into();
+        input.reset_to_start();
+        Self {
+            original: (*input).into(),
+            position,
+        }
+    }
+}
+/// Preserve the absolute source offsets and committed failure of a native parser.
+pub(crate) fn finish<'i, T>(
+    cursor: &mut QueryCursor<'i>,
+    input: LocatingSlice<&'i str>,
+    answer: ModalResult<T>,
+) -> Result<T, GrammarFault> {
+    *cursor = input.into();
+    answer.map_err(|error| match error {
+        ErrMode::Backtrack(_) => GrammarFault::Backtrack,
+        ErrMode::Cut(_) | ErrMode::Incomplete(_) => GrammarFault::Cut,
+    })
+}
+/// Advance a native production by the exact prefix the selected reader consumed.
+pub(crate) fn advance<'i, T>(
+    input: &mut LocatingSlice<&'i str>,
+    cursor: QueryCursor<'i>,
+    answer: Result<T, GrammarFault>,
+) -> ModalResult<T> {
+    let before = QueryCursor::from(*input);
+    if <&str>::from(before.original) != <&str>::from(cursor.original) {
+        return Err(ErrMode::Cut(ContextError::new()));
+    }
+    let consumed = usize::from(cursor.position)
+        .checked_sub(usize::from(before.position))
+        .filter(|&length| input.is_char_boundary(length))
+        .ok_or_else(|| ErrMode::Cut(ContextError::new()))?;
+    let _prefix = input.next_slice(consumed);
+    answer.map_err(|failure| match failure {
+        GrammarFault::Backtrack => ErrMode::Backtrack(ContextError::new()),
+        GrammarFault::Cut => ErrMode::Cut(ContextError::new()),
+    })
 }

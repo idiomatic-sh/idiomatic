@@ -1,6 +1,9 @@
 //! External reader for original Ruff documents.
 #![cfg(test)]
-use ryo_ryoql::{QuerySourceId, QueryView, Syntax as _};
+use instrumentation::Off;
+use ryo_ryoql::query_tokens::types::QuerySourceId;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -10,7 +13,7 @@ mod support;
 
 #[test]
 fn reads_the_shipped_log009_root_and_all_twelve_reachable_fragments() {
-    let parser = support::syntax::builder::reader();
+    let parser = support::syntax::builder::reader(Off);
     let root = include_str!("fixtures/check/django/rule.ryoql");
     let program = parser
         .read(QueryView::from(root))

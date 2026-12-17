@@ -1,7 +1,9 @@
 //! Owned and borrowed sources share a validation boundary.
 use super::errors::QueryBundleError;
-use super::schema::{CheckedSourceId, RyoQlQuery};
-use super::types::{QueryText, QueryView};
+use super::schema::CheckedSourceId;
+use super::schema::RyoQlQuery;
+use crate::query_tokens::types::QueryText;
+use crate::query_tokens::types::QueryView;
 
 #[test]
 fn checked_queries_agree_across_ownership() {

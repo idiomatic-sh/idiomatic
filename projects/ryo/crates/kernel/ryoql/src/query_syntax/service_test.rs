@@ -1,13 +1,29 @@
 //! Real written expressions, operator arguments, precedence and column projections.
-use super::interface::{QueryExpressions as _, SelectGrammar as _};
-use crate::{
-    ArgumentValue as Argument, Columns, Condition, Expression, Filter, Joining, QuerySyntaxService,
-    QueryTokensService, QueryView, Renaming, Select, SelectedValue, SourceReference, Syntax as _,
-    WrittenFunction, WrittenOperand, WrittenTest, cases,
-};
+use super::interface::QuerySyntaxServicePort;
+use crate::cases_test as cases;
+use crate::query_syntax::types::ArgumentValue as Argument;
+use crate::query_syntax::types::Columns;
+use crate::query_syntax::types::Condition;
+use crate::query_syntax::types::Expression;
+use crate::query_syntax::types::Filter;
+use crate::query_syntax::types::Joining;
+use crate::query_syntax::types::Renaming;
+use crate::query_syntax::types::Select;
+use crate::query_syntax::types::SelectedValue;
+use crate::query_syntax::types::SourceReference;
+use crate::query_syntax::types::WrittenFunction;
+use crate::query_syntax::types::WrittenOperand;
+use crate::query_syntax::types::WrittenTest;
+use crate::query_tokens::schema::QueryCursor;
+use crate::query_tokens::types::GrammarFault;
+use crate::query_tokens::types::QueryView;
+use crate::query_tokens::types::WrittenLiteral;
+use crate::query_tokens::types::WrittenParameter;
+use crate::query_tokens::types::WrittenRelation;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::ColumnName;
-use winnow::stream::LocatingSlice;
 
 /// The test at `place` of a select's `where`, which the row writes with no `or`.
 fn test_at(select: &Select, place: usize) -> &Filter {
@@ -36,12 +52,12 @@ fn a_parameter_and_a_where_filter_are_read() {
     };
     assert_eq!(
         select.from.reference,
-        SourceReference::Relation(crate::WrittenRelation("filesystem.line-count".into()))
+        SourceReference::Relation(WrittenRelation("filesystem.line-count".into()))
     );
     assert_eq!(test_at(select, 0).test, WrittenTest::GreaterThan);
     assert_eq!(
         test_at(select, 0).right,
-        WrittenOperand::Parameter(crate::WrittenParameter("max-lines".into()))
+        WrittenOperand::Parameter(WrittenParameter("max-lines".into()))
     );
     assert_eq!(program.emit.key, vec![ColumnName::from("path".to_owned())]);
 }
@@ -59,7 +75,7 @@ fn a_float_text_filter_is_read() {
     );
     assert_eq!(
         test_at(select, 0).right,
-        WrittenOperand::Parameter(crate::WrittenParameter("limit".into()))
+        WrittenOperand::Parameter(WrittenParameter("limit".into()))
     );
 }
 
@@ -84,7 +100,7 @@ fn affix_filters_and_nested_functions_are_read() {
     );
     assert_eq!(
         concat.arguments[1],
-        WrittenOperand::Text(crate::WrittenLiteral("Service".into()))
+        WrittenOperand::Text(WrittenLiteral("Service".into()))
     );
     let WrittenOperand::Function(kebab) = &test_at(select, 2).right else {
         panic!("the right side is a function");
@@ -111,7 +127,7 @@ fn a_call_and_a_join_are_read() {
     assert_eq!(call.name.as_ref(), "axis");
     assert_eq!(
         call.arguments[2].value,
-        Argument::Word(crate::WordText("descendant".into()))
+        Argument::Word(crate::query_tokens::types::WordText("descendant".into()))
     );
     let Expression::Select(select) = &program.steps[2].expression else {
         panic!("the step is a select");
@@ -129,7 +145,7 @@ fn lists_of_strings_are_read() {
     };
     assert_eq!(
         call.arguments[1].value,
-        Argument::List(vec![Argument::Text(crate::WrittenLiteral("path".into()))])
+        Argument::List(vec![Argument::Text(WrittenLiteral("path".into()))])
     );
 }
 
@@ -254,7 +270,7 @@ fn numeric_gte_reads_literal_and_parameter_operands_in_both_positions() {
     );
     assert_eq!(
         test_at(select, 0).right,
-        WrittenOperand::Parameter(crate::WrittenParameter("limit".into()))
+        WrittenOperand::Parameter(WrittenParameter("limit".into()))
     );
     assert!(matches!(test_at(select, 1).left, WrittenOperand::Number(_)));
 }
@@ -284,7 +300,7 @@ fn natural_lt_reads_text_and_parameter_operands() {
     assert_eq!(test_at(select, 1).test, WrittenTest::NaturalLessThan);
     assert_eq!(
         test_at(select, 0).right,
-        WrittenOperand::Parameter(crate::WrittenParameter("limit".into()))
+        WrittenOperand::Parameter(WrittenParameter("limit".into()))
     );
 }
 
@@ -299,15 +315,12 @@ fn where_is_optional_but_a_written_where_requires_a_condition() {
     assert_eq!(select.filters, Vec::<Condition>::new());
     for suffix in [" where", " where ", " where kind ="] {
         let expression = format!("select * from \"function\"{suffix};");
-        let mut input = LocatingSlice::new(expression.as_str());
+        let mut input = QueryCursor::from(expression.as_str());
         assert!(
             matches!(
-                QuerySyntaxService::new(
-                    QueryTokensService::new(instrumentation::Off),
-                    instrumentation::Off
-                )
-                .select(&mut input),
-                Err(winnow::error::ErrMode::Cut(_))
+                crate::query_syntax::factory::new(crate::query_tokens::factory::new(Off), Off)
+                    .expression(&mut input),
+                Err(GrammarFault::Cut)
             ),
             "a written where cannot backtrack into a call for {suffix:?}"
         );
@@ -317,7 +330,7 @@ fn where_is_optional_but_a_written_where_requires_a_condition() {
         assert!(
             matches!(
                 cases::parser().read(query.as_str().into()),
-                Err(crate::SyntaxError::Unreadable { .. })
+                Err(crate::ryo_ql_syntax::errors::SyntaxError::Unreadable { .. })
             ),
             "{suffix}"
         );
@@ -327,18 +340,21 @@ fn where_is_optional_but_a_written_where_requires_a_condition() {
 #[test]
 fn expression_balances_both_alternatives_and_a_refusal() {
     let kit = Recorder::default();
-    let reader = QuerySyntaxService::new(QueryTokensService::new(kit.clone()), kit.clone());
+    let reader = crate::query_syntax::factory::new(
+        crate::query_tokens::factory::new(kit.clone()),
+        kit.clone(),
+    );
     assert!(matches!(
-        reader.expression(&mut LocatingSlice::new("select * from rows")),
+        reader.expression(&mut QueryCursor::from("select * from rows")),
         Ok(Expression::Select(_))
     ));
     assert!(matches!(
-        reader.expression(&mut LocatingSlice::new("keep()")),
+        reader.expression(&mut QueryCursor::from("keep()")),
         Ok(Expression::Call(_))
     ));
     assert!(matches!(
-        reader.expression(&mut LocatingSlice::new("keep(")),
-        Err(winnow::error::ErrMode::Backtrack(_))
+        reader.expression(&mut QueryCursor::from("keep(")),
+        Err(GrammarFault::Backtrack)
     ));
     let snapshot = kit.snapshot().expect("balanced expressions");
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -346,4 +362,21 @@ fn expression_balances_both_alternatives_and_a_refusal() {
         points["ryo_ryoql::query_syntax::service::expression"].calls,
         3
     );
+}
+
+fn check(service: &impl for<'i> QuerySyntaxServicePort<QueryCursor<'i>, GrammarFault>) {
+    let mut source = QueryCursor::from("rows() tail");
+    let _parsed = service.expression(&mut source).expect("accepted");
+    assert_eq!(<&str>::from(source), " tail");
+    assert!(matches!(
+        service.expression(&mut QueryCursor::from("!")),
+        Err(GrammarFault::Backtrack)
+    ));
+}
+#[test]
+fn selected_service_contract() {
+    check(&super::factory::new(
+        crate::query_tokens::factory::new(Off),
+        Off,
+    ));
 }

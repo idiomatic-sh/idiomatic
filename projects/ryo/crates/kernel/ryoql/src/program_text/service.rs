@@ -1,16 +1,18 @@
 //! Read complete root and fragment documents with their written steps and identities.
-use super::interface::{ProgramGrammar, ReadDocuments};
-use crate::program::interface::StepIdentities;
+use super::interface::ProgramTextServicePort;
+use crate::program::interface::ProgramServicePort;
 use crate::program::types::{FragmentProgram, ImportDeclaration, LetStep, WrittenProgram};
-use crate::program_line::interface::ProgramLines;
+use crate::program_line::interface::ProgramLineServicePort;
 use crate::program_line::types::{FragmentLine, ProgramLine};
 use crate::query_syntax::types::{
     ArgumentValue, Call, ColumnReference, Columns, Condition, Expression, Filter, Join, JoinKey,
     Joining, QuerySource, Renaming, Select, SelectColumn, SelectedValue, SourceReference,
     WrittenOperand, WrittenTest,
 };
+use crate::query_tokens::schema::QueryCursor;
+use crate::query_tokens::types::GrammarFault;
 use crate::query_tokens::types::{
-    Attribution, ByteOffset, Linking, QuerySpan, StepIdentified, StepName, StepSpelling,
+    Attribution, ByteOffset, Linking, QuerySpan, QueryView, StepIdentified, StepName, StepSpelling,
     WrittenLiteral, WrittenRelation,
 };
 use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
@@ -19,9 +21,8 @@ use crate::ryo_ql_syntax::constants::{
     SyntaxPathAlias, SyntaxPathArg, SyntaxPathColumn, SyntaxPathRole,
 };
 use crate::ryo_ql_syntax::errors::{SyntaxError, SyntaxPathError, SyntaxPathFault};
-use crate::ryo_ql_syntax::types::QueryView;
 use instrumentation::Instruments;
-use ryo_operators::{AliasName, SourceAlias};
+use ryo_operators::compare::types::{AliasName, SourceAlias};
 use ryo_table::table::types::ColumnName;
 use std::collections::{BTreeMap, BTreeSet};
 use winnow::ascii::multispace0;
@@ -564,7 +565,13 @@ fn build_join_step(
 
 /// Read written documents and expand syntax paths.
 #[derive(Debug)]
-pub struct ProgramTextService<Lines, Ids, I> {
+pub(super) struct ProgramTextService<D> {
+    /// Grammar components selected at construction.
+    readers: D,
+}
+/// Retained grammar collaborators.
+#[derive(Debug)]
+pub(super) struct ProgramTextReaders<Lines, Ids, I> {
     /// Root and fragment statements.
     lines: Lines,
     /// Local definition binding.
@@ -572,28 +579,29 @@ pub struct ProgramTextService<Lines, Ids, I> {
     /// Root-selected instrumentation.
     instruments: I,
 }
-impl<Lines, Ids, I: Instruments> ProgramTextService<Lines, Ids, I> {
+impl<Lines, Ids, I: Instruments> ProgramTextService<ProgramTextReaders<Lines, Ids, I>> {
     /// Retain the line reader and identity binder for every document.
     #[must_use = "use this reader for syntax operations"]
-    pub const fn new(lines: Lines, identities: Ids, instruments: I) -> Self {
+    pub(super) const fn new(lines: Lines, identities: Ids, instruments: I) -> Self {
         Self {
-            lines,
-            identities,
-            instruments,
+            readers: ProgramTextReaders {
+                lines,
+                identities,
+                instruments,
+            },
         }
     }
 }
 impl<
-    'i,
-    Lines: for<'source> ProgramLines<LocatingSlice<&'source str>, ErrMode<ContextError>>,
-    Ids: StepIdentities,
+    Lines: for<'source> ProgramLineServicePort<QueryCursor<'source>, GrammarFault>,
+    Ids: ProgramServicePort,
     I: Instruments,
-> ProgramGrammar<LocatingSlice<&'i str>, ErrMode<ContextError>>
-    for ProgramTextService<Lines, Ids, I>
+> ProgramTextService<ProgramTextReaders<Lines, Ids, I>>
 {
-    fn program(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenProgram> {
+    /// The whole text: lines until the end, put together as parameters, steps and the one `emit`.
+    fn program(&self, input: &mut LocatingSlice<&str>) -> ModalResult<WrittenProgram> {
         let point = concat!(module_path!(), stringify!(::program)).into();
-        self.instruments.measure(point, || {
+        self.readers.instruments.measure(point, || {
             let mut parameters = Vec::new();
             let mut imports = Vec::new();
             let mut steps = Vec::new();
@@ -604,7 +612,11 @@ impl<
                 if combinator::opt(eof).parse_next(input)?.is_some() {
                     break;
                 }
-                match self.lines.line(input)? {
+                match {
+                    let mut at = QueryCursor::from(*input);
+                    let statement = self.readers.lines.line(&mut at);
+                    ryo_ql_syntax_constants::advance(input, at, statement)
+                }? {
                     ProgramLine::Import(import) => imports.push(import),
                     ProgramLine::Parameter(parameter) => parameters.push(parameter),
                     ProgramLine::Step(step) => steps.push(step),
@@ -618,8 +630,11 @@ impl<
             }
             match emit {
                 Some(mut emit) => {
-                    self.identities
-                        .assign_root(&mut steps, &mut emit.step, &mut observations);
+                    self.readers.identities.assign_root(
+                        &mut steps,
+                        &mut emit.step,
+                        &mut observations,
+                    );
                     Ok(WrittenProgram {
                         linked: Linking::Unlinked,
                         imports,
@@ -637,9 +652,10 @@ impl<
             }
         })
     }
-    fn fragment_program(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<FragmentProgram> {
+    /// A fragment module document: signature, steps and the one returned step.
+    fn fragment_program(&self, input: &mut LocatingSlice<&str>) -> ModalResult<FragmentProgram> {
         let point = concat!(module_path!(), stringify!(::fragment_program)).into();
-        self.instruments.measure(point, || {
+        self.readers.instruments.measure(point, || {
             let mut imports = Vec::new();
             let mut inputs = Vec::new();
             let mut parameters = Vec::new();
@@ -652,7 +668,11 @@ impl<
                 if combinator::opt(eof).parse_next(input)?.is_some() {
                     break;
                 }
-                match self.lines.fragment_line(input)? {
+                match {
+                    let mut at = QueryCursor::from(*input);
+                    let statement = self.readers.lines.fragment_line(&mut at);
+                    ryo_ql_syntax_constants::advance(input, at, statement)
+                }? {
                     FragmentLine::Import(value) => imports.push(value),
                     FragmentLine::Input(value) => inputs.push(value),
                     FragmentLine::Parameter(value) => parameters.push(value),
@@ -674,7 +694,8 @@ impl<
             }
             match (output, output_span, result) {
                 (Some(output), Some(output_span), Some(mut result)) => {
-                    self.identities
+                    self.readers
+                        .identities
                         .assign_fragment(&mut steps, &mut result.step);
                     Ok(FragmentProgram {
                         imports,
@@ -693,18 +714,18 @@ impl<
         })
     }
 }
-impl<Lines, Ids, I> ProgramTextService<Lines, Ids, I> {
+impl<Lines, Ids, I> ProgramTextService<ProgramTextReaders<Lines, Ids, I>> {
     /// Expand a root syntax path and rebind any generated steps.
     fn desugar_program(&self, mut program: WrittenProgram) -> Result<WrittenProgram, SyntaxError>
     where
-        Ids: StepIdentities,
+        Ids: ProgramServicePort,
     {
         if has_syntax_path_call(&program.steps, &program.imports) == SyntaxPathPresence::Absent {
             return Ok(program);
         }
         program.steps = desugar_steps(program.steps, FromParameterMode::Reject)
             .map_err(|error| syntax_path_unreadable(&error))?;
-        self.identities.assign_root(
+        self.readers.identities.assign_root(
             &mut program.steps,
             &mut program.emit.step,
             &mut program.observations,
@@ -717,24 +738,25 @@ impl<Lines, Ids, I> ProgramTextService<Lines, Ids, I> {
         mut fragment: FragmentProgram,
     ) -> Result<FragmentProgram, SyntaxError>
     where
-        Ids: StepIdentities,
+        Ids: ProgramServicePort,
     {
         if has_syntax_path_call(&fragment.steps, &fragment.imports) == SyntaxPathPresence::Absent {
             return Ok(fragment);
         }
         fragment.steps = desugar_steps(fragment.steps, FromParameterMode::Allow)
             .map_err(|error| syntax_path_unreadable(&error))?;
-        self.identities
+        self.readers
+            .identities
             .assign_fragment(&mut fragment.steps, &mut fragment.result.step);
         Ok(fragment)
     }
 }
 
 impl<
-    Lines: for<'source> ProgramLines<LocatingSlice<&'source str>, ErrMode<ContextError>>,
-    Ids: StepIdentities,
+    Lines: for<'source> ProgramLineServicePort<QueryCursor<'source>, GrammarFault>,
+    Ids: ProgramServicePort,
     I: Instruments,
-> ReadDocuments for ProgramTextService<Lines, Ids, I>
+> ProgramTextServicePort for ProgramTextService<ProgramTextReaders<Lines, Ids, I>>
 {
     fn read_program(&self, text: QueryView<'_>) -> Result<WrittenProgram, SyntaxError> {
         let program = (|input: &mut LocatingSlice<&str>| self.program(input))

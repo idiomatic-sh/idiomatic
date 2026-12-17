@@ -1,13 +1,20 @@
 //! Front-check requests, checked programs, observation inputs and refusals.
-pub use crate::query_tokens::types::{ObservationName, RefusalMessage};
-
 use crate::parse::types::ParsedModules;
 use crate::program::types::WrittenProgram;
 use crate::query_tokens::types::Attribution;
-use crate::ryo_ql_syntax::types::{ParameterType, QuerySourceId, QuerySpan, RyoQlQuery};
-use ryo_operators::{OperatorName, ParameterName, StepScope};
-use ryo_relations::description::types::{HostedRelation, RelationName};
-use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::RefusalMessage;
+use crate::ryo_ql_syntax::schema::RyoQlQuery;
+use crate::ryo_ql_syntax::types::ParameterType;
+use ryo_operators::operands::types::ParameterName;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::prepare::types::StepScope;
+use ryo_relations::description::types::HostedRelation;
+use ryo_relations::description::types::RelationName;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::ShapeColumn;
 
 /// Checked Query.
 #[derive(Clone, Debug, PartialEq)]
@@ -115,4 +122,48 @@ pub enum RefusedKind {
     Type,
     /// Other invalid query.
     Invalid,
+}
+
+/// Relation metadata, operator resolution and shape discovery.
+#[derive(Debug)]
+pub struct CheckCatalogs<C, O, L> {
+    /// Resolve built-in relation descriptions.
+    pub catalog: C,
+    /// Look up registered operations.
+    pub operators: O,
+    /// Inspect operator input and output shapes.
+    pub operation_shapes: L,
+}
+
+/// Comparison lookup, observation input checks and validation.
+#[derive(Debug)]
+pub struct InputChecks<T, V, A> {
+    /// Locate bound comparison sites.
+    pub conditions: T,
+    /// Validate observation inputs.
+    pub inputs: V,
+    /// Check references and argument types.
+    pub validation: A,
+}
+
+/// Import validation, expansion, linking and attribution.
+#[derive(Debug)]
+pub struct ModuleChecks<D, F, G, R> {
+    /// Check fragment names and imports.
+    pub checking: D,
+    /// Expand hygienic fragment calls.
+    pub expanding: F,
+    /// Resolve module targets and traces.
+    pub linking: G,
+    /// Attribute the root and assign identities.
+    pub rooting: R,
+}
+
+/// Fragment argument binding and substitution.
+#[derive(Debug)]
+pub struct CallBinding<B, M> {
+    /// Bind fragment arguments to parameters.
+    pub binding: B,
+    /// Rewrite references after expansion.
+    pub remapping: M,
 }

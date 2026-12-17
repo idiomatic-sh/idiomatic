@@ -1,8 +1,10 @@
 //! Cloning a retained batch must not allocate a second copy of its parsed data.
-use dhat::{HeapStats, Profiler};
+use dhat::HeapStats;
+use dhat::Profiler;
 use instrumentation::Off;
 use ryo_ryoql::parse::interface::ParseServicePort as _;
-use ryo_ryoql::{RuleProgram, RuleText};
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::parse::types::RuleText;
 
 #[test]
 fn retained_program_shares_its_storage() {
@@ -12,7 +14,7 @@ fn retained_program_shares_its_storage() {
     )) {
         return;
     }
-    let parser = ryo_ryoql::factory::new(crate::support::syntax::builder::reader(), Off);
+    let parser = ryo_ryoql::factory::new(crate::support::syntax::builder::reader(Off), Off);
     let source = RuleText::Written(
         include_str!("../../fixtures/check/django/rule.ryoql")
             .to_owned()

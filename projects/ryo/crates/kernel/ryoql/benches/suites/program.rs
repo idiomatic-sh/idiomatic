@@ -3,19 +3,19 @@ use super::check;
 use super::check::Input;
 use super::ryo_ql_syntax::{ReadInput, ReadReplay};
 use instrumentation::Instruments;
-use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
-};
-use ryo_ryoql::{
-    CheckError, CheckedQuery, Expression, Joining, QuerySourceId, SourceReference, StepIdentified,
-    StepName, SyntaxError, WrittenProgram,
-};
-use std::marker::PhantomData;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::program::types::WrittenProgram;
+use ryo_ryoql::query_syntax::types::{Expression, Joining, SourceReference};
+use ryo_ryoql::query_tokens::types::{QuerySourceId, StepIdentified, StepName};
+use ryo_ryoql::ryo_ql_syntax::errors::SyntaxError;
+use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
 
 /// Replay the authenticated fragment identity boundaries expectation.
-pub(crate) struct ProgramReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for ProgramReplay<I> {
+pub(crate) struct ProgramReplay;
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for ProgramReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.program");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -55,19 +55,16 @@ impl<I: Instruments> ReplayCase<I> for ProgramReplay<I> {
 
 /// Check declaration order and every identity bound to a source, emit or observation.
 pub(crate) struct IdentityReplay;
-impl ReplayCase<RecordingKit> for IdentityReplay {
+impl<K: Instruments, I: RyoQlSyntaxServicePort + 'static> ReplayCase<K, I> for IdentityReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.identities");
-    type Prepared = ReadInput<ComponentKit>;
+    type Prepared = ReadInput<I>;
     type Expected = Vec<String>;
     type Output<'a> = (&'a QuerySourceId, Result<WrittenProgram, SyntaxError>);
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = ReadReplay::prepare(
-            capture,
-            kit.at_point("ryo_ryoql::program::service::assign_root"),
-        )?;
+        let data = <ReadReplay as ReplayCase<K, _>>::prepare(capture, kit)?;
         let root = data
             .expected
             .0
@@ -109,7 +106,7 @@ impl ReplayCase<RecordingKit> for IdentityReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        ReadReplay::<ComponentKit>::run(state)
+        <ReadReplay as ReplayCase<K, I>>::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

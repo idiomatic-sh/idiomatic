@@ -1,7 +1,8 @@
 //! Query syntax data.
-pub(crate) mod types;
+pub mod types;
 
-pub(crate) mod interface;
-pub(crate) mod service;
+pub mod factory;
+pub mod interface;
+mod service;
 #[cfg(test)]
 pub(crate) mod service_test;

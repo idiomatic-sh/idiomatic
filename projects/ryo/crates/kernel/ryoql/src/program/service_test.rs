@@ -1,19 +1,26 @@
 //! Preserve the distinction between written names and linked identities.
-use crate::cases::Environment;
+use super::interface::ProgramServicePort;
+use crate::query_syntax::types::Expression;
+use crate::query_syntax::types::SourceReference;
+use crate::query_tokens::types::QueryView;
+use crate::query_tokens::types::StepIdentified;
 use crate::query_tokens::types::StepIdentity;
-use crate::{
-    Expression, QueryModuleCatalog, QueryView, RyoQlSyntaxService, SourceReference, Syntax as _,
-};
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
+use crate::ryo_ql_syntax::schema::CatalogDigest;
+use crate::ryo_ql_syntax::schema::CatalogIdentity;
+use crate::ryo_ql_syntax::schema::QueryModuleCatalog;
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash as _, Hasher as _};
+use std::hash::Hash as _;
+use std::hash::Hasher as _;
 use std::sync::Arc;
 
 #[test]
 fn source_names_keep_written_spelling_separate_from_definition_identity() {
     let kit = Recorder::default();
     let reader =
-        RyoQlSyntaxService::<Environment<_>>::new(crate::cases::grammar(kit.clone()), kit.clone());
+        crate::ryo_ql_syntax::factory::new(crate::cases_test::grammar(kit.clone()), kit.clone());
     let parsed = reader
         .read(QueryView::from(
             "let rows = select * from \"function\"; let copy = select * from rows; emit copy subject file key(span);",
@@ -45,7 +52,7 @@ fn source_names_keep_written_spelling_separate_from_definition_identity() {
 
 #[test]
 fn sha256_matches_nist_standard_vectors() {
-    let empty = crate::program::service::sha256_view(QueryView::from(""));
+    let empty = CatalogDigest::from(QueryView::from(""));
     assert_eq!(
         empty.0,
         [
@@ -55,7 +62,7 @@ fn sha256_matches_nist_standard_vectors() {
             0xa495_991b_7852_b855,
         ]
     );
-    let abc = crate::program::service::sha256_view(QueryView::from("abc"));
+    let abc = CatalogDigest::from(QueryView::from("abc"));
     assert_eq!(
         abc.0,
         [
@@ -75,7 +82,7 @@ fn module_index_uses_o1_digest_equality_and_preserves_ordering() {
         hasher.finish()
     };
 
-    let original = crate::cases::catalog(&[
+    let original = crate::cases_test::catalog(&[
         (
             "alpha",
             "output relation<file: file>; let rows = select * from \"function\"; return rows;",
@@ -91,11 +98,11 @@ fn module_index_uses_o1_digest_equality_and_preserves_ordering() {
     assert_eq!(original.cmp(&cloned), std::cmp::Ordering::Equal);
     assert_eq!(hash_of(&original), hash_of(&cloned));
     assert_eq!(
-        crate::ryo_ql_syntax::service::identity(&original),
-        crate::ryo_ql_syntax::service::identity(&cloned)
+        CatalogIdentity::from(&original),
+        CatalogIdentity::from(&cloned)
     );
 
-    let rebuilt = crate::cases::catalog(&[
+    let rebuilt = crate::cases_test::catalog(&[
         (
             "alpha",
             "output relation<file: file>; let rows = select * from \"function\"; return rows;",
@@ -113,10 +120,27 @@ fn module_index_uses_o1_digest_equality_and_preserves_ordering() {
     assert_eq!(original.cmp(&rebuilt), std::cmp::Ordering::Equal);
     assert_eq!(hash_of(&original), hash_of(&rebuilt));
 
-    let different = crate::cases::catalog(&[(
+    let different = crate::cases_test::catalog(&[(
         "alpha",
         "output relation<file: file>; let rows = select * from \"comment\"; return rows;",
     )]);
     assert_ne!(original, different);
     assert_ne!(original.cmp(&different), std::cmp::Ordering::Equal);
+}
+
+fn check(service: &impl ProgramServicePort) {
+    let mut program = crate::cases_test::parser()
+        .read(crate::cases_test::ROOT.into())
+        .expect("standalone");
+    program.emit.step.1 = StepIdentified::Unassigned;
+    service.assign_root(
+        &mut program.steps,
+        &mut program.emit.step,
+        &mut program.observations,
+    );
+    assert_eq!(program.emit.step.1, StepIdentified::Assigned(0.into()));
+}
+#[test]
+fn selected_service_contract() {
+    check(&super::factory::new(Off));
 }

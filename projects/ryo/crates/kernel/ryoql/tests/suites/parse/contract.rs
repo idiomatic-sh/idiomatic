@@ -1,15 +1,20 @@
 //! Public behavior of the caller-selected parser on shipped inputs.
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_ryoql::parse::interface::ParseServicePort;
-use ryo_ryoql::{RuleProgram, RuleText};
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleSource;
+use ryo_ryoql::ryo_ql_syntax::types::ModuleText;
 
 fn check(parser: &impl ParseServicePort) {
-    let source = ryo_ryoql::query_module_source_try_new(
-        "heads".into(),
-        include_str!("../../fixtures/check/django/fragments/noqa-heads.ryoql").into(),
-    )
+    let source = QueryModuleSource::try_from(ModuleText {
+        id: "heads".into(),
+        text: include_str!("../../fixtures/check/django/fragments/noqa-heads.ryoql").into(),
+    })
     .expect("named module");
-    let catalog = ryo_ryoql::query_module_catalog_try_new([source]).expect("distinct module");
+    let catalog = QueryModuleCatalog::try_from(Vec::from([source])).expect("distinct module");
     let parsed = parser.modules(&catalog).expect("read fragment");
     let shared = parsed.clone();
     assert!(std::ptr::eq(parsed.as_ref(), shared.as_ref()));
@@ -36,7 +41,7 @@ fn check(parser: &impl ParseServicePort) {
 #[test]
 fn admits_original_documents_and_retains_the_callers_recorder() {
     let kit = Recorder::default();
-    let parser = ryo_ryoql::factory::new(crate::support::syntax::builder::reader(), kit.clone());
+    let parser = ryo_ryoql::factory::new(crate::support::syntax::builder::reader(Off), kit.clone());
     check(&parser);
     let report = kit.snapshot().expect("all admission spans closed");
     let points = &report.threads[&std::thread::current().id()].points;

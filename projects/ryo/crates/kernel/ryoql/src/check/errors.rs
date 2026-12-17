@@ -1,7 +1,7 @@
 //! Public front-check failures, attributed to the document that wrote them.
-use crate::check::types::RefusalMessage;
 use crate::query_tokens::types::QueryOrigin;
 use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::RefusalMessage;
 use ryo_relations::description::types::RelationName;
 /// Reason a syntax tree or its declarations could not be checked.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

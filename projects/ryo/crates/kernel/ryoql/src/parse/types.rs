@@ -1,8 +1,11 @@
 //! Batch inputs, retained programs and individual parser refusals.
-use crate::program::types::{FragmentProgram, WrittenProgram};
-use crate::query_tokens::types::{QuerySourceId, QueryText};
+use crate::program::types::FragmentProgram;
+use crate::program::types::WrittenProgram;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QueryText;
 use crate::ryo_ql_syntax::errors::SyntaxError;
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 /// Source presence of one rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuleText {

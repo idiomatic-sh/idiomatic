@@ -1,10 +1,13 @@
 //! The five build-139 operation shape and first-use summary cases.
-use super::service;
-use crate::{Check as _, CheckedQuery, cases};
+use super::interface::OperationShapesServicePort;
+use crate::cases_test as cases;
+use crate::check::interface::CheckServicePort as _;
+use crate::check::types::CheckedQuery;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::operator_catalog::service::OperatorCatalogService;
-use ryo_operators::{OperatorCatalog as _, OperatorItems, OperatorLookup, OperatorName};
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as _;
+use ryo_operators::operator_catalog::types::OperatorLookup;
+use ryo_operators::operator_catalog::types::OperatorName;
 
 fn checked_program() -> CheckedQuery {
     cases::checker(Off)
@@ -41,27 +44,42 @@ fn a_program_uses_select_and_project() {
 
 #[test]
 fn project_is_an_operation() {
-    let shape = service::shape_for(OperatorName::Project).expect("project is callable");
+    let shape = super::constants::shape_for(OperatorName::Project).expect("project is callable");
     assert_eq!(shape.operator, OperatorName::Project);
 }
 
 #[test]
 fn every_operator_but_select_has_a_shape() {
-    let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let operators = cases::operators(Off);
     for &operator in operators.operators() {
         if operator == OperatorName::Select {
             continue;
         }
-        let shape = service::shape_for(operator).expect("every published callable has a shape");
+        let shape =
+            super::constants::shape_for(operator).expect("every published callable has a shape");
         assert_eq!(shape.operator, operator);
     }
 }
 
 #[test]
 fn sort_is_not_an_operation() {
-    let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let operators = cases::operators(Off);
     assert!(matches!(
         operators.find("sort".into()),
         OperatorLookup::Unknown
     ));
+}
+
+fn check(service: &impl OperationShapesServicePort) {
+    let mut program = checked_program().linked;
+    assert_eq!(
+        service.operators_used(&program),
+        [OperatorName::Select, OperatorName::Project]
+    );
+    program.steps.clear();
+    assert_eq!(service.operators_used(&program), Vec::<OperatorName>::new());
+}
+#[test]
+fn selected_service_contract() {
+    check(&super::factory::new(cases::operators(Off), Off));
 }
