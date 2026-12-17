@@ -28,7 +28,7 @@ where
                 stringify!(::),
                 stringify!(ProjectContextService.receipt)
             )),
-            || entries.as_slice(),
+            || entries.as_ref(),
         )
     }
 
@@ -40,7 +40,7 @@ where
                 stringify!(ProjectContextService.state)
             )),
             || {
-                let slice = entries.as_slice();
+                let slice = entries.as_ref();
                 let Ok(index) = slice.binary_search_by(|entry| entry.path.cmp(path)) else {
                     return ObservedEntryState::Unknown;
                 };

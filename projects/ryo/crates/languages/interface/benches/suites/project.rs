@@ -370,7 +370,7 @@ impl ReplayCase<RecordingKit> for FileRowsReplay {
             .manifests
             .get(1)
             .ok_or_else(|| ReplayError::new("missing second manifest"))?;
-        request.observed_entries = ObservedEntries::new(vec![EntryObservation {
+        request.observed_entries = ObservedEntries::from(vec![EntryObservation {
             path: FilePath::from(manifest.path.clone()),
             state: ObservedEntryState::File,
         }]);
@@ -565,7 +565,7 @@ impl ReplayCase<RecordingKit> for DeliveryReplay {
             .manifests
             .get(1)
             .ok_or_else(|| ReplayError::new("missing second manifest"))?;
-        request.observed_entries = ObservedEntries::new(vec![EntryObservation {
+        request.observed_entries = ObservedEntries::from(vec![EntryObservation {
             path: FilePath::from(manifest.path.clone()),
             state: ObservedEntryState::File,
         }]);

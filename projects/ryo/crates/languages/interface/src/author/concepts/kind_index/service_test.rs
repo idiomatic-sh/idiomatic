@@ -172,6 +172,9 @@ mod with_further {
 
 #[test]
 fn the_nodes_are_numbered_first_then_the_tokens_then_the_extras_and_each_reads_back() {
+    const TOKEN:KindBits=with_extras::kind_bits(Kind::Token(Token::Word));
+    assert_eq!(u16::from(TOKEN).to_le_bytes(),[3,0]);
+    assert_eq!(with_extras::kinds().count(),6);
     let actual: Vec<String> = with_extras::kinds()
         .map(|kind| {
             let bits = with_extras::kind_bits(kind);

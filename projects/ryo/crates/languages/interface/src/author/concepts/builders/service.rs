@@ -1,4 +1,5 @@
 //! Stateless service implementing `Builders` over a `TableBuilder`.
+use super::constants::EMPTY_TOKEN;
 use super::interface::BuildersServicePort;
 use super::types::{DecodedBuffer, ElementPlacement, Parent};
 use crate::author::concepts::diagnostics::constants::UNSPECIFIED_CODE;
@@ -82,7 +83,7 @@ where
             return;
         }
         let table = &mut engine.elements.as_mut().engine;
-        let bytes = table.decoded_text.as_mut_vec();
+        let bytes = table.decoded_text.as_mut();
         let from = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         bytes.extend_from_slice(<&str>::from(decoded).as_bytes());
         let to = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
@@ -180,7 +181,7 @@ where
             return Ok(());
         };
         let element = open.position;
-        let texts = table.decoded_text.as_mut_vec();
+        let texts = table.decoded_text.as_mut();
         let checkpoint = texts.len();
         if let Err(error) = DecodedBuffer(texts).write_fmt(value) {
             texts.truncate(checkpoint);
@@ -337,7 +338,7 @@ impl<I, R, S: SymbolTableServicePort> BuildersService<I, R, S> {
             let bytes = <&[u8]>::from(logical)
                 .get(start_index..end_index)
                 .unwrap_or(&[]);
-            let text = std::str::from_utf8(bytes).unwrap_or_default();
+            let text = std::str::from_utf8(bytes).unwrap_or(EMPTY_TOKEN);
             self.table
                 .intern_derived(engine.symbols, engine.source, NameText::from(text))
         } else {
@@ -467,12 +468,12 @@ fn clear_elements(elements: &mut Elements) {
     clear_and_shrink_vec(&mut inner.engine.embedded, trigger_sparse, retain_sparse);
     clear_and_shrink_vec(&mut inner.engine.decoded, trigger_sparse, retain_sparse);
     clear_and_shrink_vec(
-        inner.engine.decoded_text.as_mut_vec(),
+        inner.engine.decoded_text.as_mut(),
         trigger_bytes,
         retain_bytes,
     );
     clear_and_shrink_vec(&mut inner.engine.open, trigger_sparse, retain_sparse);
-    clear_and_shrink_vec(inner.engine.notes.as_mut_vec(), trigger_bytes, retain_bytes);
+    clear_and_shrink_vec(inner.engine.notes.as_mut(), trigger_bytes, retain_bytes);
     clear(&mut inner.engine.diagnostics);
     inner.engine.expanded_from = None;
     inner.engine.syntax_acceptance = SyntaxAcceptance::Undetermined;
@@ -563,4 +564,18 @@ pub(super) fn diagnose_with_metadata(
     end: Offset,
 ) {
     append_diagnostic(builder, metadata, message, start, end)
+}
+#[cfg(test)]
+pub(super) fn clear_reports(found: &mut Diagnostics) {
+    clear(found)
+}
+#[cfg(test)]
+pub(super) fn record_report(
+    found: &mut Diagnostics,
+    metadata: DiagnosticMetadata,
+    message: ReportText<'_>,
+    start: Offset,
+    end: Offset,
+) {
+    record(found, metadata, message, start, end)
 }

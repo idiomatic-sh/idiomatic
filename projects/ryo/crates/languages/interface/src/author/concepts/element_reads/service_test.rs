@@ -5,52 +5,21 @@ use crate::author_fixture;
 use super::types::SourceOrder;
 use super::types::{Elements, FirstToken};
 use crate::author::concepts::builders::interface::BuildersServicePort as _;
-use crate::author::concepts::builders::service_test as builders;
+use crate::author::concepts::diagnostics::types::Diagnostics;
+use ryo_tree::tree_read::types::Diagnostic;
 
-use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
+use crate::author::types::SyntaxCompleteness;
 use core::ops::Range;
 use instrumentation::Off;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::{Offset, Position};
 use ryo_tree::tree_read::types::{ElementOrigin, TreeImpact};
-use ryo_tree::tree_read::types::{
-    EmbeddedMapping, EmbeddedSource, Extent, KindBits, SyntaxAcceptance,
-};
+use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedSource, KindBits, SyntaxAcceptance};
 
 /// Native elements end at this position; embedded source `i` spans `NATIVE + 4i .. +3`.
 const NATIVE: u32 = 1000;
-
-#[test]
-fn syntax_acceptance_is_separate_and_resets_conservatively() {
-    let mut elements = Elements::default();
-    assert_eq!(
-        syntax_acceptance(&elements),
-        SyntaxAcceptance::Undetermined,
-        "fresh table defaults to Undetermined"
-    );
-    let mut symbols = Symbols::default();
-    {
-        let mut builder = author_fixture::writer(Off).table_builder(
-            &mut elements,
-            &mut symbols,
-            ByteSlice::from(&b"x"[..]),
-        );
-        builders::set_syntax_acceptance(&mut builder, SyntaxAcceptance::Rejected);
-    }
-    assert_eq!(
-        syntax_acceptance(&elements),
-        SyntaxAcceptance::Rejected,
-        "explicit acceptance verdict is retained"
-    );
-    author_fixture::writer(Off).clear_elements(&mut elements);
-    assert_eq!(
-        syntax_acceptance(&elements),
-        SyntaxAcceptance::Undetermined,
-        "clearing resets acceptance to Undetermined"
-    );
-}
 
 #[test]
 fn a_node_with_a_token_is_two_positions_with_its_root() {
@@ -145,26 +114,6 @@ fn a_child_is_found_by_its_kind_and_a_node_holds_the_text_of_its_first_token() {
         tokens.first_token_text(&elements, Position::from(1_u32)),
         FirstToken::NoToken,
         "leaf token has no child token"
-    );
-}
-
-#[test]
-fn a_foreign_position_read_returns_default_and_write_is_ignored() {
-    let mut elements = Elements::default();
-    builders::set_number(
-        &mut elements.as_mut().size,
-        Position::from(3_u32),
-        Extent::from(1_u32),
-    );
-    assert_eq!(
-        elements.as_ref().size.values.len(),
-        0,
-        "foreign position write leaves empty table untouched"
-    );
-    assert_eq!(
-        author_fixture::reads().kind_at(&elements, Position::from(3_u32)),
-        KindBits::default(),
-        "foreign position kind returns default"
     );
 }
 
@@ -309,4 +258,8 @@ pub(crate) fn has_incomplete_syntax(elements: &Elements) -> SyntaxCompleteness {
     } else {
         SyntaxCompleteness::Complete
     }
+}
+
+pub(crate) fn listed_reports(found: &Diagnostics) -> impl Iterator<Item = Diagnostic<'_>> {
+    super::service::listed_reports(found)
 }

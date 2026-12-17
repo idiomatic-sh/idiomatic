@@ -8,10 +8,11 @@ use super::interface::{
     WalkProviderServicePort, WalkUseCase,
 };
 use super::service::FillKeyService;
-use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
+use crate::author::concepts::diagnostics::interface::DiagnosticsServicePort;
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author_fixture;
+use crate::author::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
+use crate::author_fixture;
 use crate::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
 use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::language_connection::interface::WalkEngineServicePort as _;
@@ -36,11 +37,11 @@ use crate::connection::types::{
 use crate::project::interface::{NoPerFileProject, ProjectUseCase};
 use crate::project::service::absent;
 use crate::{
-    CellWord, Column, DiagnosticRows as _, DiagnosticRowsService, Dictionaries, Element,
-    EntryObservation, FieldCode, FileColumns, FileDiagnostics, FileSummary, FileTrees,
-    FillDispatch, FixedNamesError, FixedWord, KeyedFillItem, LinkedProject, Lookup, NamedFills,
-    ObservedEntries, OrdinaryRegistration, RegistrationServicePort, SymbolTable as _, TableFill,
-    TokenLinkColumn, TreeRead, WalkFactoryServicePort,
+    CellWord, Column, Dictionaries, Element, EntryObservation, FieldCode, FileColumns,
+    FileDiagnostics, FileSummary, FileTrees, FillDispatch, FixedNamesError, FixedWord,
+    KeyedFillItem, LinkedProject, Lookup, NamedFills, ObservedEntries, OrdinaryRegistration,
+    RegistrationServicePort, SymbolTable as _, TableFill, TokenLinkColumn, TreeRead,
+    WalkFactoryServicePort,
 };
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
@@ -81,7 +82,7 @@ impl LanguageServicePort for NativeExtension {
 }
 
 struct CountingWalk<I: Instruments, D> {
-    diagnostics: DiagnosticRowsService<I, D>,
+    diagnostics: D,
     language: NativeExtension,
     parses: Arc<AtomicUsize>,
     recorder: I,
@@ -109,7 +110,7 @@ macro_rules! compact_methods {
     };
 }
 
-impl<I: Instruments, D: Dictionaries> Fillers for CountingWalk<I, D> {
+impl<I: Instruments, D: DiagnosticsServicePort + Clone> Fillers for CountingWalk<I, D> {
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
         &self.recorder
@@ -125,12 +126,12 @@ impl<I: Instruments, D: Dictionaries> Fillers for CountingWalk<I, D> {
         demand: &Demand,
         rows: &mut impl Rows<SyntaxErrorRow>,
     ) -> Fill {
-        self.diagnostics.syntax_error_rows(
-            FileDiagnostics::from(file.tree),
-            file.file,
-            words,
-            rows,
-        );
+        for row in
+            self.diagnostics
+                .syntax_error_rows(FileDiagnostics::from(file.tree), file.file, words)
+        {
+            rows.write(row);
+        }
         Fill::Written(match demand {
             Demand::Columns(_) | Demand::Exists => FillExtent::Asked,
             Demand::Key { .. } => FillExtent::Whole,
@@ -155,7 +156,7 @@ impl<I: Instruments, D: Dictionaries> Fillers for CountingWalk<I, D> {
         fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
         fn notes() -> crate::FileNotes<Self> {
             crate::FileNotes::FromFile(|_, out| {
-            out.as_mut_vec().extend_from_slice(b"note");
+            out.as_mut().extend_from_slice(b"note");
         })
         }
         fn spells(&self, kind: KindBits) -> TextCarriage {
@@ -183,7 +184,9 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<I: Instruments, D: Dictionaries> WalkProviderServicePort for CountingWalk<I, D> {
+impl<I: Instruments, D: DiagnosticsServicePort + Clone> WalkProviderServicePort
+    for CountingWalk<I, D>
+{
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
         &'a Self,
         &'a mut Tree,
@@ -207,12 +210,14 @@ impl<I: Instruments, D: Dictionaries> WalkProviderServicePort for CountingWalk<I
     }
 }
 
-impl<I: Instruments, D: Dictionaries> SyntaxOutboundPort<I> for CountingWalk<I, D> {
+impl<I: Instruments, D: DiagnosticsServicePort + Clone> SyntaxOutboundPort<I>
+    for CountingWalk<I, D>
+{
     type Scratch = ();
     type Reader<'a, Tree: TreeRead> = WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut ())>;
 }
 
-impl<Tree: TreeRead, I: Instruments, D: Dictionaries> SyntaxReadServicePort
+impl<Tree: TreeRead, I: Instruments, D: DiagnosticsServicePort + Clone> SyntaxReadServicePort
     for WalkUseCaseImpl<(&CountingWalk<I, D>, &mut Tree, &mut ())>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
@@ -244,8 +249,12 @@ impl<Tree: TreeRead, I: Instruments, D: Dictionaries> SyntaxReadServicePort
     }
 }
 
-impl<Tree: TreeRead, I: Instruments, D: Dictionaries, V: ParsedVisitServicePort<CountingWalk<I, D>>>
-    WalkUseCase for WalkUseCaseImpl<(&CountingWalk<I, D>, &mut Tree, &mut (), &mut V)>
+impl<
+    Tree: TreeRead,
+    I: Instruments,
+    D: DiagnosticsServicePort + Clone,
+    V: ParsedVisitServicePort<CountingWalk<I, D>>,
+> WalkUseCase for WalkUseCaseImpl<(&CountingWalk<I, D>, &mut Tree, &mut (), &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, scratch, visit) = &mut self.0;
@@ -398,7 +407,11 @@ fn visit_parses_once_per_file() {
         move || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::clone(&observed),
-            diagnostics: DiagnosticRowsService::new(chosen.clone(), dictionaries.clone()),
+            diagnostics: crate::author::concepts::diagnostics::factory::new(
+                chosen.clone(),
+                dictionaries.clone(),
+                ryo_relations::cells::factory::new(Off),
+            ),
             recorder: chosen.clone(),
         },
         crate::testing::dictionaries::factory::new(storage.clone()),
@@ -433,7 +446,7 @@ fn visit_parses_once_per_file() {
         &mut symbols,
         &mut |file, _symbols| {
             seen_words = file.words.len();
-            seen_notes = <&[u8]>::from(file.notes.as_slice()).to_vec();
+            seen_notes = file.notes.as_ref().to_vec();
             let mut sink_one = store.write_filled(&prepared);
             let first = file.facts.fill(
                 Relation::SyntaxError,
@@ -516,9 +529,10 @@ fn detected_visits_use_the_same_recognition_policy_as_registration() {
             NativeExtension(".other")
         },
         parses: Arc::default(),
-        diagnostics: DiagnosticRowsService::new(
+        diagnostics: crate::author::concepts::diagnostics::factory::new(
             Off,
             crate::testing::dictionaries::factory::new(Off),
+            ryo_relations::cells::factory::new(Off),
         ),
         recorder: Off,
     };
@@ -571,9 +585,10 @@ fn word_request_controls_token_word_population() {
         move || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::clone(&parses),
-            diagnostics: DiagnosticRowsService::new(
+            diagnostics: crate::author::concepts::diagnostics::factory::new(
                 chosen.clone(),
                 crate::testing::dictionaries::factory::new(chosen.clone()),
+                ryo_relations::cells::factory::new(Off),
             ),
             recorder: chosen.clone(),
         },
@@ -669,7 +684,7 @@ fn link_resolves_input_functions_in_the_callers_scope() {
     };
     let (name, _) = crate::link!(
         prepare(),
-        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:DiagnosticRowsService::new(Off,crate::testing::dictionaries::factory::new(Off)),recorder: Off },
+        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:crate::author::concepts::diagnostics::factory::new(Off,crate::testing::dictionaries::factory::new(Off),ryo_relations::cells::factory::new(Off)),recorder: Off },
         project: StubProjectUseCase,
         dictionaries: crate::testing::dictionaries::factory::new(Off),
         instruments: Off,
@@ -730,7 +745,7 @@ fn link_macro_and_unavailable_capability_constant() {
     };
     let (name, build) = crate::link!(
         "sample",
-        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:DiagnosticRowsService::new(Off,crate::testing::dictionaries::factory::new(Off)),recorder: Off },
+        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:crate::author::concepts::diagnostics::factory::new(Off,crate::testing::dictionaries::factory::new(Off),ryo_relations::cells::factory::new(Off)),recorder: Off },
         project: StubProjectUseCase,
         dictionaries: crate::testing::dictionaries::factory::new(Off),
         instruments: Off,
@@ -747,7 +762,7 @@ fn link_macro_and_unavailable_capability_constant() {
     assert!(!build.as_ref().is_empty(), "records crate package version");
     let ordinary = crate::link!(
         "sample",
-        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:DiagnosticRowsService::new(Off,crate::testing::dictionaries::factory::new(Off)),recorder: Off },
+        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:crate::author::concepts::diagnostics::factory::new(Off,crate::testing::dictionaries::factory::new(Off),ryo_relations::cells::factory::new(Off)),recorder: Off },
         project: StubProjectUseCase,
         dictionaries: crate::testing::dictionaries::factory::new(Off),
         instruments: Off,
@@ -770,30 +785,30 @@ fn link_macro_and_unavailable_capability_constant() {
 }
 
 struct CountingDiagnostics<I: Instruments, D> {
-    diagnostics: DiagnosticRowsService<I, D>,
+    diagnostics: D,
     instruments: I,
 }
 
 crate::fills! {
-    CountingDiagnostics<I,D:Dictionaries> => ryo_relations::catalog::schema::SyntaxError, file<'f>(CountingState<'f>) |file,words,rows,_kit,owner| {
-        use crate::author::concepts::diagnostics::interface::DiagnosticRows as _;
-        owner.diagnostics
-            .write_diagnostics(FileDiagnostics::from(file.tree),file.file,words,rows);
+    CountingDiagnostics<I,D:DiagnosticsServicePort> => ryo_relations::catalog::schema::SyntaxError, file<'f>(CountingState<'f>) |file,words,rows,_kit,owner| {
+
+        for row in owner.diagnostics
+            .write_diagnostics(FileDiagnostics::from(file.tree),file.file,words){rows.write(row);}
     }
 }
 
 struct MethodDiagnostics<D> {
-    diagnostics: DiagnosticRowsService<NestedFillProbe, D>,
+    diagnostics: D,
     instruments: NestedFillProbe,
 }
 
-impl<D: Dictionaries> MethodDiagnostics<D> {
+impl<D: DiagnosticsServicePort + Clone> MethodDiagnostics<D> {
     crate::fills! {
         method MethodDiagnostics, self, kit = &self.instruments;
         fn fill(file: &mut CountingState<'_>, words: &mut Dictionary, rows: &mut impl Rows<SyntaxErrorRow>) {
-            use crate::author::concepts::diagnostics::interface::DiagnosticRows as _;
-            self.diagnostics
-                .write_diagnostics(FileDiagnostics::from(file.tree), file.file, words, rows);
+
+            for row in self.diagnostics
+                .write_diagnostics(FileDiagnostics::from(file.tree), file.file, words){rows.write(row);}
         }
     }
 }
@@ -859,9 +874,10 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
     let mut rows = ProjectFileRows::new();
     let answer = FillDispatch::filled(
         &CountingDiagnostics {
-            diagnostics: DiagnosticRowsService::new(
+            diagnostics: crate::author::concepts::diagnostics::factory::new(
                 kit.clone(),
                 crate::testing::dictionaries::factory::new(kit.clone()),
+                ryo_relations::cells::factory::new(Off),
             ),
             instruments: kit.clone(),
         },
@@ -885,9 +901,10 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
         .layer(&FrozenDictionary::default());
     let mut method_rows = ProjectFileRows::new();
     MethodDiagnostics {
-        diagnostics: DiagnosticRowsService::new(
+        diagnostics: crate::author::concepts::diagnostics::factory::new(
             method_kit.clone(),
             crate::testing::dictionaries::factory::new(method_kit.clone()),
+            ryo_relations::cells::factory::new(Off),
         ),
         instruments: method_kit.clone(),
     }
@@ -998,9 +1015,10 @@ fn preparing_a_custom_registration_defers_the_selected_policy() {
         || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::new(AtomicUsize::new(0)),
-            diagnostics: DiagnosticRowsService::new(
+            diagnostics: crate::author::concepts::diagnostics::factory::new(
                 Off,
                 crate::testing::dictionaries::factory::new(Off),
+                ryo_relations::cells::factory::new(Off),
             ),
             recorder: Off,
         },
@@ -1036,9 +1054,10 @@ fn binding_a_language_does_not_publish_it_before_registration() {
         move || CountingWalk {
             language: NativeExtension(".src"),
             parses: Arc::new(AtomicUsize::new(0)),
-            diagnostics: DiagnosticRowsService::new(
+            diagnostics: crate::author::concepts::diagnostics::factory::new(
                 chosen.clone(),
                 crate::testing::dictionaries::factory::new(chosen.clone()),
+                ryo_relations::cells::factory::new(Off),
             ),
             recorder: chosen.clone(),
         },
@@ -1069,7 +1088,7 @@ fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engin
     let chosen = kit.clone();
     let layers = Arc::new(AtomicUsize::new(0));
     let original = crate::link!("registered",
-        walk: move || CountingWalk{language:NativeExtension(".src"),parses:Arc::new(AtomicUsize::new(0)),diagnostics:DiagnosticRowsService::new(chosen.clone(),crate::testing::dictionaries::factory::new(chosen.clone())),recorder: chosen.clone()},
+        walk: move || CountingWalk{language:NativeExtension(".src"),parses:Arc::new(AtomicUsize::new(0)),diagnostics:crate::author::concepts::diagnostics::factory::new(chosen.clone(),crate::testing::dictionaries::factory::new(chosen.clone()),ryo_relations::cells::factory::new(Off)),recorder: chosen.clone()},
         project:StubProjectUseCase,
         dictionaries: RegistrationDictionaries {
             factory: crate::testing::dictionaries::factory::new(kit.clone()),

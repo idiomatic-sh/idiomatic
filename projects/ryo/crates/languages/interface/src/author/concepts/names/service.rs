@@ -25,7 +25,7 @@ impl<S: SymbolTableServicePort, I: Instruments> NamesService<S, I> {
 }
 impl<S: SymbolTableServicePort, I: Instruments> NamesServicePort for NamesService<S, I> {
     fn begin_name(&self, symbols: &Symbols) -> NameStart {
-        let len = <&[u8]>::from(symbols.as_ref().derived.as_slice()).len();
+        let len = symbols.as_ref().derived.as_ref().len();
         NameStart(Count::from(len))
     }
 
@@ -63,7 +63,7 @@ impl<S: SymbolTableServicePort, I: Instruments> NamesServicePort for NamesServic
             Some(SymbolStorage::Derived) => {
                 let start_index = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
                 let end_index = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-                let derived = engine.derived.as_mut_vec();
+                let derived = engine.derived.as_mut();
                 if start_index <= end_index && end_index <= derived.len() {
                     derived.extend_from_within(start_index..end_index);
                 }
@@ -80,7 +80,7 @@ impl<S: SymbolTableServicePort, I: Instruments> NamesServicePort for NamesServic
         symbols
             .as_mut()
             .derived
-            .as_mut_vec()
+            .as_mut()
             .extend_from_slice(<&str>::from(text).as_bytes());
     }
 }
@@ -92,5 +92,5 @@ fn push_bytes(engine: &mut SymbolsEngine, source: ByteSlice<'_>, start: Offset, 
     let slice = <&[u8]>::from(source)
         .get(start_index..end_index)
         .unwrap_or(&[]);
-    engine.derived.as_mut_vec().extend_from_slice(slice);
+    engine.derived.as_mut().extend_from_slice(slice);
 }

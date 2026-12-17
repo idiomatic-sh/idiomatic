@@ -151,7 +151,7 @@ impl ProjectUseCase for MockProjectUseCase {
                 refused: refused.clone(),
                 unlisted: Vec::new(),
                 consulted: Vec::new(),
-                observed_entries: request.observed_entries.as_slice().to_vec(),
+                observed_entries: request.observed_entries.as_ref().to_vec(),
                 derived: pairs.clone(),
             }),
             ProjectMode::FailContext => Err(ProjectError::Context {
@@ -211,7 +211,7 @@ impl ProjectUseCase for PerFileMockProjectUseCase {
         request: &ProjectRequest<'_>,
     ) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved {
-            observed_entries: request.observed_entries.as_slice().to_vec(),
+            observed_entries: request.observed_entries.as_ref().to_vec(),
             ..Resolved::default()
         })
     }

@@ -1,6 +1,6 @@
 //! Unit tests for `NumberedWalk` storage accessors and `Debug`.
 use super::schema::NumberedWalk;
-use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
+use crate::author::types::SyntaxCompleteness;
 use crate::author_fixture;
 use crate::author::types::SourcePath;
 use crate::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;

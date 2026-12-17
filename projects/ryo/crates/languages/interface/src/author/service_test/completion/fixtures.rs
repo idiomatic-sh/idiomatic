@@ -77,11 +77,14 @@ fn intern_decoded_from(
         };
         let interned =
             author_fixture::table().intern_derived(symbols, source, NameText::from(value));
-        crate::author::concepts::builders::service_test::set_number(
-            &mut elements.as_mut().text,
-            decoded.element,
-            interned,
-        );
+        if let Some(slot) = elements
+            .as_mut()
+            .text
+            .values
+            .get_mut(usize::try_from(u32::from(decoded.element)).unwrap_or(usize::MAX))
+        {
+            *slot = interned;
+        }
     }
 }
 

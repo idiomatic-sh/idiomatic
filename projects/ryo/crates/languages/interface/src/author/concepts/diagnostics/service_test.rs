@@ -1,18 +1,17 @@
 //! Unit tests for diagnostic recording, tree-text completeness, and vocabulary names.
 use super::constants::UNSPECIFIED_CODE;
-use super::interface::DiagnosticRows as _;
+use super::interface::DiagnosticsServicePort;
 use super::service;
-use super::service::{
-    DiagnosticRowsService, count, impact_name, incomplete_lexical_stream, incomplete_syntax,
-    phase_name,
-};
-use super::types::{Diagnostics, SyntaxCompleteness};
+use super::types::Diagnostics;
+use crate::author::concepts::builders::service_test as builders;
+use crate::author::concepts::element_reads::service_test as reads;
+use crate::author::types::SyntaxCompleteness;
 use crate::{Dictionaries as _, FileDiagnostics, FileTrees as _, TreeRead as _};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_relations::catalog::schema::SyntaxErrorRow;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
@@ -49,7 +48,7 @@ fn incomplete_lexical_stream_of_tree(tree: &impl TreeText) -> SyntaxCompleteness
 
 /// Records one validation diagnostic with a fixture code and the chosen impact.
 fn record_fixture(found: &mut Diagnostics, impact: TreeImpact, message: &str) {
-    service::record(
+    builders::record_report(
         found,
         DiagnosticMetadata {
             phase: DiagnosticPhase::Validation,
@@ -67,7 +66,7 @@ fn reports_are_listed_in_order_and_cleared() {
     let mut found = Diagnostics::default();
     record_fixture(&mut found, TreeImpact::Preserved, "first");
     record_fixture(&mut found, TreeImpact::Incomplete, "second");
-    let listing: Vec<_> = service::listed(&found).collect();
+    let listing: Vec<_> = reads::listed_reports(&found).collect();
     assert_eq!(listing.len(), 2_usize, "two diagnostics should be recorded");
     assert_eq!(
         listing.first().map(|entry| <&str>::from(entry.message)),
@@ -85,14 +84,14 @@ fn reports_are_listed_in_order_and_cleared() {
         "diagnostic code should be retained"
     );
     assert_eq!(count(&found), Count::from(2_usize), "count should match");
-    service::clear(&mut found);
+    builders::clear_reports(&mut found);
     assert_eq!(
         count(&found),
         Count::from(0_usize),
         "clearing should reset count"
     );
     assert!(
-        service::listed(&found).next().is_none(),
+        reads::listed_reports(&found).next().is_none(),
         "clearing should leave no diagnostics"
     );
 }
@@ -164,27 +163,27 @@ fn completeness_follows_the_impact_of_the_reports() {
 #[test]
 fn phases_and_impacts_have_their_query_names() {
     assert_eq!(
-        <&str>::from(phase_name(DiagnosticPhase::Parse)),
+        <&str>::from(service::phase_spelling(DiagnosticPhase::Parse)),
         "parse",
         "parse phase query name"
     );
     assert_eq!(
-        <&str>::from(phase_name(DiagnosticPhase::Validation)),
+        <&str>::from(service::phase_spelling(DiagnosticPhase::Validation)),
         "validation",
         "validation phase query name"
     );
     assert_eq!(
-        <&str>::from(impact_name(TreeImpact::Preserved)),
+        <&str>::from(service::impact_spelling(TreeImpact::Preserved)),
         "preserved",
         "preserved impact query name"
     );
     assert_eq!(
-        <&str>::from(impact_name(TreeImpact::LexicallyComplete)),
+        <&str>::from(service::impact_spelling(TreeImpact::LexicallyComplete)),
         "lexically-complete",
         "lexically-complete impact query name"
     );
     assert_eq!(
-        <&str>::from(impact_name(TreeImpact::Incomplete)),
+        <&str>::from(service::impact_spelling(TreeImpact::Incomplete)),
         "incomplete",
         "incomplete impact query name"
     );
@@ -239,17 +238,24 @@ impl Rows<SyntaxErrorRow> for Kept {
 fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
     let probe = BatchProbe::default();
     let dictionaries = ryo_symbols::factory::new(Off);
-    let service = DiagnosticRowsService::new(probe.clone(), dictionaries.clone());
+    let service = super::factory::new(
+        probe.clone(),
+        dictionaries.clone(),
+        ryo_relations::cells::factory::new(Off),
+    );
+    check(&service, probe);
+}
+fn check(service: &impl DiagnosticsServicePort, probe: BatchProbe) {
+    let dictionaries = ryo_symbols::factory::new(Off);
     let file = FileId::from(7);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
     let mut rows = Kept::default();
     let mut tree = crate::testing::trees::factory::new(Off).empty();
-    service.write_diagnostics(
+    rows.0.extend(service.write_diagnostics(
         FileDiagnostics::from(tree.as_ref()),
         file,
         &mut words,
-        &mut rows,
-    );
+    ));
     let sink = tree.writer(Count::from(1));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     for (ordinal, phase, impact, text) in [
@@ -273,12 +279,11 @@ fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
         );
     }
     sink.leave_node(Offset::from(2));
-    service.write_diagnostics(
+    rows.0.extend(service.write_diagnostics(
         FileDiagnostics::from(sink.finished().as_ref()),
         file,
         &mut words,
-        &mut rows,
-    );
+    ));
     assert_eq!(probe.0.load(Ordering::SeqCst), 1);
     let [first, second] = rows.0.as_slice() else {
         panic!("two diagnostics")
@@ -298,4 +303,41 @@ fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
     assert_eq!(text(second.impact), b"incomplete");
     assert_eq!(text(first.code), b"bad.input");
     assert_eq!(first.code, second.code);
+}
+
+/// Whether any recorded diagnostic indicates missing or recovered syntax.
+#[must_use = "discarding syntax completeness drops the diagnostic verdict"]
+fn incomplete_syntax(found: &Diagnostics) -> SyntaxCompleteness {
+    if found.from.iter().enumerate().any(|(index, _)| {
+        found
+            .impact
+            .get(index)
+            .is_none_or(|impact| *impact != TreeImpact::Preserved)
+    }) {
+        SyntaxCompleteness::Incomplete
+    } else {
+        SyntaxCompleteness::Complete
+    }
+}
+
+/// Whether lexical facts may be incomplete because tokenization stopped early.
+#[cfg(test)]
+#[must_use = "discarding lexical completeness drops the tokenization verdict"]
+fn incomplete_lexical_stream(found: &Diagnostics) -> SyntaxCompleteness {
+    if found.from.iter().enumerate().any(|(index, _)| {
+        found
+            .impact
+            .get(index)
+            .is_none_or(|impact| *impact == TreeImpact::Incomplete)
+    }) {
+        SyntaxCompleteness::Incomplete
+    } else {
+        SyntaxCompleteness::Complete
+    }
+}
+
+/// Number of diagnostics recorded for the current file.
+#[must_use = "discarding the diagnostic count drops the recorded total"]
+fn count(found: &Diagnostics) -> Count {
+    Count::from(found.from.len())
 }

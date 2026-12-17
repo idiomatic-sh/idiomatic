@@ -203,3 +203,7 @@ fn listed(found: &Diagnostics) -> impl Iterator<Item = Diagnostic<'_>> {
             }
         })
 }
+#[cfg(test)]
+pub(super) fn listed_reports(found: &Diagnostics) -> impl Iterator<Item = Diagnostic<'_>> {
+    listed(found)
+}

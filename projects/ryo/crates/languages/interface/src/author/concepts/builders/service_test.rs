@@ -1,16 +1,16 @@
 //! Restored unit tests for `BuildersService` properties, implied nodes, and diagnostics.
 use super::interface::BuildersServicePort;
 use super::service;
+use crate::author::concepts::diagnostics::types::Diagnostics;
 use crate::author_fixture;
 
 use crate::author::concepts::decoded;
 use crate::author::concepts::decoded::interface::DecodedServicePort as _;
 use crate::author::concepts::decoded::types::DecodedText;
 use crate::author::concepts::diagnostics::constants::UNSPECIFIED_CODE;
-use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::element_reads::interface::ElementReadsServicePort as _;
 use crate::author::concepts::element_reads::service_test::{
-    has_incomplete_syntax, origin_at, source_order,
+    has_incomplete_syntax, origin_at, source_order, syntax_acceptance,
 };
 use crate::author::concepts::element_reads::types::{
     BuilderEngine, DecodedRetention, Numbers, TableBuilder, TableWriting,
@@ -26,15 +26,16 @@ use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::service_test::completion::fixtures;
 use crate::author::service_test::completion::fixtures::LeafLog;
 use crate::author::types::ByteSlice;
+use crate::author::types::SyntaxCompleteness;
 use instrumentation::Off;
 use ryo_relations::cells::types::Flag;
 use ryo_relations::row_writer::types::ReportText;
 use ryo_table::table::types::{Count, NameText, Offset, Position};
-use ryo_tree::tree_read::types::SyntaxAcceptance;
 use ryo_tree::tree_read::types::{
     DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, ElementOrigin, KindBits, PropertyId,
     TreeImpact,
 };
+use ryo_tree::tree_read::types::{Extent, SyntaxAcceptance};
 use std::fmt::{Display, Error as FmtError, Formatter, Result as FmtResult};
 
 /// Test formatter that writes partial text then returns `fmt::Error`.
@@ -421,4 +422,66 @@ pub(crate) fn discarding_builder<'a>(
 #[cfg(test)]
 pub(crate) fn set_syntax_acceptance(builder: &mut TableBuilder<'_>, acceptance: SyntaxAcceptance) {
     builder.as_mut().elements.as_mut().engine.syntax_acceptance = acceptance;
+}
+#[test]
+fn syntax_acceptance_is_separate_and_resets_conservatively() {
+    let mut elements = Elements::default();
+    assert_eq!(
+        syntax_acceptance(&elements),
+        SyntaxAcceptance::Undetermined,
+        "fresh table defaults to Undetermined"
+    );
+    let mut symbols = Symbols::default();
+    {
+        let mut builder = author_fixture::writer(Off).table_builder(
+            &mut elements,
+            &mut symbols,
+            ByteSlice::from(&b"x"[..]),
+        );
+        set_syntax_acceptance(&mut builder, SyntaxAcceptance::Rejected);
+    }
+    assert_eq!(
+        syntax_acceptance(&elements),
+        SyntaxAcceptance::Rejected,
+        "explicit acceptance verdict is retained"
+    );
+    author_fixture::writer(Off).clear_elements(&mut elements);
+    assert_eq!(
+        syntax_acceptance(&elements),
+        SyntaxAcceptance::Undetermined,
+        "clearing resets acceptance to Undetermined"
+    );
+}
+
+#[test]
+fn a_foreign_position_read_returns_default_and_write_is_ignored() {
+    let mut elements = Elements::default();
+    set_number(
+        &mut elements.as_mut().size,
+        Position::from(3_u32),
+        Extent::from(1_u32),
+    );
+    assert_eq!(
+        elements.as_ref().size.values.len(),
+        0,
+        "foreign position write leaves empty table untouched"
+    );
+    assert_eq!(
+        author_fixture::reads().kind_at(&elements, Position::from(3_u32)),
+        KindBits::default(),
+        "foreign position kind returns default"
+    );
+}
+
+pub(crate) fn clear_reports(found: &mut Diagnostics) {
+    service::clear_reports(found)
+}
+pub(crate) fn record_report(
+    found: &mut Diagnostics,
+    metadata: DiagnosticMetadata,
+    message: ReportText<'_>,
+    start: Offset,
+    end: Offset,
+) {
+    service::record_report(found, metadata, message, start, end)
 }

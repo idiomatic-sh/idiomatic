@@ -1,7 +1,7 @@
 //! Admit one worker factory and its frozen vocabulary to registration.
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::author::errors::FixedNamesError;
-use crate::author::types::CheckedNames;
+use crate::author::schema::CheckedNames;
 use crate::connection::concepts::fillers::interface::FillersServicePort as _;
 use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;

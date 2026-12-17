@@ -128,7 +128,7 @@ fn check(service: &impl DecodedServicePort) {
         .as_mut()
         .engine
         .decoded_text
-        .as_mut_vec()
+        .as_mut()
         .first_mut()
     {
         *byte = 0xff_u8;

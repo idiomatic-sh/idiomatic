@@ -402,7 +402,7 @@ impl NumberedConsumer for NumberedObservation {
         );
         self.words.extend_from_slice(file.words);
         self.notes
-            .extend_from_slice(<&[u8]>::from(file.notes.as_slice()));
+            .extend_from_slice(file.notes.as_ref());
         self.visits.push(file.completeness);
     }
 }

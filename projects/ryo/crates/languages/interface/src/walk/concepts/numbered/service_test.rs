@@ -1,6 +1,6 @@
 //! Unit tests for `NumberedWalk` validation and walk error mapping.
 use super::schema::NumberedWalk;
-use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
+use crate::author::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author_fixture;
 use crate::author::types::{ByteSlice, FixedNames, FixedWord, SourcePath};
@@ -13,7 +13,7 @@ use crate::connection::concepts::vocabulary::types::{
 };
 use crate::connection::errors::WalkError;
 use crate::connection::interface::{Connection as _, Fillers, NoSyntaxRenderer};
-use crate::connection::service::ConnectionService;
+
 use crate::connection::types::{
     Coverage, FieldRequest, FileCompleteness, FileRelation, FillCompleteness, LanguageNaming,
     NoteRequest, ProjectUse, Recognition, VisitRequest, WalkRequest, WordRequest,
@@ -699,7 +699,7 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
                     dictionaries.intern(file.fact_words, TextBytes::from(expected.as_slice()));
                 assert_eq!(
                     fixed,
-                    ConnectionService.fixed(&walk.vocabulary().fixed, FixedWord::from(0_u32))
+                    crate::connection::concepts::fixed::factory::new(instrumentation::Off).fixed(&walk.vocabulary().fixed, FixedWord::from(0_u32))
                 );
             })
             .expect("visit configured walk");

@@ -146,7 +146,7 @@ impl PerFileProject for BenchProject {
             refused: Vec::new(),
             unlisted: Vec::new(),
             consulted: Vec::new(),
-            observed_entries: request.observed_entries.as_slice().to_vec(),
+            observed_entries: request.observed_entries.as_ref().to_vec(),
             derived: (),
         })
     }
@@ -219,7 +219,7 @@ impl ProjectUseCase for BenchProject {
             refused,
             unlisted: Vec::new(),
             consulted: Vec::new(),
-            observed_entries: request.observed_entries.as_slice().to_vec(),
+            observed_entries: request.observed_entries.as_ref().to_vec(),
             derived,
         })
     }

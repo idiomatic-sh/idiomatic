@@ -160,7 +160,7 @@ impl PerFileProject for FixtureProject {
             },
         );
         Ok(Resolved {
-            observed_entries: request.observed_entries.as_slice().to_vec(),
+            observed_entries: request.observed_entries.as_ref().to_vec(),
             ..Resolved::default()
         })
     }
@@ -236,7 +236,7 @@ impl ProjectUseCase for FixtureProject {
             ProjectMode::Unlisted(path) => {
                 return Ok(Resolved {
                     unlisted: vec![path.clone()],
-                    observed_entries: request.observed_entries.as_slice().to_vec(),
+                    observed_entries: request.observed_entries.as_ref().to_vec(),
                     ..Resolved::default()
                 });
             }
@@ -283,7 +283,7 @@ impl ProjectUseCase for FixtureProject {
             refused,
             unlisted: Vec::new(),
             consulted,
-            observed_entries: request.observed_entries.as_slice().to_vec(),
+            observed_entries: request.observed_entries.as_ref().to_vec(),
             derived,
         })
     }

@@ -95,7 +95,7 @@ macro_rules! kinds {
         }
     };
     (@assert_limit $total:expr) => {
-        const _: () = $crate::author::service::assert_within_kind_limit($total);
+        const _: () = ::core::assert!(($total as usize) <= $crate::KindBits::KIND_LIMIT.0, "kinds! total vocabulary size exceeds KIND_LIMIT");
     };
     (@codes $vis:vis $kind:ident { Node($node:ident), Token($token:ident), Extra($extra:ident) $(,)? } unknown $unknown:expr) => {
         /// Numeric grammar kind stored in the tree: nodes first, then tokens, then extras.
@@ -112,7 +112,7 @@ macro_rules! kinds {
                 $kind::Token(token) => NODES + (token as u16),
                 $kind::Extra(extra) => EXTRAS + (extra as u16),
             };
-            $crate::author::service::kind_bits_from_le_bytes(raw.to_le_bytes())
+            $crate::KindBits(raw)
         }
 
         /// Decodes a numeric grammar kind back into `$kind`, falling back to `$unknown`.
@@ -172,7 +172,7 @@ macro_rules! kinds {
                 $kind::Extra(extra) => EXTRAS + (extra as u16),
                 $kind::$more(further) => FURTHER + (further as u16),
             };
-            $crate::author::service::kind_bits_from_le_bytes(raw.to_le_bytes())
+            $crate::KindBits(raw)
         }
 
         /// Decodes a numeric grammar kind back into `$kind`, falling back to `$unknown`.
@@ -232,7 +232,7 @@ macro_rules! kinds {
                 $kind::Node(node) => node as u16,
                 $kind::Token(token) => NODES + (token as u16),
             };
-            $crate::author::service::kind_bits_from_le_bytes(raw.to_le_bytes())
+            $crate::KindBits(raw)
         }
 
         /// Decodes a numeric grammar kind back into `$kind`, falling back to `$unknown`.

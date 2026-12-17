@@ -475,7 +475,7 @@ fn shrink_reader_buffers(words: &mut Vec<Symbol>, notes: &mut Bytes) {
     if words.capacity() > TRIGGER_WORDS {
         words.shrink_to(RETAIN_WORDS);
     }
-    let notes_vec = notes.as_mut_vec();
+    let notes_vec = notes.as_mut();
     notes_vec.clear();
     if notes_vec.capacity() > TRIGGER_NOTES_BYTES {
         notes_vec.shrink_to(RETAIN_NOTES_BYTES);

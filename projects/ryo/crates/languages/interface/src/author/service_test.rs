@@ -20,10 +20,11 @@ use super::concepts::symbol_table::types::{SymbolText, Symbols};
 use super::concepts::targets::interface::TargetsServicePort as _;
 use super::concepts::targets::types::{TargetReach, WrittenTarget};
 use super::concepts::trees::interface::TreesServicePort as _;
-use super::service::{count_to_u16, kind_bits_from_le_bytes};
+use crate::author::schema::CheckedNames;
+
 use super::types::{
-    ByteSlice, CheckedNames, FilePath, ManifestName, ObservedEntries, ObservedEntryState,
-    PrimaryFileRole, SourcePath,
+    ByteSlice, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
+    SourcePath,
 };
 use crate::author_fixture;
 
@@ -137,7 +138,7 @@ fn author_components_share_tree_symbols_and_names() {
     crate::factory::new(Off).shapes().clear_shapes(&mut shapes);
     assert_eq!(shapes, ShapeIndex::default());
 
-    let batch = ObservedEntries::new(Vec::new());
+    let batch = ObservedEntries::from(Vec::new());
     assert_eq!(
         super::concepts::project_context::factory::new(Off)
             .state(&batch, &FilePath::from("a".to_owned())),
@@ -153,23 +154,9 @@ fn author_components_share_tree_symbols_and_names() {
 }
 
 #[test]
-fn const_kind_helpers_round_trip() {
-    assert_eq!(
-        kind_bits_from_le_bytes(42_u16.to_le_bytes()),
-        KindBits::from(42_u16),
-        "kind_bits_from_le_bytes constructs matching KindBits"
-    );
-    assert_eq!(
-        count_to_u16(123_usize),
-        123_u16,
-        "count_to_u16 converts small counts"
-    );
-}
-
-#[test]
 fn fixed_vocabulary_preserves_empty_slot_and_declaration_order_for_both_layers() {
     let dictionaries = ryo_symbols::factory::new(Off);
-    check(&super::factory::new(&dictionaries, &Off));
+    check(&super::factory::new(dictionaries, Off));
 }
 
 /// Compare actual IDs and spellings independently of snapshot allocation identity.

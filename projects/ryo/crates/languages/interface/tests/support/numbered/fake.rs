@@ -293,7 +293,7 @@ impl<D: Dictionaries> NumberedConsumer for LayerObservation<D> {
     {
         self.fact = self.ordinary_slots(file.fact_words);
         self.named = self.ordinary_slots(file.named_words);
-        let path = TextBytes::from(<&[u8]>::from(file.notes.as_slice()));
+        let path = TextBytes::from(file.notes.as_ref());
         let inserted = self.dictionaries.intern(file.fact_words, path);
         self.independent = self.dictionaries.find(file.fact_words, path)
             == TextLookup::Found(inserted)

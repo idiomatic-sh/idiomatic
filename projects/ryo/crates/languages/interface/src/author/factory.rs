@@ -5,7 +5,7 @@ use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
 
 /// Select the service that publishes the base spelling dictionary.
-pub(crate) fn new<'a, I, D>(dictionaries: &'a D, instruments: &'a I) -> impl AuthorServicePort + 'a
+pub(crate) fn new<I, D>(dictionaries: D, instruments: I) -> impl AuthorServicePort
 where
     I: Instruments,
     D: InternServicePort<Instruments = I>,

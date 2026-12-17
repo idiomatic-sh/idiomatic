@@ -120,7 +120,7 @@ fn observations(capture: &Capture) -> Result<ObservedEntries, ReplayError> {
             state,
         });
     }
-    Ok(ObservedEntries::new(entries))
+    Ok(ObservedEntries::from(entries))
 }
 
 /// Stable labels written in the independent answer files.

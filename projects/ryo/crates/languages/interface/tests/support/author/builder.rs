@@ -394,7 +394,7 @@ impl<const COMMIT: bool> ReplayCase<RecordingKit> for CompleteNameReplay<COMMIT>
         );
         checks.check(
             "retained-bytes",
-            (<&[u8]>::from(author_fixture::names().derived_of(symbols).as_slice()) == retained)
+            (author_fixture::names().derived_of(symbols).as_ref() == retained)
                 .then_some(())
                 .ok_or_else(|| ReplayError::new("staging bytes not restored")),
         );

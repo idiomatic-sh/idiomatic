@@ -23,9 +23,9 @@ fn observed_entries_stably_sorts_by_path_keeping_duplicates() {
             state: ObservedEntryState::File,
         },
     ];
-    let sorted = ObservedEntries::new(entries);
+    let sorted = ObservedEntries::from(entries);
     let pairs: Vec<(&str, ObservedEntryState)> = sorted
-        .as_slice()
+        .as_ref()
         .iter()
         .map(|entry| (entry.path.as_ref(), entry.state))
         .collect();
@@ -46,7 +46,7 @@ fn bytes_borrows_slice_and_returns_original_vec_allocation() {
     let original_ptr = original.as_ptr();
     let wrapped = Bytes::from(original);
     assert_eq!(
-        <&[u8]>::from(wrapped.as_slice()),
+        wrapped.as_ref(),
         b"nonempty-notes",
         "Bytes::as_slice borrows the stored bytes"
     );
@@ -119,7 +119,10 @@ fn row_text_requires_a_complete_in_bounds_utf8_span() {
         (4, 6, SymbolText::NoBytes, ""),
     ] {
         let (start, end) = (Offset::from(from), Offset::from(to));
-        assert_eq!(bytes.text_between(start, end), expected);
-        assert_eq!(bytes.row_text(start, end), NameText::from(row));
+        assert_eq!(SymbolText::from((bytes, start, end)), expected);
+        assert_eq!(
+            NameText::from(SymbolText::from((bytes, start, end))),
+            NameText::from(row)
+        );
     }
 }

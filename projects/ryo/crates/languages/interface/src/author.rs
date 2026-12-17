@@ -5,10 +5,10 @@ pub mod errors;
 #[cfg(test)]
 mod errors_test;
 pub(crate) mod factory;
-mod schema;
+pub mod schema;
 #[cfg(test)]
 mod schema_test;
-pub mod service;
+mod service;
 #[cfg(test)]
 pub(crate) mod service_test;
 pub mod types;

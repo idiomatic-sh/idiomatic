@@ -174,7 +174,7 @@ fn external_author_contract() {
     let original_cap = original.capacity();
     let notes = Bytes::from(original);
     assert_eq!(
-        <&[u8]>::from(notes.as_slice()),
+        notes.as_ref(),
         b"author-notes-payload",
         "Bytes::as_slice borrows exact nonempty note bytes",
     );

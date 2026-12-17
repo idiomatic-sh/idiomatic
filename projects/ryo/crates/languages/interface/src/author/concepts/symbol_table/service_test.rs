@@ -34,11 +34,11 @@ fn check(table: &impl SymbolTableServicePort) {
     assert_ne!(added, other);
     assert_eq!(table.intern_derived(&mut second, empty, spelling), added);
     assert_eq!(
-        <&[u8]>::from(author_fixture::names().derived_of(&first).as_slice()),
+        author_fixture::names().derived_of(&first).as_ref(),
         b"local-package"
     );
     assert_eq!(
-        <&[u8]>::from(author_fixture::names().derived_of(&second).as_slice()),
+        author_fixture::names().derived_of(&second).as_ref(),
         b"anotherlocal-package"
     );
 }
@@ -71,7 +71,7 @@ fn a_name_made_after_the_files_were_read_keeps_its_text_where_it_was_made() {
     let start = usize::try_from(u32::from(place.start)).unwrap_or(usize::MAX);
     let end = usize::try_from(u32::from(place.end)).unwrap_or(usize::MAX);
     assert_eq!(
-        <&[u8]>::from(author_fixture::names().derived_of(&symbols).as_slice()).get(start..end),
+        author_fixture::names().derived_of(&symbols).as_ref().get(start..end),
         Some(b"crates/x".as_slice()),
         "cross-file derived slice should match the original text"
     );
@@ -102,7 +102,7 @@ fn the_same_text_twice_is_one_symbol_and_nothing_is_copied() {
         "only one symbol should be allocated"
     );
     assert!(
-        <&[u8]>::from(author_fixture::names().derived_of(&symbols).as_slice()).is_empty(),
+        author_fixture::names().derived_of(&symbols).as_ref().is_empty(),
         "source-interned names should not copy into derived bytes"
     );
     assert_eq!(
@@ -193,7 +193,7 @@ fn a_name_leaves_its_file_as_a_place_and_a_made_name_as_a_copy() {
         "origin records the worker"
     );
     assert_eq!(
-        <&[u8]>::from(arena.as_slice()),
+        arena.as_ref(),
         b"src/lib",
         "only the derived name copies bytes into the worker arena"
     );
@@ -301,7 +301,7 @@ fn lookup_of_source_and_derived_names_does_not_add_a_name() {
     let derived_name =
         author_fixture::table().intern_derived(&mut symbols, source, NameText::from("src/lib"));
     let before_names = author_fixture::names().name_count(&symbols);
-    let before_bytes = <&[u8]>::from(author_fixture::names().derived_of(&symbols).as_slice()).len();
+    let before_bytes = author_fixture::names().derived_of(&symbols).as_ref().len();
     assert_eq!(
         service::lookup_with_hash(
             symbols.as_ref(),
@@ -338,7 +338,7 @@ fn lookup_of_source_and_derived_names_does_not_add_a_name() {
         "lookup does not add symbols"
     );
     assert_eq!(
-        <&[u8]>::from(author_fixture::names().derived_of(&symbols).as_slice()).len(),
+        author_fixture::names().derived_of(&symbols).as_ref().len(),
         before_bytes,
         "lookup does not grow derived bytes"
     );

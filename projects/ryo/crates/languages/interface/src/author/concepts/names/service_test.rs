@@ -40,9 +40,9 @@ fn check_local_pair(
         let end = usize::try_from(u32::from(place.end)).ok()?;
         let bytes = match place.origin {
             Origin::Derived(worker) if worker == WorkerNumber::CROSS_FILE => {
-                <&[u8]>::from(author_fixture::names().derived_of(across).as_slice())
+                author_fixture::names().derived_of(across).as_ref()
             }
-            Origin::Derived(_) | Origin::Source => <&[u8]>::from(arena.as_slice()),
+            Origin::Derived(_) | Origin::Source => arena.as_ref(),
         };
         bytes.get(start..end)
     };
@@ -86,7 +86,7 @@ fn check(names: &impl NamesServicePort, kit: &LeafLog) {
     names.push_text(&mut symbols, NameText::from("ab.cd"));
     let again = names.end_name(&mut symbols, source, second_start);
     assert_eq!(
-        <&[u8]>::from(names.derived_of(&symbols).as_slice()),
+        names.derived_of(&symbols).as_ref(),
         b"ab.cd",
         "duplicate name releases only the staged suffix"
     );
@@ -148,12 +148,12 @@ fn a_name_leaves_its_file_as_a_place_or_a_copy() {
     assert!(copied.is_some(), "derived symbol leaves as a copy");
     assert_eq!(places.len(), 2_usize, "two places were logged");
     assert_eq!(
-        <&[u8]>::from(arena.as_slice()),
+        arena.as_ref(),
         b"made",
         "arena copies only derived bytes"
     );
     assert_eq!(
-        <&[u8]>::from(author_fixture::names().derived_of(&symbols).as_slice()),
+        author_fixture::names().derived_of(&symbols).as_ref(),
         b"made",
         "derived_of exposes the derived buffer"
     );

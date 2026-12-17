@@ -1,5 +1,6 @@
 //! Registration metadata, reusable provider state and the request-only walk contract.
-use crate::author::types::{ByteSlice, CheckedNames, SourcePath};
+use crate::author::schema::CheckedNames;
+use crate::author::types::{ByteSlice, SourcePath};
 use crate::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{

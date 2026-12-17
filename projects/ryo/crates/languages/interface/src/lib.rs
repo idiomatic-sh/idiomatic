@@ -5,9 +5,7 @@ pub use author::concepts::builders::interface::BuildersServicePort as Builders;
 pub use author::concepts::decoded::constants::{FLOAT_TEXT_BYTES, WRITTEN_DIGITS_BYTES};
 pub use author::concepts::decoded::interface::DecodedServicePort as Decoded;
 pub use author::concepts::decoded::types::{DecodedText, FloatBits, FloatBuffer};
-pub use author::concepts::diagnostics::interface::DiagnosticRows;
-pub use author::concepts::diagnostics::service::DiagnosticRowsService;
-pub use author::concepts::diagnostics::types::SyntaxCompleteness;
+pub use author::types::SyntaxCompleteness;
 pub use author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
 pub use author::concepts::element_reads::types::{
     Children, Elements, FirstToken, TableBuilder, Tree,
@@ -45,7 +43,7 @@ pub use author::concepts::trees::interface::TreesServicePort as Trees;
 pub use author::concepts::trees::types::{Lossless, ReadableText};
 pub use author::errors::FixedNamesError;
 pub use author::types::{
-    ByteSlice, Bytes, CheckedNames, DependencyFingerprint, EntryObservation, FilePath, FixedNames,
+    ByteSlice, Bytes, DependencyFingerprint, EntryObservation, FilePath, FixedNames,
     FixedWord, GivenProjectInventory, ManifestName, NameNote, ObservedEntries, ObservedEntryState,
     PrimaryFileRole, ProjectDependencies, ProjectDependency, ProjectDependencyState,
     ProjectEntries, ProjectInventoryCompleteness, ProjectSearchScope, Repository, RootPath,

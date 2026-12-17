@@ -23,7 +23,7 @@ fn sorted_lookup_preserves_unique_states_and_returns_unknown_for_duplicates_or_a
 
 /// Verify that the selected context borrows the original batch and resolves only unique paths.
 fn check(context: &impl ProjectContextServicePort) {
-    let batch = ObservedEntries::new(vec![
+    let batch = ObservedEntries::from(vec![
         entry("d.src", ObservedEntryState::Missing),
         entry("c", ObservedEntryState::Unknown),
         entry("b.src", ObservedEntryState::File),
@@ -31,7 +31,7 @@ fn check(context: &impl ProjectContextServicePort) {
         entry("a", ObservedEntryState::File),
     ]);
     let shared = batch.clone();
-    assert!(std::ptr::eq(context.receipt(&batch), batch.as_slice()));
+    assert!(std::ptr::eq(context.receipt(&batch), batch.as_ref()));
     let expected = [
         entry("a", ObservedEntryState::Directory),
         entry("a", ObservedEntryState::File),
@@ -83,7 +83,7 @@ fn both_project_inputs_use_the_recorder_selected_at_registration() {
         files: crate::factory::new(kit.clone()).files(),
         context: crate::factory::new(kit.clone()).context(),
     };
-    let batch = ObservedEntries::new(vec![entry("a", ObservedEntryState::Directory)]);
+    let batch = ObservedEntries::from(vec![entry("a", ObservedEntryState::Directory)]);
     assert_eq!(
         inputs
             .files
@@ -92,7 +92,7 @@ fn both_project_inputs_use_the_recorder_selected_at_registration() {
     );
     assert!(std::ptr::eq(
         inputs.context.receipt(&batch),
-        batch.as_slice()
+        batch.as_ref()
     ));
     assert_eq!(
         inputs

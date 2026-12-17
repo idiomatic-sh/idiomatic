@@ -54,7 +54,7 @@ fn interleaved_source_and_derived_names_keep_text_and_retention() {
         "retained hash matches"
     );
     assert_eq!(
-        <&[u8]>::from(arena.as_slice()),
+        arena.as_ref(),
         b"x.A",
         "arena holds derived bytes"
     );
@@ -86,7 +86,7 @@ fn interleaved_source_and_derived_names_keep_text_and_retention() {
     };
     assert_eq!(source_place.origin, Origin::Source, "origin is source");
     assert_eq!(
-        <&[u8]>::from(arena.as_slice()),
+        arena.as_ref(),
         b"x.A",
         "source retention does not copy bytes"
     );
@@ -174,7 +174,7 @@ fn interleaved_names_compose_and_clear_without_changing_storage() {
         "fresh source symbol reads back"
     );
     assert!(
-        <&[u8]>::from(author_fixture::names().derived_of(&symbols).as_slice()).is_empty(),
+        author_fixture::names().derived_of(&symbols).as_ref().is_empty(),
         "derived bytes stay empty after clear"
     );
 }

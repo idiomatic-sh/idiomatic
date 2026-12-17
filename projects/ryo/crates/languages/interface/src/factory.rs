@@ -3,7 +3,8 @@ use crate::author::concepts::{decoded, files, project_context, shapes};
 use crate::project::interface::{ProjectEntryServicePort, ProjectUseCase};
 use crate::walk::concepts::numbered::schema::FixedVocabulary;
 use crate::walk::interface::AuthorServicePort as _;
-use crate::{CheckedNames, Dictionaries};
+use crate::author::schema::CheckedNames;
+use crate::Dictionaries;
 use crate::{
     Instruments, LinkedProject, ProjectInputsServicePort, WalkDependenciesServicePort,
     WalkSelection,
@@ -56,6 +57,6 @@ where
     D: Dictionaries<Instruments = I>,
 {
     fn from((words, kit, names): (&D, &I, CheckedNames<'_>)) -> Self {
-        Self(crate::author::factory::new(words, kit).freeze(names))
+        Self(crate::author::factory::new(words.clone(), kit.clone()).freeze(names))
     }
 }

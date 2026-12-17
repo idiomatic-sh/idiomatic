@@ -9,7 +9,7 @@ use super::types::{
     BrokenManifestProbe, HeapBytes, ParseMemoryReport, ParseMemorySample, ScratchShrinkReport,
     ScratchShrinkSample,
 };
-use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
+use crate::author::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     ByteSlice, Bytes, FilePath, GivenProjectInventory, ObservedEntries, ProjectSearchScope,

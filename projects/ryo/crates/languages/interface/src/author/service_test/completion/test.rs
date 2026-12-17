@@ -49,11 +49,12 @@ fn write_fields(
         .positions(engine.elements)
         .chain(element_reads::expanded_positions(engine.elements))
     {
-        crate::author::concepts::builders::service_test::set_number(
-            &mut roles,
-            at,
-            assign(&tree, at),
-        );
+        if let Some(slot) = roles
+            .values
+            .get_mut(usize::try_from(u32::from(at)).unwrap_or(usize::MAX))
+        {
+            *slot = assign(&tree, at);
+        }
     }
     engine.elements.as_mut().field = roles;
 }
@@ -97,7 +98,7 @@ fn a_named_kind_is_found_by_its_number() {
         "unnamed kind 1 stays NO_SYMBOL"
     );
     assert_eq!(
-        <&[u8]>::from(author_fixture::names().derived_of(&symbols).as_slice()),
+        author_fixture::names().derived_of(&symbols).as_ref(),
         b"nameroot",
         "kind names are deduplicated in derived storage"
     );
@@ -139,7 +140,7 @@ fn completion_records_field_names_roles_and_notes() {
             }
         });
         write_notes(&mut completing, |_tree, notes| {
-            notes.as_mut_vec().extend_from_slice(b"note");
+            notes.as_mut().extend_from_slice(b"note");
         });
     }
     assert_eq!(
@@ -148,7 +149,7 @@ fn completion_records_field_names_roles_and_notes() {
         "assigned field codes are persisted"
     );
     assert_eq!(
-        <&[u8]>::from(elements.as_ref().engine.notes.as_slice()),
+        elements.as_ref().engine.notes.as_ref(),
         b"note",
         "written notes are retained on the element table"
     );

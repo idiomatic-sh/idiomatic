@@ -81,7 +81,7 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
                 let start_index = usize::from(start);
                 let engine = symbols.as_mut();
                 let text = ByteSlice::from(
-                    <&[u8]>::from(engine.derived.as_slice())
+                    engine.derived.as_ref()
                         .get(start_index..)
                         .unwrap_or(&[]),
                 );
@@ -96,10 +96,10 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
                         .copied()
                 };
                 if let Some(existing) = found {
-                    engine.derived.as_mut_vec().truncate(start_index);
+                    engine.derived.as_mut().truncate(start_index);
                     return existing;
                 }
-                let end_len = <&[u8]>::from(engine.derived.as_slice()).len();
+                let end_len = engine.derived.as_ref().len();
                 let place = ByteSpan {
                     start: Offset::from(u32::try_from(start_index).unwrap_or(u32::MAX)),
                     end: Offset::from(u32::try_from(end_len).unwrap_or(u32::MAX)),
@@ -125,7 +125,7 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
         }
         clear_and_shrink_vec(&mut engine.storage, trigger_syms, retain_syms);
         clear_and_shrink_vec(
-            engine.derived.as_mut_vec(),
+            engine.derived.as_mut(),
             Count::from(TRIGGER_DERIVED_BYTES),
             Count::from(RETAIN_DERIVED_BYTES),
         );
@@ -253,7 +253,7 @@ fn bytes_of<'a>(
     let end = usize::try_from(u32::from(*engine.end.get(at)?)).unwrap_or(usize::MAX);
     let holder = match engine.storage.get(at)? {
         SymbolStorage::Source => source,
-        SymbolStorage::Derived => engine.derived.as_slice(),
+        SymbolStorage::Derived => ByteSlice::from(&engine.derived),
     };
     <&[u8]>::from(holder).get(start..end).map(ByteSlice::from)
 }
@@ -365,7 +365,7 @@ fn derive(engine: &mut SymbolsEngine, source: ByteSlice<'_>, text: NameText<'_>)
     if let Some(found) = find_hashed_in(engine, source, slice, hash) {
         return found;
     }
-    let derived = engine.derived.as_mut_vec();
+    let derived = engine.derived.as_mut();
     let start = Offset::from(u32::try_from(derived.len()).unwrap_or(u32::MAX));
     derived.extend_from_slice(raw);
     let end = Offset::from(u32::try_from(derived.len()).unwrap_or(u32::MAX));
@@ -407,7 +407,7 @@ pub(crate) fn name_of(
         });
         return Some(Name { hash, place });
     }
-    let vec = arena.as_mut_vec();
+    let vec = arena.as_mut();
     let start = Offset::from(u32::try_from(vec.len()).unwrap_or(u32::MAX));
     vec.extend_from_slice(<&[u8]>::from(bytes));
     let end = Offset::from(u32::try_from(vec.len()).unwrap_or(u32::MAX));

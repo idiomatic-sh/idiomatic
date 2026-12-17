@@ -1,5 +1,6 @@
 //! Writing a file's element table through `TableBuilder`.
 
+mod constants;
 pub mod factory;
 pub mod interface;
 mod service;

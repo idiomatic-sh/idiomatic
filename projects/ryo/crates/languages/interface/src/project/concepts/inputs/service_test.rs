@@ -149,7 +149,7 @@ fn check(
     );
 
     let path = FilePath::from("pkg".to_owned());
-    let batch = ObservedEntries::new(vec![EntryObservation {
+    let batch = ObservedEntries::from(vec![EntryObservation {
         path: path.clone(),
         state: ObservedEntryState::Directory,
     }]);

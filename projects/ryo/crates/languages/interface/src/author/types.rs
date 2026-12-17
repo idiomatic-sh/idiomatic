@@ -1,6 +1,6 @@
 //! Shared value types owned by the language interface (`ByteSlice`, `Bytes`, `FilePath`,
 //! `SourcePath`, `ManifestName`, `ObservedEntries`, `FixedNames`, `CheckedNames`, etc.).
-pub use super::schema::CheckedNames;
+
 use ryo_table::table::types::NameText;
 use std::sync::Arc;
 

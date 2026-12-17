@@ -1,10 +1,10 @@
 //! Verify that typed text policies keep each caller-selected capability.
 use super::types::{BaseRoles, ExpansionRoles, FlowRoles, TargetRoles, TextRoles, WalkSelection};
+use crate::author::concepts::diagnostics::interface::DiagnosticsServicePort;
 use crate::author_fixture;
 use crate::{
-    ByteSlice, CellsService, DiagnosticRowsService, NameText, Names as _,
-    ProjectInputsServicePort as _, SourcePath, Targets as _, Terms, TermsService, Trees as _,
-    WrittenTarget,
+    ByteSlice, CellsService, NameText, Names as _, ProjectInputsServicePort as _, SourcePath,
+    Targets as _, Terms, TermsService, Trees as _, WrittenTarget,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -27,9 +27,10 @@ fn standalone_input_preserves_its_recorder() {
             author_fixture::writer(Off),
             |_, _, _| {},
         ),
-        diagnostics: DiagnosticRowsService::new(
+        diagnostics: crate::author::concepts::diagnostics::factory::new(
             instruments.clone(),
             crate::testing::dictionaries::factory::new(instruments),
+            ryo_relations::cells::factory::new(instrumentation::Off),
         ),
         relations: TargetRoles {
             targets: crate::author::concepts::targets::factory::new(Off),
