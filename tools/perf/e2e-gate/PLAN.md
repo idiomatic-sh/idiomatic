@@ -2,6 +2,8 @@
 
 The stack stays open. Open one ready PR per crate and check it against its parent. Keep its implementation, tests, documentation, evidence and review fixes together as commits on that PR. Keep all fixes to that crate on its PR. Do not merge. The coordinating agent owns this checklist, integration, review findings and remote results. Update the evidence whenever a workstream changes. Keep local results, remote verdicts and remaining scope separate.
 
+For each PR, give Claude Code Opus and Agy Neon the same revision for independent adversarial review. Keep their findings separate until both respond. Use a fresh session for each reviewer. Retry failed reviews on the same revision. The coordinator verifies claims against source and focused reproductions, resolves disagreements and records the revision, decisions, fixes and remaining gaps. Send changes to behavior, interfaces or checks back to both reviewers. Keep the PR open and mark review incomplete until both respond and blocking findings are resolved.
+
 Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool or template defect or a recurring manual step. Fix bugs immediately and save usability improvements for after Ryo.
 
 ## Exit criteria before performance work
@@ -43,7 +45,7 @@ Use `cargo metadata --locked --no-deps --format-version 1` from `projects/ryo` t
 
 Keep parallel edits inside Operators until its public contracts have settled, Tastemaker has zero Operators findings and suppressions, and its crate checks pass. Pin that revision before starting waves 3a and 3b in parallel. Give RyoQL and the language interface separate PRs and verify each against its stack parent. Recheck previously clean consumers when their dependencies change. The earlier rule-family baseline below is historical.
 
-Measure the change with identical TM scopes. Run focused tests, replay audits, allocation checks, Asymptote and Opus review while the integrated scan runs. Verify previously clean crates stay clean after each consumer migration. Track local results, CI, and suppressions separately. When a spec misses a design requirement, fix its rule and scaffold and prove the new check before migrating its instances.
+Measure the change with identical TM scopes. Run focused tests, replay audits, allocation checks, Asymptote and independent adversarial reviews by Claude Code Opus and Agy Neon while the integrated scan runs. Verify previously clean crates stay clean after each consumer migration. Track local results, CI, and suppressions separately. When a spec misses a design requirement, fix its rule and scaffold and prove the new check before migrating its instances.
 
 ### What the 6,979 findings represent
 
@@ -88,7 +90,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 **Incremental tool releases · 2026-12-17**
 
-- The [Ryo 0.2.4 release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-ryo-v0.2.4) published and the checksum-verified Linux ARM binary is installed. Two macOS jobs were canceled. [TM 0.1.10 release PR #1135](https://github.com/idiomatic-sh/idiomatic/pull/1135) merged. The [release jobs](https://github.com/idiomatic-sh/idiomatic/actions/runs/49968862777) started. Verify publication, install the released binary and update stack pins before using it for migration checks. Keep using published tools. Verification covers Linux ARM only. No macOS result is claimed.
+- The [Ryo 0.2.4 release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-ryo-v0.2.4) published and the checksum-verified Linux ARM binary is installed. Both macOS archives are present in the release. [TM 0.1.10](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.10) published after [all eight target builds passed](https://github.com/idiomatic-sh/idiomatic/actions/runs/49968862777). Verified the release checksum and installed the Linux ARM binary at both executable paths. Updated all nine TM consumer manifests and the Ryo installer pin. Installation was verified only on Linux ARM.
+
+**Kernel component selection · 2026-12-17**
+
+- [Table #1137](https://github.com/idiomatic-sh/idiomatic/pull/1137) at `61b409ded` cleared four focused findings with no suppressions. Both reviews confirmed the file loan uses the worker recorder. The caller names the associated file session through its generic lookup type. [Linux CI](https://github.com/idiomatic-sh/idiomatic/pull/1137/checks) failed on Tree's old postings calls and Store's old worker API. Migrate each caller in its own PR.
+- [Symbols #1138](https://github.com/idiomatic-sh/idiomatic/pull/1138) at `b3842500f` cleared four focused findings with no suppressions. Strict Clippy, 75 tests, five documentation tests and 24 capture audits passed locally. Opus and Neon identified split history selection and resubmission of old segments. The selected lookup now owns publication. The branch exchange tests check both directions and a compile-fail test rejects resubmission. CI is separate.
+- Tree cleared six focused findings with no suppressions. Both reviews prompted a single posting owner and writer-side invalidation. The regression populates and checks all four caches across two files. Integration checks are pending.
+- RyoQL at `7e89d4f4c` locally cleared 287 findings with no suppressions. Strict Clippy, 182 tests, one documentation test and 161 replay audits passed. Both reviews identified additional checks for import consistency and positive grammar examples. Review resolution and integration remain open.
 
 **Incremental checks after edits · 2026-12-16**
 
@@ -96,7 +105,7 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 - [TM #1133](https://github.com/idiomatic-sh/idiomatic/pull/1133) reuses complete reports across filters and tracks each template target’s inputs after an edit. All 95 core and 49 values tests passed locally. Opus reviewed both patches.
 - Local diagnostic builds retained all 150 Rust sources in the reduced reproduction. A reference added in a sibling file removed an unused-function finding on the selected file. Removing the reference restored it. Full and scoped reports matched fresh results.
 - A one-file edit on the reduced fixture analyzed one source and reran 58 of 153 cross-file rules. The separate count and pairing pass ran all three queries. Other source reads still occur for cross-file results. These are engine counters from a local diagnostic build.
-- [TM CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49923635435) passed on 7c7837d95. [Ryo CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49922658356) passed on retry. The [0.2.4 release](https://github.com/idiomatic-sh/idiomatic/actions/runs/49950306634) started from the verified tag. Publication and stack verification are pending. Keep the migration on the published tools until both releases are verified.
+- [TM CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49923635435) passed on 7c7837d95. [Ryo CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49922658356) passed on retry. The [0.2.4 release](https://github.com/idiomatic-sh/idiomatic/actions/runs/49950306634) started from the verified tag. Both releases are published. The root TM check and 40 installer tests passed locally. The crate checks below use the version pinned when they ran.
 
 **Scoped checks and replay call resolution · 2026-12-16**
 
