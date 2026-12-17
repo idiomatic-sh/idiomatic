@@ -1,5 +1,5 @@
 //! Child-first classification with all-or-nothing publication.
-use super::interface::KeyClassesServicePort;
+use super::interface::{KeyClassesServicePort, KeySessionsServicePort};
 use crate::author::concepts::keys::interface::KeysServicePort;
 use crate::author::concepts::keys::types::{KeyStep, RetainedKeyIndex, StructuralKeySlot};
 use ryo_table::table::types::Position;
@@ -10,43 +10,62 @@ use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_table::table::types::Count;
 /// Per-provider retained state and dependencies.
-pub(super) struct KeyClassesService<'a, I, K, Word, B> {
+#[derive(Clone, Debug)]
+pub(super) struct KeyClassesService<I, K, X = (), C = (), B = ()> {
     /// Selected recorder.
     instruments: I,
-    /// Structural key policy.
+    /// Key policy.
     keys: K,
-    /// Retained key arena.
-    index: &'a mut RetainedKeyIndex<Position, Word>,
-    /// Output positions.
-    classes: &'a mut Vec<StructuralKeySlot>,
-    /// Constructs each key from descendants.
+    /// Retained key arena while bound.
+    index: X,
+    /// Output slots while bound.
+    classes: C,
+    /// Builds a key from descendants.
     build: B,
 }
-impl<'a, I, K, Word, B> KeyClassesService<'a, I, K, Word, B>
-where
-    I: Instruments,
-    K: KeysServicePort,
-    Word: Clone + Eq + Hash,
-    B: FnMut(Position, &mut RetainedKeyIndex<Position, Word>, &[StructuralKeySlot]) -> KeyStep,
-{
-    /// Bind key classification to the selected worker policies.
-    pub(super) fn new(
-        instruments: I,
-        keys: K,
-        index: &'a mut RetainedKeyIndex<Position, Word>,
-        classes: &'a mut Vec<StructuralKeySlot>,
-        build: B,
-    ) -> Self {
+impl<I: Instruments, K: KeysServicePort> KeyClassesService<I, K> {
+    /// Bind worker policies.
+    pub(super) fn new(instruments: I, keys: K) -> Self {
         Self {
             instruments,
             keys,
+            index: (),
+            classes: (),
+            build: (),
+        }
+    }
+}
+impl<I: Instruments, K: KeysServicePort + Clone> KeySessionsServicePort
+    for KeyClassesService<I, K>
+{
+    fn bind<'a, Word, Builder>(
+        &'a self,
+        index: &'a mut RetainedKeyIndex<Position, Word>,
+        classes: &'a mut Vec<StructuralKeySlot>,
+        build: Builder,
+    ) -> impl KeyClassesServicePort + 'a
+    where
+        Word: Clone + Eq + Hash + 'a,
+        Builder: FnMut(Position, &mut RetainedKeyIndex<Position, Word>, &[StructuralKeySlot]) -> KeyStep
+            + 'a,
+    {
+        KeyClassesService {
+            instruments: self.instruments.clone(),
+            keys: self.keys.clone(),
             index,
             classes,
             build,
         }
     }
 }
-impl<I, K, Word, B> KeyClassesServicePort for KeyClassesService<'_, I, K, Word, B>
+impl<I, K, Word, B> KeyClassesServicePort
+    for KeyClassesService<
+        I,
+        K,
+        &mut RetainedKeyIndex<Position, Word>,
+        &mut Vec<StructuralKeySlot>,
+        B,
+    >
 where
     I: Instruments,
     K: KeysServicePort,

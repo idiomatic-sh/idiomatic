@@ -1,5 +1,5 @@
 //! Classification, refusal and recovery against independently specified classes.
-use super::interface::KeyClassesServicePort;
+use super::interface::{KeyClassesServicePort, KeySessionsServicePort as _};
 use crate::author::concepts::keys;
 use crate::author::concepts::keys::interface::KeysServicePort as _;
 use crate::author::concepts::keys::types::{
@@ -54,12 +54,8 @@ fn reverse_key_pass_keeps_collisions_distinct_and_clears_skipped_scratch() {
     let mut index = RetainedKeyIndex::default();
     let mut classes = vec![StructuralKeySlot::Class(Position::from(88))];
     let mut visits = Vec::new();
-    let answer = super::factory::new(
-        probe.clone(),
-        keys::factory::new(Off),
-        &mut index,
-        &mut classes,
-        |at, index, assigned| {
+    let answer = super::factory::new(probe.clone(), keys::factory::new(Off))
+        .bind(&mut index, &mut classes, |at, index, assigned| {
             let raw = u32::from(at);
             visits.push(raw);
             if raw == 0 {
@@ -78,9 +74,8 @@ fn reverse_key_pass_keeps_collisions_distinct_and_clears_skipped_scratch() {
             } else {
                 KeyStep::Built
             }
-        },
-    )
-    .classify(Count::from(4_usize));
+        })
+        .classify(Count::from(4_usize));
     assert_eq!(answer, KeyBatch::Complete);
     assert_eq!(visits, [3, 2, 1, 0]);
     assert_eq!(
@@ -101,40 +96,30 @@ fn refused_key_pass_withholds_suffix_and_clears_on_the_next_empty_file() {
 
     let mut index = RetainedKeyIndex::<Position, u32>::default();
     let mut classes = Vec::new();
-    let result = super::factory::new(
-        probe.clone(),
-        keys::factory::new(Off),
-        &mut index,
-        &mut classes,
-        |at, _, _| {
+    let result = super::factory::new(probe.clone(), keys::factory::new(Off))
+        .bind(&mut index, &mut classes, |at, _, _| {
             if u32::from(at) == 0 {
                 KeyStep::Refused
             } else {
                 KeyStep::Built
             }
-        },
-    )
-    .classify(Count::from(2_usize));
+        })
+        .classify(Count::from(2_usize));
     assert_eq!(result, KeyBatch::Partial);
     assert_eq!(classes.len(), 0);
     assert_eq!(index.state, KeyState::Partial);
-    check(&mut super::factory::new(
-        probe.clone(),
-        keys::factory::new(Off),
-        &mut index,
-        &mut classes,
-        |_, _, _| panic!("invalid size"),
-    ));
-    assert_eq!(classes.len(), 0);
-    assert_eq!(
-        super::factory::new(
-            probe.clone(),
-            keys::factory::new(Off),
+    check(
+        &mut super::factory::new(probe.clone(), keys::factory::new(Off)).bind(
             &mut index,
             &mut classes,
-            |_, _, _| panic!("empty file")
-        )
-        .classify(Count::from(0_usize)),
+            |_, _, _| panic!("invalid size"),
+        ),
+    );
+    assert_eq!(classes.len(), 0);
+    assert_eq!(
+        super::factory::new(probe.clone(), keys::factory::new(Off))
+            .bind(&mut index, &mut classes, |_, _, _| panic!("empty file"))
+            .classify(Count::from(0_usize)),
         KeyBatch::Complete
     );
     assert_eq!(classes.len(), 0);

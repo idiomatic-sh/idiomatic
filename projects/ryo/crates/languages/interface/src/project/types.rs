@@ -90,3 +90,12 @@ pub struct WorkerSelection<I, W> {
     /// Construct the selected provider roles.
     pub worker: W,
 }
+
+/// Vocabulary and selection policies retained by the relation reader.
+#[derive(Debug, Clone)]
+pub struct ReaderRoles<T, S> {
+    /// Vocabulary chosen at registration.
+    pub terms: T,
+    /// Row selector supplied by the worker.
+    pub selector: S,
+}
