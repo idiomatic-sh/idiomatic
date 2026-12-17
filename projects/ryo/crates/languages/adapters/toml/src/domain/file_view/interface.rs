@@ -60,6 +60,11 @@ pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {
 
 /// Opens one file with the worker and reusable buffers bound at construction.
 pub(crate) trait FileViewReadServicePort<'f, I: Instruments> {
-    /// Bind the completed syntax tree to the file's reusable side tables.
-    fn open(self, table: &'f FileColumns, request: &WalkRequest<'f>) -> TomlFile<'f>;
+    /// Bind the completed syntax tree and decoded tokens to the file's reusable side tables.
+    fn open(
+        self,
+        table: &'f FileColumns,
+        decodings: &'f Decodings,
+        request: &WalkRequest<'f>,
+    ) -> TomlFile<'f>;
 }

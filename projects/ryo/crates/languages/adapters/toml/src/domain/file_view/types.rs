@@ -2,7 +2,6 @@
 //! file the fillers read, and the buffers a worker keeps from file to file.
 
 use crate::domain::model::types::TomlModel;
-use crate::domain::syntax::types::Kind;
 use ryo_language::ByteSpan;
 use ryo_language::Count;
 use ryo_language::FileColumns;
@@ -63,51 +62,31 @@ pub(crate) struct WrittenSlice<'a>(pub(crate) &'a str);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DecodedSlice<'a>(pub(crate) &'a str);
 
-/// White space or text the parser could not read, met after a part of a key, written once the key goes on or is closed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct HeldSpace {
-    /// What it is.
-    pub(crate) kind: Kind,
-    /// Where it starts.
-    pub(crate) start: Offset,
-    /// Where it ends.
-    pub(crate) end: Offset,
-}
-
-/// Reusable text buffer for decoding tokens and scalars.
+/// Reusable scratch owned by `WorkerScratch` and lent to the syntax adapter per file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DecodeBuffer(pub(crate) String);
-
-/// Reusable text buffer for formatting scalar digits without separators.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct DigitBuffer(pub(crate) String);
-
-/// Reusable traversal stacks and scratch text owned by `TomlScratch` and lent to the syntax adapter per file.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ParserScratch {
+pub(crate) struct ParserScratch<P = ()> {
     /// What the library decoded of the tokens of the file in hand.
     pub(crate) decodings: Decodings,
-    /// Open constructs tracked by the event writer.
-    pub(crate) writer_open: Vec<Kind>,
-    /// Trivia held after a key part until the key continues or closes.
-    pub(crate) held: Vec<HeldSpace>,
-    /// Open constructs tracked by the numbered tree sink.
-    pub(crate) numbered_open: Vec<Kind>,
-    /// Reusable text buffer for decoding tokens and scalars.
-    pub(crate) decode_buf: DecodeBuffer,
-    /// Reusable text buffer for formatting float digits without separators.
-    pub(crate) digit_buf: DigitBuffer,
+    /// Adapter-owned reusable parser buffers kept across walks.
+    pub(crate) adapter: P,
 }
 
-/// The buffers a worker keeps from file to file: refilled for each file, never reallocated.
+/// The domain buffers a worker lends to file views from file to file: refilled for each file, never reallocated.
 #[derive(Debug, Default)]
 pub(crate) struct TomlScratch {
     /// The model's tables.
     pub(crate) model: TomlModel,
     /// Reusable line-start offsets for `source_location`.
     pub(crate) line_starts: Vec<Offset>,
-    /// Reusable parser traversal buffers.
-    pub(crate) parser: ParserScratch,
+}
+
+/// All per-worker storage retained from file to file: domain view buffers alongside syntax-adapter scratch.
+#[derive(Debug, Default)]
+pub(crate) struct WorkerScratch<P = ()> {
+    /// Domain model and line-start offsets lent to file views.
+    pub(crate) view: TomlScratch,
+    /// Reusable parser decodings and adapter-owned traversal buffers.
+    pub(crate) parser: ParserScratch<P>,
 }
 
 /// Byte bounds of one decoded token string inside `DecodedArena`.

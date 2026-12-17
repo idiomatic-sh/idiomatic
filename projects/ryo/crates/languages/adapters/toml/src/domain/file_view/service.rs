@@ -1,8 +1,8 @@
 //! Implementation of `FileView`: reading a walked TOML file's syntax and decoded tokens.
 use super::interface::{FileViewReadServicePort, FileViewServicePort};
 use super::types::{
-    DecodedSlice, Decodings, Modelled, TextSlice, TomlFile, TomlScratch, TomlSyntax, ViewPorts,
-    WrittenSlice,
+    DecodedSlice, Decodings, Modelled, ParserScratch, TextSlice, TomlFile, TomlScratch, TomlSyntax,
+    ViewPorts, WrittenSlice,
 };
 use crate::domain::key_slots::types::KeyText;
 use crate::domain::syntax::types as syntax_types;
@@ -164,7 +164,12 @@ impl<'worker, 'f, I, D, C>
 impl<'f, I: Instruments> FileViewReadServicePort<'f, I>
     for FileViewService<&I, &'f mut TomlScratch>
 {
-    fn open(self, table: &'f FileColumns, request: &WalkRequest<'f>) -> TomlFile<'f> {
+    fn open(
+        self,
+        table: &'f FileColumns,
+        decodings: &'f Decodings,
+        request: &WalkRequest<'f>,
+    ) -> TomlFile<'f> {
         let Self {
             instruments,
             state: scratch,
@@ -179,11 +184,17 @@ impl<'f, I: Instruments> FileViewReadServicePort<'f, I>
                 table,
                 text: request.source,
                 file: request.file,
-                decodings: &scratch.parser.decodings,
+                decodings,
             },
             model: &mut scratch.model,
             line_starts: &mut scratch.line_starts,
             modelled: Modelled::Waiting,
         }
+    }
+}
+
+impl<P> AsRef<Decodings> for ParserScratch<P> {
+    fn as_ref(&self) -> &Decodings {
+        &self.decodings
     }
 }

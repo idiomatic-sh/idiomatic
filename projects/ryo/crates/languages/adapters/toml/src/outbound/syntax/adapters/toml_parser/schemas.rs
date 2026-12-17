@@ -5,11 +5,13 @@ use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::Count;
+use ryo_language::Offset;
 use toml::Table;
 use toml::de::DeTable;
-use toml_parser::ParseError;
 use toml_parser::decoder::{Encoding, ScalarKind};
-use toml_parser::parser::EventKind;
+use toml_parser::lexer::{Token as Lexeme, TokenKind};
+use toml_parser::parser::{Event, EventKind};
+use toml_parser::{ParseError, Span};
 
 /// How the library names a part of a file, as the language's kind of the same meaning. A key or a value is the kind of its encoding
 /// or its class, and a comma the array's or the inline table's by the construct it is in, which only the reader of the events
@@ -109,6 +111,51 @@ pub(super) fn reports(text: TomlText<'_>, refusals: &[ParseError]) -> Vec<ParseR
         }
     }
     said
+}
+
+/// The offset of a byte index of the text.
+pub(super) fn offset(index: Count) -> Offset {
+    Offset::from(u32::try_from(usize::from(index)).unwrap_or(u32::MAX))
+}
+
+/// Where a span of the parser starts.
+pub(super) fn start_of(span: Span) -> Offset {
+    offset(Count::from(span.start()))
+}
+
+/// Where a span of the parser ends.
+pub(super) fn end_of(span: Span) -> Offset {
+    offset(Count::from(span.end()))
+}
+
+/// The parser guard limits dotted key parts as well as recursive values. Keys are
+/// flat in the syntax tree. Recover just their dots and spelling from the lexer
+/// when the guard reports the rest of a long key as errors.
+pub(super) fn key_event(tokens: &[Lexeme], previous: EventKind, event: Event) -> Event {
+    let span = event.span();
+    let Ok(index) = tokens.binary_search_by_key(&span.start(), |token| token.span().start()) else {
+        return event;
+    };
+    let Some(token) = tokens.get(index).filter(|token| token.span() == span) else {
+        return event;
+    };
+    let kind = if previous == EventKind::SimpleKey && token.kind() == TokenKind::Dot {
+        EventKind::KeySep
+    } else if matches!(
+        previous,
+        EventKind::KeySep
+            | EventKind::Newline
+            | EventKind::StdTableOpen
+            | EventKind::ArrayTableOpen
+            | EventKind::InlineTableOpen
+            | EventKind::ValueSep
+    ) && (token.kind() == TokenKind::Atom || token.kind().encoding().is_some())
+    {
+        EventKind::SimpleKey
+    } else {
+        return event;
+    };
+    Event::new_unchecked(kind, token.kind().encoding(), span)
 }
 
 #[cfg(test)]

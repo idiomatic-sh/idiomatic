@@ -28,6 +28,7 @@ use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::ValueKind;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as _;
 use ryo_replay::PointProbe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -178,12 +179,16 @@ where
     let syntax = crate::fixtures::contracts::build_syntax(storage.clone(), view.clone());
     let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(storage));
     let writer = TreeRead::writer(&mut tree, Count::from(32_usize));
+    let mut parser_scratch = syntax.scratch();
     let mut scratch = TomlScratch::default();
     let source = b"a=1";
     let request = contract::request(source);
-    contract::read(&syntax, writer, &request, &mut scratch.parser);
-    let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
-        .open(TreeRead::finished(writer).as_ref(), &request);
+    contract::read(&syntax, writer, &request, &mut parser_scratch);
+    let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch).open(
+        TreeRead::finished(writer).as_ref(),
+        &parser_scratch.decodings,
+        &request,
+    );
     let key = Position::from(3_u32);
     assert_eq!(file.modelled, Modelled::Waiting);
     assert_eq!(view.key_text(&file.syntax, key), KeyText("a"));

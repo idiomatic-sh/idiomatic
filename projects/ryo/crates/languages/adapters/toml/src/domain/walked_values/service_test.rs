@@ -35,6 +35,7 @@ use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::ValueKind;
 use ryo_language::author::types::ByteSlice;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as _;
 use ryo_replay::PointProbe;
 
 /// Case input type.
@@ -147,12 +148,16 @@ where
     let parser = crate::fixtures::contracts::build_syntax(storage.clone(), view.clone());
     let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(storage.clone()));
     let writer = TreeRead::writer(&mut tree, Count::from(32_usize));
+    let mut parser_scratch = parser.scratch();
     let mut scratch = TomlScratch::default();
     let source = br#"a=["x"]"#;
     let request = contract::request(source);
-    contract::read(&parser, writer, &request, &mut scratch.parser);
-    let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
-        .open(TreeRead::finished(writer).as_ref(), &request);
+    contract::read(&parser, writer, &request, &mut parser_scratch);
+    let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch).open(
+        TreeRead::finished(writer).as_ref(),
+        &parser_scratch.decodings,
+        &request,
+    );
     let mut words = Dictionaries::layer(
         &ryo_provider_fixtures::dictionaries(storage.clone()),
         &FrozenDictionary::default(),

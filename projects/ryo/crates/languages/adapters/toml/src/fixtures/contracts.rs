@@ -138,7 +138,7 @@ where
 pub(crate) fn build_syntax<I>(
     instruments: I,
     view: impl FileViewServicePort<Instruments = I>,
-) -> impl SyntaxOutboundPort<I, Scratch = ParserScratch>
+) -> impl SyntaxOutboundPort<I, Scratch = ParserScratch<impl Send + 'static>>
 where
     I: Instruments,
 {

@@ -16,3 +16,9 @@ pub(super) const TRUE_TEXT: &str = "true";
 
 /// Canonical decoded text of a false TOML boolean literal.
 pub(super) const FALSE_TEXT: &str = "false";
+
+/// Maximum parser traversal stack capacity retained in `TomlParserBuffers` across files.
+pub(super) const SOFT_CAP_PARSER_STACK: usize = 512;
+
+/// Maximum parser scratch text byte capacity retained in `TomlParserBuffers` across files (`4 KiB`).
+pub(super) const SOFT_CAP_PARSER_TEXT_BYTES: usize = 4 * 1024;

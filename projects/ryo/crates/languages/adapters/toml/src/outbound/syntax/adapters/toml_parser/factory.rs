@@ -1,5 +1,6 @@
 //! Bind the selected inputs to the `toml_parser` syntax adapter.
 use super::adapter::SyntaxTomlParserAdapter;
+use super::types::TomlParserBuffers;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::ParserScratch;
 use ryo_language::Instruments;
@@ -12,7 +13,7 @@ pub(crate) fn new<I>(
     instruments: I,
     view: impl FileViewServicePort<Instruments = I>,
     source: impl Trees + Send + Sync + 'static,
-) -> impl SyntaxReadServicePort<I, Scratch = ParserScratch>
+) -> impl SyntaxReadServicePort<I, Scratch = ParserScratch<TomlParserBuffers>>
 where
     I: Instruments,
 {

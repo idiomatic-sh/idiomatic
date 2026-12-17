@@ -3,7 +3,7 @@ use super::readers::fills::interface::FillsServicePort;
 use super::use_case::{WalkPorts, WalkProviderService};
 use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{ParserScratch, TomlScratch};
+use crate::domain::file_view::types::{ParserScratch, WorkerScratch};
 use crate::domain::model::interface::ModelServicePort;
 use ryo_language::Instruments;
 use ryo_language::project::types::TextRoles;
@@ -40,20 +40,22 @@ pub(crate) fn new<
     ModelFactory,
     Q,
     BindBuffers,
+    P,
 >(
     instruments: I,
     parts: WalkParts<TextRoles<Words, Lookup, Cells, Text, Diagnostics, ()>, Constructors>,
 ) -> impl WalkProviderServicePort<Instruments = I, Scratch = Q>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I, Scratch = ParserScratch> + 'static,
+    P: Send + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch<P>> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     G: SyntaxServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,
     F: FileViewServicePort<Instruments = I>,
     Cells: Clone,
-    Q: BuffersServicePort,
-    BindBuffers: Fn(I, TomlScratch) -> Q + Send + Sync + 'static,
+    Q: BuffersServicePort<P>,
+    BindBuffers: Fn(I, WorkerScratch<P>) -> Q + Send + Sync + 'static,
     Constructors: Into<(
         Parser,
         Language,

@@ -1,6 +1,7 @@
 //! The `toml_parser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it,
 //! including all 733 pinned ABNF tree dumps in `tests/fixtures/standard/`.
 
+use super::constants::{SOFT_CAP_PARSER_STACK, SOFT_CAP_PARSER_TEXT_BYTES};
 use super::factory;
 use super::fixtures::walk;
 use crate::cases::{self, Case, CaseName, Expect, Word};
@@ -8,7 +9,6 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::factory as views;
 use crate::domain::file_view::interface::FileViewReadServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::ParserScratch;
 use crate::domain::file_view::types::{
     DecodedSlice, Decodings, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
 };
@@ -38,6 +38,7 @@ use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as _;
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
 use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as _;
 use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -644,8 +645,13 @@ impl<'f, V> FileViewReadServicePort<'f, PrefixLog> for ObservedReader<'_, 'f, Co
 where
     V: FileViewServicePort<Instruments = PrefixLog>,
 {
-    fn open(self, table: &'f FileColumns, request: &WalkRequest<'f>) -> TomlFile<'f> {
-        V::Reader::from((&self.worker.inner, self.scratch)).open(table, request)
+    fn open(
+        self,
+        table: &'f FileColumns,
+        decodings: &'f Decodings,
+        request: &WalkRequest<'f>,
+    ) -> TomlFile<'f> {
+        V::Reader::from((&self.worker.inner, self.scratch)).open(table, decodings, request)
     }
 }
 
@@ -658,7 +664,7 @@ fn parse_with(
     let adapter = factory::new(parser.clone(), recording, reader);
     let mut tree = ryo_provider_fixtures::trees(parser.clone()).empty();
     let sink = TreeRead::writer(&mut tree, Count::from(64_usize));
-    let mut scratch = ParserScratch::default();
+    let mut scratch = adapter.scratch();
     crate::outbound::syntax::fixtures::contract::read(
         &adapter,
         &mut *sink,
@@ -669,6 +675,41 @@ fn parse_with(
     let _finished = TreeRead::finished(sink).as_ref();
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
     tree
+}
+
+/// Oversized adapter-owned traversal stacks and scalar scratch shrink back after a read.
+fn check_adapter_buffer_caps() {
+    let adapter = factory::new(
+        QuietKit,
+        views::new(
+            QuietKit,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_provider_fixtures::cells(QuietKit),
+        ),
+        wiring::source(QuietKit),
+    );
+    let mut scratch = adapter.scratch();
+    scratch.adapter.open.reserve(SOFT_CAP_PARSER_STACK * 4);
+    scratch
+        .adapter
+        .digit_buf
+        .0
+        .push_str(&"1".repeat(SOFT_CAP_PARSER_TEXT_BYTES * 2));
+    scratch.adapter.decode_buf.0.push_str("kept");
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
+    let sink = TreeRead::writer(&mut tree, Count::from(64_usize));
+    crate::outbound::syntax::fixtures::contract::read(
+        &adapter,
+        &mut *sink,
+        &crate::outbound::syntax::fixtures::contract::request(b"a = 1.5\n"),
+        &mut scratch,
+    );
+    let _finished = TreeRead::finished(sink).as_ref();
+    assert_eq!(scratch.adapter.open, []);
+    assert!(scratch.adapter.open.capacity() <= SOFT_CAP_PARSER_STACK);
+    assert_eq!(scratch.adapter.decode_buf.0, "");
+    assert_eq!(scratch.adapter.digit_buf.0, "");
+    assert!(scratch.adapter.digit_buf.0.capacity() <= SOFT_CAP_PARSER_TEXT_BYTES);
 }
 
 /// The recursion limit applies to nested values. A flat key can have more parts.
@@ -719,6 +760,7 @@ fn check_depth_boundaries() {
 
 #[test]
 fn succeeds() {
+    check_adapter_buffer_caps();
     check_depth_boundaries();
     check_source_reader();
     crate::outbound::syntax::fixtures::contract::check(&contracts::build_syntax(

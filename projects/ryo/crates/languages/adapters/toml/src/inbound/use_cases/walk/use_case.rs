@@ -4,7 +4,7 @@ use super::readers::fills::interface::FillsServicePort;
 use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::{FileViewReadServicePort as _, FileViewServicePort};
-use crate::domain::file_view::types::{ParserScratch, TomlFile, TomlScratch};
+use crate::domain::file_view::types::{ParserScratch, TomlFile, TomlScratch, WorkerScratch};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::model::interface::ModelServicePort;
 use crate::domain::model::types::TomlModel;
@@ -97,7 +97,7 @@ impl<P> WalkProviderService<P> {
     }
 }
 
-impl<S, I, L, R, F, M, G, B, Q> WalkProviderServicePort
+impl<S, I, L, R, F, M, G, B, Q, P> WalkProviderServicePort
     for WalkProviderService<WalkPorts<S, I, L, R, F, M, G, B>>
 where
     R: FillsServicePort<I>,
@@ -105,19 +105,22 @@ where
     M: ModelServicePort + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     G: SyntaxServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
-    Q: BuffersServicePort,
-    B: Fn(I, TomlScratch) -> Q + Send + Sync + 'static,
+    P: Send + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch<P>>,
+    Q: BuffersServicePort<P>,
+    B: Fn(I, WorkerScratch<P>) -> Q + Send + Sync + 'static,
     I: Instruments,
 {
     type Scratch = Q;
     fn parser_scratch(&self) -> Self::Scratch {
         (self.ports.buffers)(
             self.ports.instruments.clone(),
-            TomlScratch {
+            WorkerScratch {
+                view: TomlScratch {
+                    model: TomlModel::default(),
+                    line_starts: Vec::new(),
+                },
                 parser: self.ports.syntax.scratch(),
-                model: TomlModel::default(),
-                line_starts: Vec::new(),
             },
         )
     }
@@ -274,7 +277,7 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, R, F, M, G, B, Q, V, Tree> WalkUseCase
+impl<S, I, L, R, F, M, G, B, Q, P, V, Tree> WalkUseCase
     for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, R, F, M, G, B>>, V>
 where
     Tree: TreeRead,
@@ -283,9 +286,10 @@ where
     M: ModelServicePort + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     G: SyntaxServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
-    Q: BuffersServicePort,
-    B: Fn(I, TomlScratch) -> Q + Send + Sync + 'static,
+    P: Send + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch<P>>,
+    Q: BuffersServicePort<P>,
+    B: Fn(I, WorkerScratch<P>) -> Q + Send + Sync + 'static,
     I: Instruments,
     V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, R, F, M, G, B>>>,
 {
@@ -310,8 +314,11 @@ where
                     .ports
                     .instruments
                     .span(PointName::from(TomlPoint::WalkFinished));
-                F::Reader::from((&provider.ports.views, scratch))
-                    .open(tree.finished().as_ref(), &request)
+                F::Reader::from((&provider.ports.views, &mut scratch.view)).open(
+                    tree.finished().as_ref(),
+                    &scratch.parser.decodings,
+                    &request,
+                )
             };
             let finished_tree = file.syntax.table;
             self.visit.visit(ParsedFile {
@@ -321,7 +328,7 @@ where
             });
         }
         // Release the document after the final fill, before the reader trims oversized buffers.
-        provider.ports.model.clear(&mut scratch.model);
+        provider.ports.model.clear(&mut scratch.view.model);
         Ok(())
     }
 }
@@ -360,13 +367,14 @@ macro_rules! absent {
     };
 }
 
-impl<S, I, L, R, F, M, G, B, Q> FillersServicePort
+impl<S, I, L, R, F, M, G, B, Q, P> FillersServicePort
     for WalkProviderService<WalkPorts<S, I, L, R, F, M, G, B>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
-    Q: BuffersServicePort,
-    B: Fn(I, TomlScratch) -> Q + Send + Sync + 'static,
+    P: Send + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch<P>>,
+    Q: BuffersServicePort<P>,
+    B: Fn(I, WorkerScratch<P>) -> Q + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     G: SyntaxServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,

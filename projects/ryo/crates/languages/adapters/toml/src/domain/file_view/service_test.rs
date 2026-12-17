@@ -157,7 +157,6 @@ where
     service.record(&mut state, start, end, DecodedSlice(decoded_text));
     assert_eq!(state, expected);
     assert_eq!(state.places.get(&bounds), Some(&range));
-    scratch.parser.decodings = state;
     let request = WalkRequest {
         source: ByteSlice::from(raw.as_bytes()),
         file: FileId::from(2_u32),
@@ -166,7 +165,7 @@ where
     };
     assert_eq!(
         V::Reader::from((service, &mut scratch))
-            .open(TreeRead::finished(sink).as_ref(), &request)
+            .open(TreeRead::finished(sink).as_ref(), &state, &request)
             .syntax
             .file,
         FileId::from(2_u32)
@@ -175,7 +174,7 @@ where
         table: tree.as_ref(),
         text: request.source,
         file: request.file,
-        decodings: &scratch.parser.decodings,
+        decodings: &state,
     };
     let root = Position::from(0_u32);
     let token = Position::from(1_u32);

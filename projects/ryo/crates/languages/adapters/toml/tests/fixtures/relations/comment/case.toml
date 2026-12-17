@@ -13,7 +13,7 @@ roles = ["expected"]
 sha256 = "624bc34e16bfe27a725583ffe707c6286db770f3c272cb2275e52b04e8c8000e"
 
 [components]
-"toml.events" = "src/outbound/syntax/adapters/toml_parser/writer.rs"
+"toml.events" = "src/outbound/syntax/adapters/toml_parser/adapter.rs"
 "walk.comment" = "src/inbound/use_cases/walk/readers/fills/service.rs"
 "syntax.read" = "src/outbound/syntax/adapters/toml_parser/adapter.rs"
 "walk.syntax" = "src/inbound/use_cases/walk/use_case.rs"
@@ -37,7 +37,7 @@ calls = 1
 counts = {}
 
 [entry_clocks]
-"toml.events" = "ryo_toml::outbound::syntax::adapters::toml_parser::writer::TomlWriter.parse_events"
+"toml.events" = "ryo_toml::outbound::syntax::adapters::toml_parser::adapter::SyntaxTomlParserReader.parse_events"
 "walk.comment" = "ryo_toml::inbound::use_cases::walk::readers::fills::service::comment"
 "syntax.read" = "ryo_toml::outbound::syntax::adapters::toml_parser::adapter::SyntaxTomlParserAdapter.read"
 "walk.syntax" = "toml.walk.syntax"
@@ -85,7 +85,7 @@ counts = {}
 
 [[points]]
 operation = "toml.events"
-point = "ryo_toml::outbound::syntax::adapters::toml_parser::writer::TomlWriter.parse_events"
+point = "ryo_toml::outbound::syntax::adapters::toml_parser::adapter::SyntaxTomlParserReader.parse_events"
 calls = 1
 counts = {}
 

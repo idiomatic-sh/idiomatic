@@ -2,7 +2,7 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::ParserScratch;
+use crate::domain::file_view::types::Decodings;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
@@ -64,10 +64,10 @@ pub(crate) fn read<I, S>(
     parser: &S,
     writer: &mut impl TreeRead,
     request: &WalkRequest<'_>,
-    scratch: &mut ParserScratch,
+    scratch: &mut S::Scratch,
 ) where
     I: Instruments,
-    S: SyntaxReadServicePort<I, Scratch = ParserScratch>,
+    S: SyntaxReadServicePort<I>,
 {
     S::Reader::from((parser, writer, scratch))
         .read(request)
@@ -81,18 +81,14 @@ pub(crate) fn read<I, S>(
 /// Panics if `the syntax reader` returns `Err`.
 #[must_use = "returns the finished FileColumns produced by the syntax adapter"]
 pub(crate) fn tree_of(
-    adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
+    adapter: &impl SyntaxReadServicePort<QuietKit>,
     text: &[u8],
 ) -> impl TreeRead {
     let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT);
     let writer = TreeRead::writer(&mut tree, kind_count);
-    read(
-        adapter,
-        writer,
-        &request(text),
-        &mut ParserScratch::default(),
-    );
+    let mut scratch = adapter.scratch();
+    read(adapter, writer, &request(text), &mut scratch);
     let _finished = TreeRead::finished(writer).as_ref();
     tree
 }
@@ -122,7 +118,7 @@ fn well_formed(tree: &FileColumns) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch: AsRef<Decodings>>) {
     cases::run(CASES, Word::Succeeds, |text| {
         Ok(well_formed(tree_of(adapter, text.as_bytes()).as_ref()))
     });
@@ -139,7 +135,7 @@ pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = Par
 /// Every element of the tree the adapter reads `source` into, in preorder: its kind and the text it spans.
 #[must_use = "returns preorder (kind, slice) pairs for the syntax adapter's tree"]
 pub(crate) fn elements_of(
-    adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
+    adapter: &impl SyntaxReadServicePort<QuietKit>,
     source: &str,
 ) -> Vec<(Kind, String)> {
     let tree = tree_of(adapter, source.as_bytes());
@@ -164,9 +160,9 @@ pub(crate) fn elements_of(
 }
 
 /// A malformed file between two assignments must not inherit decoded values or diagnostics.
-fn check_reuse(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
+fn check_reuse(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch: AsRef<Decodings>>) {
     let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
-    let mut scratch = ParserScratch::default();
+    let mut scratch = adapter.scratch();
     let assignment = [
         (Kind::Node(Node::Toml), 0, 0, 5),
         (Kind::Node(Node::Keyval), 0, 0, 5),
@@ -232,10 +228,8 @@ fn check_reuse(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserSc
             assert_eq!(u32::from(Element::from((table, at)).span.start), start);
             assert_eq!(u32::from(Element::from((table, at)).span.end), end);
         }
-        assert_eq!(scratch.decodings.text.0, decoded);
-        assert_eq!(
-            scratch.decodings.places.len(),
-            usize::from(!decoded.is_empty())
-        );
+        let decodings = scratch.as_ref();
+        assert_eq!(decodings.text.0, decoded);
+        assert_eq!(decodings.places.len(), usize::from(!decoded.is_empty()));
     }
 }

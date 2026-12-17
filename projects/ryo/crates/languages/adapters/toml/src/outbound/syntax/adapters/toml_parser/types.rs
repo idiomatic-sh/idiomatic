@@ -1,6 +1,8 @@
 //! The types of the `toml_parser` adapter: plain data, public fields and derives, with no constructor and no inherent impl.
 
+use crate::domain::syntax::types::Kind;
 use ryo_language::Count;
+use ryo_language::Offset;
 use toml_parser::decoder::{Encoding, ScalarKind};
 use toml_parser::parser::EventKind;
 
@@ -77,4 +79,51 @@ pub(super) struct ParsedEvents {
     pub readable: Count,
     /// What the library said is wrong with the document.
     pub reports: Vec<ParseReport>,
+}
+
+/// White space or text the parser could not read, met after a part of a key, written once the key goes on or is closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HeldSpace {
+    /// What it is.
+    pub(crate) kind: Kind,
+    /// Where it starts.
+    pub(crate) start: Offset,
+    /// Where it ends.
+    pub(crate) end: Offset,
+}
+
+/// Reusable text buffer for decoding tokens and scalars.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DecodeBuffer(pub(crate) String);
+
+/// Reusable text buffer for formatting scalar digits without separators.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DigitBuffer(pub(crate) String);
+
+/// Reusable `toml_parser`-specific traversal stacks and scalar scratch retained by the adapter across files.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TomlParserBuffers {
+    /// Open constructs tracked while consuming parser events and emitting tree nodes.
+    pub(crate) open: Vec<Kind>,
+    /// Trivia held after a key part until the key continues or closes.
+    pub(crate) held: Vec<HeldSpace>,
+    /// Reusable text buffer for decoding tokens and scalars.
+    pub(crate) decode_buf: DecodeBuffer,
+    /// Reusable text buffer for formatting float digits without separators.
+    pub(crate) digit_buf: DigitBuffer,
+}
+
+/// Per-visit scalar cursors threaded through one event pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct WriteCursor {
+    /// Where the last written token ends.
+    pub end: Offset,
+    /// Whether a header is being read, so a key opens no key-value.
+    pub reading: TableReadPhase,
+    /// An empty token that waits for the next one.
+    pub empty: Option<HeldSpace>,
+    /// How many arrays and inline tables are open.
+    pub depth: Count,
+    /// How many the parser was told not to open, whose closing it still gives.
+    pub refused: Count,
 }

@@ -5,7 +5,6 @@ mod constants;
 pub(crate) mod factory;
 mod schemas;
 mod types;
-mod writer;
 
 #[cfg(test)]
 mod adapter_test;
