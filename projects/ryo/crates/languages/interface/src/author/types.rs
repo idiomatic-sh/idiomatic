@@ -241,3 +241,14 @@ impl_from_pair!(FixedWord, u32);
 /// Fixed word spellings declared by a language's vocabulary.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FixedNames(pub Vec<NameText<'static>>);
+
+/// Whether a file's syntax or lexical stream remained complete.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SyntaxCompleteness {
+    /// No diagnostic compromised completeness.
+    #[default]
+    Complete,
+    /// At least one diagnostic indicates missing or recovered syntax.
+    Incomplete,
+}
+

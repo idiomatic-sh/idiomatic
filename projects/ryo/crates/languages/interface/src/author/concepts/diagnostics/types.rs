@@ -3,16 +3,6 @@
 use ryo_table::table::types::Offset;
 use ryo_tree::tree_read::types::{DiagnosticCode, DiagnosticPhase, TreeImpact};
 
-/// Whether a file's syntax or lexical stream remained complete.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum SyntaxCompleteness {
-    /// No diagnostic compromised completeness.
-    #[default]
-    Complete,
-    /// At least one diagnostic indicates missing or recovered syntax.
-    Incomplete,
-}
-
 /// Concatenated UTF-8 buffer storing retained diagnostic messages.
 #[derive(Debug, Default)]
 pub(crate) struct DiagnosticBuffer(pub String);
