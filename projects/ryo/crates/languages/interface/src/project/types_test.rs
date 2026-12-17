@@ -84,6 +84,7 @@ fn link_and_document_policies_resolve_the_selected_path() {
 #[test]
 fn flow_reparse_uses_the_valid_utf8_prefix() {
     let roles = FlowRoles {
+        terms: crate::author::types_test::fixture_terms::new(Off),
         flow_words: crate::author::concepts::flow::factory::new(Off),
         keys: crate::author::concepts::keys::factory::new(Off),
         flow_source: crate::author::concepts::source_trees::factory::new(
