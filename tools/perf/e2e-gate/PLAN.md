@@ -90,7 +90,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 **Incremental tool releases · 2026-12-17**
 
-- The [Ryo 0.2.4 release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-ryo-v0.2.4) published and the checksum-verified Linux ARM binary is installed. Two macOS jobs were canceled. [TM 0.1.10 release PR #1135](https://github.com/idiomatic-sh/idiomatic/pull/1135) merged. The [release jobs](https://github.com/idiomatic-sh/idiomatic/actions/runs/49968862777) started. Verify publication, install the released binary and update stack pins before using it for migration checks. Keep using published tools. Verification covers Linux ARM only. No macOS result is claimed.
+- The [Ryo 0.2.4 release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-ryo-v0.2.4) published and the checksum-verified Linux ARM binary is installed. Both macOS archives are present in the release. [TM 0.1.10](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.10) published after [all eight target builds passed](https://github.com/idiomatic-sh/idiomatic/actions/runs/49968862777). Verified the release checksum and installed the Linux ARM binary at both executable paths. Updated all nine TM consumer manifests and the Ryo installer pin. Installation was verified only on Linux ARM.
+
+**Kernel component selection · 2026-12-17**
+
+- [Table #1137](https://github.com/idiomatic-sh/idiomatic/pull/1137) at `61b409ded` cleared four focused findings with no suppressions. Both reviews confirmed the file loan uses the worker recorder. The caller names the associated file session through its generic lookup type. [Linux CI](https://github.com/idiomatic-sh/idiomatic/pull/1137/checks) failed on Tree's old postings calls and Store's old worker API. Migrate each caller in its own PR.
+- [Symbols #1138](https://github.com/idiomatic-sh/idiomatic/pull/1138) at `b3842500f` cleared four focused findings with no suppressions. Strict Clippy, 75 tests, five documentation tests and 24 capture audits passed locally. Opus and Neon identified split history selection and resubmission of old segments. The selected lookup now owns publication. The branch exchange tests check both directions and a compile-fail test rejects resubmission. CI is separate.
+- Tree cleared six focused findings with no suppressions. Both reviews prompted a single posting owner and writer-side invalidation. The regression populates and checks all four caches across two files. Integration checks are pending.
+- RyoQL at `7e89d4f4c` locally cleared 287 findings with no suppressions. Strict Clippy, 182 tests, one documentation test and 161 replay audits passed. Both reviews identified additional checks for import consistency and positive grammar examples. Review resolution and integration remain open.
 
 **Incremental checks after edits · 2026-12-16**
 
@@ -98,7 +105,7 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 - [TM #1133](https://github.com/idiomatic-sh/idiomatic/pull/1133) reuses complete reports across filters and tracks each template target’s inputs after an edit. All 95 core and 49 values tests passed locally. Opus reviewed both patches.
 - Local diagnostic builds retained all 150 Rust sources in the reduced reproduction. A reference added in a sibling file removed an unused-function finding on the selected file. Removing the reference restored it. Full and scoped reports matched fresh results.
 - A one-file edit on the reduced fixture analyzed one source and reran 58 of 153 cross-file rules. The separate count and pairing pass ran all three queries. Other source reads still occur for cross-file results. These are engine counters from a local diagnostic build.
-- [TM CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49923635435) passed on 7c7837d95. [Ryo CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49922658356) passed on retry. The [0.2.4 release](https://github.com/idiomatic-sh/idiomatic/actions/runs/49950306634) started from the verified tag. Publication and stack verification are pending. Keep the migration on the published tools until both releases are verified.
+- [TM CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49923635435) passed on 7c7837d95. [Ryo CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49922658356) passed on retry. The [0.2.4 release](https://github.com/idiomatic-sh/idiomatic/actions/runs/49950306634) started from the verified tag. Both releases are published. The root TM check and 40 installer tests passed locally. The crate checks below use the version pinned when they ran.
 
 **Scoped checks and replay call resolution · 2026-12-16**
 
