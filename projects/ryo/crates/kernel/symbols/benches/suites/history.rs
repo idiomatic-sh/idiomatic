@@ -6,10 +6,9 @@ use divan::Bencher;
 use instrumentation::Off;
 use ryo_replay::{Counterexample, OracleChecks, RecordingKit};
 use ryo_symbols::history::interface::HistoryServicePort;
-use ryo_symbols::history::types::{HistoryPart, WriterLine};
+use ryo_symbols::history::types::HistoryPart;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::{FragmentHistory, SpellingHash, TextBytes, VisibleSlots};
-use ryo_symbols::probe::interface::ProbeServicePort as _;
 use std::collections::HashSet;
 use std::hint;
 use std::sync::Arc;
@@ -345,13 +344,8 @@ struct ObservedHistory<H> {
 impl<H: HistoryServicePort> HistoryServicePort for ObservedHistory<H> {
     type Instruments = H::Instruments;
 
-    fn publish_history(
-        &self,
-        prior: &FragmentHistory,
-        part: HistoryPart<'_>,
-        line: WriterLine,
-    ) -> FragmentHistory {
-        let history = self.inner.publish_history(prior, part, line);
+    fn publish_history(&self, part: HistoryPart<'_>) -> FragmentHistory {
+        let history = self.inner.publish_history(part);
         self.published.store(true, Ordering::Relaxed);
         history
     }
@@ -373,14 +367,13 @@ impl<H: HistoryServicePort> HistoryServicePort for ObservedHistory<H> {
 
 /// Advancing the branch must move its newest ordinary spelling into history.
 fn verify_child(parent: &FrozenDictionary, newest: &Call) -> Result<(), ReplayError> {
-    let observed = ObservedHistory {
+    let history = ObservedHistory {
         inner: ryo_symbols::history::factory::new(Off),
         published: Arc::default(),
         found: Arc::default(),
         expected: newest.expected,
     };
-    let lookup = ryo_symbols::lookup::factory::new(Off, observed);
-    let history = lookup.history().clone();
+    let lookup = ryo_symbols::lookup::factory::new(Off, history.clone());
     let symbols = ryo_symbols::factory::new(Off, lookup);
     let mut child = symbols.layer(parent);
     let text = TextBytes::from(newest.spelling.as_ref());

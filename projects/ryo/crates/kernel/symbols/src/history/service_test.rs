@@ -445,12 +445,20 @@ fn check(service: &impl HistoryServicePort) {
     let prior = LookupFragmentHistory::default();
     assert_eq!(
         service
-            .publish_history(&prior, HistoryPart(tail), WriterLine::Continue)
+            .publish_history(HistoryPart {
+                prior: &prior,
+                tail,
+                line: WriterLine::Continue
+            })
             .members
             .ceiling,
         VisibleSlots(1 << 32)
     );
-    let history = service.publish_history(&prior, HistoryPart(tail), WriterLine::Fork);
+    let history = service.publish_history(HistoryPart {
+        prior: &prior,
+        tail,
+        line: WriterLine::Fork,
+    });
     assert_eq!(TextBytes::from(&history[TextId::from(0)]), old);
     let mut entries = HistoryParts::from(&history).flatten();
     assert_eq!(entries.next(), Some((TextId::from(0), old)));
@@ -479,11 +487,15 @@ fn the_first_indexed_publication_restores_segment_only_membership() {
         let mut words = symbols.layer(&base);
         let slot = symbols.intern(&mut words, id.to_le_bytes().as_slice().into());
         assert_eq!(slot, id.into());
-        let part = HistoryPart(words.own.as_ref().expect("new spelling block"));
+        let part = HistoryPart {
+            prior: &history,
+            tail: words.own.as_ref().expect("new spelling block"),
+            line: WriterLine::Fork,
+        };
         history = if id == 19 {
-            index.publish_history(&history, part, WriterLine::Fork)
+            index.publish_history(part)
         } else {
-            (&history, part).into()
+            part.into()
         };
         base = symbols.freeze(words);
     }

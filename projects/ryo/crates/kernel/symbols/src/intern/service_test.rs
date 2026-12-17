@@ -2,9 +2,11 @@
 use super::types::{
     DictionaryBytes, DictionaryRestoreFault, DictionarySnapshot, ReadPrefix, SlotEndOffset,
 };
+use crate::history::types::HistoryPart;
 use crate::intern::interface::InternServicePort;
 use crate::intern::types::Dictionary;
 use crate::lookup::interface::LookupServicePort;
+use crate::lookup::types::FragmentHistory;
 use crate::lookup::types::{
     BodyMatch, DictionaryView, FrozenDictionary, SlotBounds, SpellingHash, SymbolSnapshot,
     TextBytes, TextCount, TextId, TextLookup,
@@ -818,9 +820,8 @@ impl<L: LookupServicePort> LookupServicePort for RecheckingReader<L> {
 }
 
 impl<L: LookupServicePort + ProbeServicePort> ProbeServicePort for RecheckingReader<L> {
-    type History = L::History;
-    fn history(&self) -> &Self::History {
-        self.inner.history()
+    fn publish_history(&self, part: HistoryPart<'_>) -> FragmentHistory {
+        self.inner.publish_history(part)
     }
 
     fn probe(

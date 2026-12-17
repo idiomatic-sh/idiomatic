@@ -1,7 +1,7 @@
 //! Sibling branches retain separate membership at reused IDs.
 use instrumentation::Off;
 use ryo_symbols::history::interface::HistoryServicePort;
-use ryo_symbols::history::types::{HistoryPart, HistoryParts, WriterLine};
+use ryo_symbols::history::types::{HistoryPart, HistoryParts};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::{
     FragmentHistory, FrozenDictionary, SpellingHash, TextBytes, TextLookup, VisibleSlots,
@@ -23,13 +23,8 @@ struct LinearHistory;
 
 impl HistoryServicePort for LinearHistory {
     type Instruments = Off;
-    fn publish_history(
-        &self,
-        prior: &FragmentHistory,
-        part: HistoryPart<'_>,
-        _: WriterLine,
-    ) -> FragmentHistory {
-        (prior, part).into()
+    fn publish_history(&self, part: HistoryPart<'_>) -> FragmentHistory {
+        part.into()
     }
     fn historical_find(
         &self,

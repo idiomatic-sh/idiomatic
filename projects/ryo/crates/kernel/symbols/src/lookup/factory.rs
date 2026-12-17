@@ -5,10 +5,9 @@ use crate::history::interface::HistoryServicePort;
 use crate::probe::interface::ProbeServicePort;
 use instrumentation::Instruments;
 /// Construct this operation with the instruments and collaborators selected by the caller.
-pub fn new<I, H>(kit: I, history: H) -> impl LookupServicePort + ProbeServicePort<History = H>
+pub fn new<I>(kit: I, history: impl HistoryServicePort) -> impl LookupServicePort + ProbeServicePort
 where
     I: Instruments,
-    H: HistoryServicePort,
 {
     LookupService::new(kit, history)
 }

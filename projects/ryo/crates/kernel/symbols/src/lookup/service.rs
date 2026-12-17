@@ -7,7 +7,9 @@ use super::types::{
     VisibleSlots,
 };
 use crate::history::interface::HistoryServicePort;
+use crate::history::types::HistoryPart;
 use crate::intern::types::{Dictionary, DictionaryPoint, ReadPrefix};
+use crate::lookup::types::FragmentHistory;
 use crate::probe::interface::ProbeServicePort;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::hash::BuildHasher as _;
@@ -63,7 +65,7 @@ impl<I: Instruments, H: HistoryServicePort> LookupService<I, H> {
             } => self
                 .find_frozen(seed, text, hash)
                 .or_else(|| {
-                    match self.history().historical_find(
+                    match self.history.historical_find(
                         history,
                         text,
                         hash,
@@ -276,9 +278,8 @@ fn find_slot(words: &SymbolSlots, text: TextBytes<'_>, hash: SpellingHash) -> Op
 }
 
 impl<I: Instruments, H: HistoryServicePort> ProbeServicePort for LookupService<I, H> {
-    type History = H;
-    fn history(&self) -> &Self::History {
-        &self.history
+    fn publish_history(&self, part: HistoryPart<'_>) -> FragmentHistory {
+        self.history.publish_history(part)
     }
 
     /// Probe the read prefix and write suffix using one fingerprint.

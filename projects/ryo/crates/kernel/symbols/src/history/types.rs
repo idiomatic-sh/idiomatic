@@ -33,7 +33,7 @@ pub(crate) struct VisibleRecord<'a> {
 
 /// Whether a snapshot continues its parent's writer family or forks a sibling.
 #[derive(Copy, Clone, Debug)]
-pub enum WriterLine {
+pub(crate) enum WriterLine {
     /// The first child may keep filling unused cells of its family.
     Continue,
     /// A sibling must publish into its own page family.
@@ -41,8 +41,15 @@ pub enum WriterLine {
 }
 
 /// Loan of a sealed spelling block. Publishing can retain the block without copying its bytes.
-#[derive(Clone, Copy, Debug)]
-pub struct HistoryPart<'a>(pub(crate) &'a Arc<SymbolSlots>);
+#[derive(Debug)]
+pub struct HistoryPart<'a> {
+    /// The dictionary branch to which these slots belong.
+    pub(crate) prior: &'a FragmentHistory,
+    /// The unique next block supplied by that branch's writer.
+    pub(crate) tail: &'a Arc<SymbolSlots>,
+    /// Whether this publication continues or forks the page directory.
+    pub(crate) line: WriterLine,
+}
 
 /// Borrowed segments from newest to oldest, without walking membership pages.
 #[derive(Debug)]
@@ -57,7 +64,7 @@ pub struct HistoryParts<'a> {
 #[derive(Debug)]
 pub struct HistoryEntries<'a> {
     /// Bytes and ID origin shared by every slot in this block.
-    pub(super) part: HistoryPart<'a>,
+    pub(super) part: &'a SymbolSlots,
     /// Current bucket in the block's local index.
     pub(super) slots: HistorySlots<'a>,
 }

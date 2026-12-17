@@ -4,7 +4,6 @@ use super::types::{
     Dictionary, DictionaryBytes, DictionaryPoint, DictionaryRestoreFault, DictionarySnapshot,
     ReadPrefix, SlotEndOffset, SlotOperation,
 };
-use crate::history::interface::HistoryServicePort as _;
 use crate::history::types::{HistoryPart, WriterLine};
 use crate::lookup::types::PublishedView;
 use crate::probe::interface::ProbeServicePort;
@@ -110,18 +109,20 @@ impl<I: Instruments, L: LookupServicePort + ProbeServicePort> InternService<I, L
                         } else {
                             WriterLine::Fork
                         };
-                        self.lookup
-                            .history()
-                            .publish_history(history, HistoryPart(tail), line)
+                        self.lookup.publish_history(HistoryPart {
+                            prior: history,
+                            tail,
+                            line,
+                        })
                     }
                     TailPublication::Shared(sealed) => {
                         let mut writer = None;
                         let indexed = sealed.get_or_init(|| {
-                            let mut indexed = self.lookup.history().publish_history(
-                                history,
-                                HistoryPart(tail),
-                                WriterLine::Continue,
-                            );
+                            let mut indexed = self.lookup.publish_history(HistoryPart {
+                                prior: history,
+                                tail,
+                                line: WriterLine::Continue,
+                            });
                             // Only the child that indexed the packed tail can append to its pages.
                             writer = indexed.family.take();
                             Box::new(indexed)
