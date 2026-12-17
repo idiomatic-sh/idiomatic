@@ -13,7 +13,7 @@ use ryo_table::table::types::ColumnName;
 
 /// Cost-isolation bitmask keeping expensive native columns (such as `Elements.text`) in separate widening groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct CostBucket(pub u8);
+pub(super) struct CostBucket(pub u8);
 
 /// Index into the `rules` slice passed to `build_logical_plan`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -34,7 +34,7 @@ pub struct RuleStepKey {
 
 /// One projected `(output_name, source_column)` pair in authored projection order.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct ProjectedPair {
+pub(super) struct ProjectedPair {
     /// Output column name emitted by the `Select`.
     pub output: ColumnName,
     /// Underlying column name read from the base relation.
@@ -43,11 +43,11 @@ pub struct ProjectedPair {
 
 /// Ordered projection signature distinguishing two scans over the same filtered base.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct ProjectionSignature(pub Vec<ProjectedPair>);
+pub(super) struct ProjectionSignature(pub Vec<ProjectedPair>);
 
 /// Native tree form and physical column ordinal resolved for one logical base column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TreeColumnInfo {
+pub(super) struct TreeColumnInfo {
     /// Native tree traversal form.
     pub form: TreeForm,
     /// Physical column ordinal in that tree form.
@@ -65,7 +65,7 @@ pub struct WidenedRuleMeta {
 
 /// Grouping key identifying a family of single-source filtered base scans eligible for widening.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct WidenGroupKey {
+pub(super) struct WidenGroupKey {
     /// Resolved base relation input (`OwnedInput::Tree` or `OwnedInput::Catalog`).
     pub base: OwnedInput,
     /// Alpha-normalized (`$0`) and predicate-canonicalized filter condition.
@@ -85,7 +85,7 @@ pub enum WidenReuse {
 
 /// One candidate base scan step discovered during pre-merge analysis.
 #[derive(Clone, Debug)]
-pub struct WidenCandidate {
+pub(super) struct WidenCandidate {
     /// Rule index in the `rules` slice passed to `build_logical_plan`.
     pub rule_index: RuleIndex,
     /// Local step number of the `Select` inside that rule's `PlannedRule.steps`.

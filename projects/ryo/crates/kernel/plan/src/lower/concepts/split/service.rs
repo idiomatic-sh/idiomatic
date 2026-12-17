@@ -1,7 +1,6 @@
 //! Per-rule step splitting and reachability counting.
 use super::interface::SplitServicePort;
 use crate::expansion::concepts::state::interface::StateServicePort;
-use crate::expansion::concepts::state::types::StepRemap;
 use crate::expansion::types::BaseUses;
 use crate::expansion::types::PlanEmit;
 use crate::expansion::types::RuleEmit;
@@ -152,9 +151,7 @@ impl<I: Instruments, State: StateServicePort> SplitServicePort for SplitService<
             let Some(call) = all_calls.get(old_idx) else {
                 continue;
             };
-            let new_step = self
-                .state
-                .append_shared(&mut shared, call, StepRemap::Compact(&map));
+            let new_step = self.state.append_shared(&mut shared, call, &map);
             if let Some(slot) = map.get_mut(old_idx) {
                 *slot = new_step;
             }

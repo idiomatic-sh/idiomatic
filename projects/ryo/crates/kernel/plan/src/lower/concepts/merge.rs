@@ -4,6 +4,6 @@ pub mod factory;
 mod service;
 #[cfg(test)]
 mod service_test;
-pub mod types;
+mod types;
 
 pub mod interface;

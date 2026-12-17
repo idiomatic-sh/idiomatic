@@ -1,4 +1,4 @@
-//! Private sub-concepts implementing `lower`.
+//! Caller-selected collaborators for `lower`.
 
 pub mod bases;
 pub mod canonical;

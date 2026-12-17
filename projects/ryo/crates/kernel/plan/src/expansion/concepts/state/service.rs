@@ -44,18 +44,11 @@ impl<I: Instruments> StateService<I> {
 impl<I: Instruments> StateServicePort for StateService<I> {
     fn remap_call(&self, call: &OperatorCall, mapping: StepRemap<'_>) -> OperatorCall {
         let map = |src: StepNumber| match mapping {
-            StepRemap::Compact(numbers) => numbers
-                .get(usize::from(src))
-                .copied()
-                .unwrap_or_else(|| StepNumber::from(0_usize)),
             StepRemap::Erased => StepNumber::from(0_usize),
-            StepRemap::Rebuilt(numbers) => {
-                let resolved = numbers.get(usize::from(src)).copied();
-                debug_assert!(
-                    resolved.is_some(),
-                    "topologically validated step input must already be remapped"
-                );
-                resolved.unwrap_or(src)
+            StepRemap::Compact(numbers) | StepRemap::Rebuilt(numbers) => {
+                let mapped = numbers.get(usize::from(src)).copied();
+                assert!(mapped.is_some(), "missing ordinal for step input {src:?}");
+                mapped.unwrap_or(src)
             }
         };
 
@@ -167,9 +160,9 @@ impl<I: Instruments> StateServicePort for StateService<I> {
         &self,
         shared: &mut SharedSteps,
         call: &OperatorCall,
-        mapping: StepRemap<'_>,
+        mapping: &[StepNumber],
     ) -> StepNumber {
-        let mapped = self.remap_call(call, mapping);
+        let mapped = self.remap_call(call, StepRemap::Compact(mapping));
         self.intern_shared(shared, mapped)
     }
 

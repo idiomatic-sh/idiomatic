@@ -24,7 +24,7 @@ use std::collections::HashMap;
 
 /// Crate-internal storage behind [`Steps`].
 #[derive(Clone, Debug)]
-pub struct StepsInner {
+pub(crate) struct StepsInner {
     /// Typed operator calls in step order.
     pub calls: Vec<OperatorCall>,
     /// Direct consumer steps for each step.
@@ -129,14 +129,26 @@ pub struct ExpandedPack {
 }
 
 /// Hash-consed step interning index shared by expansion, splitting, and logical merging.
+/// The state service updates the dense ordinals and their hash buckets together.
+///
+/// ```
+/// use ryo_plan::expansion::types::SharedSteps;
+/// let index = SharedSteps::default();
+/// ```
+///
+/// ```compile_fail,E0616
+/// use ryo_plan::expansion::types::SharedSteps;
+/// let mut index = SharedSteps::default();
+/// index.steps.clear();
+/// ```
 #[derive(Debug, Default)]
 pub struct SharedSteps {
     /// Interned operator calls in dense step order.
-    pub steps: Vec<OperatorCall>,
+    pub(crate) steps: Vec<OperatorCall>,
     /// Hash table mapping call hash to dense step ordinal.
-    pub numbers: HashTable<InternedStep>,
+    pub(crate) numbers: HashTable<InternedStep>,
     /// Hasher used for call fingerprinting.
-    pub hasher: DefaultHashBuilder,
+    pub(crate) hasher: DefaultHashBuilder,
 }
 
 /// Fingerprint of an interned [`OperatorCall`].
@@ -145,7 +157,7 @@ pub struct StepHash(pub u64);
 
 /// One bucket entry in [`SharedSteps`].
 #[derive(Clone, Copy, Debug)]
-pub struct InternedStep {
+pub(crate) struct InternedStep {
     /// Hash of the interned [`OperatorCall`].
     pub hash: StepHash,
     /// Dense ordinal of the interned step.
@@ -242,7 +254,7 @@ pub struct Emitted(pub StepNumber);
 pub struct BaseUses(pub StepNumber);
 /// A shape-preserving update to one step and its input edges.
 #[derive(Debug)]
-pub struct StepReplacement {
+pub(crate) struct StepReplacement {
     /// Position in the current graph.
     pub step: StepNumber,
     /// Rewritten operation.

@@ -18,17 +18,24 @@ use ryo_table::table::schema::Shape;
 /// Scope helpers, view extractors, and hash-consed step appending for pack expansion.
 pub trait StateServicePort: Send + Sync {
     /// Remap every input [`StepNumber`] inside an [`OperatorCall`].
+    ///
+    /// # Panics
+    /// Panics if a compact or rebuilt mapping omits a referenced input.
     fn remap_call(&self, call: &OperatorCall, mapping: StepRemap<'_>) -> OperatorCall;
 
     /// Hash-cons `call` into `shared`, returning its dense [`StepNumber`].
     fn intern_shared(&self, shared: &mut SharedSteps, call: OperatorCall) -> StepNumber;
 
     /// Intern one call into [`SharedSteps`] after remapping its input step ordinals.
+    /// The mapping is indexed by the original step number and contains compacted ordinals.
+    ///
+    /// # Panics
+    /// Panics if the mapping omits a referenced input.
     fn append_shared(
         &self,
         shared: &mut SharedSteps,
         call: &OperatorCall,
-        mapping: StepRemap<'_>,
+        mapping: &[StepNumber],
     ) -> StepNumber;
 
     /// Build an import alias -> module id map from a document's imports.

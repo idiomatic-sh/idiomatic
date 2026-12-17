@@ -135,29 +135,29 @@ pub struct ResolvedRelation {
 #[derive(Debug)]
 pub struct PackExpander<'a> {
     /// Accumulated steps and metadata.
-    pub steps: Steps,
+    pub(crate) steps: Steps,
     /// Hash-consing index over `steps.calls`.
-    pub numbers: HashTable<InternedStep>,
+    pub(crate) numbers: HashTable<InternedStep>,
     /// Hasher for step interning.
-    pub hasher: DefaultHashBuilder,
+    pub(crate) hasher: DefaultHashBuilder,
     /// Declared relations indexed by `RelationInput`.
-    pub relations: Vec<PlanRelation>,
+    pub(crate) relations: Vec<PlanRelation>,
     /// Relation lookup index by name.
-    pub relation_index: HashMap<RelationName, RelationInput>,
+    pub(crate) relation_index: HashMap<RelationName, RelationInput>,
     /// Parsed fragments for this pack.
-    pub fragments: &'a BTreeMap<QuerySourceId, FragmentProgram>,
+    pub(crate) fragments: &'a BTreeMap<QuerySourceId, FragmentProgram>,
     /// Memoized fragment instantiations.
-    pub instances: HashMap<FragmentInstance, StepNumber>,
+    pub(crate) instances: HashMap<FragmentInstance, StepNumber>,
     /// Recorded producer observation outputs.
-    pub observed: HashMap<ObservedOutputKey, StepNumber>,
+    pub(crate) observed: HashMap<ObservedOutputKey, StepNumber>,
     /// Whether deferred observer pass has opened recorded observations.
-    pub observations_open: ObservationVisibility,
+    pub(crate) observations_open: ObservationVisibility,
     /// Hosted relations for the load.
-    pub hosted: &'a [HostedRelation],
+    pub(crate) hosted: &'a [HostedRelation],
     /// Declared non-catalog relations.
-    pub declared: &'a [DeclaredShape],
+    pub(crate) declared: &'a [DeclaredShape],
     /// Direct bound observations (used in `judge`).
-    pub bound_observations: &'a [BoundObservationInput],
+    pub(crate) bound_observations: &'a [BoundObservationInput],
 }
 
 /// Outcome of classifying a step binding that is not in local scope.

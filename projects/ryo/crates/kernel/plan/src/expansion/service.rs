@@ -133,6 +133,10 @@ impl Extend<StepReplacement> for Steps {
         for StepReplacement { step, call, inputs } in iter {
             let inner = self.as_mut();
             let place = usize::from(step);
+            assert!(
+                place < inner.calls.len() && place < inner.inputs.len(),
+                "cannot replace missing step {step:?}"
+            );
             let Some(slot) = inner.calls.get_mut(place) else {
                 continue;
             };

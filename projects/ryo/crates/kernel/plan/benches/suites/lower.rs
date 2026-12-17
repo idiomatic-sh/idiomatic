@@ -9,7 +9,7 @@ use crate::suites::typing;
 use divan::Bencher;
 use instrumentation::Instruments;
 use instrumentation::Off;
-use ryo_operators::prepare::types::OwnedLogicalProgram;
+use ryo_operators::prepare::types::{LogicalProgram, OwnedLogicalProgram};
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::expansion::types::Steps;
 use ryo_plan::lower::errors::PlanError;
@@ -173,7 +173,7 @@ where
     type Prepared = LogicalInput<L>;
     type Expected = LogicalExpected;
     type Output<'a>
-        = StepNodes
+        = Result<StepNodes, ReplayError>
     where
         Self::Prepared: 'a;
 
@@ -186,42 +186,55 @@ where
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let logical = state.service.logical(&state.plan, &state.worker_rules);
-        StepNodes::from(logical)
+        let lists = LogicalInputs::from(&logical);
+        let program = state.service.program(&logical, &lists);
+        if program == LogicalProgram::default() {
+            return Err(ReplayError::new("missing logical program for corpus rules"));
+        }
+        Ok(StepNodes::from(logical))
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        let mut unique_nodes: BTreeSet<PlanNodeId> = BTreeSet::new();
-        let mut mapped_steps = 0_usize;
-        let bindings = actual.as_ref();
-        if bindings.len() != expected.step_counts.len() {
+        match actual {
+            Ok(nodes) => verify_bindings(expected, &nodes, checks),
+            Err(error) => checks.check("logical-merged-nodes", Err(error)),
+        }
+    }
+}
+
+/// Compare every binding's merged nodes against the captured counts.
+fn verify_bindings(expected: &LogicalExpected, actual: &StepNodes, checks: &mut OracleChecks) {
+    let mut unique_nodes: BTreeSet<PlanNodeId> = BTreeSet::new();
+    let mut mapped_steps = 0_usize;
+    let bindings = actual.as_ref();
+    if bindings.len() != expected.step_counts.len() {
+        checks.check(
+            "logical-merged-nodes",
+            Err(ReplayError::new("unexpected worker binding count")),
+        );
+        return;
+    }
+    for (binding_index, &steps) in expected.step_counts.iter().enumerate() {
+        let binding = BindingNumber(Count::from(binding_index));
+        let Some(mapped) = bindings.get(&binding).filter(|nodes| nodes.len() == steps) else {
             checks.check(
                 "logical-merged-nodes",
-                Err(ReplayError::new("unexpected worker binding count")),
+                Err(ReplayError::new("missing or incomplete binding")),
             );
             return;
-        }
-        for (binding_index, &steps) in expected.step_counts.iter().enumerate() {
-            let binding = BindingNumber(Count::from(binding_index));
-            let Some(mapped) = bindings.get(&binding).filter(|nodes| nodes.len() == steps) else {
-                checks.check(
-                    "logical-merged-nodes",
-                    Err(ReplayError::new("missing or incomplete binding")),
-                );
-                return;
-            };
-            unique_nodes.extend(mapped.iter().copied());
-            mapped_steps += mapped.len();
-        }
-        let found = vec![format!(
-            "LOGICAL\trules={}\tnodes={}\tmapped_steps={mapped_steps}",
-            expected.step_counts.len(),
-            unique_nodes.len(),
-        )];
-        builder::matches_rows(checks, "logical-merged-nodes", &expected.rows, &found);
+        };
+        unique_nodes.extend(mapped.iter().copied());
+        mapped_steps += mapped.len();
     }
+    let found = vec![format!(
+        "LOGICAL\trules={}\tnodes={}\tmapped_steps={mapped_steps}",
+        expected.step_counts.len(),
+        unique_nodes.len(),
+    )];
+    builder::matches_rows(checks, "logical-merged-nodes", &expected.rows, &found);
 }
 
 /// Select the complete judgment or a single production entry inside it.
@@ -677,15 +690,13 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for WorkerMergeR
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        <LogicalReplay<ComponentKit> as ReplayCase<ComponentKit, L>>::run(state)
+        StepNodes::from(state.service.logical(&state.plan, &state.worker_rules))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        <LogicalReplay<ComponentKit> as ReplayCase<ComponentKit, L>>::verify(
-            expected, actual, checks,
-        );
+        verify_bindings(expected, &actual, checks);
     }
 }
 

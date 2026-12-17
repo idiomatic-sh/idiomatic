@@ -5,11 +5,11 @@ use ryo_table::table::schema::ColumnNumber;
 
 /// Bounded recursion depth when tracing a node column's file-local origin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OriginDepth(pub u32);
+pub(super) struct OriginDepth(pub u32);
 
 /// Active `(step, column)` entry tracked on the recursion stack to prevent cycles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OriginKey {
+pub(super) struct OriginKey {
     /// Step currently being traced.
     pub step: StepNumber,
     /// Column ordinal currently being traced.

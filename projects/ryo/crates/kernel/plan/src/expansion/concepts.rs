@@ -1,4 +1,4 @@
-//! Private sub-concepts implementing `expansion`.
+//! Caller-selected collaborators for `expansion`.
 
 pub mod fragment_statements;
 pub mod join;

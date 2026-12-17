@@ -1,9 +1,8 @@
 # idiomatic-sh-ryo-plan
 
-This crate validates checked RyoQL queries and turns rules into execution plans.
-Use `factory::new` to assemble a checker with the chosen relation catalog,
-statement sessions and instrumentation. The catalog supplies matching
-descriptions and terms.
+This crate validates checked RyoQL queries and turns rules into execution plans. Use `factory::new` for typing and `lower::factory::new` with `LowerParts` and `LowerStages` for planning. When merging rules, build `LogicalInputs::from(&prepared)` from the result of `logical` and pass both references to `program`.
+
+## Usage example
 
 ```rust
 use instrumentation::Off;
@@ -24,13 +23,3 @@ fn validate(
     checker.check(query)
 }
 ```
-
-For lowering, select the workers in [`lower::types::LowerParts`] and
-[`lower::interface::LowerStages`] and pass both to [`lower::factory::new`].
-The [`lower::interface::LowerServicePort`] contract covers lowering a load,
-judging a single query and merging worker rules.
-
-To prepare a merged program, keep the result of `logical` alive while the
-program borrows it. Build `LogicalInputs::from(&prepared)` and pass both
-references to `program`. After that borrow ends, `StepNodes::from(prepared)`
-extracts the mapping from each binding's original steps to their merged nodes.

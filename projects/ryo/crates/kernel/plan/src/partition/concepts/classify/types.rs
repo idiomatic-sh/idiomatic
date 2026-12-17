@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 /// Whether a step mixes file-local inputs with source-independent literal relations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LiteralMix {
+pub(super) enum LiteralMix {
     /// Combines file-local inputs with constant literal inputs.
     LocalWithLiterals,
     /// Does not qualify as a local-plus-literals combination.
@@ -27,7 +27,7 @@ pub enum LocalClassCandidate {
 
 /// Shared classification state for `classify_step`.
 #[derive(Debug)]
-pub struct ClassifyContext<'a> {
+pub(super) struct ClassifyContext<'a> {
     /// Expanded step table.
     pub steps: &'a Steps,
     /// Anchoring mode.

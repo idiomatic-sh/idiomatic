@@ -19,7 +19,7 @@ use ryo_table::table::types::Count;
 
 /// `CatalogServicePort` metadata needed to resolve a catalog base relation into a logical input.
 #[derive(Debug)]
-pub struct CatalogBaseInfo {
+pub(super) struct CatalogBaseInfo {
     /// Slot index in the caller's catalog set.
     pub slot: Count,
     /// Native tree reading or filled form.
@@ -137,7 +137,7 @@ pub struct ResolvedWorkerBase {
 
 /// Outcome of resolving a worker base before catalog metadata lookup.
 #[derive(Debug)]
-pub enum WorkerBaseLookup {
+pub(super) enum WorkerBaseLookup {
     /// Non-catalog or supplied base already fully resolved.
     Resolved(ResolvedWorkerBase),
     /// Built-in catalog relation requiring metadata lookup.

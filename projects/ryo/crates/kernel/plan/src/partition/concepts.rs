@@ -1,4 +1,4 @@
-//! Private sub-concepts implementing `partition`.
+//! Caller-selected collaborators for `partition`.
 
 pub mod anchors;
 pub mod classify;

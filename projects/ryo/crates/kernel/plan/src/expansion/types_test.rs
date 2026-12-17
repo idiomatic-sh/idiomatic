@@ -154,7 +154,7 @@ fn shared_steps_hash_cons_and_remap_inputs() {
     ordinals[10] = first;
     let mapping = StepRemap::Compact(&ordinals);
     let remapped = state.remap_call(&raw_union, mapping);
-    let merged_one = state.append_shared(&mut shared, &raw_union, mapping);
+    let merged_one = state.append_shared(&mut shared, &raw_union, &ordinals);
     let merged_two = state.intern_shared(&mut shared, remapped);
     assert_eq!(
         merged_one, merged_two,
@@ -165,4 +165,53 @@ fn shared_steps_hash_cons_and_remap_inputs() {
         3,
         "hash-consing should retain three distinct steps"
     );
+}
+
+fn union_with_unmapped_input() -> OperatorCall {
+    OperatorCall::Union(UnionArguments {
+        left: StepNumber::from(0_usize),
+        right: StepNumber::from(1_usize),
+        extra: Vec::new(),
+    })
+}
+
+#[test]
+#[should_panic(expected = "missing ordinal for step input")]
+fn compact_remap_rejects_missing_inputs_before_interning() {
+    let mut shared = SharedSteps::default();
+    let state = factory::new(Off);
+    let first = state.intern_shared(&mut shared, OperatorCall::Base(RelationInput::from(0_u32)));
+    let _ordinal = state.append_shared(&mut shared, &union_with_unmapped_input(), &[first]);
+}
+
+#[test]
+#[should_panic(expected = "missing ordinal for step input")]
+fn rebuilt_remap_rejects_missing_predecessors() {
+    let _call = factory::new(Off).remap_call(
+        &union_with_unmapped_input(),
+        StepRemap::Rebuilt(&[StepNumber::from(0_usize)]),
+    );
+}
+
+#[test]
+fn erased_remap_strips_step_identity_only_for_comparison() {
+    let erased = factory::new(Off).remap_call(&union_with_unmapped_input(), StepRemap::Erased);
+    assert_eq!(
+        erased,
+        OperatorCall::Union(UnionArguments {
+            left: StepNumber::from(0_usize),
+            right: StepNumber::from(0_usize),
+            extra: Vec::new(),
+        })
+    );
+}
+
+#[test]
+#[should_panic(expected = "cannot replace missing step")]
+fn rewrite_rejects_missing_step() {
+    empty_steps().extend([StepReplacement {
+        step: StepNumber::from(0_usize),
+        call: OperatorCall::Base(RelationInput::from(0_u32)),
+        inputs: StepInputs(Vec::new()),
+    }]);
 }

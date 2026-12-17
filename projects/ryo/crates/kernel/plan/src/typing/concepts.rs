@@ -1,4 +1,4 @@
-//! Private sub-concepts implementing `typing`.
+//! Caller-selected collaborators for `typing`.
 
 pub mod calls;
 pub mod checks;
