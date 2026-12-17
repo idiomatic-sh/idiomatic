@@ -32,7 +32,7 @@ let public-traits = select l."tid" as "tid", l."trait_name" as "trait_name", l."
 let iface-traits-raw = antijoin(left=public-traits, right=test-only, left-on=["tid"], right-on=["id"]);
 let iface-traits-pkg = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file", r."pkg" as "pkg" from iface-traits-raw as l join src-files as r on l."file" = r."file";
 let benched-iface-traits = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg" from iface-traits-pkg as l join benched-pkgs as r on l."pkg" = r."pkg";
-let svc-impls = select * from tree-nodes where kind = "impl" and glob_any(file, "{**/src/**/service.rs,src/**/service.rs,**/src/service.rs,src/service.rs,**/src/**/use_case.rs,src/**/use_case.rs,**/src/use_case.rs,src/use_case.rs,**/src/**/collections/*/*/item.rs,src/**/collections/*/*/item.rs,**/src/collections/*/*/item.rs,src/collections/*/*/item.rs}");
+let svc-impls = select * from tree-nodes where kind = "impl" and glob_any(file, "{**/src/**/service.rs,src/**/service.rs,**/src/**/service/**/*.rs,src/**/service/**/*.rs,**/src/service.rs,src/service.rs,**/src/**/use_case.rs,src/**/use_case.rs,**/src/use_case.rs,src/use_case.rs,**/src/**/collections/*/*/item.rs,src/**/collections/*/*/item.rs,**/src/collections/*/*/item.rs,src/collections/*/*/item.rs}");
 let for-kws = select * from tree-tokens where kind = "for-kw";
 let impl-for = select l."parent" as "id", l."ordinal" as "for_ord" from "syntax-child" as l join for-kws as r on l."child" = r."id";
 let svc-trait-impls = select l."id" as "impl_id", l."file" as "file", r."for_ord" as "for_ord" from svc-impls as l join impl-for as r on l."id" = r."id";
@@ -832,3 +832,21 @@ then.findings = [
   { path = "src/second/interface.rs", line = 1 },
   { path = "src/sink/interface.rs", line = 3 },
 ]
+
+[[scenarios]]
+id = "private-operation-groups"
+scenario = "Follow a benchmark through a service's private operation group. A disconnected operation still needs a caller."
+given.files.'src/ledger/interface.rs' = 'pub trait LedgerServicePort { fn run(&self); fn unused(&self); }'
+given.files.'src/ledger/service.rs' = 'mod posting; struct LedgerService;'
+given.files.'src/ledger/service/posting.rs' = '''
+use super::LedgerService;
+use crate::ledger::interface::LedgerServicePort;
+impl LedgerServicePort for LedgerService {
+    fn run(&self) { self.save(); }
+    fn unused(&self) {}
+}
+'''
+given.files.'src/store/interface.rs' = 'pub trait StoreServicePort { fn save(&self); }'
+given.files.'src/store/service.rs' = 'impl StoreServicePort for LedgerService { fn save(&self) {} }'
+given.files.'benches/performance.rs' = 'fn run(service: LedgerService) { service.run(); }'
+then.findings = [{ path = "src/ledger/interface.rs", line = 1 }]
