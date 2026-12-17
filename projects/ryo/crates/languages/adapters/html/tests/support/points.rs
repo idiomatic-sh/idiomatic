@@ -303,11 +303,12 @@ fn check_writer_rounds() -> Result<(), String> {
     Ok(())
 }
 
-/// Only the relative document base has a path requiring repository resolution.
+/// Only a relative document base needs path resolution during base selection.
+/// The URL attributes on both local bases also resolve when emitting links.
 fn assert_base_resolution(events: &[Event]) {
-    const BASE: &str = "ryo_html::domain::bases::service::BaseReader.based";
+    const BASE: &str = "ryo_html::domain::bases::service::BasesService.based";
     const RESOLVE: &str =
-        "ryo_language::author::concepts::targets::service::TargetResolutionService.resolve_target";
+        "ryo_language::author::concepts::targets::service::TargetsService.resolve_target";
     let seen = events
         .iter()
         .filter(|event| {
@@ -329,10 +330,16 @@ fn assert_base_resolution(events: &[Event]) {
             Event::Enter(RESOLVE),
             Event::Leave(RESOLVE, 0),
             Event::Leave(BASE, 0),
+            // The relative href is itself a reference in the DOM.
+            Event::Enter(RESOLVE),
+            Event::Leave(RESOLVE, 0),
             Event::Enter(BASE),
             Event::Leave(BASE, 0),
+            // A fragment refers to the current document and selects no new base.
+            Event::Enter(RESOLVE),
+            Event::Leave(RESOLVE, 0),
         ],
-        "the linked walk must lend its kit exactly once while resolving the relative base"
+        "one nested base resolution and two local references on the selected recorder"
     );
 }
 
@@ -340,7 +347,7 @@ fn assert_base_resolution(events: &[Event]) {
 struct Batches<'a> {
     /// Relations paired with their writer points.
     writers: [(Relation, &'static str); 4],
-    /// Expected row counts for the three writers.
+    /// Expected row counts for the four writers.
     expected: [usize; 4],
     /// Source text supplied to the parser.
     source: &'a str,

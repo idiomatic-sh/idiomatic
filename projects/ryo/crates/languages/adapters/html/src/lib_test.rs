@@ -6,6 +6,7 @@ use crate::fixtures::contract::{QuietKit, Shape};
 use crate::fixtures::contracts;
 use crate::types::HtmlPoint;
 use ryo_language::AbsenceCause;
+use std::cell::Cell;
 
 use ryo_language::PointName;
 use ryo_language::Relation;
@@ -32,6 +33,10 @@ use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
 
 /// A typed alternate registrar that retains the caller's storage and token policy.
 struct CaptureRegistrar<T, S> {
+    /// Storage requests observed during registration.
+    storage_requested: Cell<bool>,
+    /// Token policy requests observed during registration.
+    tokens_requested: Cell<bool>,
     /// File storage.
     trees: T,
     /// Policy for token spellings.
@@ -44,10 +49,12 @@ impl<
 {
     type Trees = T;
     fn trees(&self) -> &T {
+        assert!(!self.storage_requested.replace(true));
         &self.trees
     }
     type Table = S;
     fn symbol_table(&self) -> S {
+        assert!(!self.tokens_requested.replace(true));
         self.tokens.clone()
     }
 }
@@ -210,6 +217,8 @@ fn succeeds() {
 /// Register through a typed custom policy.
 fn registered() -> Result<&'static str, FixedNamesError> {
     let registrar = CaptureRegistrar {
+        storage_requested: Cell::new(false),
+        tokens_requested: Cell::new(false),
         tokens: ryo_language::author::concepts::token_words::factory::new(
             wiring::table(QuietKit),
             QuietKit,
@@ -245,6 +254,7 @@ fn registered() -> Result<&'static str, FixedNamesError> {
         ryo_provider_fixtures::description(QuietKit),
         &registrar,
     )?;
+    assert!(registrar.storage_requested.get() && registrar.tokens_requested.get());
     Ok(if name.as_ref().identity.name.as_ref() == "html" {
         "html"
     } else {

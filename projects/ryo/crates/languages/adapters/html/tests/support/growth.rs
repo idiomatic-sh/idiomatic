@@ -4,7 +4,7 @@ use super::contract;
 use super::contract::QuietKit;
 use super::tables_fake::CheckFile;
 use super::tables_fake::ColumnSink;
-use ryo_language::CatalogServicePort as _;
+use ryo_language::CatalogServicePort;
 use ryo_language::FileId;
 use ryo_language::FileSummary;
 use ryo_language::Relation;
@@ -51,7 +51,8 @@ fn walk_all_rows(
     source: &str,
 ) -> Result<(usize, BTreeMap<Relation, usize>), String> {
     let walk = linked.as_ref().walk.as_ref();
-    let answered: Vec<Relation> = ryo_provider_fixtures::catalog(QuietKit)
+    let catalog = ryo_provider_fixtures::catalog(QuietKit);
+    let answered: Vec<Relation> = catalog
         .all()
         .iter()
         .copied()
@@ -89,6 +90,7 @@ fn walk_all_rows(
         visit,
         &mut symbols,
         Growth {
+            catalog: &catalog,
             elements: &mut elements,
             per_relation: &mut per_relation,
             answered: &answered,
@@ -140,7 +142,9 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
 }
 
 /// Inspect one file with the selected worker's bound facts.
-struct Growth<'a> {
+struct Growth<'a, C> {
+    /// Fixed catalog for all relation widths.
+    catalog: &'a C,
     /// Number of tree elements delivered.
     elements: &'a mut usize,
     /// Rows emitted for each catalog relation.
@@ -150,7 +154,7 @@ struct Growth<'a> {
     /// Reusable column buffers for this series of fills.
     sink: &'a mut ColumnSink,
 }
-impl CheckFile for Growth<'_> {
+impl<C: CatalogServicePort> CheckFile for Growth<'_, C> {
     fn inspect(
         self,
         file: NumberedFile<'_>,
@@ -158,6 +162,7 @@ impl CheckFile for Growth<'_> {
         facts: &mut impl FileFactsServicePort,
     ) {
         let Self {
+            catalog,
             elements,
             per_relation,
             answered,
@@ -167,8 +172,7 @@ impl CheckFile for Growth<'_> {
         *elements = usize::from(FileSummary::from(file.tree).elements);
         for &rel in answered {
             sink.recycle();
-            let demand =
-                contract::all_columns(ryo_provider_fixtures::catalog(QuietKit).kinds(rel).len());
+            let demand = contract::all_columns(catalog.kinds(rel).len());
             let answer = super::tables_fake::fill(facts, rel, &demand, file.fact_words, sink);
             assert!(
                 !matches!(answer, FactAnswer::Refused(_)),

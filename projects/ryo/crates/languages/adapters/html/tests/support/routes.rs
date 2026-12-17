@@ -522,7 +522,7 @@ where
         reader,
         visit,
         symbols,
-        Sample {
+        InspectFile {
             sample,
             env,
             counts,
@@ -721,7 +721,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
 }
 
 /// Validate the decoded rows and tree in the same file session.
-struct Sample<'a> {
+struct InspectFile<'a> {
     /// Pinned input and declared reference output.
     sample: &'a FrozenSampleInput<'a>,
     /// Name tables of the selected worker.
@@ -733,7 +733,7 @@ struct Sample<'a> {
     /// Original source and path.
     walk_req: WalkRequest<'a>,
 }
-impl CheckFile for Sample<'_> {
+impl CheckFile for InspectFile<'_> {
     fn inspect(
         self,
         mut file: NumberedFile<'_>,

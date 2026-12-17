@@ -65,7 +65,7 @@ impl<I: Instruments, T: Targets, B: Targets> BasesServicePort for BasesService<I
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
-            stringify!(BaseReader.based)
+            stringify!(BasesService.based)
         )));
         let base = match href {
             None => Base::Absent,

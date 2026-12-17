@@ -12,7 +12,7 @@ pub(crate) struct TextBuffer(pub String);
 /// Reusable scratch buffers kept from file to file by a worker's walk.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct HtmlScratch {
-    /// Adapter-owned parser state, empty for SWC.
+    /// The syntax adapter's stateless parser token.
     pub parser: (),
     /// Reusable line-start offsets buffer for `source_location`.
     pub line_starts: Vec<Offset>,

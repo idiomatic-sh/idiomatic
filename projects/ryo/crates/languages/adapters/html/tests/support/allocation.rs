@@ -12,7 +12,7 @@ use super::tables_fake::CheckFile;
 use super::tables_fake::ColumnSink;
 use super::{contract, growth};
 use dhat::{HeapStats, Profiler};
-use ryo_language::CatalogServicePort as _;
+use ryo_language::CatalogServicePort;
 use ryo_language::CellWord;
 use ryo_language::Demand;
 use ryo_language::FileId;
@@ -166,12 +166,20 @@ impl TableFill for NonReusingSink {
     }
 }
 
+/// Policies selected before opening the allocation measurement window.
+struct Answers<C> {
+    /// Worker-independent access to catalog widths.
+    catalog: C,
+    /// Relations to fill.
+    relations: Vec<Relation>,
+}
 /// Collects all non-tree catalog relations answered by `linked`.
 fn non_tree_answered(
     linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
-) -> Vec<Relation> {
+) -> Answers<impl CatalogServicePort> {
     let walk = linked.as_ref().walk.as_ref();
-    ryo_provider_fixtures::catalog(QuietKit)
+    let catalog = ryo_provider_fixtures::catalog(QuietKit);
+    let relations = catalog
         .all()
         .iter()
         .copied()
@@ -185,13 +193,14 @@ fn non_tree_answered(
                         | Relation::SemanticChild
                 )
         })
-        .collect()
+        .collect();
+    Answers { catalog, relations }
 }
 
 /// Runs one file walk + full catalog fill reusing `reader`, `tree`, `symbols`, and `sink`.
 fn walk_and_fill<R>(
     reader: &mut R,
-    answered: &[Relation],
+    answered: &Answers<impl CatalogServicePort>,
 
     symbols: &mut Symbols,
     sink: &mut ColumnSink,
@@ -507,7 +516,7 @@ fn a_second_files_fill_allocates_no_column(
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
 
-    for &rel in &answered {
+    for &rel in &answered.relations {
         let (warm, first, second) = if rel == Relation::SyntaxError {
             (syntax_err_warmup, syntax_err_first, syntax_err_second)
         } else {
@@ -828,15 +837,15 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
 }
 
 /// Inspect one file with the selected worker's bound facts.
-struct Batch<'a> {
+struct Batch<'a, C> {
     /// Catalog relations advertised by this worker.
-    answered: &'a [Relation],
+    answered: &'a Answers<C>,
     /// Reusable column buffers for this series of fills.
     sink: &'a mut ColumnSink,
     /// Total rows emitted across all requested relations.
     rows_written: &'a mut usize,
 }
-impl CheckFile for Batch<'_> {
+impl<C: CatalogServicePort> CheckFile for Batch<'_, C> {
     fn inspect(
         self,
         file: NumberedFile<'_>,
@@ -849,10 +858,9 @@ impl CheckFile for Batch<'_> {
             rows_written,
         } = self;
 
-        for &rel in answered {
+        for &rel in &answered.relations {
             sink.recycle();
-            let demand =
-                contract::all_columns(ryo_provider_fixtures::catalog(QuietKit).kinds(rel).len());
+            let demand = contract::all_columns(answered.catalog.kinds(rel).len());
             let answer = super::tables_fake::fill(facts, rel, &demand, file.fact_words, sink);
             assert!(
                 !matches!(answer, FactAnswer::Refused(_)),

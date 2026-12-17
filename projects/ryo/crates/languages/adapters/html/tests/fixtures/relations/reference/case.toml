@@ -38,11 +38,11 @@ counts = {}
 "rows.reference" = "ryo_html::domain::walked_values::service::WalkedValuesService.reference_rows"
 
 [entry_clocks]
-"bases.document" = "ryo_html::domain::bases::service::BaseReader.based"
+"bases.document" = "ryo_html::domain::bases::service::BasesService.based"
 
 [[points]]
 operation = "bases.document"
-point = "ryo_html::domain::bases::service::BaseReader.based"
+point = "ryo_html::domain::bases::service::BasesService.based"
 calls = 1
 counts = {}
 

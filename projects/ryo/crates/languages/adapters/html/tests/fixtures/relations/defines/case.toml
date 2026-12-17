@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "6e6bf85b9886710ee334cdc2d674713391d65eebbd0870e1ed291ea48c47e786"
 
 [components]
+"worker.reset-text" = "src/domain/buffers/service.rs"
 "rows.defines" = "src/domain/walked_values/service.rs"
 "fill.defines" = "src/domain/relations/collections/relations/defines/item.rs"
 
 [operations]
+"worker.reset-text" = 1
 "rows.defines" = 4
 "fill.defines" = 1
 
@@ -27,6 +29,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"worker.reset-text" = ["decoded-rows"]
 "rows.defines" = ["decoded-rows"]
 "fill.defines" = ["decoded-rows"]
 
@@ -64,3 +67,13 @@ operation = "fill.defines"
 point = "relations.cells.encode-row"
 calls = 3
 counts = {}
+
+[entry_clocks]
+"worker.reset-text" = "ryo_html::domain::buffers::service::BuffersService.reset_after_file"
+
+[[points]]
+operation = "worker.reset-text"
+point = "ryo_html::domain::buffers::service::BuffersService.reset_after_file"
+calls = 1
+# Defining the last nested section leaves its name "Child" in text storage before reset.
+counts = { remaining_line_offsets = 0, remaining_text_bytes = 0 }

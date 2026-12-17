@@ -329,6 +329,10 @@ fn parser_uses_the_selected_source_reader() {
     assert_eq!(kit.enters.load(Ordering::Relaxed), 0);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 0);
 
+    let reader = CountingKit {
+        selected: Some("language.source.prefix".into()),
+        ..CountingKit::default()
+    };
     let measured = super::factory::new(
         kit.clone(),
         crate::domain::bases::factory::new(
@@ -336,15 +340,17 @@ fn parser_uses_the_selected_source_reader() {
             ryo_language::author::concepts::targets::factory::new(QuietKit),
             ryo_language::author::concepts::targets::factory::new(kit.clone()),
         ),
-        wiring::source(kit.clone()),
+        wiring::source(reader.clone()),
     );
     let actual =
         crate::outbound::syntax::fixtures::contract::elements_of(&measured, kit.clone(), input)
             .expect("parse with measured source reader");
     tokens(&actual);
     assert_eq!(actual, baseline);
-    assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
-    assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
+    assert_eq!(reader.enters.load(Ordering::Relaxed), 1);
+    assert_eq!(reader.leaves.load(Ordering::Relaxed), 1);
+    assert_eq!(kit.enters.load(Ordering::Relaxed), 0);
+    assert_eq!(kit.leaves.load(Ordering::Relaxed), 0);
 }
 
 /// A caller-selected resolver that checks the document base before handling targets.

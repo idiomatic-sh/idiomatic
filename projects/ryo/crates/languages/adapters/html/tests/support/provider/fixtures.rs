@@ -20,15 +20,17 @@ pub(crate) trait Observe: NumberedReaderServicePort + Sized {
         symbols: &mut Symbols,
         callback: &mut impl FnMut(NumberedFile<'_>, &mut Symbols),
     ) -> Result<(), WalkError> {
-        let mut receiver = Observer(callback);
-        Self::Session::from((self, &mut receiver)).visit(request, symbols)
+        let mut receiver = Observer(Some(callback));
+        Self::Session::from((self, &mut receiver)).visit(request, symbols)?;
+        assert!(receiver.0.is_none(), "expected one HTML file delivery");
+        Ok(())
     }
 }
 impl<R: NumberedReaderServicePort> Observe for R {}
 /// Captures the callback for this visit.
-struct Observer<C>(C);
+struct Observer<C>(Option<C>);
 /// One invocation with active facts.
-struct Observing<'a, C>(&'a mut C);
+struct Observing<'a, C>(&'a mut Option<C>);
 impl<C: FnMut(NumberedFile<'_>, &mut Symbols)> NumberedConsumerServicePort for Observer<C> {
     type Session<'a, F: FileFactsServicePort + 'a>
         = Observing<'a, C>
@@ -42,6 +44,9 @@ impl<'a, C, F> From<(&'a mut Observer<C>, &'a mut F)> for Observing<'a, C> {
 }
 impl<C: FnMut(NumberedFile<'_>, &mut Symbols)> ConsumeServicePort for Observing<'_, C> {
     fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
-        self.0(file, symbols);
+        assert!(self.0.is_some(), "duplicate HTML file delivery");
+        if let Some(mut callback) = self.0.take() {
+            callback(file, symbols);
+        }
     }
 }

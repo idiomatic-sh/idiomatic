@@ -55,7 +55,9 @@ counts = {}
 [[points]]
 operation = "fill.prose"
 point = "tree.text.property"
-calls = 108
+# One traversal per run removes the second property pass through the title
+# (1), paragraph with an inline link (12), and paragraph containing code (3).
+calls = 92
 counts = {}
 
 [[points]]

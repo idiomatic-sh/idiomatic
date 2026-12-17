@@ -260,7 +260,7 @@ where
 enum Workload<'a, 'b> {
     /// Check scaling on generated sources.
     Growth(usize, &'a mut Duration),
-    /// Time one generated stylesheet.
+    /// Time one generated HTML document.
     Generated(Bencher<'a, 'b>, String),
     /// Time the supplied sources with Divan.
     Replay(Bencher<'a, 'b>, &'static [(&'static str, &'static str)]),

@@ -27,13 +27,17 @@ fn reset(service: &mut impl BuffersServicePort, size: usize) -> usize {
     let state = service.state();
     state.line_starts.resize(size, Offset::from(1_u32));
     state.text_scratch.0.push_str(&"word".repeat(size));
-    let capacity = state.text_scratch.0.capacity();
+    // Compare with the allocator's shrink_to result, which can exceed its requested size.
+    let mut lines = Vec::<Offset>::with_capacity(state.line_starts.capacity());
+    lines.shrink_to(4096);
+    let mut text = String::with_capacity(state.text_scratch.0.capacity());
+    text.shrink_to(16 * 1024);
     service.reset_after_file();
     let cleared = service.state();
     assert_eq!(cleared.line_starts, []);
-    assert!(cleared.line_starts.capacity() <= 4096);
+    assert_eq!(cleared.line_starts.capacity(), lines.capacity());
     assert_eq!(cleared.text_scratch.0, "");
-    assert_eq!(cleared.text_scratch.0.capacity(), capacity.min(16 * 1024));
+    assert_eq!(cleared.text_scratch.0.capacity(), text.capacity());
 
     cleared.line_starts.len()
 }
