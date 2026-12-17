@@ -1,7 +1,7 @@
 //! Compare native join answers and actual source reads on the original four-element file.
 #![cfg(test)]
 
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::prepare::types::PreparedNode;
 use crate::run::interface::RunServicePort;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -124,8 +124,7 @@ fn span_join_succeeds() -> Result<(), OperatorFault> {
             external: Cell::default(),
             supply: Supply::All,
         };
-        file_run::new(&mut work.worker, &mut input, &mut work.context)
-            .run(&work.plan, work.node)?;
+        work.worker.file()(&mut input, &mut work.context).run(&work.plan, work.node)?;
         let NodeTable::Materialized(rows) = work.worker.table(work.node) else {
             return Err(OperatorFault::NotRun);
         };

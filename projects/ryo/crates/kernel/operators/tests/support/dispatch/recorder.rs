@@ -19,7 +19,7 @@ use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::{Inputs, Work};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
-use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use ryo_operators::file_run::interface::FileSessionServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::scalar_bindings::interface::ScalarBindingsServicePort as _;
@@ -222,7 +222,7 @@ pub(crate) fn execute_with_driver_cursors(
     let mut input = Inputs::<_, true>::from(work.input);
     let mut context = work.context;
     let _old = PORTS.replace(Some(Vec::new()));
-    let result = file_run::new(&mut buffers, &mut input, &mut context).run(&work.plan, work.node);
+    let result = buffers.file()(&mut input, &mut context).run(&work.plan, work.node);
     let calls = PORTS.take().expect("started physical reader trace");
     result?;
     assert!(
@@ -334,5 +334,6 @@ where
             kit,
             ryo_operators::write_policy::factory::new,
         ),
+        crate::file_run::factory::new,
     )
 }

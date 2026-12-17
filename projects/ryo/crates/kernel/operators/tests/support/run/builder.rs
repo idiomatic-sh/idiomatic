@@ -48,7 +48,7 @@ use ryo_operators::compare::concepts::glob_matching::interface::GlobMatchingServ
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::file_resources::types::OpenFileBytes;
-use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use ryo_operators::file_run::interface::FileSessionServicePort as _;
 use ryo_operators::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::kernels::types::SelectionPolicies;
@@ -735,6 +735,7 @@ where
             kit.clone(),
             ryo_operators::write_policy::factory::new,
         ),
+        ops::file_run::factory::new,
     );
     with_driver(
         (
@@ -883,7 +884,7 @@ where
     D: RunServicePort<Store>,
     Words: InternServicePort,
 {
-    file_run::new(&mut work.worker, &mut work.input, &mut work.context).run(&work.plan, node)?;
+    work.worker.file()(&mut work.input, &mut work.context).run(&work.plan, node)?;
     Ok(work.worker.table(node))
 }
 

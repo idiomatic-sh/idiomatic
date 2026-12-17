@@ -12,7 +12,7 @@ use crate::compare::types::RowComparison;
 use crate::compare::types::Scalar;
 use crate::compare::types::SourceAlias;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::operands::types::CountMark;
 use crate::operands::types::ProbeMark;
@@ -99,8 +99,7 @@ fn shape(names: &[(&str, CellKind)]) -> Shape {
 fn stop(
     work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) -> StopAnswer {
-    file_run::new(&mut work.worker, &mut work.input, &mut work.context)
-        .stopped(&work.plan, work.node)
+    work.worker.file()(&mut work.input, &mut work.context).stopped(&work.plan, work.node)
 }
 
 #[test]
@@ -547,13 +546,11 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     .unwrap();
     // Both relations start unfilled, so both nodes cache `Proceed`.
     assert_eq!(
-        file_run::new(&mut work.worker, &mut work.input, &mut work.context)
-            .stopped(&work.plan, 0.into()),
+        work.worker.file()(&mut work.input, &mut work.context).stopped(&work.plan, 0.into()),
         StopAnswer::Proceed
     );
     assert_eq!(
-        file_run::new(&mut work.worker, &mut work.input, &mut work.context)
-            .stopped(&work.plan, 1.into()),
+        work.worker.file()(&mut work.input, &mut work.context).stopped(&work.plan, 1.into()),
         StopAnswer::Proceed
     );
     let epoch_before = work.worker.frame().scratch.known_epoch;
@@ -576,8 +573,7 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     );
     // Node 1 still hits its cached `Proceed`; a dependent consumer of relation 0 transitions to Empty.
     assert_eq!(
-        file_run::new(&mut work.worker, &mut work.input, &mut work.context)
-            .stopped(&work.plan, 1.into()),
+        work.worker.file()(&mut work.input, &mut work.context).stopped(&work.plan, 1.into()),
         StopAnswer::Proceed
     );
     // Re-checking node 0 after clearing its stored slot still sees relation 0's empty fill bit.
@@ -585,8 +581,7 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
         .frame_owner()
         .clear_temporary_subgraph(&[0.into()]);
     assert_eq!(
-        file_run::new(&mut work.worker, &mut work.input, &mut work.context)
-            .stopped(&work.plan, 0.into()),
+        work.worker.file()(&mut work.input, &mut work.context).stopped(&work.plan, 0.into()),
         StopAnswer::Empty
     );
 }

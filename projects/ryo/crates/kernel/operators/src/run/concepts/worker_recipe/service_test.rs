@@ -1,6 +1,6 @@
 //! Shared recipe checks use the worker and store selected by the caller.
 use super::interface::WorkerRecipeServicePort;
-use crate::file_run::interface::FileRunServicePort as _;
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;

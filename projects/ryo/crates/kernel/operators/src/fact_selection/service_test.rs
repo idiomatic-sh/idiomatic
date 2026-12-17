@@ -2,7 +2,7 @@
 use super::interface::FactSelectionServicePort;
 use crate::fact_reader::{interface::FactReaderServicePort, types::FactSource};
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::file_run::interface::FileRunServicePort as _;
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::{interface::FrameOwnerServicePort as _, types::FrameLoan};
 use crate::operator_catalog::{errors::OperatorFault, types::OperatorCall};
 use crate::plan_inputs::interface::PlanInputsServicePort;

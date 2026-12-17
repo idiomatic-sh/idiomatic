@@ -11,7 +11,7 @@ use divan::Bencher;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::FxHashSet;
 use ryo_operators as op;
-use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use ryo_operators::file_run::interface::FileSessionServicePort as _;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::run::interface::RunServicePort;
@@ -70,6 +70,7 @@ pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
                         Off,
                         ryo_operators::write_policy::factory::new,
                     ),
+                    ryo_operators::file_run::factory::new,
                 )));
             }
         });
@@ -87,7 +88,7 @@ pub(crate) fn run_as_of_excluding(bencher: Bencher<'_, '_>, size: u32) {
     );
     bencher.bench_local(|| {
         fixtures::checked(
-            file_run::new(&mut work.worker, &mut work.input, &mut work.context).as_of_excluding(
+            work.worker.file()(&mut work.input, &mut work.context).as_of_excluding(
                 &work.plan,
                 work.node,
                 &[1.into()],

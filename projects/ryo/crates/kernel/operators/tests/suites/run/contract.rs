@@ -29,7 +29,7 @@ use ops::{
 };
 use ryo_operators as ops;
 use ryo_operators::file_resources::types::CapturePath;
-use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use ryo_operators::file_run::interface::FileSessionServicePort as _;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
 use ryo_operators::kernels::types::SelectionPolicies;
 use ryo_operators::operator_catalog::concepts::operator_bindings;
@@ -797,20 +797,15 @@ fn selected_writer_and_predicate_drive_stop_evaluation() {
         scalar_selection::factory::new(Off),
     );
     assert_eq!(
-        file_run::new(
-            &mut control.worker,
-            &mut control.input,
-            &mut control.context
-        )
-        .stopped(&control.plan, control.node),
+        control.worker.file()(&mut control.input, &mut control.context)
+            .stopped(&control.plan, control.node),
         ops::stops::types::StopAnswer::Empty
     );
     let items = replacement(scalar_selection::factory::new(Off));
     let mut work = scalar_work(literal("aZ"), lower("z"), items.clone());
     let before = items.selections.load(Ordering::Relaxed);
     assert_eq!(
-        file_run::new(&mut work.worker, &mut work.input, &mut work.context)
-            .stopped(&work.plan, work.node),
+        work.worker.file()(&mut work.input, &mut work.context).stopped(&work.plan, work.node),
         ops::stops::types::StopAnswer::Proceed
     );
     assert!(items.selections.load(Ordering::Relaxed) > before);
@@ -928,8 +923,7 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
     let requests = Arc::clone(&items.1);
     let before = requests.load(Ordering::Relaxed);
     assert_eq!(
-        file_run::new(&mut file.worker, &mut file.input, &mut file.context)
-            .stopped(&file.plan, file.node),
+        file.worker.file()(&mut file.input, &mut file.context).stopped(&file.plan, file.node),
         ops::stops::types::StopAnswer::Proceed
     );
     assert!(
@@ -1043,19 +1037,14 @@ fn selected_evaluator_reaches_file_matching_stops_and_row_scans() {
     assert_eq!(table.rows_as_words().len(), 1);
     let mut file = evaluated_predicate(Function::StartsWith, literal("aZ"), lower("z"), native);
     assert_eq!(
-        file_run::new(&mut file.worker, &mut file.input, &mut file.context)
-            .stopped(&file.plan, file.node),
+        file.worker.file()(&mut file.input, &mut file.context).stopped(&file.plan, file.node),
         ops::stops::types::StopAnswer::Empty
     );
     let mut accepted =
         evaluated_predicate(Function::StartsWith, literal("aZ"), lower("z"), replacement);
     assert_eq!(
-        file_run::new(
-            &mut accepted.worker,
-            &mut accepted.input,
-            &mut accepted.context
-        )
-        .stopped(&accepted.plan, accepted.node),
+        accepted.worker.file()(&mut accepted.input, &mut accepted.context)
+            .stopped(&accepted.plan, accepted.node),
         ops::stops::types::StopAnswer::Proceed
     );
 }
@@ -1091,21 +1080,13 @@ fn worker_selection_changes_dynamic_prefix_to_glob_for_rows_and_files() {
     let mut glob_file =
         evaluated_predicate(Function::StartsWith, literal("aZ"), lower("a*"), mapped);
     assert_eq!(
-        file_run::new(
-            &mut ordinary_file.worker,
-            &mut ordinary_file.input,
-            &mut ordinary_file.context
-        )
-        .stopped(&ordinary_file.plan, ordinary_file.node),
+        ordinary_file.worker.file()(&mut ordinary_file.input, &mut ordinary_file.context)
+            .stopped(&ordinary_file.plan, ordinary_file.node),
         ops::stops::types::StopAnswer::Empty
     );
     assert_eq!(
-        file_run::new(
-            &mut glob_file.worker,
-            &mut glob_file.input,
-            &mut glob_file.context
-        )
-        .stopped(&glob_file.plan, glob_file.node),
+        glob_file.worker.file()(&mut glob_file.input, &mut glob_file.context)
+            .stopped(&glob_file.plan, glob_file.node),
         ops::stops::types::StopAnswer::Proceed
     );
 }

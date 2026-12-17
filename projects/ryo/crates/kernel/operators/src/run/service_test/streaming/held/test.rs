@@ -1,6 +1,7 @@
 //! Repeated readers use the same completed capture and preserve each file's split order.
 #![cfg(test)]
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
+use crate::run::interface::RunServicePort as _;
 use crate::test_streams::{node, relation};
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::Inputs;
@@ -135,8 +136,7 @@ fn restricted_right_tables_are_recycled_on_success_and_refusal() -> Result<(), O
         let mut worker = crate::test_dispatch::traced(&work.worker, Off);
         for warm in [false, true] {
             let _prior = PORTS.replace(Some(vec![]));
-            let result = file_run::new(&mut worker, &mut inputs, &mut work.context)
-                .run(&work.plan, work.node);
+            let result = worker.file()(&mut inputs, &mut work.context).run(&work.plan, work.node);
             let calls = PORTS.take().expect("started store trace");
             let public = if malformed {
                 assert_eq!(result, Err(OperatorFault::ShapeMismatch));
@@ -260,7 +260,7 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
     let mut inputs = Inputs::<_, true>::from(work.input);
     let mut worker = crate::test_dispatch::traced(&work.worker, Off);
     let _prior = PORTS.replace(Some(vec![]));
-    let run = file_run::new(&mut worker, &mut inputs, &mut work.context).run(&work.plan, work.node);
+    let run = worker.file()(&mut inputs, &mut work.context).run(&work.plan, work.node);
     let calls = PORTS.take().expect("nested physical trace");
     run?;
     let NodeTable::Materialized(out) = worker.table(work.node) else {

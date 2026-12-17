@@ -1,5 +1,5 @@
 //! Check the actual owner and worker lifetimes of the immutable graph.
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::prepare::concepts::prefix::schema::{PrefixCompiler, StepResult, Unions};
 use crate::prepare::concepts::prefix::types::{Lowering, PrefixFingerprint, SyntaxPrefixProgram};
 use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
@@ -162,9 +162,10 @@ fn graph_specific_shared_recipes() {
                     recorder.clone(),
                     crate::write_policy::factory::new,
                 ),
+                crate::file_run::factory::new,
             );
             for _file in 0_i32..2_i32 {
-                file_run::new(&mut worker, &mut work.input, &mut work.context)
+                worker.file()(&mut work.input, &mut work.context)
                     .run(&work.plan, work.node)
                     .unwrap();
                 let NodeTable::Materialized(result) = worker.table(work.node) else {

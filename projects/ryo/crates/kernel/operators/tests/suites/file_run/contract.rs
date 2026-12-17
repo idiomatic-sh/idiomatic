@@ -1,8 +1,9 @@
 //! A failed request and its retry must share the selected recorder and keep producer spans distinct.
 use crate::producer;
 use instrumentation::recording::Recorder;
-use ryo_operators::file_run::{factory, interface::FileRunServicePort as _};
+use ryo_operators::file_run::interface::FileSessionServicePort as _;
 use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::run::interface::RunServicePort as _;
 use ryo_operators::run::types::NodeTable;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 
@@ -11,7 +12,7 @@ fn root_records_failures_and_retries_without_recounting_nested_requests() {
     let kit = Recorder::default();
     let mut work = producer::projection(kit.clone(), 8, true);
     {
-        let mut file = factory::new(&mut work.worker, &mut work.input, &mut work.context);
+        let mut file = work.worker.file()(&mut work.input, &mut work.context);
         assert_eq!(
             file.run(&work.plan, u32::MAX.into()),
             Err(OperatorFault::NotRun)

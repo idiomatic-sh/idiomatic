@@ -1,6 +1,6 @@
 //! Compare the ordinary worker with an independent, always-proceeding stop policy.
 #![cfg(test)]
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::prepare::types::PreparedNode;
@@ -74,11 +74,11 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
                     Off,
                     crate::write_policy::factory::new,
                 ),
+                crate::file_run::factory::new,
             );
             // The bound lookup and policy survive a file boundary. Row buffers must reset.
             for pass in 0_u8..2 {
-                file_run::new(&mut driver, &mut other.input, &mut other.context)
-                    .run(&other.plan, other.node)?;
+                driver.file()(&mut other.input, &mut other.context).run(&other.plan, other.node)?;
                 let alternate = published(driver.table(other.node))?;
                 assert_eq!(
                     alternate, expected,
@@ -141,9 +141,9 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
                     Off,
                     crate::write_policy::factory::new,
                 ),
+                crate::file_run::factory::new,
             );
-            file_run::new(&mut driver, &mut work.input, &mut work.context)
-                .run(&work.plan, work.node)?;
+            driver.file()(&mut work.input, &mut work.context).run(&work.plan, work.node)?;
             assert_eq!(
                 published(driver.table(work.node))?,
                 Vec::<Vec<u64>>::new(),
@@ -302,13 +302,13 @@ fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
     // Keep the as-of result visible to the downstream project, exactly as the caller does.
     let scoped = {
         let buffers = &mut work.worker.restricted_frame();
-        file_run::new(buffers, &mut work.input, &mut work.context).as_of_excluding(
+        buffers.file()(&mut work.input, &mut work.context).as_of_excluding(
             &work.plan,
             0.into(),
             &[4.into()],
         )?;
         assert_eq!(published(buffers.table(0.into()))?, [[9, 91]]);
-        file_run::new(buffers, &mut work.input, &mut work.context).run(&work.plan, work.node)?;
+        buffers.file()(&mut work.input, &mut work.context).run(&work.plan, work.node)?;
         published(buffers.table(work.node))?
     };
     assert_eq!(scoped, [[91]]);
@@ -340,8 +340,8 @@ fn crossings_per_kernel_run() -> Result<(), OperatorFault> {
             let mut inputs = Inputs::<_, true>::from(work.input);
             for first in [true, false] {
                 let _previous = PORTS.replace(Some(Vec::new()));
-                let result = file_run::new(&mut buffers, &mut inputs, &mut work.context)
-                    .run(&work.plan, work.node);
+                let result =
+                    buffers.file()(&mut inputs, &mut work.context).run(&work.plan, work.node);
                 let crossings = PORTS.take().expect("started table-port trace");
                 result?;
                 let _rows = published(buffers.table(work.node))?;
@@ -409,7 +409,7 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
     let failure = std::panic::catch_unwind(AssertUnwindSafe(|| {
         {
             let buffers = &mut work.worker.restricted_frame();
-            file_run::new(buffers, &mut work.input, &mut work.context)
+            buffers.file()(&mut work.input, &mut work.context)
                 .run(&work.plan, work.node)
                 .unwrap();
             let NodeTable::Materialized(owned) = buffers.table(work.node) else {
@@ -439,7 +439,7 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
     );
     let next = {
         let buffers = &mut work.worker.restricted_frame();
-        file_run::new(buffers, &mut work.input, &mut work.context).run(&work.plan, work.node)?;
+        buffers.file()(&mut work.input, &mut work.context).run(&work.plan, work.node)?;
         buffers.table(work.node)
     };
     let NodeTable::Materialized(next) = next else {
@@ -548,8 +548,7 @@ fn seeded_projection() -> (
 fn stop(
     work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) -> StopAnswer {
-    file_run::new(&mut work.worker, &mut work.input, &mut work.context)
-        .stopped(&work.plan, work.node)
+    work.worker.file()(&mut work.input, &mut work.context).stopped(&work.plan, work.node)
 }
 
 /// A request-wide seed survives restriction. The caller's cached indirect

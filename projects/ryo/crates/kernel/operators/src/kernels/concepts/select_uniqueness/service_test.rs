@@ -175,6 +175,7 @@ fn work_from_prepared(
                 Off,
                 crate::write_policy::factory::new,
             ),
+            crate::file_run::factory::new,
         ),
         plan,
         input: Inputs {

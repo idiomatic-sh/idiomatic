@@ -1,6 +1,6 @@
 //! The host's actual token, number of reads, ordered rows and dictionary spellings.
 #![cfg(test)]
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::operands::types::ConstantRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
@@ -15,6 +15,7 @@ use crate::prepare::types::InputNumber;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PreparedNode;
 use crate::relation_fill::interface::RelationFillServicePort;
+use crate::run::interface::RunServicePort as _;
 use crate::run::types::FactRows;
 use crate::run::types::HeldRows;
 use crate::run::types::NativeExtent;
@@ -136,7 +137,7 @@ fn hosted_rows() {
         calls: Cell::new(0),
     };
     for _ in 0..2_u8 {
-        file_run::new(&mut worker.worker, &mut source, &mut worker.context)
+        worker.worker.file()(&mut source, &mut worker.context)
             .run(&worker.plan, 1.into())
             .unwrap();
     }
@@ -172,8 +173,7 @@ fn frontier(held: HeldRows<TestTable>, shape: &Shape) -> Result<Vec<Vec<u64>>, O
         frontier: held,
         calls: Cell::new(0),
     };
-    file_run::new(&mut worker.worker, &mut host, &mut worker.context)
-        .run(&worker.plan, 0.into())?;
+    worker.worker.file()(&mut host, &mut worker.context).run(&worker.plan, 0.into())?;
     match worker.worker.table(0.into()) {
         NodeTable::Materialized(rows) => Ok(rows.rows_as_words()),
         NodeTable::Empty => Ok(Vec::new()),
@@ -330,8 +330,7 @@ fn scans_only_the_requested_source() -> Result<(), OperatorFault> {
             external: Cell::default(),
             supply: Supply::All,
         };
-        file_run::new(&mut worker.worker, &mut trace, &mut worker.context)
-            .run(&worker.plan, worker.node)?;
+        worker.worker.file()(&mut trace, &mut worker.context).run(&worker.plan, worker.node)?;
         let NodeTable::Materialized(table) = worker.worker.table(worker.node) else {
             panic!("source rows expected")
         };
@@ -383,8 +382,7 @@ fn verify_seeded(
             external: Cell::default(),
             supply: Supply::Refuse(0.into()),
         };
-        file_run::new(&mut worker.worker, &mut trace, &mut worker.context)
-            .run(&worker.plan, worker.node)?;
+        worker.worker.file()(&mut trace, &mut worker.context).run(&worker.plan, worker.node)?;
         let NodeTable::Materialized(table) = worker.worker.table(worker.node) else {
             panic!("cached source expected")
         };

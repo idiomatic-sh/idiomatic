@@ -4,7 +4,7 @@ use super::super::test::Host;
 use crate::compare::types::Function;
 use crate::compare::types::FunctionCall;
 use crate::compare::types::PlanExpression;
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::UnionArguments;
@@ -13,6 +13,7 @@ use crate::prepare::types::BoundObservationPlace;
 use crate::prepare::types::FrontierPlace;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PreparedNode;
+use crate::run::interface::RunServicePort as _;
 use crate::run::types::FactRows;
 use crate::run::types::HeldRows;
 use crate::run::types::NodeRows;
@@ -275,7 +276,7 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
             };
             let mut worker = crate::test_dispatch::traced(&work.worker, Off);
             let _old = PORTS.replace(Some(vec![]));
-            file_run::new(&mut worker, &mut host, &mut work.context).run(&work.plan, work.node)?;
+            worker.file()(&mut host, &mut work.context).run(&work.plan, work.node)?;
             match worker.table(work.node) {
                 NodeTable::Materialized(value) => {
                     assert_eq!(values, [&[5_u64][..]]);
@@ -320,7 +321,7 @@ fn base_recycles_a_synthesized_empty_input_once() -> Result<(), OperatorFault> {
     let mut inputs = Inputs::<_, true>::from(work.input);
     let mut worker = crate::test_dispatch::traced(&work.worker, Off);
     let _old = PORTS.replace(Some(vec![]));
-    file_run::new(&mut worker, &mut inputs, &mut work.context).run(&work.plan, work.node)?;
+    worker.file()(&mut inputs, &mut work.context).run(&work.plan, work.node)?;
     assert!(matches!(worker.table(work.node), NodeTable::Empty));
     worker.ended();
     worker.request_ended();

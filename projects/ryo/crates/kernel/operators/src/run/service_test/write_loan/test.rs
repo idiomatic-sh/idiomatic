@@ -28,7 +28,7 @@ fn writer_loans_follow_the_selected_store() {
 
     let tree = test_worker::empty_tree();
     let driver = worker_tests::prefix_driver(test_worker::prefix(Off, &tree), Off);
-    let mut worker = crate::run::factory::new(driver, frame);
+    let mut worker = crate::run::factory::new(driver, frame, crate::file_run::factory::new);
     let from_worker = Write::finish(worker.writes().write(&shape, 0.into()));
     assert!(from_worker.first_column_capacity() >= 1024);
     let last = check(worker.writes());

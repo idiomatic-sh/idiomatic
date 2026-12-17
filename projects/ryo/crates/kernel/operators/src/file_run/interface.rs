@@ -5,6 +5,7 @@ use crate::prepare::types::PreparedProgram;
 use crate::run::types::NodeTable;
 use crate::steps::types::PlanNodeId;
 use crate::stops::types::StopAnswer;
+use instrumentation::Instruments;
 use ryo_table::table::types::CellWord;
 use ryo_tree::tree_read::types::Presence;
 
@@ -13,14 +14,14 @@ use ryo_tree::tree_read::types::Presence;
 /// A request cannot swap out the bound file resources.
 ///
 /// ```compile_fail,E0061
-/// use ryo_operators::file_run::interface::FileRunServicePort;
+/// use ryo_operators::file_run::interface::FileSessionServicePort;
 /// use ryo_operators::prepare::types::PreparedProgram;
 /// use ryo_operators::steps::types::PlanNodeId;
-/// fn change<F: FileRunServicePort, R>(file: &mut F, plan: &PreparedProgram, node: PlanNodeId, other: &mut R) {
+/// fn change<F: FileSessionServicePort, R>(file: &mut F, plan: &PreparedProgram, node: PlanNodeId, other: &mut R) {
 ///     let _ = file.run(plan, node, other);
 /// }
 /// ```
-pub trait FileRunServicePort {
+pub trait FileSessionServicePort {
     /// Storage chosen by this worker.
     type Table;
     /// Evaluate the requested node on this file.
@@ -52,4 +53,17 @@ pub trait FileRunServicePort {
         program: &PreparedProgram,
         node: PlanNodeId,
     ) -> Result<PrefixResolution<NodeTable<Self::Table>>, OperatorFault>;
+}
+
+/// Binds an execution demand to the recorder chosen when the worker was opened.
+pub trait FileRunServicePort {
+    /// Recorder retained by the worker.
+    type Kit: Instruments;
+    /// The worker and its sessions use the same observer.
+    fn observer(&self) -> &Self::Kit;
+    /// Borrow a session without selecting another policy.
+    type Session<'a, D>: FileSessionServicePort<Table = D::Table> + From<(&'a Self, D)> + 'a
+    where
+        Self: 'a,
+        D: FileSessionServicePort + 'a;
 }

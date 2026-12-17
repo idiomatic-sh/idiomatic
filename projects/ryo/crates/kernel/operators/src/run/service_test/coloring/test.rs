@@ -24,7 +24,11 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
     let driver = worker_tests::prefix_driver(test_worker::prefix(Off, &tree), Off);
     let frame =
         crate::frame_owner::factory::new(Store::default(), Off, crate::write_policy::factory::new);
-    check(&mut super::super::super::factory::new(driver, frame));
+    check(&mut super::super::super::factory::new(
+        driver,
+        frame,
+        crate::file_run::factory::new,
+    ));
 }
 
 fn coloring(second: FrameSlot) -> FrameColoring {

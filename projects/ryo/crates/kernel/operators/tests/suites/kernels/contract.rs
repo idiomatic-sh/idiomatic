@@ -63,6 +63,7 @@ fn project(
             Off,
             ryo_operators::write_policy::factory::new,
         ),
+        ryo_operators::file_run::factory::new,
     );
     let shape = operations::schema();
     let table = TestTable::from_rows(

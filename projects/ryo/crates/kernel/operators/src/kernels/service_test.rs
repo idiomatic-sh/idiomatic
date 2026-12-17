@@ -6,7 +6,7 @@ use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
@@ -367,13 +367,14 @@ fn swapped_kernel_answers_its_operator() {
             Off,
             crate::write_policy::factory::new,
         ),
+        crate::file_run::factory::new,
     );
     assert_eq!(
-        file_run::new(&mut driver, &mut work.input, &mut work.context).run(&plan, independent[0]),
+        driver.file()(&mut work.input, &mut work.context).run(&plan, independent[0]),
         Err(OperatorFault::WrongBinding)
     );
     assert!(matches!(driver.table(independent[0]), NodeTable::Absent));
-    file_run::new(&mut driver, &mut work.input, &mut work.context)
+    driver.file()(&mut work.input, &mut work.context)
         .run(&plan, independent[1])
         .unwrap();
     let NodeTable::Materialized(result) = driver.table(independent[1]) else {
@@ -421,10 +422,10 @@ fn refused_kernel_returns_only_its_owned_output_to_the_pool() {
                 Off,
                 crate::write_policy::factory::new,
             ),
+            crate::file_run::factory::new,
         );
         assert_eq!(
-            file_run::new(&mut driver, &mut work.input, &mut work.context)
-                .run(&work.plan, work.node),
+            driver.file()(&mut work.input, &mut work.context).run(&work.plan, work.node),
             Err(OperatorFault::WrongBinding)
         );
         assert!(matches!(driver.table(work.node), NodeTable::Absent));
@@ -478,8 +479,9 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
             Off,
             crate::write_policy::factory::new,
         ),
+        crate::file_run::factory::new,
     );
-    file_run::new(&mut driver, &mut work.input, &mut work.context)
+    driver.file()(&mut work.input, &mut work.context)
         .run(&work.plan, work.node)
         .unwrap();
     let NodeTable::Materialized(result) = driver.table(work.node) else {

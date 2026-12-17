@@ -5,7 +5,7 @@ use crate::active_kernel::interface::ActiveKernelSessionServicePort as _;
 use crate::fact_reader::interface::FactReaderServicePort as _;
 use crate::fact_selection::interface::FactSelectionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::file_run::interface::FileRunServicePort;
+use crate::file_run::interface::FileSessionServicePort;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
@@ -194,7 +194,7 @@ impl<
         )
     }
 }
-impl<Store, K, T, E, F: FactSelectionServicePort, I, P, R> FileRunServicePort
+impl<Store, K, T, E, F: FactSelectionServicePort, I, P, R> FileSessionServicePort
     for DemandChainService<'_, RunDriverService<K, T, E, F, I>, Store, P, R>
 where
     Store: Tables,

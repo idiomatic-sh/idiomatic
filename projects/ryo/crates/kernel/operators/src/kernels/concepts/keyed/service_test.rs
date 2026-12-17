@@ -194,6 +194,7 @@ fn open_probed_work(
                 Off,
                 crate::write_policy::factory::new,
             ),
+            crate::file_run::factory::new,
         ),
         plan,
         input: Inputs {

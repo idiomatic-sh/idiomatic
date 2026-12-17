@@ -168,6 +168,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
                 Off,
                 crate::write_policy::factory::new,
             ),
+            crate::file_run::factory::new,
         );
         let mut inputs = Inputs::<_, true>::from(work.input);
         let TestFrame { driver, buffers } = paired.split_frame();

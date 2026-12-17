@@ -1,6 +1,6 @@
 //! Execute a prepared kernel and suspend for any missing input.
 use super::interface::KernelExecutionServicePort;
-use crate::file_run::interface::FileRunServicePort as _;
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::axis::schema::AxisPlan;

@@ -5,7 +5,7 @@ use crate::fact_reader::interface::FactReaderServicePort as _;
 use crate::fact_reader::types::FactSource;
 use crate::fact_selection::interface::FactSelectionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernels::types::Evaluation;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -75,8 +75,9 @@ fn reads_lent_relation_inputs_for_union() {
             Off,
             crate::write_policy::factory::new,
         ),
+        crate::file_run::factory::new,
     );
-    file_run::new(&mut driver, &mut work.input, &mut work.context)
+    driver.file()(&mut work.input, &mut work.context)
         .run(&work.plan, work.node)
         .expect("union executes");
     let output = driver.table(work.node);

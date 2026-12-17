@@ -1,7 +1,6 @@
 //! Kernel invocation without access to the worker's internal frame.
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::file_run::interface::FileRunServicePort;
-use crate::file_run::types::FileLoan;
+use crate::file_run::interface::FileSessionServicePort;
 #[cfg(test)]
 use crate::frame_owner::interface::FrameOwnerServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -99,17 +98,17 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
     /// Observer for the outer request, independent of recursive demand instrumentation.
     type Kit: Instruments;
     /// The operation chosen by this worker for recursive producer demands.
-    type Demand<'a, P, R>: FileRunServicePort<Table = S::Table> + 'a
+    type Demand<'a, P, R>: FileSessionServicePort<Table = S::Table> + 'a
     where
         Self: 'a,
         S: 'a,
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;
-    /// Bind the frame and recorder before the file factory supplies its two open ports.
+    /// Bind the worker's selected frame and recorder before borrowing the file ports.
     /// The constructor holds the exclusive worker borrow until the demand is dropped.
     fn file<'a, P, R>(
         &'a mut self,
-    ) -> impl FnOnce(&'a mut P, &'a mut R) -> FileLoan<'a, Self::Kit, Self::Demand<'a, P, R>> + 'a
+    ) -> impl FnOnce(&'a mut P, &'a mut R) -> Self::Demand<'a, P, R> + 'a
     where
         S: 'a,
         P: PlanInputsServicePort<S> + 'a,

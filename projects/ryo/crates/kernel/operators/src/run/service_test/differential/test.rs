@@ -5,7 +5,7 @@ use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, PlanNumber,
     RowComparison, SourceAlias,
 };
-use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::file_run::interface::FileSessionServicePort as _;
 use crate::operands::types::{
     CaptureSeparator, CountMark, CountedRows, FileDomain, OrderComparison, OrderKind, ProbeMark,
     RowCondition, SelectItem, SelectSource, SelectedColumns, SortDirection,
@@ -21,6 +21,7 @@ use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, ProbeReachability, StepScope,
 };
+use crate::run::interface::RunServicePort as _;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
@@ -1324,6 +1325,7 @@ fn run_real_plan(
             Off,
             crate::write_policy::factory::new,
         ),
+        crate::file_run::factory::new,
     );
     let mut context = Context {
         dictionaries: crate::kernel_fixture::symbols(Off),
@@ -1335,7 +1337,7 @@ fn run_real_plan(
 
     if let Some(warm) = warmup_tables {
         let mut warm_inputs = make_file_inputs(tree, warm, &empty_vocab);
-        file_run::new(&mut worker, &mut warm_inputs, &mut context)
+        worker.file()(&mut warm_inputs, &mut context)
             .run(&plan, last_id)
             .expect("warmup file round succeeds");
         worker.ended();
@@ -1343,7 +1345,7 @@ fn run_real_plan(
     }
 
     let mut target_inputs = make_file_inputs(tree, base_tables, &empty_vocab);
-    file_run::new(&mut worker, &mut target_inputs, &mut context)
+    worker.file()(&mut target_inputs, &mut context)
         .run(&plan, last_id)
         .expect("target file round succeeds");
     let result = worker.table(last_id);

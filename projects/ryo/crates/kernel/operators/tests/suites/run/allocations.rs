@@ -391,6 +391,7 @@ fn build_declared_work<'plan>(
                 Off,
                 ryo_operators::write_policy::factory::new,
             ),
+            ryo_operators::file_run::factory::new,
         ),
         plan,
         input: Inputs {
