@@ -6,6 +6,16 @@ For each PR, give Claude Code Opus and Agy Neon the same revision for independen
 
 Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool or template defect or a recurring manual step. Fix bugs immediately and save usability improvements for after Ryo.
 
+## Current handoff · 2026-12-17
+
+Resume with the [Engine handoff](HANDOFF.md) on [refactor/ryo-engine-worker-bindings](https://github.com/idiomatic-sh/idiomatic/tree/refactor/ryo-engine-worker-bindings). This is a pushed checkpoint. Open the Engine PR against [#1164](https://github.com/idiomatic-sh/idiomatic/pull/1164) once ready.
+
+| Scope | Evidence | Remaining |
+|---|---|---|
+| Full TM 0.1.10 | `c6ff44139` to `8189150f1` went from 2,767 to 2,479 active and 12 to 9 suppressed. Engine fell from 1,233 to 836. | Rescan after the later session and screening changes. Check three single findings outside Engine and the Query increase. |
+| Engine local | `690178d64` passed 279 unit, 13 allocation and 32 contract tests, 50 component selections and 200 replay captures with wrong-answer controls. Four manifests now follow the split screening entry. Formatting passed at `9cda0f241`. | No workflows selected. Strict Clippy, final dual review and branch CI remain open. |
+| Remote | [#1164 Ryo job](https://github.com/idiomatic-sh/idiomatic/actions/runs/50038604536/job/154254780744) failed with Engine compilation errors. The separate [TM pin PR #1130](https://github.com/idiomatic-sh/idiomatic/pull/1130) passed CI and remains open. | Finish Engine here. Then migrate Query, Validate, CLI and SDK in separate PRs. |
+
 ## Exit criteria before performance work
 
 1. Lock the workspace and six crate specs, including generated factories, public contracts, test and replay obligations. Keep Ryo’s manifest limited to workspace discovery, shared rules, spec assignments and necessary fixture boundaries. Discover instances from layout. Record the per-rule and per-crate baseline before migrating production code.
