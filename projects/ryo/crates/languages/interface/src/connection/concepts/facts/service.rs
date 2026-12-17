@@ -362,7 +362,7 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T:
 ///
 /// # Provider migration
 ///
-/// - Import each port from its owning `interface` module and data from `types` or `schema`. Macro users need the dependency names they reference at expansion, including `instrumentation`, `ryo_operators`, `ryo_relations`, `ryo_table`, `ryo_symbols` and `ryo_tree`.
+/// - Import each port from its owning `interface` module and data from `types` or `schema`. The macros resolve their host vocabulary through `ryo_language`.
 /// - Implement `walk::concepts::walk_provider::interface::WalkProviderServicePort` and the corresponding `WalkServicePort` on its borrowed use case. The binding includes the provider, tree writer, worker scratch and visitor. Implement `project::concepts::provider::interface::ProviderServicePort` for repository work.
 /// - Supply `walk`, `project`, `dictionaries`, `cells`, `catalog`, `description`, `instruments` and `register` to `link!`. The registrar supplies a single policy for token and manifest spellings, a tree factory and a kit. Use clones of the same recording kit throughout a registration to preserve nested measurements. See `tests/ui/pass_linked_with_a_walk.rs` for a complete registration.
 /// - For direct registration, validate the provider vocabulary with `CheckedVocabulary::try_from((workers, author::factory::new(dictionaries, kit.clone()), &kit))`. Pass that registration, `numbered::schema::ReaderParts`, the kit, catalog and description to `numbered::factory::new`. The reader parts hold the token policy, trees and file visitor. The connection factory binds the numbered walk and linked project. Inspect a published connection through `as_ref()`.
@@ -380,7 +380,7 @@ macro_rules! link {
     (@compose $project:expr, $instruments:expr, $table:expr, $plan:expr) => {{
         let kit=$instruments;
         $crate::project::concepts::linked::factory::new(
-            $project,$plan,::core::clone::Clone::clone(&kit),
+            $project,$plan,
             $crate::connection::concepts::manifest::factory::new(::core::clone::Clone::clone(&kit),$table),
             $crate::project::concepts::project_entry::factory::new(kit)
         )

@@ -225,13 +225,13 @@ fn replay() -> Result<(), ReplayError> {
     replay_walks(&mut suite, &subject_dir)?;
     suite.run_corpus_matrix_with::<ProjectReplay, _>(
         &subject_dir,
-        |kit| move |project| ryo_language::link!(@project project,kit,author_fixture::table()),
+        |kit| move |project| ryo_language::link!(@project project,kit.clone(),author_fixture::measured_table(kit)),
     )?;
-    suite.run_corpus_matrix_with::<FileRowsReplay,_>(&subject_dir,|kit|move |project|ryo_language::link!(@project project,kit.at_point("language.project.file_rows"),author_fixture::table()))?;
+    suite.run_corpus_matrix_with::<FileRowsReplay,_>(&subject_dir,|kit|move |project|ryo_language::link!(@project project,kit.at_point("language.project.file_rows"),author_fixture::measured_table(kit.at_point("language.project.file_rows"))))?;
     suite.run_corpus_matrix_with::<DeliveryReplay, _>(&subject_dir, |kit| {
         move |operation, project| linked_fake::binding(&kit, "delivery", operation, project)
     })?;
-    suite.run_corpus_matrix_with::<AppendReplay,_>(&subject_dir,|kit|move |project|ryo_language::link!(@project project,kit.at_point("language.project.append"),author_fixture::table()))?;
+    suite.run_corpus_matrix_with::<AppendReplay,_>(&subject_dir,|kit|move |project|ryo_language::link!(@project project,kit.at_point("language.project.append"),author_fixture::measured_table(kit.at_point("language.project.append"))))?;
     suite.run_corpus_matrix_with::<CandidateReplay<true>, _>(&subject_dir, |kit| {
         move |operation, project| linked_fake::binding(&kit, "entries", operation, project)
     })?;
@@ -262,7 +262,7 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
             kit.clone(),
             move || connection_fake::grammar_walk(tree_kit, tree_symbols, tree_storage),
             move || connection_fake::fact_walk(kit, dictionaries, trees),
-            move || ryo_language::link!(@project connection_fake::ConnProject,project_kit.clone(),author_fixture::table()),
+            move || ryo_language::link!(@project connection_fake::ConnProject,project_kit.clone(),author_fixture::measured_table(project_kit.clone())),
         )
     };
     suite.run_with::<RegistrationReplay, _>(

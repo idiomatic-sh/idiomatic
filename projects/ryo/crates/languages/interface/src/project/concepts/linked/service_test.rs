@@ -589,11 +589,17 @@ impl Instruments for MemberProbe {
         operation()
     }
 
+    #[track_caller]
     fn enter(&self, point: PointName) {
         if point == instrumentation::point_literal(b"test.members.model") {
             let _prior = self.1.fetch_add(1, Ordering::Relaxed);
         }
         if point == PointName::from(concat!(module_path!(), "::MembersReader.read")) {
+            assert_eq!(
+                std::panic::Location::caller().file(),
+                file!(),
+                "the reader owns its clock"
+            );
             let _prior = self.0.fetch_add(1, Ordering::Relaxed);
         }
     }

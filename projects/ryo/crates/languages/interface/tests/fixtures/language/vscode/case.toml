@@ -458,9 +458,27 @@ counts = { entries = 6 }
 
 [[points]]
 operation = "language.project.resolve_manifests"
+point = "performance::linked_fake::WorkspaceMembersReader.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.project.resolve_manifests"
+point = "performance::linked_fake::PackageDepsReader.read"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "language.project.resolve_manifests"
 point = "language.project.append"
 calls = 1
 counts = { entries = 5 }
+
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "performance::connection_fake::ConnAnalyzedSource.read"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "language.connection.fill_and_read"

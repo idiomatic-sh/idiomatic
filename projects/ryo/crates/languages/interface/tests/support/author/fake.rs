@@ -10,7 +10,13 @@ use ryo_language::author::concepts::{
 };
 /// Select closed terms for a file.
 pub(crate) fn table() -> impl SymbolTableServicePort + Clone + Send + Sync {
-    symbol_table::factory::new(super::fixture_terms::new(Off), Off)
+    measured_table(Off)
+}
+/// Reuse the selected recorder for manifest spelling and vocabulary operations.
+pub(crate) fn measured_table(
+    kit: impl Instruments,
+) -> impl SymbolTableServicePort + Clone + Send + Sync {
+    symbol_table::factory::new(super::fixture_terms::new(kit.clone()), kit)
 }
 /// Read values from a syntax table.
 pub(crate) fn reads() -> impl ElementReadsServicePort {

@@ -89,15 +89,9 @@ macro_rules! manifest_readings {
                 if input.request.wanted.contains(&Relation::$variant) {
                     let supported=language.project.$module::<M>();
                     if let SupportAnswer::Reads(registered) = <&SupportAnswer<_>>::from(&supported) {
-                        let instruments=&language.instruments;
-                        match <D::$variant as ManifestRoute<ryo_relations::catalog::schema::$variant,P::Derived,M>>::ROUTE{
-                            None=>(registered.read)(&language.manifests,input,symbols,(&mut *out).into()),
-                            Some((name,item))=>{
-                                let start=instruments.enter(PointName::from(name));
-                                (item.read)(&language.manifests,input,symbols,(&mut *out).into());
-                                instruments.leave(start,&[]);
-                            }
-                        }
+                        let item = <D::$variant as ManifestRoute<ryo_relations::catalog::schema::$variant,P::Derived,M>>::ROUTE;
+                        let selected = item.as_ref().unwrap_or(registered);
+                        (selected.read)(&language.manifests,input,symbols,(&mut *out).into());
                     }
                 }
             )*
@@ -157,7 +151,7 @@ where
     CatalogMembership: From<[R; 0]>,
     ProjectFileRows: Rows<R::Row>,
 {
-    const ROUTE: Option<(&'static str, ManifestReader<R, D, I>)> = None;
+    const ROUTE: Option<ManifestReader<R, D, I>> = None;
 }
 impl<
     P: ProjectUseCase,

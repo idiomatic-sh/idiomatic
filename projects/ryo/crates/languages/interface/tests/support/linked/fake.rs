@@ -4,10 +4,9 @@ use crate::connection_fake::ConnFactory;
 use crate::language_capture::FixtureManifest;
 use core::marker::PhantomData;
 use instrumentation::Off;
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{
-    ByteSlice, Bytes, EntryObservation, FilePath, ManifestName, ObservedEntries, PrimaryFileRole,
+    Bytes, EntryObservation, FilePath, ManifestName, ObservedEntries, PrimaryFileRole,
     ProjectEntries, SourcePath, ToolMessage,
 };
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
@@ -91,12 +90,11 @@ ryo_language::reads! {
 struct PackageDepsReader;
 
 ryo_language::reads! {
-    PackageDepsReader => PackageDependency, manifests(DerivedProject) |input, symbols|
+    PackageDepsReader => PackageDependency, manifests(DerivedProject) |input, symbols, _, worker|
     model deps: &[DerivedDependency] = (Some(input.derived.dependencies.as_slice())) {
         each (deps.iter()) as dep {
-            given dep_sym = author_fixture::table().intern_derived(
+            given dep_sym = worker.intern(
                 symbols,
-                ByteSlice::default(),
                 NameText::from(dep.package_name.as_str()),
             );
             row {
