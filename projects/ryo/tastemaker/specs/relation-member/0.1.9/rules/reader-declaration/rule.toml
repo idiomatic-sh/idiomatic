@@ -1,0 +1,88 @@
+description = "Declare a relation reader with the SDK macro for the local item."
+why = "Each reader obtains its typed binding, scoped output and measurement from the SDK. A hand-written trait implementation or an invocation naming another reader cannot supply the same guarantees."
+query = '''
+let files = select path as file from "filesystem.file" where glob_any(path, "{item.rs,**/item.rs}");
+let tree = select id, kind, text, file from "syntax-tree";
+let ids = select id, text from tree where kind = "ident";
+let edges = select parent, child from "syntax-child";
+let roots = select id from tree where kind = "source-file";
+let children = select e.child as id from roots as r join edges as e on r.id = e.parent;
+let guarded = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr}");
+let active = antijoin(left=children, right=guarded, left-on=["id"], right-on=["id"]);
+let macros = select t.id as id from tree as t join active as a on t.id = a.id where t.kind = "macro-call";
+let macro-children = select m.id as site, e.child as node from macros as m join edges as e on m.id = e.parent;
+let paths = select m.site as site, m.node as id from macro-children as m join tree as t on m.node = t.id where t.kind = "path";
+let path-parts = select p.id as path, e.child as node from paths as p join edges as e on p.id = e.parent;
+let terminal = select p.path as path, p.node as id from path-parts as p join tree as t on p.node = t.id where t.kind = "path-segment";
+let path-names = axis(from=terminal, relation="syntax-child", direction=descendant, domain=ids);
+let named-fill = select p.id as id from path-names as p join ids as i on p.related = i.id where i.text = "fills";
+let fill-paths = select t.path as id from terminal as t join named-fill as l on t.id = l.id;
+let qualifiers = select p.path as path, p.node as id from path-parts as p join tree as t on p.node = t.id where t.kind = "path";
+let qualifier-parts = select p.path as path, e.child as node from qualifiers as p join edges as e on p.id = e.parent;
+let modules = select p.path as path, p.node as id from qualifier-parts as p join tree as t on p.node = t.id where t.kind = "path-segment";
+let module-names = axis(from=modules, relation="syntax-child", direction=descendant, domain=ids);
+let sdk = select p.id as id from module-names as p join ids as i on p.related = i.id where i.text = "ryo_language";
+let sdk-paths = select m.path as id from modules as m join sdk as s on m.id = s.id;
+let sdk-fills = select p.id as id from sdk-paths as p join fill-paths as l on p.id = l.id;
+let fills = select p.site as site from paths as p join sdk-fills as l on p.id = l.id;
+let groups = select m.site as site, m.node as node from macro-children as m join tree as t on m.node = t.id where t.kind = "token-tree";
+let arguments = select g.site as site, g.node as node from groups as g join fills as l on g.site = l.site;
+let tokens = select a.site as site, e.ordinal as pos, e.child as child from arguments as a join "syntax-child" as e on a.node = e.parent;
+let words = select t.site as site, t.pos as pos, w.text as text from tokens as t join tree as w on t.child = w.id where w.kind != "whitespace" and w.kind != "comment";
+let earlier = select a.site as site, a.pos as first, a.text as lhs, b.pos as last, b.text as rhs from words as a join words as b on a.site = b.site where a.pos < b.pos;
+let separated = select a.site as site, a.first as first, a.last as last from earlier as a join words as b on a.site = b.site where a.first < b.pos and b.pos < a.last;
+let adjacent = antijoin(left=earlier, right=separated, left-on=["site","first","last"], right-on=["site","first","last"]);
+let subsequent = select site, last as pos from earlier where lhs != "{";
+let leading = antijoin(left=words, right=subsequent, left-on=["site","pos"], right-on=["site","pos"]);
+let generic = select site, first as pos, lhs as name from adjacent where rhs = "<";
+let names = select a.id as id, d.name as name from active as a join "defines" as d on a.id = d.id;
+let declared = select t.file as file, a.name as name from names as a join tree as t on a.id = t.id where t.kind = "struct";
+let owners = select g.site as site, g.name as name from generic as g join leading as l on g.site = l.site and g.pos = l.pos;
+let header = select t.file as file, g.name as name from owners as g join tree as t on g.site = t.id;
+let bound = select h.file as file from header as h join declared as d on h.file = d.file and h.name = d.name;
+let missing = antijoin(left=files, right=bound, left-on=["file"], right-on=["file"]);
+emit missing subject "file" key("file");
+'''
+
+[diagnostic]
+primary = "file"
+message = "Declare this item with ryo_language::fills! at module scope."
+help = "Supply the local item name, typed dependencies and relation in the macro header."
+
+[given]
+include = ["**/item.rs"]
+
+[[scenarios]]
+id = "selected"
+scenario = "The local reader declares the bound factory."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); ryo_language::fills! { NamesItem<I> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }"
+
+[[scenarios]]
+id = "other-item"
+scenario = "A reference to the item in a dependency cannot replace its declaration."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); ryo_language::fills! { Other<I, D: NamesItem<I>> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }"
+then.findings = [{ path = "names/item.rs" }]
+
+[[scenarios]]
+id = "other-sdk"
+scenario = "Only the language SDK owns the measurement hook."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); other::fills! { NamesItem<I> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }"
+then.findings = [{ path = "names/item.rs" }]
+
+[[scenarios]]
+id = "inactive"
+scenario = "A disabled binding does not supply the reader."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); #[cfg(any())] ryo_language::fills! { NamesItem<I> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }"
+then.findings = [{ path = "names/item.rs" }]
+
+[[scenarios]]
+id = "handwritten"
+scenario = "An explicit trait implementation omits the SDK hook."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); impl<I> FillBindingServicePort for NamesItem<I> {}"
+then.findings = [{ path = "names/item.rs" }]
+
+[[scenarios]]
+id = "nested"
+scenario = "A binding nested in a function cannot supply the module declaration."
+given.files."names/item.rs" = "pub(super) struct NamesItem<I>(I); fn helper() { ryo_language::fills! { NamesItem<I> => Name, file<'f>(View<'f>) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } } }"
+then.findings = [{ path = "names/item.rs" }]

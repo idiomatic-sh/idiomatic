@@ -12,7 +12,7 @@ pub(crate) fn check<T, Trees, Words>(reader: &BoundReader<T, Trees, Words>)
 where
     Trees: ryo_language::FileTrees,
     Words: ryo_language::Dictionaries<Instruments = ryo_replay::RecordingKit>,
-    for<'a> T: ryo_language::connection::concepts::fill_item::interface::FillItem<Instruments = ryo_replay::RecordingKit, File<'a> = RelationFile<'a>>,
+    for<'a> T: ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<Instruments = ryo_replay::RecordingKit, File<'a> = RelationFile<'a>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
     super::check_item(reader);
@@ -23,7 +23,7 @@ use super::QuietKit;
 /// Checks this provider's rows against one item.
 pub(crate) fn check<T>(item: &mut T)
 where
-    for<'a> T: ryo_language::connection::concepts::fill_item::interface::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
+    for<'a> T: ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
     super::check_item(item);
@@ -46,7 +46,7 @@ use super::QuietKit;
 /// Checks this provider's rows against one item.
 pub(crate) fn check<T>(item: &mut T)
 where
-    for<'a> T: ryo_language::connection::concepts::fill_item::interface::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
+    for<'a> T: ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
     super::check_item(item);
@@ -65,7 +65,7 @@ use super::QuietKit;
 /// Checks this provider's rows against one item.
 pub(crate) fn check<T>(item: &mut T)
 where
-    for<'a> T: ryo_language::connection::concepts::fill_item::interface::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
+    for<'a> T: ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
     super::check_item(item);

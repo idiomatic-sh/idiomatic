@@ -514,7 +514,7 @@ then.findings = [{ path = "names/item_test.rs" }]
 [[scenarios]]
 id = "unrelated-bound"
 scenario = "A dependency with keyed reads does not make this item keyed."
-given.files.'item.rs' = 'use ryo_language::KeyedFillItem; impl<T> FillItem for Thing<T> where T: KeyedFillItem {}'
+given.files.'item.rs' = 'use ryo_language::KeyedFillItem; impl<T> FillBindingServicePort for Thing<T> where T: KeyedFillItem {}'
 given.files.'item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);
@@ -552,7 +552,7 @@ given.files.'item_test.rs' = '''
 [[scenarios]]
 id = "nested-factory"
 scenario = "A nested dependency is not the factory contract."
-given.files.'factory.rs' = 'pub(crate) fn new() -> impl FillItem<File = Wrapper<KeyedFillItem>> { Thing }'
+given.files.'factory.rs' = 'pub(crate) fn new() -> impl FillBindingServicePort<File = Wrapper<KeyedFillItem>> { Thing }'
 given.files.'item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);

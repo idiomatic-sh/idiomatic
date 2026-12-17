@@ -14,7 +14,6 @@ use ryo_language::project::concepts::provider::interface::ProviderServicePort as
 use ryo_language::author::types::ProjectDependencies;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use ryo_language::author::errors::FixedNamesError;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
@@ -96,7 +95,6 @@ where
 pub fn new<I, D, R, F, C, Roles>(
     instruments: I,
     dependencies: D,
-    manifest_symbols: impl SymbolTableServicePort + Send + Sync + 'static,
     dictionaries: impl InternServicePort<Instruments = I>,
     cells: impl CellsServicePort + Send + Sync + 'static,
     catalog: impl CatalogServicePort + Send + Sync + 'static,
@@ -119,7 +117,7 @@ where
         crate::domain::language::constants::NAME,
         walk: walk,
         project: project,
-        manifest_symbols: manifest_symbols,
+
         dictionaries: dictionaries,
         cells: cells,
         catalog: catalog,
@@ -149,7 +147,6 @@ use ryo_language::project::concepts::provider::interface::ProviderServicePort as
 use ryo_language::author::types::ProjectDependencies;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use ryo_language::author::errors::FixedNamesError;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
@@ -216,7 +213,6 @@ where
 pub fn new<I, D, R, F, C, Roles>(
     instruments: I,
     dependencies: D,
-    manifest_symbols: impl SymbolTableServicePort + Send + Sync + 'static,
     dictionaries: impl InternServicePort<Instruments = I>,
     cells: impl CellsServicePort + Send + Sync + 'static,
     catalog: impl CatalogServicePort + Send + Sync + 'static,
@@ -239,7 +235,7 @@ where
         crate::domain::language::constants::NAME,
         walk: walk,
         project: project,
-        manifest_symbols: manifest_symbols,
+
         dictionaries: dictionaries,
         cells: cells,
         catalog: catalog,
@@ -262,7 +258,6 @@ use ryo_language::project::concepts::provider::interface::ProviderServicePort as
 use ryo_language::author::types::ProjectDependencies;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use ryo_language::author::errors::FixedNamesError;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
@@ -329,7 +324,6 @@ where
 pub fn new<I, D, R, F, C, Roles>(
     instruments: I,
     dependencies: D,
-    manifest_symbols: impl SymbolTableServicePort + Send + Sync + 'static,
     dictionaries: impl InternServicePort<Instruments = I>,
     cells: impl CellsServicePort + Send + Sync + 'static,
     catalog: impl CatalogServicePort + Send + Sync + 'static,
@@ -352,7 +346,7 @@ where
         crate::domain::language::constants::NAME,
         walk: walk,
         project: project,
-        manifest_symbols: manifest_symbols,
+
         dictionaries: dictionaries,
         cells: cells,
         catalog: catalog,

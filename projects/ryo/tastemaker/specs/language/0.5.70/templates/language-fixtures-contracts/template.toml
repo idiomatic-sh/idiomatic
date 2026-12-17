@@ -5,13 +5,59 @@ content = '''
 
 use super::contract::QuietKit;
 
-/// Use the production link and selected kit for policy and reader checks.
-pub(crate) fn linked() -> Result<ryo_language::connection::types::LanguageConnection, ryo_language::author::errors::FixedNamesError> {
+use crate::lib_test::wiring;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::types::TextRoles;
+/// Use the production factory with quiet instruments for policy and reader checks.
+pub(crate) fn linked() -> Result<
+    LanguageConnection<
+        impl ryo_language::walk::concepts::numbered::interface::NumberedServicePort,
+        impl ryo_language::project::concepts::linked::interface::LinkedServicePort,
+    >,
+    FixedNamesError,
+> {
     let kit = QuietKit;
-{% if scaffold | default(false) %}    let dependencies = compile_error!("TM: bind the worker dependencies to the test kit and supply ProjectDependencies through project()");
-{% else %}    let dependencies = ryo_language::WalkDependencies::new(kit);
-{% endif %}    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
-    crate::factory::new(kit, dependencies, dictionaries, &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, ryo_language::testing::trees::factory::new(kit)))
+    let dependencies = move || ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(kit),
+        context: ryo_language::author::concepts::project_context::factory::new(kit),
+    };
+    let dictionaries = wiring::dictionaries(kit);
+    let trees = wiring::trees(QuietKit);
+    let words = dictionaries.clone();
+    let lookup = FileTrees::lookup(&trees).clone();
+    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+        TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: wiring::cells(observer),
+            source: wiring::source(observer),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer,
+                words.clone(),
+                wiring::cells(observer),
+            ),
+            relations: wiring::terms(observer),
+        }
+    });
+    crate::factory::new(
+        kit,
+        selected,
+        dictionaries,
+        wiring::cells(kit),
+        wiring::catalog(kit),
+        wiring::description(kit),
+        ryo_language::walk::concepts::registrar::factory::new(
+            ryo_language::author::concepts::token_words::factory::new(
+                wiring::table(kit),
+                kit,
+            ),
+            trees,
+            kit,
+        ),
+    )
 }
 '''
 
@@ -26,12 +72,59 @@ given.files.'src/fixtures/contracts.rs' = '''
 
 use super::contract::QuietKit;
 
-/// Use the production link and selected kit for policy and reader checks.
-pub(crate) fn linked() -> Result<ryo_language::connection::types::LanguageConnection, ryo_language::author::errors::FixedNamesError> {
+use crate::lib_test::wiring;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::types::TextRoles;
+/// Use the production factory with quiet instruments for policy and reader checks.
+pub(crate) fn linked() -> Result<
+    LanguageConnection<
+        impl ryo_language::walk::concepts::numbered::interface::NumberedServicePort,
+        impl ryo_language::project::concepts::linked::interface::LinkedServicePort,
+    >,
+    FixedNamesError,
+> {
     let kit = QuietKit;
-    let dependencies = ryo_language::WalkDependencies::new(kit);
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
-    crate::factory::new(kit, dependencies, dictionaries, &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, ryo_language::testing::trees::factory::new(kit)))
+    let dependencies = move || ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(kit),
+        context: ryo_language::author::concepts::project_context::factory::new(kit),
+    };
+    let dictionaries = wiring::dictionaries(kit);
+    let trees = wiring::trees(QuietKit);
+    let words = dictionaries.clone();
+    let lookup = FileTrees::lookup(&trees).clone();
+    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+        TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: wiring::cells(observer),
+            source: wiring::source(observer),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer,
+                words.clone(),
+                wiring::cells(observer),
+            ),
+            relations: wiring::terms(observer),
+        }
+    });
+    crate::factory::new(
+        kit,
+        selected,
+        dictionaries,
+        wiring::cells(kit),
+        wiring::catalog(kit),
+        wiring::description(kit),
+        ryo_language::walk::concepts::registrar::factory::new(
+            ryo_language::author::concepts::token_words::factory::new(
+                wiring::table(kit),
+                kit,
+            ),
+            trees,
+            kit,
+        ),
+    )
 }
 '''
 
@@ -43,12 +136,59 @@ given.files.'src/fixtures/contracts.rs' = '''
 
 use super::contract::QuietKit;
 
-/// Use the production link and selected kit for policy and reader checks.
-pub(crate) fn linked() -> Result<ryo_language::connection::types::LanguageConnection, ryo_language::author::errors::FixedNamesError> {
+use crate::lib_test::wiring;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::types::TextRoles;
+/// Use the production factory with quiet instruments for policy and reader checks.
+pub(crate) fn linked() -> Result<
+    LanguageConnection<
+        impl ryo_language::walk::concepts::numbered::interface::NumberedServicePort,
+        impl ryo_language::project::concepts::linked::interface::LinkedServicePort,
+    >,
+    FixedNamesError,
+> {
     let kit = QuietKit;
-    let dependencies = ryo_language::WalkDependencies::new(kit);
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
-    crate::factory::new(kit, dependencies, dictionaries, &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, ryo_language::testing::trees::factory::new(kit)))
+    let dependencies = move || ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(kit),
+        context: ryo_language::author::concepts::project_context::factory::new(kit),
+    };
+    let dictionaries = wiring::dictionaries(kit);
+    let trees = wiring::trees(QuietKit);
+    let words = dictionaries.clone();
+    let lookup = FileTrees::lookup(&trees).clone();
+    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+        TextRoles {
+            dictionaries: words.clone(),
+            lookup: lookup.clone(),
+            cells: wiring::cells(observer),
+            source: wiring::source(observer),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer,
+                words.clone(),
+                wiring::cells(observer),
+            ),
+            relations: wiring::terms(observer),
+        }
+    });
+    crate::factory::new(
+        kit,
+        selected,
+        dictionaries,
+        wiring::cells(kit),
+        wiring::catalog(kit),
+        wiring::description(kit),
+        ryo_language::walk::concepts::registrar::factory::new(
+            ryo_language::author::concepts::token_words::factory::new(
+                wiring::table(kit),
+                kit,
+            ),
+            trees,
+            kit,
+        ),
+    )
 }
 
 // More.

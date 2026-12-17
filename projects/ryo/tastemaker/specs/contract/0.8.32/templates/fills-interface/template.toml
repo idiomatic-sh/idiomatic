@@ -5,8 +5,10 @@ content = '''
 
 use crate::domain::syntax::types::RelationFile;
 use ryo_language::{
-    Coverage, Demand, Dictionary, Fill, FillItem, Instruments, Relation, RelationsItem, Rows,
+    Demand, Dictionary, Instruments, Relation, RelationsItem, RowsServicePort as Rows,
 };
+use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
+use ryo_language::connection::types::{Coverage, Fill};
 
 {% if scaffold | default(false) %}compile_error!("TM: list the provider's typed relation readers in each_reader and bind the file view used by their factories");
 {% endif %}/// Declare each supported reader once for construction, dispatch and forwarding.
@@ -24,7 +26,7 @@ macro_rules! declare_reader {
     ($( $method:ident: $relation:ident; )*) => {
         $(
             /// The caller's implementation of this catalog relation.
-            type $relation: for<'f> FillItem<
+            type $relation: for<'f> FillBindingServicePort<
                 Instruments = I,
                 Relation = ryo_language::$relation,
                 File<'f> = RelationFile<'f>,
@@ -58,7 +60,7 @@ macro_rules! bundle {
         where
             I: Instruments,
             $(
-                $relation: for<'f> FillItem<
+                $relation: for<'f> FillBindingServicePort<
                     Instruments = I,
                     Relation = ryo_language::$relation,
                     File<'f> = RelationFile<'f>,
@@ -85,7 +87,7 @@ macro_rules! declare_fill {
             fn $method(
                 &self,
                 file: &mut RelationFile<'_>,
-                words: &mut Dictionary<I>,
+                words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill;
@@ -116,8 +118,10 @@ given.files.'readers/fills/interface.rs' = '''
 
 use crate::domain::syntax::types::RelationFile;
 use ryo_language::{
-    Coverage, Demand, Dictionary, Fill, FillItem, Instruments, Relation, RelationsItem, Rows,
+    Demand, Dictionary, Instruments, Relation, RelationsItem, RowsServicePort as Rows,
 };
+use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
+use ryo_language::connection::types::{Coverage, Fill};
 
 /// Declare each supported reader once for construction, dispatch and forwarding.
 macro_rules! each_reader {
@@ -134,7 +138,7 @@ macro_rules! declare_reader {
     ($( $method:ident: $relation:ident; )*) => {
         $(
             /// The caller's implementation of this catalog relation.
-            type $relation: for<'f> FillItem<
+            type $relation: for<'f> FillBindingServicePort<
                 Instruments = I,
                 Relation = ryo_language::$relation,
                 File<'f> = RelationFile<'f>,
@@ -168,7 +172,7 @@ macro_rules! bundle {
         where
             I: Instruments,
             $(
-                $relation: for<'f> FillItem<
+                $relation: for<'f> FillBindingServicePort<
                     Instruments = I,
                     Relation = ryo_language::$relation,
                     File<'f> = RelationFile<'f>,
@@ -195,7 +199,7 @@ macro_rules! declare_fill {
             fn $method(
                 &self,
                 file: &mut RelationFile<'_>,
-                words: &mut Dictionary<I>,
+                words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill;
@@ -228,8 +232,10 @@ given.files.'readers/fills/interface.rs' = '''
 
 use crate::domain::syntax::types::RelationFile;
 use ryo_language::{
-    Coverage, Demand, Dictionary, Fill, FillItem, Instruments, Relation, RelationsItem, Rows,
+    Demand, Dictionary, Instruments, Relation, RelationsItem, RowsServicePort as Rows,
 };
+use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
+use ryo_language::connection::types::{Coverage, Fill};
 
 /// Declare each supported reader once for construction, dispatch and forwarding.
 macro_rules! each_reader {
@@ -246,7 +252,7 @@ macro_rules! declare_reader {
     ($( $method:ident: $relation:ident; )*) => {
         $(
             /// The caller's implementation of this catalog relation.
-            type $relation: for<'f> FillItem<
+            type $relation: for<'f> FillBindingServicePort<
                 Instruments = I,
                 Relation = ryo_language::$relation,
                 File<'f> = RelationFile<'f>,
@@ -280,7 +286,7 @@ macro_rules! bundle {
         where
             I: Instruments,
             $(
-                $relation: for<'f> FillItem<
+                $relation: for<'f> FillBindingServicePort<
                     Instruments = I,
                     Relation = ryo_language::$relation,
                     File<'f> = RelationFile<'f>,
@@ -307,7 +313,7 @@ macro_rules! declare_fill {
             fn $method(
                 &self,
                 file: &mut RelationFile<'_>,
-                words: &mut Dictionary<I>,
+                words: &mut Dictionary,
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill;

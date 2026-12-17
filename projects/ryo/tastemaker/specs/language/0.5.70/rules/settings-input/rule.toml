@@ -57,7 +57,7 @@ let bound = select w.owner as owner from workers as w join configured as c on w.
 let registrations = select f.directory as directory,f.file as file,f.span as span from constructors as f join bound as b on f.id=b.owner;
 let walks = select f.directory as directory from builders as f join bound as b on f.id=b.owner;
 let supplied = select r.directory as directory,r.file as file,r.span as span from registrations as r join walks as w on r.directory=w.directory;
-let extras = select c.directory as directory,c.file as file,c.span as span from constructors as c join "parameter" as p on c.id=p.owner where p.ordinal=8;
+let extras = select c.directory as directory,c.file as file,c.span as span from constructors as c join "parameter" as p on c.id=p.owner where p.ordinal=7;
 let unpublished = antijoin(left=records, right=modules, left-on=["directory"], right-on=["directory"]);
 let unbound = antijoin(left=records, right=supplied, left-on=["directory"], right-on=["directory"]);
 let dangling = antijoin(left=modules, right=records, left-on=["directory"], right-on=["directory"]);
@@ -72,7 +72,7 @@ emit findings subject "file" key("span");
 
 [diagnostic]
 primary = "span"
-message = "The provider must register with eight inputs and declare any public settings in its worker selection."
+message = "The provider must register with seven inputs and declare any public settings in its worker selection."
 help = "Declare pub mod settings in src/lib.rs, define Settings in src/settings.rs and require D::Worker to return TextRoles with crate::settings::Settings in the final slot in both new and build_walk. Keep four registration arguments. Omit all three for a fixed grammar."
 
 [given]
@@ -83,14 +83,14 @@ id = "configured"
 scenario = "A selected worker supplies the typed record to registration and walking."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
 
 [[scenarios]]
 id = "fixed"
 scenario = "Fixed grammars need no settings."
 given.files.'src/lib.rs' = 'pub mod factory;'
-given.files.'src/factory.rs' = '''pub fn new<I,D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) {}'''
+given.files.'src/factory.rs' = '''pub fn new<I,D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) {}'''
 
 [[scenarios]]
 id = "no-record"
@@ -103,7 +103,7 @@ id = "hidden"
 scenario = "Only a public external settings module exposes the record."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
@@ -112,7 +112,7 @@ id = "inline"
 scenario = "Only a public external settings module exposes the record."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings {}'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
@@ -121,7 +121,7 @@ id = "function-instead-of-module"
 scenario = "Only a public external settings module exposes the record."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub fn settings() {}'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
@@ -130,7 +130,7 @@ id = "omitted"
 scenario = "Both bindings are absent."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I,D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) {}'''
+given.files.'src/factory.rs' = '''pub fn new<I,D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
 [[scenarios]]
@@ -138,7 +138,7 @@ id = "wrapped"
 scenario = "A tuple cannot hide the worker settings."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I,D>(instruments: I, dependencies: (crate::settings::Settings, D), manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) {}'''
+given.files.'src/factory.rs' = '''pub fn new<I,D>(instruments: I, dependencies: (crate::settings::Settings, D), dictionaries: W, cells: C, catalog: A, description: B, registrar: R) {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
 [[scenarios]]
@@ -146,7 +146,7 @@ id = "wrong-value"
 scenario = "The return slot must name the provider record."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Other> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Other> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, Other> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
@@ -155,7 +155,7 @@ id = "wrong-slot"
 scenario = "The settings cannot replace the diagnostics."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), crate::settings::Settings, Diagnostics> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), crate::settings::Settings, Diagnostics> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), crate::settings::Settings, Diagnostics> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
@@ -164,7 +164,7 @@ id = "wrapped-value"
 scenario = "A nested record is not a direct worker selection."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Option<crate::settings::Settings>> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Option<crate::settings::Settings>> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, Option<crate::settings::Settings>> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
@@ -173,7 +173,7 @@ id = "wrong-owner"
 scenario = "An unrelated trait bound cannot select the worker."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where Other::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where Other::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where Other::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
@@ -182,7 +182,7 @@ id = "wrong-input"
 scenario = "The dependency parameter must own the associated worker."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: Other, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: Other, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: Other) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
@@ -191,7 +191,7 @@ id = "wrong-output"
 scenario = "A similarly shaped return type cannot stand in for TextRoles."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> Other<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> Other<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::Other<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
@@ -200,7 +200,7 @@ id = "wrong-arity"
 scenario = "A shorter role tuple cannot satisfy the settings contract."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, Diagnostics, crate::settings::Settings> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, Diagnostics, crate::settings::Settings> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, Diagnostics, crate::settings::Settings> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
@@ -209,7 +209,7 @@ id = "worker-only"
 scenario = "Registration must expose the same requirement."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I,D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) {}
+given.files.'src/factory.rs' = '''pub fn new<I,D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
@@ -218,7 +218,7 @@ id = "factory-only"
 scenario = "The worker must take the selected record too."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
 [[scenarios]]
@@ -226,8 +226,8 @@ id = "shadow"
 scenario = "A private helper cannot satisfy the exported factory."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I,D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) {}
-fn unrelated<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I,D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) {}
+fn unrelated<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
@@ -236,7 +236,7 @@ id = "duplicate-input"
 scenario = "A separate fifth parameter can diverge from the selected worker."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R, settings: crate::settings::Settings) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R, settings: crate::settings::Settings) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
@@ -245,14 +245,14 @@ id = "legacy-registration"
 scenario = "Passing only the old separate argument does not configure a worker."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I,D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R, settings: crate::settings::Settings) {}'''
+given.files.'src/factory.rs' = '''pub fn new<I,D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R, settings: crate::settings::Settings) {}'''
 then.findings = [{ path = "src/factory.rs", line = 1 }, { path = "src/settings.rs", line = 1 }]
 
 [[scenarios]]
 id = "unresolved-worker"
 scenario = "A worker cannot require a missing record."
 given.files.'src/lib.rs' = 'pub mod factory;'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
@@ -260,7 +260,7 @@ id = "renamed-type"
 scenario = "Bind the worker to the actual dependency type, regardless of its name."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I, Deps>(instruments: I, dependencies: Deps, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where Deps::Worker: std::ops::Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I, Deps>(instruments: I, dependencies: Deps, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where Deps::Worker: std::ops::Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
 fn build_walk<I, Deps>(instruments: I, dependencies: Deps) where Deps::Worker: std::ops::Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
 
 [[scenarios]]
@@ -268,7 +268,7 @@ id = "gated-builder"
 scenario = "An unavailable builder cannot prove the selected worker."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
 #[cfg(test)]
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
@@ -278,7 +278,7 @@ id = "gated-dependency"
 scenario = "An unavailable parameter cannot own the settings."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
-given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, #[cfg(test)] dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
+given.files.'src/factory.rs' = '''pub fn new<I, D>(instruments: I, #[cfg(test)] dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}
 fn build_walk<I, D>(instruments: I, #[cfg(test)] dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, crate::settings::Settings> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
@@ -286,7 +286,7 @@ then.findings = [{ path = "src/settings.rs", line = 1 }]
 id = "fixed-extra"
 scenario = "A fixed grammar does not take a fifth argument."
 given.files.'src/lib.rs' = 'pub mod factory;'
-given.files.'src/factory.rs' = '''pub fn new<I,D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R, config: X) {}'''
+given.files.'src/factory.rs' = '''pub fn new<I,D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R, config: X) {}'''
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
@@ -295,7 +295,7 @@ scenario = "A selected worker supplies the typed record to registration and walk
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
 given.files.'src/factory.rs' = '''use crate::settings::Settings;
-pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}
+pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}'''
 
 [[scenarios]]
@@ -304,7 +304,7 @@ scenario = "A different module cannot supply the selected settings."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
 given.files.'src/factory.rs' = '''use other::Settings;
-pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}
+pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
@@ -314,7 +314,7 @@ scenario = "A test-only settings import cannot wire a production worker."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
 given.files.'src/factory.rs' = '''#[cfg(test)] use crate::settings::Settings;
-pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}
+pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]
 
@@ -324,6 +324,6 @@ scenario = "A local declaration cannot replace the declared settings."
 given.files.'src/settings.rs' = '#[derive(Default)] pub struct Settings { mode: Mode }'
 given.files.'src/lib.rs' = 'pub mod settings;'
 given.files.'src/factory.rs' = '''use crate::settings::Settings; struct Settings;
-pub fn new<I, D>(instruments: I, dependencies: D, manifest_symbols: M, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}
+pub fn new<I, D>(instruments: I, dependencies: D, dictionaries: W, cells: C, catalog: A, description: B, registrar: R) where D::Worker: Fn(I) -> TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}
 fn build_walk<I, D>(instruments: I, dependencies: D) where D::Worker: Fn(I) -> ryo_language::project::types::TextRoles<Words, Lookup, Cells, (), Diagnostics, Settings> + Send {}'''
 then.findings = [{ path = "src/settings.rs", line = 1 }]

@@ -10,7 +10,7 @@ use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
-use ryo_language::TreeRead;
+use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
@@ -45,10 +45,10 @@ macro_rules! forward {
             fn $module(
                 &self,
                 file: &mut Self::File<'_>,
-                words: &mut ryo_language::Dictionary<I>,
+                words: &mut ryo_language::Dictionary,
                 demand: &ryo_language::Demand,
-                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
-            ) -> ryo_language::Fill {
+                rows: &mut impl ryo_language::RowsServicePort<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::connection::types::Fill {
                 self.ports.fills.$module(file, words, demand, rows)
             }
         )*
@@ -70,26 +70,26 @@ where
         &self.ports.instruments
     }
 
-    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+    fn coverage(&self, relation: Relation) -> ryo_language::connection::types::Coverage {
         self.ports.fills.coverage(relation)
     }
 
     each_reader!(forward);
     compile_error!("TM: implement the remaining catalog methods with the absence cause for each relation");
 
-    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FileCompleteness {
         compile_error!("TM: report syntax and lexical completeness of the file")
     }
 
-    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FillCompleteness {
         compile_error!("TM: report known completeness without building deferred indexes")
     }
 
-    fn named<Sink: ryo_language::TableFill + ?Sized>(&self) -> ryo_language::NamedFills<Self, Sink> {
+    fn named<Sink: ryo_language::TableFillServicePort + ?Sized>(&self) -> ryo_language::connection::concepts::fillers::interface::NamedFills<Self, Sink> {
         compile_error!("TM: select the named relation writer or declare no named relations")
     }
 
-    fn notes(&self) -> ryo_language::FileNotes<Self> {
+    fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
         compile_error!("TM: select the note writer and its required file inputs")
     }
 
@@ -97,7 +97,7 @@ where
         compile_error!("TM: identify which token kinds carry source text")
     }
 
-    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+    fn vocabulary(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
         compile_error!("TM: return the registered kinds, fields and fixed names")
     }
 }
@@ -272,7 +272,7 @@ where
         compile_error!("TM: specify how to obtain project entries")
     }
 
-    fn receipt<'a>(&'a self, observed: &'a ryo_language::ObservedEntries) -> &'a [ryo_language::EntryObservation] {
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::author::types::ObservedEntries) -> &'a [ryo_language::author::types::EntryObservation] {
         self.context.receipt(observed)
     }
 
@@ -308,7 +308,7 @@ use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
-use ryo_language::TreeRead;
+use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
@@ -352,10 +352,10 @@ macro_rules! forward {
             fn $module(
                 &self,
                 file: &mut Self::File<'_>,
-                words: &mut ryo_language::Dictionary<I>,
+                words: &mut ryo_language::Dictionary,
                 demand: &ryo_language::Demand,
-                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
-            ) -> ryo_language::Fill {
+                rows: &mut impl ryo_language::RowsServicePort<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::connection::types::Fill {
                 self.ports.fills.$module(file, words, demand, rows)
             }
         )*
@@ -371,40 +371,40 @@ where
 {
     type Instruments = I;
     type File<'f> = RelationFile<'f> where Self: 'f;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 
     fn instruments(&self) -> &I {
         &self.ports.instruments
     }
 
-    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+    fn coverage(&self, relation: Relation) -> ryo_language::connection::types::Coverage {
         self.ports.fills.coverage(relation)
     }
 
     each_reader!(forward);
     absent_relations!();
 
-    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FileCompleteness {
         file.completeness()
     }
 
-    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FillCompleteness {
         file.fills_are_complete()
     }
 
-    fn named<Sink: ryo_language::TableFill + ?Sized>(&self) -> ryo_language::NamedFills<Self, Sink> {
-        ryo_language::NamedFills::Unsupported
+    fn named<Sink: ryo_language::TableFillServicePort + ?Sized>(&self) -> ryo_language::connection::concepts::fillers::interface::NamedFills<Self, Sink> {
+        ryo_language::connection::concepts::fillers::interface::NamedFills::Unsupported
     }
 
-    fn notes(&self) -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+        ryo_language::connection::concepts::fillers::interface::FileNotes::Absent
     }
 
     fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
         crate::domain::syntax::spells(kind)
     }
 
-    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+    fn vocabulary(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
         crate::domain::syntax::vocabulary()
     }
 }
@@ -580,7 +580,7 @@ where
 
     fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
 
-    fn receipt<'a>(&'a self, observed: &'a ryo_language::ObservedEntries) -> &'a [ryo_language::EntryObservation] {
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::author::types::ObservedEntries) -> &'a [ryo_language::author::types::EntryObservation] {
         self.context.receipt(observed)
     }
 
@@ -640,7 +640,7 @@ use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
-use ryo_language::TreeRead;
+use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
@@ -684,10 +684,10 @@ macro_rules! forward {
             fn $module(
                 &self,
                 file: &mut Self::File<'_>,
-                words: &mut ryo_language::Dictionary<I>,
+                words: &mut ryo_language::Dictionary,
                 demand: &ryo_language::Demand,
-                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
-            ) -> ryo_language::Fill {
+                rows: &mut impl ryo_language::RowsServicePort<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::connection::types::Fill {
                 self.ports.fills.$module(file, words, demand, rows)
             }
         )*
@@ -703,40 +703,40 @@ where
 {
     type Instruments = I;
     type File<'f> = RelationFile<'f> where Self: 'f;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 
     fn instruments(&self) -> &I {
         &self.ports.instruments
     }
 
-    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+    fn coverage(&self, relation: Relation) -> ryo_language::connection::types::Coverage {
         self.ports.fills.coverage(relation)
     }
 
     each_reader!(forward);
     absent_relations!();
 
-    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FileCompleteness {
         file.completeness()
     }
 
-    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FillCompleteness {
         file.fills_are_complete()
     }
 
-    fn named<Sink: ryo_language::TableFill + ?Sized>(&self) -> ryo_language::NamedFills<Self, Sink> {
-        ryo_language::NamedFills::Unsupported
+    fn named<Sink: ryo_language::TableFillServicePort + ?Sized>(&self) -> ryo_language::connection::concepts::fillers::interface::NamedFills<Self, Sink> {
+        ryo_language::connection::concepts::fillers::interface::NamedFills::Unsupported
     }
 
-    fn notes(&self) -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+        ryo_language::connection::concepts::fillers::interface::FileNotes::Absent
     }
 
     fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
         crate::domain::syntax::spells(kind)
     }
 
-    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+    fn vocabulary(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
         crate::domain::syntax::vocabulary()
     }
 }
@@ -875,7 +875,7 @@ use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
-use ryo_language::TreeRead;
+use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
@@ -919,10 +919,10 @@ macro_rules! forward {
             fn $module(
                 &self,
                 file: &mut Self::File<'_>,
-                words: &mut ryo_language::Dictionary<I>,
+                words: &mut ryo_language::Dictionary,
                 demand: &ryo_language::Demand,
-                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
-            ) -> ryo_language::Fill {
+                rows: &mut impl ryo_language::RowsServicePort<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::connection::types::Fill {
                 self.ports.fills.$module(file, words, demand, rows)
             }
         )*
@@ -938,40 +938,40 @@ where
 {
     type Instruments = I;
     type File<'f> = RelationFile<'f> where Self: 'f;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 
     fn instruments(&self) -> &I {
         &self.ports.instruments
     }
 
-    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+    fn coverage(&self, relation: Relation) -> ryo_language::connection::types::Coverage {
         self.ports.fills.coverage(relation)
     }
 
     each_reader!(forward);
     absent_relations!();
 
-    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FileCompleteness {
         file.completeness()
     }
 
-    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FillCompleteness {
         file.fills_are_complete()
     }
 
-    fn named<Sink: ryo_language::TableFill + ?Sized>(&self) -> ryo_language::NamedFills<Self, Sink> {
-        ryo_language::NamedFills::Unsupported
+    fn named<Sink: ryo_language::TableFillServicePort + ?Sized>(&self) -> ryo_language::connection::concepts::fillers::interface::NamedFills<Self, Sink> {
+        ryo_language::connection::concepts::fillers::interface::NamedFills::Unsupported
     }
 
-    fn notes(&self) -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+        ryo_language::connection::concepts::fillers::interface::FileNotes::Absent
     }
 
     fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
         crate::domain::syntax::spells(kind)
     }
 
-    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+    fn vocabulary(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
         crate::domain::syntax::vocabulary()
     }
 }
@@ -1122,7 +1122,7 @@ use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
-use ryo_language::TreeRead;
+use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
@@ -1166,10 +1166,10 @@ macro_rules! forward {
             fn $module(
                 &self,
                 file: &mut Self::File<'_>,
-                words: &mut ryo_language::Dictionary<I>,
+                words: &mut ryo_language::Dictionary,
                 demand: &ryo_language::Demand,
-                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
-            ) -> ryo_language::Fill {
+                rows: &mut impl ryo_language::RowsServicePort<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::connection::types::Fill {
                 self.ports.fills.$module(file, words, demand, rows)
             }
         )*
@@ -1185,40 +1185,40 @@ where
 {
     type Instruments = I;
     type File<'f> = RelationFile<'f> where Self: 'f;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 
     fn instruments(&self) -> &I {
         &self.ports.instruments
     }
 
-    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+    fn coverage(&self, relation: Relation) -> ryo_language::connection::types::Coverage {
         self.ports.fills.coverage(relation)
     }
 
     each_reader!(forward);
     absent_relations!();
 
-    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FileCompleteness {
         file.completeness()
     }
 
-    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FillCompleteness {
         file.fills_are_complete()
     }
 
-    fn named<Sink: ryo_language::TableFill + ?Sized>(&self) -> ryo_language::NamedFills<Self, Sink> {
-        ryo_language::NamedFills::Unsupported
+    fn named<Sink: ryo_language::TableFillServicePort + ?Sized>(&self) -> ryo_language::connection::concepts::fillers::interface::NamedFills<Self, Sink> {
+        ryo_language::connection::concepts::fillers::interface::NamedFills::Unsupported
     }
 
-    fn notes(&self) -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+        ryo_language::connection::concepts::fillers::interface::FileNotes::Absent
     }
 
     fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
         crate::domain::syntax::spells(kind)
     }
 
-    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+    fn vocabulary(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
         crate::domain::syntax::vocabulary()
     }
 }
@@ -1468,7 +1468,7 @@ where
 
     fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
 
-    fn receipt<'a>(&'a self, observed: &'a ryo_language::ObservedEntries) -> &'a [ryo_language::EntryObservation] {
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::author::types::ObservedEntries) -> &'a [ryo_language::author::types::EntryObservation] {
         self.context.receipt(observed)
     }
 
@@ -1569,7 +1569,7 @@ where
         )
     }
     fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
-    fn receipt<'a>(&'a self, observed: &'a ryo_language::ObservedEntries) -> &'a [ryo_language::EntryObservation] {
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::author::types::ObservedEntries) -> &'a [ryo_language::author::types::EntryObservation] {
         self.context.receipt(observed)
     }
 
@@ -1610,7 +1610,7 @@ use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
-use ryo_language::TreeRead;
+use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
@@ -1654,10 +1654,10 @@ macro_rules! forward {
             fn $module(
                 &self,
                 file: &mut Self::File<'_>,
-                words: &mut ryo_language::Dictionary<I>,
+                words: &mut ryo_language::Dictionary,
                 demand: &ryo_language::Demand,
-                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
-            ) -> ryo_language::Fill {
+                rows: &mut impl ryo_language::RowsServicePort<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::connection::types::Fill {
                 self.ports.fills.$module(file, words, demand, rows)
             }
         )*
@@ -1673,40 +1673,40 @@ where
 {
     type Instruments = I;
     type File<'f> = RelationFile<'f> where Self: 'f;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 
     fn instruments(&self) -> &I {
         &self.ports.instruments
     }
 
-    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+    fn coverage(&self, relation: Relation) -> ryo_language::connection::types::Coverage {
         self.ports.fills.coverage(relation)
     }
 
     each_reader!(forward);
     absent_relations!();
 
-    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FileCompleteness {
         file.completeness()
     }
 
-    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FillCompleteness {
         file.fills_are_complete()
     }
 
-    fn named<Sink: ryo_language::TableFill + ?Sized>(&self) -> ryo_language::NamedFills<Self, Sink> {
-        ryo_language::NamedFills::Unsupported
+    fn named<Sink: ryo_language::TableFillServicePort + ?Sized>(&self) -> ryo_language::connection::concepts::fillers::interface::NamedFills<Self, Sink> {
+        ryo_language::connection::concepts::fillers::interface::NamedFills::Unsupported
     }
 
-    fn notes(&self) -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+        ryo_language::connection::concepts::fillers::interface::FileNotes::Absent
     }
 
     fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
         crate::domain::syntax::spells(kind)
     }
 
-    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+    fn vocabulary(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
         crate::domain::syntax::vocabulary()
     }
 }
@@ -1848,7 +1848,7 @@ use crate::domain::syntax::types::RelationFile;
 use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
-use ryo_language::TreeRead;
+use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
@@ -1892,10 +1892,10 @@ macro_rules! forward {
             fn $module(
                 &self,
                 file: &mut Self::File<'_>,
-                words: &mut ryo_language::Dictionary<I>,
+                words: &mut ryo_language::Dictionary,
                 demand: &ryo_language::Demand,
-                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
-            ) -> ryo_language::Fill {
+                rows: &mut impl ryo_language::RowsServicePort<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> ryo_language::connection::types::Fill {
                 self.ports.fills.$module(file, words, demand, rows)
             }
         )*
@@ -1911,40 +1911,40 @@ where
 {
     type Instruments = I;
     type File<'f> = RelationFile<'f> where Self: 'f;
-    type Renderer = ryo_language::NoSyntaxRenderer;
+    type Renderer = ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 
     fn instruments(&self) -> &I {
         &self.ports.instruments
     }
 
-    fn coverage(&self, relation: Relation) -> ryo_language::Coverage {
+    fn coverage(&self, relation: Relation) -> ryo_language::connection::types::Coverage {
         self.ports.fills.coverage(relation)
     }
 
     each_reader!(forward);
     absent_relations!();
 
-    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FileCompleteness {
         file.completeness()
     }
 
-    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> ryo_language::connection::types::FillCompleteness {
         file.fills_are_complete()
     }
 
-    fn named<Sink: ryo_language::TableFill + ?Sized>(&self) -> ryo_language::NamedFills<Self, Sink> {
-        ryo_language::NamedFills::Unsupported
+    fn named<Sink: ryo_language::TableFillServicePort + ?Sized>(&self) -> ryo_language::connection::concepts::fillers::interface::NamedFills<Self, Sink> {
+        ryo_language::connection::concepts::fillers::interface::NamedFills::Unsupported
     }
 
-    fn notes(&self) -> ryo_language::FileNotes<Self> {
-        ryo_language::FileNotes::Absent
+    fn notes(&self) -> ryo_language::connection::concepts::fillers::interface::FileNotes<Self> {
+        ryo_language::connection::concepts::fillers::interface::FileNotes::Absent
     }
 
     fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
         crate::domain::syntax::spells(kind)
     }
 
-    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+    fn vocabulary(&self) -> ryo_language::connection::concepts::vocabulary::types::WalkVocabulary {
         crate::domain::syntax::vocabulary()
     }
 }
@@ -2114,7 +2114,7 @@ where
         )
     }
     fn entry_source(&self) -> ryo_language::ProjectEntrySource<'_, Self> { ryo_language::ProjectEntrySource::Absent }
-    fn receipt<'a>(&'a self, observed: &'a ryo_language::ObservedEntries) -> &'a [ryo_language::EntryObservation] {
+    fn receipt<'a>(&'a self, observed: &'a ryo_language::author::types::ObservedEntries) -> &'a [ryo_language::author::types::EntryObservation] {
         self.context.receipt(observed)
     }
 

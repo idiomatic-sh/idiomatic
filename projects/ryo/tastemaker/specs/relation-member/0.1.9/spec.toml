@@ -7,31 +7,32 @@ templates = [
   { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "A relation may have no constants of its own." },
 ]
 rules = [
+  { rule = "reader-declaration", include = ["item.rs"], description = "Each local item declares a typed binding through the SDK." },
   { rule = "measured-reader", include = ["item.rs", "factory.rs", "item_test.rs"], description = "Whole and declared keyed reads run once on the worker and never on storage." },
-  { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = ["factory.rs"], params = { contracts = ["FillItem", "KeyedFillItem"] }, description = "Expose a single crate-visible constructor returning the relation contract." },
+  { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = ["factory.rs"], params = { contracts = ["FillBindingServicePort"] }, description = "Expose a single crate-visible constructor returning the relation contract." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.1", include = ["factory.rs", "item.rs", "item_test.rs"], description = "Fill the constructor, implementation and proof before the item can pass." },
 ]
 
 [given]
 at = "names"
-files.'names/factory.rs' = 'pub(crate) fn new<I: Instruments>(kit: I) -> impl FillItem { super::item::NamesItem::new(kit) }'
+files.'names/factory.rs' = 'pub(crate) fn new<I: Instruments>(kit: I) -> impl FillBindingServicePort { super::item::NamesItem::new(kit) }'
 
 [[scenarios]]
 id = "complete"
 scenario = "The implementation, proof and factory share one directory."
-given.files.'names/item.rs' = 'pub struct NamesItem;'
+given.files.'names/item.rs' = 'pub struct NamesItem<I>(I); ryo_language::fills! { NamesItem<I> => Name, file<File>(View) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }'
 given.files.'names/item_test.rs' = '#[test] fn succeeds() { let point = ryo_replay::PointProbe::new("demo::NamesItem.fill"); let reader = probe(point.worker(), point.storage()); check(&reader); point.verify_once(|| reader.read()).expect("one worker fill"); }'
 
 [[scenarios]]
 id = "missing-local-proof"
 scenario = "A relation without its sibling test fails."
-given.files.'names/item.rs' = 'pub struct NamesItem;'
+given.files.'names/item.rs' = 'pub struct NamesItem<I>(I); ryo_language::fills! { NamesItem<I> => Name, file<File>(View) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }'
 then.findings = [{ rule = "proof#count", path = "names" }]
 
 [[scenarios]]
 id = "unknown-file"
 scenario = "An extra implementation or loose data file fails even if it looks valid."
-given.files.'names/item.rs' = 'pub struct NamesItem;'
+given.files.'names/item.rs' = 'pub struct NamesItem<I>(I); ryo_language::fills! { NamesItem<I> => Name, file<File>(View) |file, words, rows, kit, owner| { owner.stream(file, words, rows); } }'
 given.files.'names/item_test.rs' = '#[test] fn succeeds() { let point = ryo_replay::PointProbe::new("demo::NamesItem.fill"); let reader = probe(point.worker(), point.storage()); check(&reader); point.verify_once(|| reader.read()).expect("one worker fill"); }'
 given.files.'names/extra.rs' = 'pub fn another() -> bool { true }'
 given.files.'names/data.txt' = 'unexpected'
@@ -58,12 +59,12 @@ then.findings = [{ rule = "idiomatic.arch/component-factory-shape", path = "name
 [[scenarios]]
 id = "unfinished-constructor"
 scenario = "The relation factory requires real dependencies."
-given.files.'names/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl FillItem { compile_error!("TM: bind the reader") }'
+given.files.'names/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl FillBindingServicePort { compile_error!("TM: bind the reader") }'
 then.only = ["idiomatic.arch/unfilled-scaffold"]
 then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "names/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "keyed-item"
 scenario = "A keyed reader preserves the extended contract at its single constructor."
-given.files.'names/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl KeyedFillItem { super::item::NamesItem::new(kit) }'
+given.files.'names/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl FillBindingServicePort + KeyedFillItem { super::item::NamesItem::new(kit) }'
 then.only = ["idiomatic.arch/component-factory-shape"]

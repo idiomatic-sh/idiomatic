@@ -4,8 +4,7 @@ content = '''
 //! Read `syntax_tree` from the open file.
 
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::connection::concepts::fill_item::interface::{FillBindingFactory, FillItem};
-use ryo_language::{Instruments, RelationsItem, RowsServicePort};
+use ryo_language::Instruments;
 
 pub(super) type CatalogRelation = ryo_language::SyntaxTree;
 
@@ -20,22 +19,8 @@ impl<I, D> SyntaxTreeItem<I, D> {
     }
 }
 
-impl<I, D> FillItem for SyntaxTreeItem<I, D>
-where
-    I: Instruments,
-    D: Send + Sync + 'static,
-{
-    type Instruments = I;
-    type Relation = CatalogRelation;
-    type File<'f> = RelationFile<'f>;
-    type Bound<'a, Out> = <Self as FillBindingFactory>::Reader<'a, Out, ()>
-    where
-        Self: 'a,
-        Out: RowsServicePort<<CatalogRelation as RelationsItem>::Row> + 'a;
-}
-
 ryo_language::fills! {
-    pub(super) SyntaxTreeItem<I, D: Send> => CatalogRelation, file<'f>(RelationFile<'f>) |file, words, rows, _kit, owner| {
+    SyntaxTreeItem<I, D: Send> => CatalogRelation, file<'f>(RelationFile<'f>) |file, words, rows, _kit, owner| {
         compile_error!("TM: stream syntax_tree rows from file through rows using words and owner.dependencies")
     }
 }
@@ -55,8 +40,7 @@ given.files.'src/domain/relations/collections/relations/syntax_tree/item.rs' = '
 //! Read `syntax_tree` from the open file.
 
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::connection::concepts::fill_item::interface::{FillBindingFactory, FillItem};
-use ryo_language::{Instruments, RelationsItem, RowsServicePort};
+use ryo_language::Instruments;
 
 pub(super) type CatalogRelation = ryo_language::SyntaxTree;
 
@@ -71,22 +55,8 @@ impl<I, D> SyntaxTreeItem<I, D> {
     }
 }
 
-impl<I, D> FillItem for SyntaxTreeItem<I, D>
-where
-    I: Instruments,
-    D: Send + Sync + 'static,
-{
-    type Instruments = I;
-    type Relation = CatalogRelation;
-    type File<'f> = RelationFile<'f>;
-    type Bound<'a, Out> = <Self as FillBindingFactory>::Reader<'a, Out, ()>
-    where
-        Self: 'a,
-        Out: RowsServicePort<<CatalogRelation as RelationsItem>::Row> + 'a;
-}
-
 ryo_language::fills! {
-    pub(super) SyntaxTreeItem<I, D: Send> => CatalogRelation, file<'f>(RelationFile<'f>) |file, words, rows, _kit, owner| {
+    SyntaxTreeItem<I, D: Send> => CatalogRelation, file<'f>(RelationFile<'f>) |file, words, rows, _kit, owner| {
         compile_error!("TM: stream syntax_tree rows from file through rows using words and owner.dependencies")
     }
 }
@@ -99,8 +69,7 @@ given.files.'src/domain/relations/collections/relations/syntax_tree/item.rs' = '
 //! Read `syntax_tree` from the open file.
 
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::connection::concepts::fill_item::interface::{FillBindingFactory, FillItem};
-use ryo_language::{Instruments, RelationsItem, RowsServicePort};
+use ryo_language::Instruments;
 
 pub(super) type CatalogRelation = ryo_language::SyntaxTree;
 
@@ -115,22 +84,8 @@ impl<I, D> SyntaxTreeItem<I, D> {
     }
 }
 
-impl<I, D> FillItem for SyntaxTreeItem<I, D>
-where
-    I: Instruments,
-    D: Send + Sync + 'static,
-{
-    type Instruments = I;
-    type Relation = CatalogRelation;
-    type File<'f> = RelationFile<'f>;
-    type Bound<'a, Out> = <Self as FillBindingFactory>::Reader<'a, Out, ()>
-    where
-        Self: 'a,
-        Out: RowsServicePort<<CatalogRelation as RelationsItem>::Row> + 'a;
-}
-
 ryo_language::fills! {
-    pub(super) SyntaxTreeItem<I, D: Send> => CatalogRelation, file<'f>(RelationFile<'f>) |file, words, rows, _kit, owner| {
+    SyntaxTreeItem<I, D: Send> => CatalogRelation, file<'f>(RelationFile<'f>) |file, words, rows, _kit, owner| {
         compile_error!("TM: stream syntax_tree rows from file through rows using words and owner.dependencies")
     }
 }

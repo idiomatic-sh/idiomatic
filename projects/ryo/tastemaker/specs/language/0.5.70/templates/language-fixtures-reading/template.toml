@@ -46,7 +46,7 @@ impl<T, Trees, Words> BoundReader<T, Trees, Words>
 where
     Trees: ryo_language::FileTrees,
     Words: ryo_language::Dictionaries<Instruments = ryo_replay::RecordingKit>,
-    for<'a> T: ryo_language::connection::concepts::fill_item::interface::FillItem<Instruments = ryo_replay::RecordingKit, File<'a> = RelationFile<'a>>,
+    for<'a> T: ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<Instruments = ryo_replay::RecordingKit, File<'a> = RelationFile<'a>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
     /// Bind storage once at the test edge.
@@ -80,7 +80,7 @@ pub(crate) fn reading(rows: Vec<DecodedRow>, causes: Vec<PartialCause>) -> Readi
 /// When the source cannot be read.
 pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
 where
-    for<'a> T: ryo_language::connection::concepts::fill_item::interface::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
+    for<'a> T: ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
     crate::fixtures::contract::reading(
@@ -115,7 +115,7 @@ use crate::fixtures::contract::{QuietKit, Reading};
 /// When the source cannot be read.
 pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
 where
-    for<'a> T: ryo_language::connection::concepts::fill_item::interface::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
+    for<'a> T: ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
     crate::fixtures::contract::reading(
@@ -147,7 +147,7 @@ use crate::fixtures::contract::{QuietKit, Reading};
 #[must_use = "the reading holds the rows to assert on"]
 pub(crate) fn reading<T>(item: &mut T, source: &'static str) -> Reading
 where
-    for<'a> T: ryo_language::connection::concepts::fill_item::interface::FillItem<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
+    for<'a> T: ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<Instruments = QuietKit, File<'a> = RelationFile<'a>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
     crate::fixtures::contract::reading(

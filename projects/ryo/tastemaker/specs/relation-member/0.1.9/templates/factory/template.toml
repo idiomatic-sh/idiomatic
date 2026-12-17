@@ -1,4 +1,4 @@
-description = "Bind a relation reader behind FillItem."
+description = "Bind a relation reader behind FillBindingServicePort."
 why = "Each worker supplies instruments and only the direct dependencies of this reader."
 content = '''
 //! Construct this worker's `{{ member }}` reader.
@@ -6,7 +6,7 @@ content = '''
 pub(crate) fn new<I>(
     instruments: I,
     dependencies: compile_error!("TM: specify the direct dependencies of {{ member }} or omit this argument"),
-) -> impl for<'a> ryo_language::connection::concepts::fill_item::interface::FillItem<
+) -> impl for<'a> ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<
     Instruments = I,
     Relation = super::item::CatalogRelation,
     File<'a> = crate::domain::syntax::types::RelationFile<'a>,
@@ -28,7 +28,7 @@ params = { member = "names" }
 [[scenarios]]
 id = "present"
 scenario = "The constructor binds the relation reader."
-given.files.'factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl FillItem { super::item::NamesItem::new(kit) }'
+given.files.'factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl FillBindingServicePort { super::item::NamesItem::new(kit) }'
 
 [[scenarios]]
 id = "absent"

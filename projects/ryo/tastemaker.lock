@@ -322,7 +322,7 @@ suite-tests = "0.1.1"
 the-sdk-picks-nothing-below = "0.1.0"
 
 [packages."idiomatic.ryo".specs]
-benchmark = "0.2.22"
+benchmark = "0.2.23"
 benchmark-linter = "0.3.0"
 cli-crate = "0.4.43"
 cli-targets = "0.1.12"
