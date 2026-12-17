@@ -1,5 +1,7 @@
 //! Real file identities and explicitly incomplete module context.
-use ryo_language::{FileId, NameText, ProjectDependency};
+use ryo_language::FileId;
+use ryo_language::NameText;
+use ryo_language::author::types::ProjectDependency;
 use std::{collections::BTreeMap, path::PathBuf};
 /// One project-established module name.
 #[derive(Clone, Debug, PartialEq, Eq)]

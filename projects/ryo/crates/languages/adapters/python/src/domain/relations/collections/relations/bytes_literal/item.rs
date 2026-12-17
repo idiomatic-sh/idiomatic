@@ -1,41 +1,36 @@
 //! Optional decoded bytes; source spelling is never parsed by this reader.
-use crate::domain::literal_facts::interface::WriteLiteralFacts;
-use crate::domain::model_view::interface::BuildModel as _;
+use crate::domain::literal_facts::interface::LiteralFactsServicePort;
+use crate::domain::literal_facts::interface::LiteralProjectionServicePort as _;
+use crate::domain::model_view::interface::ModelViewServicePort;
 use crate::domain::model_view::types::ModelPart;
-use crate::types::IndexedFile;
-use ryo_language::{BytesLiteral, FillItem, Instruments};
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::BytesLiteral;
+use std::sync::Arc;
 
 /// Optional reader for original byte-string occurrences.
-pub(super) struct BytesLiteralItem<I, W> {
+pub(super) struct BytesLiteralItem<I, M, W> {
+    /// Semantic stages selected by the provider.
+    view: Arc<M>,
     /// Worker recorder.
     instruments: I,
     /// Worker projection.
     writer: W,
 }
 
-impl<I, W> BytesLiteralItem<I, W> {
+impl<M, I, W> BytesLiteralItem<I, M, W> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, writer: W) -> Self {
+    pub(super) const fn new(view: Arc<M>, instruments: I, writer: W) -> Self {
         Self {
+            view,
             instruments,
             writer,
         }
     }
 }
 
-impl<I: Instruments, W: WriteLiteralFacts> FillItem for BytesLiteralItem<I, W> {
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = BytesLiteral;
-    ryo_language::fills! {
-        method BytesLiteralItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<ryo_language::BytesLiteralRow>,
-        ) {
-            file.builder.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
-            self.writer.bytes_literal_rows(&file.syntax, &file.model.lexical.scope_of, &mut file.buffers.text, words, rows);
+ryo_language::fills! {
+    BytesLiteralItem<I,M: ModelViewServicePort, W: LiteralFactsServicePort> => BytesLiteral, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            owner.view.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
+            W::Projection::from((&owner.writer,rows)).bytes_literal_rows(&file.syntax, &file.model.lexical.scope_of, &mut file.buffers.text, words);
         }
-    }
 }

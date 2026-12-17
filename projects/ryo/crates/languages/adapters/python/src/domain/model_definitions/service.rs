@@ -1,43 +1,59 @@
 //! The `definitions` service of the model: bound whole-file pass and read operations.
 use super::constants::NO_DEFINITION;
-use super::interface::{BuildDefinitions, DefinitionRules, ModelDefinitionsServicePort};
-use super::types::{
-    DefinitionCode, DefinitionModel, DefinitionRange, DefinitionWord, DefinitionsBuilder,
-    NameDefinition, PlacedParameter, Routing,
+use super::interface::{
+    BuildDefinitionsServicePort, DefinitionRulesServicePort, ModelDefinitionsServicePort,
 };
-use crate::domain::model_declarations::interface::{BindingScopes, ModelDeclarationsServicePort};
+use super::types::{
+    DefinitionCode, DefinitionModel, DefinitionRange, DefinitionWord, NameDefinition,
+    PlacedParameter, Routing,
+};
+use crate::domain::model_declarations::interface::{
+    BindingScopesServicePort, ModelDeclarationsServicePort,
+};
 use crate::domain::model_lexical::constants::{MODULE, NO_NODE, WILDCARD};
-use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::{
     LexicalModel, NameUse, NamespaceKey, NodeClass, ScopeRedirect, TypedTree,
 };
 use crate::domain::model_names::constants::{NO_NAME, UNKNOWN_NAME};
-use crate::domain::model_names::interface::FindName;
+use crate::domain::model_names::interface::FindNameServicePort;
 use crate::domain::model_names::types::{NameCode, NameTable};
 use crate::domain::syntax::constants::DOT;
 use ruff_python_ast::{Alias, AnyNodeRef, Identifier, ParameterWithDefault};
-use ryo_language::{
-    ByteSpan, Count, DeclarationKind, Instruments, NameText, Offset, PointName, Position,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::DeclarationKind;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// Worker-bound definitions operations.
 #[derive(Clone, Debug)]
-pub(crate) struct ModelDefinitionsService<I, L, C> {
+pub(super) struct ModelDefinitionsService<I, L, C, N> {
     /// Read syntax positions and lexical scopes.
     lexical: L,
+    /// File spelling lookup.
+    names: N,
     /// Follow global and nonlocal declarations.
     declarations: C,
     /// Recorder selected by the provider.
     instruments: I,
 }
 
-impl<I: Instruments, L: ModelLexical, C: ModelDeclarationsServicePort>
-    ModelDefinitionsService<I, L, C>
+impl<
+    I: Instruments,
+    L: ModelLexicalServicePort,
+    C: ModelDeclarationsServicePort,
+    N: FindNameServicePort,
+> ModelDefinitionsService<I, L, C, N>
 {
     /// Bind the worker's model readers once.
-    pub(super) const fn new(lexical: L, declarations: C, instruments: I) -> Self {
+    pub(super) const fn new(lexical: L, declarations: C, names: N, instruments: I) -> Self {
         Self {
             lexical,
+            names,
             declarations,
             instruments,
         }
@@ -96,11 +112,19 @@ impl<I: Instruments, L: ModelLexical, C: ModelDeclarationsServicePort>
     }
 }
 
-impl<I: Instruments, L: ModelLexical, C: ModelDeclarationsServicePort> ModelDefinitionsServicePort
-    for ModelDefinitionsService<I, L, C>
+impl<
+    I: Instruments,
+    L: ModelLexicalServicePort,
+    C: ModelDeclarationsServicePort,
+    N: FindNameServicePort,
+> ModelDefinitionsServicePort for ModelDefinitionsService<I, L, C, N>
 {
-    type Builder<K: Instruments, X: ModelLexical, B: BindingScopes, F: FindName> =
-        DefinitionsBuilder<K, X, B, F>;
+    type Pass<
+        Lex: ModelLexicalServicePort + Clone + Send + Sync,
+        B: BindingScopesServicePort + Clone + Send + Sync,
+        Names: FindNameServicePort + Clone + Send + Sync,
+        Kit: Instruments,
+    > = ModelDefinitionsService<Kit, Lex, B, Names>;
 
     fn definition_of<'a>(
         &self,
@@ -186,8 +210,12 @@ impl<I: Instruments, L: ModelLexical, C: ModelDeclarationsServicePort> ModelDefi
     }
 }
 
-impl<I: Instruments, L: ModelLexical, D: BindingScopes, N: FindName> DefinitionRules
-    for DefinitionsBuilder<I, L, D, N>
+impl<
+    I: Instruments,
+    L: ModelLexicalServicePort,
+    D: BindingScopesServicePort,
+    N: FindNameServicePort,
+> DefinitionRulesServicePort for ModelDefinitionsService<I, L, D, N>
 {
     /// A definition named by the identifier `identifier`, owned by the namespace the node `at` binds in.
     fn named(
@@ -458,8 +486,12 @@ impl<I: Instruments, L: ModelLexical, D: BindingScopes, N: FindName> DefinitionR
         }
     }
 }
-impl<I: Instruments, L: ModelLexical, D: BindingScopes, N: FindName> BuildDefinitions
-    for DefinitionsBuilder<I, L, D, N>
+impl<
+    I: Instruments,
+    L: ModelLexicalServicePort,
+    D: BindingScopesServicePort,
+    N: FindNameServicePort,
+> BuildDefinitionsServicePort for ModelDefinitionsService<I, L, D, N>
 {
     fn build(
         &self,
@@ -528,5 +560,15 @@ impl<I: Instruments, L: ModelLexical, D: BindingScopes, N: FindName> BuildDefini
             start = end;
         }
         self.instruments.leave(mark, &[]);
+    }
+}
+impl<I, L, B, N> From<(L, B, N, I)> for ModelDefinitionsService<I, L, B, N> {
+    fn from((lexical, declarations, names, instruments): (L, B, N, I)) -> Self {
+        Self {
+            lexical,
+            names,
+            declarations,
+            instruments,
+        }
     }
 }

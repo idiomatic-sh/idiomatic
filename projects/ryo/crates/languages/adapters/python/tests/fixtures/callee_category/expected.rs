@@ -1,5 +1,5 @@
 // The name is the expression child of this call, ahead of the delimiters.
-use super::super::contract::{
+use super::super::reading::{
     Expected, StaticCallExpectedRow, expected_rows, file, name, node, span,
 };
 

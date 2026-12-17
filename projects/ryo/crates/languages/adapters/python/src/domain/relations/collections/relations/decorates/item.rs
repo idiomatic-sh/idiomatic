@@ -2,15 +2,13 @@
 //! calls and the arguments it passes; any other decorator has the unknown value of a dynamic decorator.
 use crate::domain::extras::types::Extra;
 use crate::domain::model_names::interface::NameBatchServicePort;
-use crate::domain::name_facts::interface::WriteNameFacts;
+use crate::domain::model_view::types::PythonFile;
+use crate::domain::name_facts::interface::NameFactsServicePort;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::Numbered;
 use crate::domain::syntax::types::Kind;
-use crate::domain::unresolved_names::interface::UnresolvedNames as _;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use crate::domain::unresolved_names::types::Unresolved;
-use crate::types::IndexedFile;
-use ryo_language::{Decorates, FillItem, Instruments};
+use ryo_language::Decorates;
 
 /// Reads the `decorates` rows of one Python file from its syntax tree.
 pub(super) struct DecoratesItem<I, G, W, Voc> {
@@ -36,38 +34,26 @@ impl<Voc: NameBatchServicePort, I, G, W> DecoratesItem<I, G, W, Voc> {
     }
 }
 
-impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, W: WriteNameFacts> FillItem
-    for DecoratesItem<I, G, W, Voc>
-{
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = Decorates;
-    ryo_language::fills! {
-        method DecoratesItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<ryo_language::DecoratesRow>,
-        ) {
+ryo_language::fills! {
+    DecoratesItem<I, G: NodeServicePort, W: NameFactsServicePort, Voc: NameBatchServicePort> => Decorates, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
             /// One row of the relation.
             type Row = <Decorates as ryo_language::RelationsItem>::Row;
             let names = &mut file.buffers.text;
-            for Numbered { id, .. } in self.nodes.nodes_of_kind(&file.syntax, Kind::Extra(Extra::Decorator)) {
-                let ordinal = self.writer.decorator_ordinal(&file.syntax, id);
-                if let Some(found) = self.writer.decoration(&file.syntax, id, names) {
+            for Numbered { id, .. } in owner.nodes.nodes_of_kind(&file.syntax, Kind::Extra(Extra::Decorator)) {
+                let ordinal = owner.writer.decorator_ordinal(&file.syntax, id);
+                if let Some(found) = owner.writer.decoration(&file.syntax, id, names) {
                     rows.write(Row {
-                        occurrence: self.nodes.node_cell(&file.syntax, id),
-                        declaration: self.nodes.node_cell(&file.syntax, ryo_language::Element::from((file.syntax.table,id)).parent),
+                        occurrence: owner.nodes.node_cell(&file.syntax, id),
+                        declaration: owner.nodes.node_cell(&file.syntax, ryo_language::Element::from((file.syntax.table,id)).parent),
                         ordinal,
                         target: found
                             .target
-                            .map_or(UnresolvedNamesService.unknown(Unresolved::DynamicDecorator), |name| self.spelling.word(words, name)),
-                        arguments: self.spelling.word(words, found.arguments),
+                            .map_or(owner.spelling.unknown(Unresolved::DynamicDecorator), |name| owner.spelling.word(words, name)),
+                        arguments: owner.spelling.word(words, found.arguments),
                         file: file.syntax.file,
-                        span: self.nodes.span_at(&file.syntax, id),
+                        span: owner.nodes.span_at(&file.syntax, id),
                     });
                 }
             }
         }
-    }
 }

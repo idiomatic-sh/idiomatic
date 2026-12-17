@@ -2,8 +2,8 @@
 use super::item::WorkspaceMemberItem;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::fixtures::projects;
-use crate::fixtures::projects::{MONOREPO, Reading, WITH_A_BROKEN_MANIFEST, WORKSPACE};
+use crate::fixtures::project;
+use crate::fixtures::project::{MONOREPO, Reading, WITH_A_BROKEN_MANIFEST, WORKSPACE};
 use ryo_language::Relation;
 
 /// The manifests and files of a repository: each file with its path and its text.
@@ -47,11 +47,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    projects::reading::<WorkspaceMemberItem>(files)
+    project::reading::<WorkspaceMemberItem, _>(&crate::fixtures::manifest::worker(), files)
 }
 
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    crate::fixtures::manifest::check(&WorkspaceMemberItem, Relation::WorkspaceMember, CASES);
+    crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
+        &WorkspaceMemberItem,
+        Relation::WorkspaceMember,
+        CASES,
+    );
 }

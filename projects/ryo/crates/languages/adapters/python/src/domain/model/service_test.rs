@@ -1,6 +1,7 @@
 //! Unit tests for the `model` concept service.
-use super::interface::{Model as _, PrepareKeyTable as _};
-use super::service::ModelService;
+use super::interface::ModelServicePort;
+use crate::fixtures::contract::QuietKit;
+
 use super::types::{KeyTable, KeyTableState, KeyWord, LiteralKind};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -45,7 +46,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Populates a key table, clears it via `ModelService`, and returns the combined remaining length.
-fn subject(input: Input) -> usize {
+fn subject(service: &impl ModelServicePort, input: Input) -> usize {
     let mut table: KeyTable<u32, KeyWord> = KeyTable::default();
     table.classes.push(Some(1_u32));
     table
@@ -53,25 +54,21 @@ fn subject(input: Input) -> usize {
         .push(KeyWord::Literal(LiteralKind::Null, None));
     if matches!(input, Scenario::Oversized) {
         assert_eq!(
-            ModelService
-                .preparer(&crate::fixtures::contract::QuietKit)
-                .prepare_key_table(&mut table, ryo_language::Count::from(usize::MAX)),
+            service.prepare_key_table(&mut table, ryo_language::Count::from(usize::MAX)),
             KeyTableState::Partial
         );
         assert_eq!(table.state, KeyTableState::Partial);
         assert_eq!(table.classes.len(), 0);
         assert_eq!(table.pending.len(), 0);
         assert_eq!(
-            ModelService
-                .preparer(&crate::fixtures::contract::QuietKit)
-                .prepare_key_table(&mut table, ryo_language::Count::from(2_usize)),
+            service.prepare_key_table(&mut table, ryo_language::Count::from(2_usize)),
             KeyTableState::Whole
         );
         assert_eq!(table.classes, [None, None]);
     }
     if matches!(input, Scenario::Staging) {
         assert_eq!(
-            ModelService.reserve_pending(&mut table, ryo_language::Count::from(usize::MAX)),
+            service.reserve_pending(&mut table, ryo_language::Count::from(usize::MAX)),
             KeyTableState::Partial
         );
         assert_eq!(table.state, KeyTableState::Partial);
@@ -79,17 +76,21 @@ fn subject(input: Input) -> usize {
         assert_eq!(table.pending.len(), 0);
     }
     if matches!(input, Scenario::Refusal) {
-        ModelService.refuse_key_table(&mut table);
+        service.refuse_key_table(&mut table);
         assert_eq!(table.state, KeyTableState::Partial);
         assert_eq!(table.classes.len(), 0);
         assert_eq!(table.pending.len(), 0);
     }
-    ModelService.clear_key_table(&mut table);
+    service.clear_key_table(&mut table);
     assert_eq!(table.state, KeyTableState::Whole);
     table.classes.len().saturating_add(table.pending.len())
 }
 
+fn check(service: impl ModelServicePort) -> impl Fn(Input) -> Result<Value, Failure> {
+    move |input| Ok(subject(&service, input))
+}
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let subject = check(super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, subject);
 }

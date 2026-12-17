@@ -3,16 +3,19 @@ use crate::domain::key_facts::constants::{INCOMPLETE, STORAGE_REFUSED};
 use crate::domain::key_facts::interface::KeyFactsServicePort;
 use crate::domain::key_facts::types::KeyBuild;
 use crate::domain::model::types::{KeyClass, KeyTableState};
-use crate::domain::model_view::interface::BuildModel;
+
 use crate::domain::model_view::types::PartState;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
-use crate::domain::relations::types::PythonFile;
-use crate::types::IndexedFile;
-use ryo_language::{
-    ConstantKey, ConstantKeyRow, Dictionary, FillItem, Instruments, KeyedFillItem, Missing,
-    Position, ReportText, Rows, SyntaxCompleteness,
-};
+
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::ConstantKey;
+use ryo_language::ConstantKeyRow;
+use ryo_language::Dictionary;
+use ryo_language::Missing;
+use ryo_language::Position;
+use ryo_language::ReportText;
+use ryo_language::author::types::SyntaxCompleteness;
 
 /// Reads one source's supported constant-expression keys.
 pub(super) struct ConstantKeyItem<I, G, K> {
@@ -35,13 +38,6 @@ impl<I, G, K> ConstantKeyItem<I, G, K> {
     }
 }
 
-/// Says the relation is read only in part when the parser did not read the whole file: a constant may be missing.
-fn told_incomplete(file: &PythonFile<'_, impl BuildModel>, rows: &mut impl Rows<ConstantKeyRow>) {
-    if file.syntax.completeness.syntax == SyntaxCompleteness::Incomplete {
-        rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
-    }
-}
-
 impl<I, G: NodeServicePort, K: KeyFactsServicePort> ConstantKeyItem<I, G, K> {
     /// The row of the constant `id`, whose value's class is `class`.
     fn key_row(&self, file: &SyntaxFile<'_>, id: Position, class: KeyClass) -> ConstantKeyRow {
@@ -60,11 +56,7 @@ impl<I, G: NodeServicePort, K: KeyFactsServicePort> ConstantKeyItem<I, G, K> {
 
     /// Keys the constants of the file, when no fill of the file has yet: a value's class is named by a member of it, so the
     /// constants are keyed whole, once, by the first fill that asks, whole or by key.
-    fn keyed_constants(
-        &self,
-        file: &mut PythonFile<'_, impl BuildModel>,
-        words: &mut Dictionary,
-    ) -> KeyTableState {
+    fn keyed_constants(&self, file: &mut PythonFile<'_>, words: &mut Dictionary) -> KeyTableState {
         if file.analysed.keys == PartState::Pending {
             let index = &mut file.buffers.keys;
             let state = self.keys.keyed(
@@ -85,21 +77,9 @@ impl<I, G: NodeServicePort, K: KeyFactsServicePort> ConstantKeyItem<I, G, K> {
 
 // The engine fills `constant-key` from the walked file: every row of the file, or the row of one constant, read from the class
 // the file's keys give it.
-impl<I: Instruments, G: NodeServicePort, K: KeyFactsServicePort> FillItem
-    for ConstantKeyItem<I, G, K>
-{
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = ConstantKey;
-
-    ryo_language::fills! {
-        method ConstantKeyItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-        ) {
-            if self.keyed_constants(file, words) == KeyTableState::Partial {
+ryo_language::fills! {
+    ConstantKeyItem<I, G: NodeServicePort, K: KeyFactsServicePort> => ConstantKey, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            if owner.keyed_constants(file, words) == KeyTableState::Partial {
                 rows.partial(ReportText::from(STORAGE_REFUSED), Missing::Any);
                 return;
             }
@@ -107,31 +87,25 @@ impl<I: Instruments, G: NodeServicePort, K: KeyFactsServicePort> FillItem
             for (place, class) in classes.enumerate() {
                 if let Some(class) = class {
                     let place = Position::from(u32::try_from(place).unwrap_or(u32::MAX));
-                    rows.write(self.key_row(&file.syntax, place, *class));
+                    rows.write(owner.key_row(&file.syntax, place, *class));
                 }
             }
-            told_incomplete(file, rows);
+            if file.syntax.completeness.syntax == SyntaxCompleteness::Incomplete {
+                rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
+            }
         }
-    }
-}
-
-impl<I: Instruments, G: NodeServicePort, K: KeyFactsServicePort> KeyedFillItem
-    for ConstantKeyItem<I, G, K>
-{
-    ryo_language::fills! {
-        method ConstantKeyItem, self, kit = &self.instruments;
-        keys(ConstantKey);
-        key(ryo_language::Column::ConstantKey(ryo_language::ConstantKeyColumn::Id)) |file, words, key, rows| {
-            if self.keyed_constants(file, words) == KeyTableState::Partial {
+        key(ryo_language::Column::ConstantKey(ryo_language::ConstantKeyColumn::Id)) |file, words, key, rows, owner| {
+            if owner.keyed_constants(file, words) == KeyTableState::Partial {
                 rows.partial(ReportText::from(STORAGE_REFUSED), Missing::Any);
                 return;
             }
-            let found = self.nodes.keyed_place(file.syntax.file, file.syntax.tree, key)
-                .and_then(|place| Some((place, file.buffers.keys.classes.get(usize::from(self.nodes.index_of(place))).copied().flatten()?)));
+            let found = owner.nodes.keyed_place(file.syntax.file, file.syntax.tree, key)
+                .and_then(|place| Some((place, file.buffers.keys.classes.get(usize::from(owner.nodes.index_of(place))).copied().flatten()?)));
             if let Some((place, class)) = found {
-                rows.write(self.key_row(&file.syntax, place, class));
+                rows.write(owner.key_row(&file.syntax, place, class));
             }
-            told_incomplete(file, rows);
+            if file.syntax.completeness.syntax == SyntaxCompleteness::Incomplete {
+                rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
+            }
         }
-    }
 }

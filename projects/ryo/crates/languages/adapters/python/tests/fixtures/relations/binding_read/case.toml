@@ -266,3 +266,21 @@ operation = "fill.binding_read.key"
 point = "symbols.intern"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.binding_read.aiter.py"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_read.py"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_read.key"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

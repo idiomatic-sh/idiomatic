@@ -1,13 +1,23 @@
 //! The `model` service: the implementation of the concept's interface, with no IO and no ports.
-use super::interface::{Model, PrepareKeyTable};
-use super::types::{KeyTable, KeyTablePreparer, KeyTableState};
-use ryo_language::{Count, Instruments, PointName};
+use super::interface::ModelServicePort;
+use super::types::{KeyTable, KeyTableState};
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
 /// The `model` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelService;
-
-impl Model for ModelService {
+#[derive(Clone, Debug)]
+pub(super) struct ModelService<I> {
+    /// Records preparation on the selected worker.
+    instruments: I,
+}
+impl<I: Instruments> ModelService<I> {
+    /// Retain the caller's instrumentation for all table passes.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: Instruments> ModelServicePort for ModelService<I> {
     fn reserve_pending<Class, Word>(
         &self,
         table: &mut KeyTable<Class, Word>,
@@ -21,15 +31,6 @@ impl Model for ModelService {
         table.state
     }
 
-    type Preparer<'i, I: Instruments + 'i> = KeyTablePreparer<'i, I>;
-
-    fn preparer<'i, I>(&self, instruments: &'i I) -> Self::Preparer<'i, I>
-    where
-        I: Instruments,
-    {
-        KeyTablePreparer { instruments }
-    }
-
     fn refuse_key_table<Class, Word>(&self, table: &mut KeyTable<Class, Word>) {
         self.clear_key_table(table);
         table.state = KeyTableState::Partial;
@@ -39,9 +40,6 @@ impl Model for ModelService {
         table.classes.clear();
         table.pending.clear();
     }
-}
-
-impl<I: Instruments> PrepareKeyTable for KeyTablePreparer<'_, I> {
     fn prepare_key_table<Class, Word>(
         &self,
         table: &mut KeyTable<Class, Word>,
@@ -50,16 +48,17 @@ impl<I: Instruments> PrepareKeyTable for KeyTablePreparer<'_, I> {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
-            stringify!(KeyTablePreparer.prepare_key_table)
+            // Captures retain the original public point name after the policy moved.
+            "KeyTablePreparer.prepare_key_table"
         )));
-        ModelService.clear_key_table(table);
+        self.clear_key_table(table);
         #[cfg(test)]
         let count = table.reservations.class_count.unwrap_or(count);
         let count = usize::from(count);
         if u32::try_from(count.saturating_sub(1)).is_err()
             || table.classes.try_reserve(count).is_err()
         {
-            ModelService.refuse_key_table(table);
+            self.refuse_key_table(table);
         } else {
             table.classes.resize_with(count, || None);
         }

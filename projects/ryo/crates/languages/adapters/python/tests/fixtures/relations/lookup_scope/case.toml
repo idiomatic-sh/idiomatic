@@ -608,3 +608,45 @@ operation = "fill.lookup_scope.key"
 point = "symbols.intern"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.class.py"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.comprehension.py"
+point = "relations.cells.encode-row"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.global.py"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.nested-global.py"
+point = "relations.cells.encode-row"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.py"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.type-parameter.py"
+point = "relations.cells.encode-row"
+calls = 8
+counts = {}
+
+[[points]]
+operation = "fill.lookup_scope.key"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}

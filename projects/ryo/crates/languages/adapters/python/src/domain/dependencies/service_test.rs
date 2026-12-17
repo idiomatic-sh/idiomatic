@@ -12,10 +12,18 @@ use crate::domain::packages::types::{
 };
 use crate::domain::patterns::types::{Directory, PackageMembership, Pattern, PatternPart};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{
-    DependencyKind, DependencyOrigin, FileId, FilePath, Flag, Instruments, MeasurementCount,
-    Optionality, OutcomeName, PointName, Terms, TermsService, UnknownReason,
-};
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::Optionality;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::TermsServicePort as Terms;
+use ryo_language::UnknownReason;
+use ryo_language::author::types::FilePath;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -326,7 +334,10 @@ fn check(service: &impl DependenciesServicePort) {
     requirement.origin = DependencyOrigin::Path;
     requirement.specifier = Specifier("".into());
     requirement.exact = Flag::Lowered;
-    let term = Terms::unknown_symbol(&TermsService, UnknownReason::from(22));
+    let term = Terms::unknown_symbol(
+        &ryo_provider_fixtures::terms(QuietKit),
+        UnknownReason::from(22),
+    );
     assert_eq!(
         service.dependencies_of(&unnamed),
         vec![Dependency {

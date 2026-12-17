@@ -1,11 +1,14 @@
 //! Construct the literal facts component for one worker.
-use super::service::LiteralWriter;
+use super::interface::LiteralFactsServicePort;
+use super::service::LiteralFactsService;
 use crate::domain::model_names::interface::NameBatchServicePort;
-
+use crate::domain::node::interface::NodeServicePort;
+use ryo_language::Instruments;
 /// Select the literal projection for this grammar.
-pub(crate) const fn new<I, G, V>(spelling: V, nodes: G, kit: I) -> LiteralWriter<I, G, V>
-where
-    V: NameBatchServicePort,
-{
-    LiteralWriter::new(spelling, nodes, kit)
+pub(crate) fn new(
+    spelling: impl NameBatchServicePort,
+    nodes: impl NodeServicePort + Clone + Send + Sync + 'static,
+    instruments: impl Instruments,
+) -> impl LiteralFactsServicePort + Clone + Send + Sync + 'static {
+    LiteralFactsService::new(spelling, nodes, instruments)
 }

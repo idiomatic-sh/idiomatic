@@ -1,6 +1,12 @@
 //! The types of the `packages` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 use crate::domain::patterns::types::{Directory, Pattern};
-use ryo_language::{ByteSpan, DependencyKind, DependencyOrigin, FileId, Flag, Optionality, Symbol};
+use ryo_language::ByteSpan;
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::Optionality;
+use ryo_language::Symbol;
 
 /// The path of a manifest, relative to the root of the repository.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

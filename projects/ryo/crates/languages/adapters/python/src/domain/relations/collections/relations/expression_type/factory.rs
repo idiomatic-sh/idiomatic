@@ -1,19 +1,21 @@
 //! Construct the worker's `expression_type` reader.
 use super::item::ExpressionTypeItem;
 use crate::domain::expression_types::interface::ExpressionTypesServicePort;
+use crate::domain::model_view::types::PythonFile;
 use crate::domain::type_facts::interface::TypeFactsServicePort;
-use crate::types::IndexedFile;
-use ryo_language::{ExpressionType, Instruments, KeyedFillItem};
+use ryo_language::ExpressionType;
+use ryo_language::Instruments;
+use ryo_language::connection::concepts::keyed_fill_binding::interface::KeyedFillBindingServicePort;
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, W>(
     instruments: I,
     writer: W,
     types: impl TypeFactsServicePort + Send + Sync + 'static,
-) -> impl for<'a> KeyedFillItem<
+) -> impl for<'a> KeyedFillBindingServicePort<
     Instruments = I,
     Relation = ExpressionType,
-    File<'a> = IndexedFile<'a, I>,
+    File<'a> = PythonFile<'a>,
 > + Send
 + Sync
 + 'static

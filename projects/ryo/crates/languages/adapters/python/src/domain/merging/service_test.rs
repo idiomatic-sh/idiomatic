@@ -7,7 +7,10 @@ use crate::domain::packages::types::{
     Requirement, Specifier, Written,
 };
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{DependencyKind, DependencyOrigin, Flag, Optionality};
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::Flag;
+use ryo_language::Optionality;
 
 /// The manifests of a repository: each with its path, the name it declares if it declares one, and its requirements.
 type Input = &'static [(&'static str, &'static str, &'static [&'static str])];

@@ -1,29 +1,42 @@
-//! Lazily intern bottom-up parsed expression keys; source formatting and runtime value equality are separate.
-use super::interface::ExpressionShapesServicePort;
+//! Lazily intern bottom-up parsed expression keys; shapes formatting and runtime value equality are separate.
+use super::interface::{ExpressionShapesProjectionServicePort, ExpressionShapesServicePort};
+use super::types::ExpressionShapesInputs;
 use super::types::ShapeMember;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
-use crate::domain::syntax::{service as syntax, types as syntax_types};
-use ryo_language::{CellWord, Element, ExpressionShapeRow, Instruments, PointName, Position, Rows};
+use crate::domain::syntax::types as syntax_types;
+use ryo_language::CellWord;
+use ryo_language::Element;
+use ryo_language::ExpressionShapeRow;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::RowsServicePort as Rows;
 
 /// Write rows with the syntax reader and recorder selected for this worker.
-pub(super) struct ExpressionShapesService<I, N> {
-    /// Worker recorder.
+pub(super) struct ExpressionShapesService<I, Source, Out = ()> {
+    /// Provider recorder.
     instruments: I,
-    /// Syntax reader selected at composition.
-    nodes: N,
+    /// Dependencies of the worker or a reference to that worker for one request.
+    shapes: Source,
+    /// Row destination for one request.
+    rows: Out,
 }
 
-impl<I: Instruments, N: NodeServicePort> ExpressionShapesService<I, N> {
+impl<I: Instruments, N: NodeServicePort> ExpressionShapesService<I, ExpressionShapesInputs<N>> {
     /// Bind the node reader and recorder for this worker.
     pub(super) const fn new(nodes: N, instruments: I) -> Self {
-        Self { instruments, nodes }
+        Self {
+            instruments,
+            shapes: ExpressionShapesInputs { nodes },
+            rows: (),
+        }
     }
 }
 
 impl<I: Instruments, N: NodeServicePort> ExpressionShapesServicePort
-    for ExpressionShapesService<I, N>
+    for ExpressionShapesService<I, ExpressionShapesInputs<N>>
 {
     fn shape_row(
         &self,
@@ -31,13 +44,13 @@ impl<I: Instruments, N: NodeServicePort> ExpressionShapesServicePort
         ShapeMember { id, class }: ShapeMember,
     ) -> Option<ExpressionShapeRow> {
         let expression =
-            syntax::category_of(syntax_types::kind_of(Element::from((file.table, id)).kind))
+            Category::from(syntax_types::kind_of(Element::from((file.table, id)).kind))
                 == Category::Expression;
         expression.then(|| ExpressionShapeRow {
-            id: self.nodes.node_cell(file, id),
-            shape: self.nodes.node_cell(file, class),
+            id: self.shapes.nodes.node_cell(file, id),
+            shape: self.shapes.nodes.node_cell(file, class),
             file: file.file,
-            span: self.nodes.span_at(file, id),
+            span: self.shapes.nodes.span_at(file, id),
         })
     }
 
@@ -47,35 +60,61 @@ impl<I: Instruments, N: NodeServicePort> ExpressionShapesServicePort
         key: CellWord,
         classes: &[Option<Position>],
     ) -> Option<ExpressionShapeRow> {
-        let id = self.nodes.keyed_id(file.file, key)?;
-        let place = self.nodes.place_of_id(file.tree, id)?;
+        let id = self.shapes.nodes.keyed_id(file.file, key)?;
+        let place = self.shapes.nodes.place_of_id(file.tree, id)?;
         let class = classes
-            .get(usize::from(self.nodes.index_of(place)))
+            .get(usize::from(self.shapes.nodes.index_of(place)))
             .copied()
             .flatten()?;
         self.shape_row(file, ShapeMember { id, class })
     }
 
-    fn expression_shape_rows(
-        &self,
-        syntax: &SyntaxFile<'_>,
-        classes: &[Option<Position>],
-        rows: &mut impl Rows<ExpressionShapeRow>,
-    ) {
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    type Projection<'a, Out>
+        = ExpressionShapesService<&'a I, &'a Self, &'a mut Out>
+    where
+        Self: 'a,
+        Out: 'a;
+}
+impl<'a, Out, I: Instruments, Worker: ExpressionShapesServicePort<Recorder = I>>
+    From<(&'a Worker, &'a mut Out)> for ExpressionShapesService<&'a I, &'a Worker, &'a mut Out>
+{
+    fn from((shapes, rows): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            shapes,
+            rows,
+            instruments: shapes.instruments(),
+        }
+    }
+}
+impl<I: Instruments, N: NodeServicePort, Out> ExpressionShapesProjectionServicePort<Out>
+    for ExpressionShapesService<
+        &I,
+        &ExpressionShapesService<I, ExpressionShapesInputs<N>>,
+        &mut Out,
+    >
+{
+    fn expression_shape_rows(&mut self, syntax: &SyntaxFile<'_>, classes: &[Option<Position>])
+    where
+        Out: Rows<ExpressionShapeRow>,
+    {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(ExpressionShapeWriter.expression_shape_rows)
         )));
         for (place, class) in classes.iter().enumerate() {
-            let id = self.nodes.table_id(
+            let id = self.shapes.shapes.nodes.table_id(
                 syntax.tree.segments,
                 Position::from(u32::try_from(place).unwrap_or(u32::MAX)),
             );
             if let Some(row) =
-                class.and_then(|class| self.shape_row(syntax, ShapeMember { id, class }))
+                class.and_then(|class| self.shapes.shape_row(syntax, ShapeMember { id, class }))
             {
-                rows.write(row);
+                self.rows.write(row);
             }
         }
 

@@ -1,19 +1,25 @@
 //! The support of the group's tests.
 use super::super::super::interface::StandardFormatSpecServicePort;
 use super::super::super::types::StandardSpecOutcome as Outcome;
+use crate::domain::qualification::types::{PythonMajor, PythonMinor};
 use crate::domain::standard_format_spec::types::{
     FormatSpecText, PresentationCharacter, StandardFormatTarget,
 };
-use crate::domain::standard_library::types::{PythonMajor, PythonMinor, TargetVersion};
+use crate::domain::standard_library::types::TargetVersion;
 use crate::fixtures::contract::QuietKit;
 
 /// Select the actual worker implementation for grammar probes.
 fn reader() -> impl StandardFormatSpecServicePort {
-    let nodes = crate::domain::node::factory::new();
+    let nodes = crate::fixtures::contracts::nodes();
     crate::domain::standard_format_spec::factory::new(
         crate::fixtures::contracts::spelling(),
-        nodes,
+        nodes.clone(),
         crate::domain::spec_facts::factory::new(nodes, QuietKit),
+        crate::domain::literal_facts::factory::new(
+            crate::fixtures::contracts::spelling(),
+            crate::fixtures::contracts::nodes(),
+            QuietKit,
+        ),
         QuietKit,
     )
 }

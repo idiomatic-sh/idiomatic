@@ -50,3 +50,9 @@ operation = "fill.standard_library_import"
 point = "symbols.intern"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.standard_library_import"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

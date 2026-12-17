@@ -119,3 +119,15 @@ pub(crate) struct FStringInput<'b, 'f> {
     /// Joined literal scratch space.
     pub(crate) text: &'b mut TextBuffer,
 }
+
+/// Operations selected for one worker.
+pub(super) struct StandardFormatSpecInputs<G, F, Voc, Lit> {
+    /// Selected spelling.
+    pub(super) spelling: Voc,
+    /// Selected nodes.
+    pub(super) nodes: G,
+    /// Selected literal decoding.
+    pub(super) literals: Lit,
+    /// Selected facts.
+    pub(super) facts: F,
+}

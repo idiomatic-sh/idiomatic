@@ -1,7 +1,9 @@
 //! Emit the enumerated potential implicit-name catalog once per physical module.
-use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
-use crate::types::IndexedFile;
-use ryo_language::{FillItem, ImplicitSymbol, Instruments};
+use crate::domain::lexical_facts::interface::{
+    LexicalFactsServicePort, LexicalProjectionServicePort as _,
+};
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::ImplicitSymbol;
 use std::sync::Arc;
 
 /// Enumerated Python implicit-name providers; entries are potential origins, not live values.
@@ -22,19 +24,8 @@ impl<I, W> ImplicitSymbolItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: LexicalFactsServicePort> FillItem for ImplicitSymbolItem<I, W> {
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = ImplicitSymbol;
-
-    ryo_language::fills! {
-        method ImplicitSymbolItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-        ) {
-            self.lexical.implicit_symbol_rows(file, words, rows);
+ryo_language::fills! {
+    ImplicitSymbolItem<I, W: LexicalFactsServicePort> => ImplicitSymbol, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            W::Projection::from((owner.lexical.as_ref(),file,rows)).implicit_symbol_rows(words);
         }
-    }
 }

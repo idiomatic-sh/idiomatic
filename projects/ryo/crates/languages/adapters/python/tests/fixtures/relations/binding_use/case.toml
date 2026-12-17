@@ -160,3 +160,9 @@ operation = "fill.binding_use.py"
 point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.binding_use.py"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

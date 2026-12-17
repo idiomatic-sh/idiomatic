@@ -1,62 +1,65 @@
 //! The `assigns` relation of the language: the string whose value is known that an assignment binds to a single name, linked to the
 //! name and the string, owned by the function it is in or the file's start.
-use crate::domain::literal_facts::interface::LiteralFacts as _;
-use crate::domain::literal_facts::service::LiteralFactsService;
+use crate::domain::literal_facts::interface::LiteralFactsServicePort;
 use crate::domain::literal_facts::types::StringValue;
-use crate::domain::model_view::interface::BuildModel as _;
+use crate::domain::model_view::interface::ModelViewServicePort;
 use crate::domain::model_view::types::ModelPart;
+use crate::domain::model_view::types::PythonFile;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::node_categories::interface::NodeCategoriesServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::types::IndexedFile;
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{Assigns, FillItem, Instruments, Position};
+use ryo_language::Assigns;
+use ryo_language::Instruments;
+use ryo_language::Position;
+use std::sync::Arc;
 
 /// Reads the `assigns` rows of one Python file from its syntax tree.
-pub(super) struct AssignsItem<I, G, C> {
+pub(super) struct AssignsItem<I, M, G, C, Lit> {
+    /// Semantic stages selected by the provider.
+    view: Arc<M>,
     /// Worker recorder.
     instruments: I,
     /// Worker node reader.
     nodes: G,
+    /// Selected literal decoder.
+    literals: Lit,
     /// Expression selection bound to this worker.
     children: C,
 }
 
-impl<I, G, C> AssignsItem<I, G, C> {
+impl<M, I, G, C, Lit> AssignsItem<I, M, G, C, Lit> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(instruments: I, nodes: G, children: C) -> Self {
+    pub(super) const fn new(
+        view: Arc<M>,
+        instruments: I,
+        nodes: G,
+        literals: Lit,
+        children: C,
+    ) -> Self {
         Self {
+            view,
             instruments,
             nodes,
+            literals,
             children,
         }
     }
 }
 
-impl<I: Instruments, G: NodeServicePort, C: NodeCategoriesServicePort> FillItem
-    for AssignsItem<I, G, C>
-{
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = Assigns;
-    ryo_language::fills! {
-        method AssignsItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            _words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<ryo_language::AssignsRow>,
-        ) {
+ryo_language::fills! {
+    AssignsItem<I,M: ModelViewServicePort, G: NodeServicePort, C: NodeCategoriesServicePort, Lit: LiteralFactsServicePort> => Assigns, file<'f>(PythonFile<'f>) |file, _words, rows, _kit, owner| {
             /// One row of the relation.
             type Row = <Assigns as ryo_language::RelationsItem>::Row;
-            let children = &self.children;
-            file.builder.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
+            let children = &owner.children;
+            owner.view.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
             let scope_of = &file.model.lexical.scope_of;
             let joined = &mut file.buffers.text;
             let expressions = &mut file.buffers.positions;
             for kind in [Node::Assign, Node::AnnAssign, Node::NamedExpr] {
-                for Numbered { id, .. } in self.nodes.nodes_of_kind(&file.syntax, Kind::Node(kind)) {
+                for Numbered { id, .. } in owner.nodes.nodes_of_kind(&file.syntax, Kind::Node(kind)) {
                     expressions.clear();
                     expressions.extend(children.expressions_of(&file.syntax, id));
                     let count = expressions.len();
@@ -72,33 +75,39 @@ impl<I: Instruments, G: NodeServicePort, C: NodeCategoriesServicePort> FillItem
                     let Some(&value) = expressions.get(value) else {
                         continue;
                     };
-                    let known = self.nodes.place_of_id(file.syntax.tree, value)
-                        .and_then(|place| file.syntax.tree.nodes.get(usize::from(self.nodes.index_of(place))).copied()).and_then(|node| LiteralFactsService.string_value(node, joined))
+                    let known = owner.nodes.place_of_id(file.syntax.tree, value)
+                        .and_then(|place| file.syntax.tree.nodes.get(usize::from(owner.nodes.index_of(place))).copied()).and_then(|node| owner.literals.string_value(node, joined))
                         .is_some_and(|text| matches!(text, StringValue::Known(_)));
                     if !known {
                         continue;
                     }
-                    let owner = self.function_owner(&file.syntax, scope_of, id);
+                    let function = owner.function_owner(&file.syntax, scope_of, id);
                     for &binding in expressions.iter().take(targets) {
                         if crate::domain::syntax::types::kind_of(ryo_language::Element::from((file.syntax.table,binding)).kind) != Kind::Node(Node::Name) {
                             continue;
                         }
                         rows.write(Row {
-                            occurrence: self.nodes.node_cell(&file.syntax, id),
-                            binding: self.nodes.node_cell(&file.syntax, binding),
-                            value: self.nodes.node_cell(&file.syntax, value),
-                            owner: self.nodes.node_cell(&file.syntax, owner),
+                            occurrence: owner.nodes.node_cell(&file.syntax, id),
+                            binding: owner.nodes.node_cell(&file.syntax, binding),
+                            value: owner.nodes.node_cell(&file.syntax, value),
+                            owner: owner.nodes.node_cell(&file.syntax, function),
                             file: file.syntax.file,
-                            span: self.nodes.span_at(&file.syntax, value),
+                            span: owner.nodes.span_at(&file.syntax, value),
                         });
                     }
                 }
             }
         }
-    }
 }
 
-impl<I: Instruments, G: NodeServicePort, C: NodeCategoriesServicePort> AssignsItem<I, G, C> {
+impl<
+    M,
+    I: Instruments,
+    G: NodeServicePort,
+    C: NodeCategoriesServicePort,
+    Lit: LiteralFactsServicePort,
+> AssignsItem<I, M, G, C, Lit>
+{
     /// The nearest function or lambda the node `id` is in, or the module, as a table id.
     fn function_owner(
         &self,

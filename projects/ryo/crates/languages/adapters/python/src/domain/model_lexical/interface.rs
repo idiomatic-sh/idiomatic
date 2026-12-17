@@ -1,15 +1,13 @@
 //! The `model_lexical` concept's interface.
 use super::types::{ImportOrigin, LexicalModel, NodeClass, ScopeForm, SyntaxForm, TypedTree};
-use crate::domain::model_names::interface::InternNames;
 use crate::domain::model_names::types::{NameCode, NameTable};
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{ByteSpan, Count, Instruments, Position};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::Position;
 
 /// The `model_lexical` concept interface.
-pub(crate) trait ModelLexical {
-    /// Whole-file writer bound to this reader and the provider's interner.
-    type Builder<I: Instruments, N: InternNames>: BuildLexical;
-
+pub(crate) trait ModelLexicalServicePort: BuildLexicalServicePort {
     /// Converts a node position to a slice index.
     #[must_use = "the caller indexes into per-node vectors with this offset"]
     fn index_of(&self, at: Position) -> Count;
@@ -72,7 +70,7 @@ pub(crate) trait ModelLexical {
 }
 
 /// Builds the file's lexical model.
-pub(crate) trait BuildLexical {
+pub(crate) trait BuildLexicalServicePort {
     /// Builds the lexical part of the model and its name table directly from `tree` on demand,
     /// reusing existing vector capacities across files.
     fn build(&self, model: &mut LexicalModel, names: &mut NameTable, tree: TypedTree<'_, '_>);

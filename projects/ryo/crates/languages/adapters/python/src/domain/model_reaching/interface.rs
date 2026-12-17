@@ -7,7 +7,7 @@ use crate::domain::model_names::types::NameCode;
 use ryo_language::Position;
 
 /// The `model_reaching` concept interface.
-pub(crate) trait ModelReaching: ListMutations {
+pub(crate) trait ModelReachingServicePort: ListMutationsServicePort {
     /// Forgets the file's candidates and mutations, keeping the buffers.
     fn clear(&self, model: &mut ReachModel);
 
@@ -38,7 +38,7 @@ pub(crate) trait ModelReaching: ListMutations {
 }
 
 /// Index mutations for loop and exception-handler refinement.
-pub(crate) trait ListMutations {
+pub(crate) trait ListMutationsServicePort {
     /// Lists, per name of each namespace, the steps that bind or unbind it.
     fn list_mutations(&self, model: &mut ReachModel, source: FlowSource<'_, '_, '_>);
 }

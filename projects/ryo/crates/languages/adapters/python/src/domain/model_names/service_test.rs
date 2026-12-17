@@ -1,11 +1,16 @@
 //! The `names` service's cases, on values alone.
-use super::interface::{FindName as _, InternNames as _, ModelNames as _, NameBatchServicePort};
-use super::service::ModelNamesService;
+use super::interface::{
+    FindNameServicePort as _, InternNamesServicePort as _, ModelNamesServicePort as _,
+    NameBatchServicePort,
+};
 use super::types::{FixedWords, NameCode, NameTable};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Dictionaries, FrozenDictionary, NameText, Symbol};
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::Symbol;
 
 /// The names interned, in order, and the name asked about.
 type Input = (&'static [&'static str], &'static str);
@@ -56,23 +61,26 @@ const MANY: [&str; 100] = [
 fn subject((names, asked): Input) -> Value {
     let mut table = NameTable::default();
     for name in names {
-        let _: NameCode = ModelNamesService.intern(&mut table, NameText::from(*name));
+        let _: NameCode =
+            crate::fixtures::contracts::spelling().intern(&mut table, NameText::from(*name));
     }
-    let code = ModelNamesService.find(&table, NameText::from(asked))?;
-    let text = ModelNamesService
+    let code = crate::fixtures::contracts::spelling().find(&table, NameText::from(asked))?;
+    let text = crate::fixtures::contracts::spelling()
         .text_of(&table, code)
         .filter(|text| <&str>::from(*text) == asked)
         .map(|_| asked)?;
     Some((
         code,
         text,
-        ModelNamesService.builtin_of(&table, code).is_some(),
+        crate::fixtures::contracts::spelling()
+            .builtin_of(&table, code)
+            .is_some(),
     ))
 }
 
 fn check(service: &impl NameBatchServicePort) {
     let mut words = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut known = FixedWords::default();
@@ -92,10 +100,6 @@ fn check(service: &impl NameBatchServicePort) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(
-        ModelNamesService,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        QuietKit,
-    ));
+    check(&crate::fixtures::contracts::spelling());
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

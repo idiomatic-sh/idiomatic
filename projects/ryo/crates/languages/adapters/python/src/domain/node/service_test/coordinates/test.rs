@@ -3,7 +3,10 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::NodeIndexServicePort;
-use ryo_language::{Count, FieldCode, Position};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::Position;
 
 type Input = Field;
 type Value = u16;
@@ -36,7 +39,7 @@ fn check(service: &impl NodeIndexServicePort) {
 
 #[test]
 fn succeeds() {
-    check(&super::super::super::factory::new());
-    let service = super::super::super::factory::new();
+    let service = super::super::super::factory::new(crate::fixtures::contracts::cells(), QuietKit);
+    check(&service);
     cases::run(CASES, Word::Succeeds, |field| Ok(subject(&service, field)));
 }

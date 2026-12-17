@@ -1,7 +1,7 @@
 //! The `flow` service of the model: bound to the provider's semantic operations. The schedule is interpreted once:
 //! each step that is about a name becomes an event, a read with the definitions that can reach it, or a binding with what it
 //! shadows. It states what the language does; it selects nothing.
-use super::interface::{BuildFlow, FlowIndex, ModelFlow};
+use super::interface::{BuildFlowServicePort, FlowIndexServicePort, ModelFlowServicePort};
 use super::types::{
     FlowContext, FlowEvent, FlowEventKind, FlowModel, FlowRead, FlowShadow, FlowState, FlowUse,
     KeyPlace, ShadowForm, UseForm,
@@ -11,20 +11,26 @@ use crate::domain::model::types::{
 };
 use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
 use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
-use crate::domain::model_frames::interface::{FrameTraversal as _, ModelFrames};
+use crate::domain::model_frames::interface::{
+    FrameTraversalServicePort as _, ModelFramesServicePort,
+};
 use crate::domain::model_frames::types::{FrameAction, FrameCode, NameAbsence};
 use crate::domain::model_lexical::constants::MODULE;
-use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::{AnnotationMark, NamespaceKey, NodeClass};
 use crate::domain::model_names::constants::{NO_NAME, UNKNOWN_NAME};
 use crate::domain::model_names::types::NameCode;
-use crate::domain::model_reaching::interface::ModelReaching;
+use crate::domain::model_reaching::interface::ModelReachingServicePort;
 use crate::domain::model_reaching::types::{FlowReadState, FlowSource};
-use ryo_language::{Count, Instruments, Integer, PointName, Position};
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// Bound flow pass for a whole file.
 #[derive(Clone, Debug)]
-pub(crate) struct ModelFlowService<I, L, D, C, F, R> {
+pub(super) struct ModelFlowService<I, L, D, C, F, R> {
     /// Lexical operations.
     lexical: L,
     /// Definition lookup.
@@ -40,16 +46,16 @@ pub(crate) struct ModelFlowService<I, L, D, C, F, R> {
 }
 impl<
     I: Instruments,
-    L: ModelLexical,
+    L: ModelLexicalServicePort,
     D: ModelDefinitionsServicePort,
     C: ModelDeclarationsServicePort,
-    F: ModelFrames,
-    R: ModelReaching,
+    F: ModelFramesServicePort,
+    R: ModelReachingServicePort,
 > ModelFlowService<I, L, D, C, F, R>
 {
     /// Bind the provider's semantic operations and measuring kit.
     #[must_use = "returns the bound flow pass"]
-    pub(crate) const fn new(
+    pub(super) const fn new(
         lexical: L,
         definitions: D,
         declarations: C,
@@ -369,12 +375,12 @@ impl<
 }
 impl<
     I: Instruments,
-    L: ModelLexical,
+    L: ModelLexicalServicePort,
     D: ModelDefinitionsServicePort,
     C: ModelDeclarationsServicePort,
-    F: ModelFrames,
-    R: ModelReaching,
-> ModelFlow for ModelFlowService<I, L, D, C, F, R>
+    F: ModelFramesServicePort,
+    R: ModelReachingServicePort,
+> ModelFlowServicePort for ModelFlowService<I, L, D, C, F, R>
 {
     fn list_reads(&self, model: &mut FlowModel) {
         model.reads_by_name.clear();
@@ -418,12 +424,12 @@ impl<
 
 impl<
     I: Instruments,
-    L: ModelLexical,
+    L: ModelLexicalServicePort,
     D: ModelDefinitionsServicePort,
     C: ModelDeclarationsServicePort,
-    F: ModelFrames,
-    R: ModelReaching,
-> BuildFlow for ModelFlowService<I, L, D, C, F, R>
+    F: ModelFramesServicePort,
+    R: ModelReachingServicePort,
+> BuildFlowServicePort for ModelFlowService<I, L, D, C, F, R>
 {
     fn build(&self, model: &mut FlowModel, source: FlowSource<'_, '_, '_>) {
         let mark = self.instruments.enter(PointName::from(concat!(
@@ -476,14 +482,14 @@ where
         .map(|each| each.at)
 }
 
-impl FlowIndex for FlowModel {
-    fn reads_of(&self, name: NameCode) -> impl Iterator<Item = Count> {
-        listed(&self.reads_by_name, name)
+impl<I, L, D, C, F, R> FlowIndexServicePort for ModelFlowService<I, L, D, C, F, R> {
+    fn reads_of(&self, flow: &FlowModel, name: NameCode) -> impl Iterator<Item = Count> {
+        listed(&flow.reads_by_name, name)
     }
-    fn shadows_of(&self, binding: Position) -> impl Iterator<Item = Count> {
-        listed(&self.shadows_by_binding, binding)
+    fn shadows_of(&self, flow: &FlowModel, binding: Position) -> impl Iterator<Item = Count> {
+        listed(&flow.shadows_by_binding, binding)
     }
-    fn references_of(&self, reference: Position) -> impl Iterator<Item = Count> {
-        listed(&self.reads_by_node, reference)
+    fn references_of(&self, flow: &FlowModel, reference: Position) -> impl Iterator<Item = Count> {
+        listed(&flow.reads_by_node, reference)
     }
 }

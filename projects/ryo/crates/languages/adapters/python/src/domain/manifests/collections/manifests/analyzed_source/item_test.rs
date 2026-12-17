@@ -2,8 +2,8 @@
 use super::item::AnalyzedSourceItem;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::fixtures::projects;
-use crate::fixtures::projects::{IMPORTS, Reading};
+use crate::fixtures::project;
+use crate::fixtures::project::{IMPORTS, Reading};
 use ryo_language::Relation;
 
 /// Repository files fed into the manifest item.
@@ -33,11 +33,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Runs `AnalyzedSourceItem` over `files`.
 fn subject(files: Input) -> Value {
-    projects::reading::<AnalyzedSourceItem>(files)
+    project::reading::<AnalyzedSourceItem, _>(&crate::fixtures::manifest::worker(), files)
 }
 
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    crate::fixtures::manifest::check(&AnalyzedSourceItem, Relation::AnalyzedSource, CASES);
+    crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
+        &AnalyzedSourceItem,
+        Relation::AnalyzedSource,
+        CASES,
+    );
 }

@@ -1,18 +1,21 @@
 //! Optional lexical token metadata over the completed native tree only.
 use super::constants::TOKEN_LINK_INCOMPLETE;
 use crate::domain::layout_facts::interface::LayoutFactsServicePort;
+use crate::domain::layout_facts::interface::LayoutScanServicePort as _;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::model_view::types::PartState;
+use crate::domain::model_view::types::PythonFile;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::token_links::interface::TokenLinksServicePort;
 use crate::domain::token_links::types::{Pairing, TokenLink};
-use crate::types::IndexedFile;
-use ryo_language::{
-    CellWord, Dictionary, FillItem, Instruments, KeyedFillItem, Position,
-    TokenLink as RyoLanguageTokenLink, TokenLinkRow,
-};
+use ryo_language::CellWord;
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::Position;
+use ryo_language::TokenLink as RyoLanguageTokenLink;
+use ryo_language::TokenLinkRow;
 
 /// Reads the optional lexical links between physical native tokens.
 pub(super) struct TokenLinkItem<I, G, L, A, Voc> {
@@ -69,7 +72,7 @@ impl<
 
     /// What each token of the file is linked to, made by the first fill of the links of one token; none, with the relation said
     /// partly read when the pairing of the brackets was lost, for a key that names no element of this file.
-    fn indexed(&self, file: &mut IndexedFile<'_, I>, key: CellWord) -> Option<Position> {
+    fn indexed(&self, file: &mut PythonFile<'_>, key: CellWord) -> Option<Position> {
         if file.analysed.links == PartState::Pending {
             self.layout.link_index(
                 &file.syntax,
@@ -82,50 +85,19 @@ impl<
     }
 }
 
-impl<
-    Voc: NameBatchServicePort,
-    I: Instruments,
-    G: NodeServicePort,
-    L: TokenLinksServicePort,
-    A: LayoutFactsServicePort,
-> FillItem for TokenLinkItem<I, G, L, A, Voc>
-{
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = RyoLanguageTokenLink;
-
-    ryo_language::fills! {
-        method TokenLinkItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl ryo_language::Rows<TokenLinkRow>,
-        ) {
+ryo_language::fills! {
+    TokenLinkItem<I, G: NodeServicePort, L: TokenLinksServicePort, A: LayoutFactsServicePort, Voc: NameBatchServicePort> => RyoLanguageTokenLink, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
             let syntax = file.syntax;
             let memo = &mut file.model.words.get_mut().fixed;
-            let pairing = self.layout.token_links(&syntax, &mut file.buffers.brackets, &mut |link| {
-                rows.write(self.link_row(&syntax, words, memo, link));
-            });
+            let pairing = A::Scan::from((&owner.layout,&mut |link| {
+                rows.write(owner.link_row(&syntax, words, memo, link));
+            })).token_links(&syntax,&mut file.buffers.brackets);
             if pairing == Pairing::Lost {
                 rows.partial(ryo_language::ReportText::from(TOKEN_LINK_INCOMPLETE), ryo_language::Missing::Any);
             }
         }
-    }
-}
-
-impl<
-    Voc: NameBatchServicePort,
-    I: Instruments,
-    G: NodeServicePort,
-    L: TokenLinksServicePort,
-    A: LayoutFactsServicePort,
-> KeyedFillItem for TokenLinkItem<I, G, L, A, Voc>
-{
-    ryo_language::fills! {
-        method TokenLinkItem, self, kit = &self.instruments;
-        keys(ryo_language::TokenLink);
-        key(ryo_language::Column::TokenLink(ryo_language::TokenLinkColumn::Source)) |file, words, key, rows| {
-            let indexed = self.indexed(file, key);
+        key(ryo_language::Column::TokenLink(ryo_language::TokenLinkColumn::Source)) |file, words, key, rows, owner| {
+            let indexed = owner.indexed(file, key);
             if file.buffers.links.pairing == Pairing::Lost {
                 rows.partial(ryo_language::ReportText::from(TOKEN_LINK_INCOMPLETE), ryo_language::Missing::Any);
             }
@@ -133,12 +105,12 @@ impl<
                 return;
             };
             let (syntax, memo) = (file.syntax, &mut file.model.words.get_mut().fixed);
-            for link in self.layout.links_from(&file.buffers.links, id) {
-                rows.write(self.link_row(&syntax, words, memo, link));
+            for link in owner.layout.links_from(&file.buffers.links, id) {
+                rows.write(owner.link_row(&syntax, words, memo, link));
             }
         }
-        key(ryo_language::Column::TokenLink(ryo_language::TokenLinkColumn::Target)) |file, words, key, rows| {
-            let indexed = self.indexed(file, key);
+        key(ryo_language::Column::TokenLink(ryo_language::TokenLinkColumn::Target)) |file, words, key, rows, owner| {
+            let indexed = owner.indexed(file, key);
             if file.buffers.links.pairing == Pairing::Lost {
                 rows.partial(ryo_language::ReportText::from(TOKEN_LINK_INCOMPLETE), ryo_language::Missing::Any);
             }
@@ -146,9 +118,8 @@ impl<
                 return;
             };
             let (syntax, memo) = (file.syntax, &mut file.model.words.get_mut().fixed);
-            for link in self.layout.links_to(&file.buffers.links, id) {
-                rows.write(self.link_row(&syntax, words, memo, link));
+            for link in owner.layout.links_to(&file.buffers.links, id) {
+                rows.write(owner.link_row(&syntax, words, memo, link));
             }
         }
-    }
 }

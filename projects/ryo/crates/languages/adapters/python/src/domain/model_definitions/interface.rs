@@ -2,19 +2,20 @@
 use super::types::{
     DefinitionCode, DefinitionModel, DefinitionWord, NameDefinition, PlacedParameter, Routing,
 };
-use crate::domain::model_declarations::interface::BindingScopes;
-use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_declarations::interface::BindingScopesServicePort;
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::{LexicalModel, TypedTree};
-use crate::domain::model_names::interface::FindName;
+use crate::domain::model_names::interface::FindNameServicePort;
 use crate::domain::model_names::types::{NameCode, NameTable};
 use ruff_python_ast::{Alias, AnyNodeRef, Identifier};
-use ryo_language::{DeclarationKind, Instruments, Position};
+use ryo_language::DeclarationKind;
+use ryo_language::Instruments;
+use ryo_language::Position;
 
 /// The `model_definitions` concept interface.
-pub(crate) trait ModelDefinitionsServicePort {
-    /// Whole-file pass bound to the provider's reader and lookup policy.
-    type Builder<K: Instruments, X: ModelLexical, B: BindingScopes, F: FindName>: BuildDefinitions
-        + DefinitionRules;
+pub(crate) trait ModelDefinitionsServicePort: DefinitionRulesServicePort {
+    /// Whole-file traversal bound to a caller-selected lookup at composition.
+    type Pass<L:ModelLexicalServicePort+Clone+Send+Sync,B:BindingScopesServicePort+Clone+Send+Sync,N:FindNameServicePort+Clone+Send+Sync,I:Instruments>:From<(L,B,N,I)>+BuildDefinitionsServicePort+Clone+Send+Sync;
 
     /// The definition of the node `at`, when it defines a name.
     #[must_use = "returns a value that should be used by the caller"]
@@ -48,7 +49,7 @@ pub(crate) trait ModelDefinitionsServicePort {
 }
 
 /// Builds the file's definitions model.
-pub(crate) trait BuildDefinitions {
+pub(crate) trait BuildDefinitionsServicePort {
     /// Builds the definitions part of the model for one file, from its lexical part.
     fn build(
         &self,
@@ -60,7 +61,7 @@ pub(crate) trait BuildDefinitions {
 }
 
 /// Definition forms recognized when indexing the file's binders.
-pub(crate) trait DefinitionRules {
+pub(crate) trait DefinitionRulesServicePort {
     /// A definition named by the identifier `identifier`, owned by the namespace the node `at` binds in.
     fn named(
         &self,

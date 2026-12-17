@@ -2,7 +2,9 @@
 
 use crate::domain::model::types::KeyTable;
 use crate::domain::model::types::TextBuffer;
-use ryo_language::{Dictionary, Position, ShapeWord};
+use ryo_language::Dictionary;
+use ryo_language::Position;
+use ryo_language::author::concepts::keys::types::ShapeWord;
 
 /// The shapes of a file being built: the classes found so far, the file's words and a text buffer.
 #[derive(Debug)]

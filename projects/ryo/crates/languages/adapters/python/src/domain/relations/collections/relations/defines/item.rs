@@ -1,7 +1,9 @@
 //! The `defines` relation of the language: every name bound in a Python scope.
-use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
-use crate::types::IndexedFile;
-use ryo_language::{Defines, FillItem, Instruments};
+use crate::domain::lexical_facts::interface::{
+    LexicalFactsServicePort, LexicalProjectionServicePort as _,
+};
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::Defines;
 use std::sync::Arc;
 
 /// Reads the `defines` rows of one Python file from its syntax tree.
@@ -22,19 +24,8 @@ impl<I, W> DefinesItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: LexicalFactsServicePort> FillItem for DefinesItem<I, W> {
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = Defines;
-
-    ryo_language::fills! {
-        method DefinesItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-        ) {
-            self.lexical.defines_rows(file, words, rows);
+ryo_language::fills! {
+    DefinesItem<I, W: LexicalFactsServicePort> => Defines, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            W::Projection::from((owner.lexical.as_ref(),file,rows)).defines_rows(words);
         }
-    }
 }

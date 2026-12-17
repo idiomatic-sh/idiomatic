@@ -44,3 +44,9 @@ operation = "fill.function_terminal"
 point = "ryo_python::domain::terminal_facts::service::TerminalFactsService.rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.function_terminal"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

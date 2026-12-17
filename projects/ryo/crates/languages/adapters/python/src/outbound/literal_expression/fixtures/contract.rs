@@ -9,6 +9,7 @@ use ryo_language::NameText;
 /// A valid string can still contain a malformed annotation.
 pub(crate) fn check(adapter: &impl LiteralExpressionOutboundPort) {
     for (source, expected) in [
+        ("''", LiteralParseOutcome::Malformed),
         ("'list[int]'", LiteralParseOutcome::Parsed),
         ("'list['", LiteralParseOutcome::Malformed),
     ] {
@@ -16,12 +17,13 @@ pub(crate) fn check(adapter: &impl LiteralExpressionOutboundPort) {
             adapter.parse(CarrierInput(source), LiteralDialect::PythonStringAnnotation),
             expected
         );
-        let parsed = ruff_python_parser::parse_expression(source).expect("valid string literal");
+        let wrapped = format!("({source})");
+        let parsed = ruff_python_parser::parse_expression(&wrapped).expect("valid string literal");
         let Expr::StringLiteral(literal) = parsed.expr() else {
             panic!("fixture must be a string");
         };
         assert_eq!(
-            adapter.parse_in_place(literal, NameText::from(source)),
+            adapter.parse_in_place(literal, NameText::from(wrapped.as_str())),
             expected
         );
     }

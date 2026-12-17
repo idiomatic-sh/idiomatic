@@ -2,8 +2,9 @@
 //! name, in evaluation order: binding events, reads with the definitions that can reach them, uses and shadows. It selects
 //! nothing among them.
 
+pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod service;
+mod service;
 pub(crate) mod types;
 
 #[cfg(test)]

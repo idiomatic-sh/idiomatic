@@ -1,5 +1,6 @@
 //! Source provenance labels shared by the reader and independently asserted fixtures.
 use super::types::{Builtin, Version};
+use crate::domain::qualification::types::{PythonMajor, PythonMinor};
 use ryo_language::NameText;
 /// The language builtin namespace supplies the name.
 pub(crate) const BUILTIN: &str = crate::domain::syntax::constants::BUILTIN;
@@ -16,8 +17,8 @@ pub(crate) const INCOMPLETE: &str = "qualified names require a complete syntax t
 
 /// Version is inapplicable to non-builtin lexical provenance.
 pub(crate) const NOT_APPLICABLE: Version = Version {
-    major: ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
-    minor: ryo_language::integer_from_le_bytes((0_i64).to_le_bytes()),
+    major: PythonMajor(0),
+    minor: PythonMinor(0),
 };
 /// One standard builtin and the first Python 3 release that provided it.
 const fn builtin(name: NameText<'static>, since: Version) -> Builtin {
@@ -26,53 +27,53 @@ const fn builtin(name: NameText<'static>, since: Version) -> Builtin {
 
 /// Introduced in Python 3.0.
 const PYTHON_3_0: Version = Version {
-    major: ryo_language::integer_from_le_bytes(3_i64.to_le_bytes()),
-    minor: ryo_language::integer_from_le_bytes(0_i64.to_le_bytes()),
+    major: PythonMajor(3),
+    minor: PythonMinor(0),
 };
 /// Introduced in Python 3.2.
 const PYTHON_3_2: Version = Version {
-    major: ryo_language::integer_from_le_bytes(3_i64.to_le_bytes()),
-    minor: ryo_language::integer_from_le_bytes(2_i64.to_le_bytes()),
+    major: PythonMajor(3),
+    minor: PythonMinor(2),
 };
 /// Introduced in Python 3.3.
 const PYTHON_3_3: Version = Version {
-    major: ryo_language::integer_from_le_bytes(3_i64.to_le_bytes()),
-    minor: ryo_language::integer_from_le_bytes(3_i64.to_le_bytes()),
+    major: PythonMajor(3),
+    minor: PythonMinor(3),
 };
 /// Introduced in Python 3.5.
 const PYTHON_3_5: Version = Version {
-    major: ryo_language::integer_from_le_bytes(3_i64.to_le_bytes()),
-    minor: ryo_language::integer_from_le_bytes(5_i64.to_le_bytes()),
+    major: PythonMajor(3),
+    minor: PythonMinor(5),
 };
 /// Introduced in Python 3.6.
 const PYTHON_3_6: Version = Version {
-    major: ryo_language::integer_from_le_bytes(3_i64.to_le_bytes()),
-    minor: ryo_language::integer_from_le_bytes(6_i64.to_le_bytes()),
+    major: PythonMajor(3),
+    minor: PythonMinor(6),
 };
 /// Introduced in Python 3.7.
 const PYTHON_3_7: Version = Version {
-    major: ryo_language::integer_from_le_bytes(3_i64.to_le_bytes()),
-    minor: ryo_language::integer_from_le_bytes(7_i64.to_le_bytes()),
+    major: PythonMajor(3),
+    minor: PythonMinor(7),
 };
 /// Introduced in Python 3.10.
 const PYTHON_3_10: Version = Version {
-    major: ryo_language::integer_from_le_bytes(3_i64.to_le_bytes()),
-    minor: ryo_language::integer_from_le_bytes(10_i64.to_le_bytes()),
+    major: PythonMajor(3),
+    minor: PythonMinor(10),
 };
 /// Introduced in Python 3.11.
 const PYTHON_3_11: Version = Version {
-    major: ryo_language::integer_from_le_bytes(3_i64.to_le_bytes()),
-    minor: ryo_language::integer_from_le_bytes(11_i64.to_le_bytes()),
+    major: PythonMajor(3),
+    minor: PythonMinor(11),
 };
 /// Introduced in Python 3.13.
 const PYTHON_3_13: Version = Version {
-    major: ryo_language::integer_from_le_bytes(3_i64.to_le_bytes()),
-    minor: ryo_language::integer_from_le_bytes(13_i64.to_le_bytes()),
+    major: PythonMajor(3),
+    minor: PythonMinor(13),
 };
 /// Introduced in Python 3.15.
 const PYTHON_3_15: Version = Version {
-    major: ryo_language::integer_from_le_bytes(3_i64.to_le_bytes()),
-    minor: ryo_language::integer_from_le_bytes(15_i64.to_le_bytes()),
+    major: PythonMajor(3),
+    minor: PythonMinor(15),
 };
 
 /// Sorted `CPython` 3.15.0rc2 builtin and default-site inventory. Name interning

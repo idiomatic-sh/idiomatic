@@ -3,11 +3,12 @@
 
 use ryo_language::Relation;
 use ryo_python::settings::{PythonTargetVersion, Settings};
-use ryo_replay::rows::RowProvider as _;
+use ryo_replay::rows::{RowOracle as _, RowProvider as _};
 use ryo_replay::{RecordingKit, ReplayError};
-use support::contract::{Cell, FixtureLanguage};
+use support::contract::FixtureLanguage;
 use support::relations::RelationFixture;
 use support::replay::{Provider, Python37};
+use support::tables_fake::Cell;
 
 /// Test support owned by this provider.
 mod support;
@@ -28,7 +29,7 @@ fn relation_item_contracts() -> Result<(), ReplayError> {
         support::relations::item_fixtures(),
         env!("CARGO_MANIFEST_DIR"),
         expected_rows,
-        Provider::open,
+        |kit| Provider::open(Provider, kit),
         Provider::read,
         Provider::expected,
     )
@@ -36,8 +37,8 @@ fn relation_item_contracts() -> Result<(), ReplayError> {
 
 /// Normalize representative identifiers before comparing Python’s grouped expectations.
 fn expected_rows(case: RelationFixture) -> (&'static str, Relation, Vec<Vec<Cell>>) {
-    let mut rows = case.expected.rows;
-    support::contract::normalize_rows(case.relation, &mut rows);
+    let mut rows = case.expected.reading.rows;
+    support::tables_fake::normalize_rows(case.relation, &mut rows);
     (case.expected.relation, case.relation, rows)
 }
 
@@ -47,7 +48,7 @@ fn check_invalid_cases(cases: Vec<RelationFixture>) -> Result<(), ReplayError> {
         cases,
         env!("CARGO_MANIFEST_DIR"),
         expected_rows,
-        Provider::open,
+        |kit| Provider::open(Provider, kit),
         Provider::read,
         Provider::expected,
     )
@@ -61,12 +62,14 @@ fn missing_secondary_rows_fail() {
         .iter_mut()
         .find(|case| case.relation == Relation::BindingRead)
         .expect("binding read fixture");
-    let before = fixture.expected.rows.len();
-    fixture.expected.rows.retain(|row| {
+    let before = fixture.expected.reading.rows.len();
+    fixture.expected.reading.rows.retain(|row| {
         !row.iter()
             .any(|cell| matches!(cell, Cell::File(path) if path == "binding_read/aiter.py"))
     });
-    assert!(fixture.expected.rows.len() < before && !fixture.expected.rows.is_empty());
+    assert!(
+        fixture.expected.reading.rows.len() < before && !fixture.expected.reading.rows.is_empty()
+    );
     let failure = check_invalid_cases(cases).expect_err("missing secondary rows");
     assert!(
         failure.to_string().contains("binding_read: decoded rows"),

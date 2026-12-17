@@ -5,14 +5,15 @@ use super::constants::{
     MISSING_RIGHT_BRACKET, MISSING_START_BRACKET, NO_ERROR, NO_NAME, NO_PARENT,
     PLACEHOLDER_RECURSION_EXCEEDED, UNKNOWN_CONVERSION, UNKNOWN_INPUT, UNMATCHED_BRACKET,
 };
-use super::types::{FieldCounts, OutcomeLabels};
+use super::types::{BraceOutcome, FieldCounts, OutcomeLabels};
 use crate::domain::format_syntax::types::{DynamicInput, FormatInput};
-use crate::domain::literal_facts::interface::LiteralFacts as _;
-use crate::domain::literal_facts::service::LiteralFactsService;
+use crate::domain::literal_facts::interface::LiteralFactsServicePort;
 use crate::domain::literal_facts::types::StringValue;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::interface::NameBatchServicePort;
-use crate::domain::model_view::interface::BuildModel;
+use crate::inbound::use_cases::walk::readers::ProjectionReader;
+
+use crate::domain::model_view::types::PythonFile;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
@@ -20,16 +21,24 @@ use crate::domain::raw_format::constants::BRACE_INCOMPLETE as INCOMPLETE;
 use crate::domain::raw_format::types::{
     BraceFieldContext, BraceFormatError, BraceFormatResult, BraceSelector, SelectorRange,
 };
-use crate::domain::relations::types::PythonFile;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
-use ryo_language::{
-    BraceFormatFieldRow, BraceFormatParseRow, Dictionary, Flag, Integer, Missing, NameText,
-    Position, ReportText, Rows, SyntaxCompleteness,
-};
+use ryo_language::BraceFormatFieldRow;
+use ryo_language::BraceFormatParseRow;
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Integer;
+use ryo_language::Missing;
+use ryo_language::NameText;
+use ryo_language::Position;
+use ryo_language::ReportText;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::author::types::SyntaxCompleteness;
 
 /// Fills `brace-format-parse` and `brace-format-field` rows through an injected `BraceFormatOutboundPort`.
-pub(crate) struct BraceFormatReader<'p, B, G, Voc> {
+pub(crate) struct BraceFormatReader<'p, B, G, Voc, Lit> {
+    /// Selected literal decoder.
+    pub(crate) literals: &'p Lit,
     /// Selected syntax reader.
     pub(crate) nodes: &'p G,
     /// Worker name encoder.
@@ -153,117 +162,131 @@ fn selector_name(selector: &BraceSelector) -> NameText<'_> {
     })
 }
 
-impl<Voc: NameBatchServicePort, B, G: NodeServicePort> BraceFormatReader<'_, B, G, Voc>
+impl<Voc: NameBatchServicePort, B, G: NodeServicePort, Lit: LiteralFactsServicePort>
+    BraceFormatReader<'_, B, G, Voc, Lit>
 where
     B: BraceFormatOutboundPort,
 {
-    /// Hands `each` every string occurrence of a walked file with its brace-format parse.
-    pub(crate) fn parsed_strings<F>(
+    /// Preserve malformed parses and distinguish unknown inputs.
+    fn outcome(&self, id: Position, value: StringValue<'_>) -> BraceOutcome {
+        match value {
+            StringValue::Known(text) => BraceOutcome {
+                id,
+                parsed: Some(self.port.parse(FormatInput(<&str>::from(text)))),
+                unknown: DynamicInput::NotObserved,
+            },
+            StringValue::Interpolated => BraceOutcome {
+                id,
+                parsed: None,
+                unknown: DynamicInput::Observed,
+            },
+        }
+    }
+    /// Parse each string occurrence without staging the whole file.
+    pub(crate) fn parsed_strings(
         &self,
         file: &SyntaxFile<'_>,
         joined: &mut TextBuffer,
-        each: &mut F,
-    ) where
-        F: FnMut(Position, Option<&BraceFormatResult>, DynamicInput),
-    {
-        for kind in [Node::Constant, Node::JoinedStr] {
-            for Numbered { id, node } in self.nodes.semantic_nodes_of_kind(file, Kind::Node(kind)) {
-                let value = match LiteralFactsService.format_spec_value(node, joined) {
-                    Some(spec) => Some(spec),
-                    None => LiteralFactsService.string_value(node, joined),
+    ) -> impl Iterator<Item = BraceOutcome> {
+        [Node::Constant, Node::JoinedStr]
+            .into_iter()
+            .flat_map(move |kind| self.nodes.semantic_nodes_of_kind(file, Kind::Node(kind)))
+            .filter_map(move |Numbered { id, node }| {
+                let value = match self.literals.format_spec_value(node, joined) {
+                    Some(spec) => spec,
+                    None => self.literals.string_value(node, joined)?,
                 };
-                match value {
-                    Some(StringValue::Known(text)) => {
-                        let parsed = self.port.parse(FormatInput(<&str>::from(text)));
-                        each(id, Some(&parsed), DynamicInput::NotObserved);
-                    }
-                    Some(StringValue::Interpolated) => each(id, None, DynamicInput::Observed),
-                    None => {}
-                }
-            }
-        }
+                Some(self.outcome(id, value))
+            })
     }
-
+}
+impl<Voc: NameBatchServicePort, B, G: NodeServicePort, Lit: LiteralFactsServicePort, Out>
+    ProjectionReader<'_, BraceFormatReader<'_, B, G, Voc, Lit>, Out>
+where
+    B: BraceFormatOutboundPort,
+{
     /// Writes `brace-format-parse` rows for `file` into `rows`.
-    pub(crate) fn fill_parse(
-        &self,
-        file: &mut PythonFile<'_, impl BuildModel>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<BraceFormatParseRow>,
-    ) {
+    pub(crate) fn fill_parse(&mut self, file: &mut PythonFile<'_>, words: &mut Dictionary)
+    where
+        Out: Rows<BraceFormatParseRow>,
+    {
+        let rows = &mut *self.rows;
         let memo = &mut file.model.words.get_mut().fixed;
         let syntax = file.syntax;
         let whole = SyntaxCompleteness::Complete;
-        self.parsed_strings(
-            &syntax,
-            &mut file.buffers.text,
-            &mut |id, parsed, unknown| {
-                let labels = outcome(parsed, unknown);
-                let found = counts(parsed);
-                rows.write(BraceFormatParseRow {
-                    id: self.nodes.node_cell(&syntax, id),
-                    representation: self.spelling.fixed_word(
-                        words,
-                        memo,
-                        NameText::from(DECODED_STRING),
-                    ),
-                    outcome: self.spelling.fixed_word(words, memo, labels.outcome),
-                    error_category: self.spelling.fixed_word(words, memo, labels.error),
-                    automatic_count: found.automatic,
-                    indexed_count: found.indexed,
-                    keyword_count: found.keyword,
-                    nested_field_count: found.nested,
-                    file: syntax.file,
-                    span: self.nodes.span_at(&syntax, id),
-                });
-            },
-        );
+        for BraceOutcome {
+            id,
+            parsed,
+            unknown,
+        } in self.reader.parsed_strings(&syntax, &mut file.buffers.text)
+        {
+            let parsed = parsed.as_ref();
+            let labels = outcome(parsed, unknown);
+            let found = counts(parsed);
+            rows.write(BraceFormatParseRow {
+                id: self.reader.nodes.node_cell(&syntax, id),
+                representation: self.reader.spelling.fixed_word(
+                    words,
+                    memo,
+                    NameText::from(DECODED_STRING),
+                ),
+                outcome: self.reader.spelling.fixed_word(words, memo, labels.outcome),
+                error_category: self.reader.spelling.fixed_word(words, memo, labels.error),
+                automatic_count: found.automatic,
+                indexed_count: found.indexed,
+                keyword_count: found.keyword,
+                nested_field_count: found.nested,
+                file: syntax.file,
+                span: self.reader.nodes.span_at(&syntax, id),
+            });
+        }
         if whole == SyntaxCompleteness::Incomplete {
             rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
         }
     }
 
     /// Writes `brace-format-field` rows for `file` into `rows`.
-    pub(crate) fn fill_field(
-        &self,
-        file: &mut PythonFile<'_, impl BuildModel>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<BraceFormatFieldRow>,
-    ) {
+    pub(crate) fn fill_field(&mut self, file: &mut PythonFile<'_>, words: &mut Dictionary)
+    where
+        Out: Rows<BraceFormatFieldRow>,
+    {
+        let rows = &mut *self.rows;
         let memo = &mut file.model.words.get_mut().fixed;
         let syntax = file.syntax;
         let whole = SyntaxCompleteness::Complete;
-        self.parsed_strings(
-            &syntax,
-            &mut file.buffers.text,
-            &mut |id, parsed, _unknown| {
-                let Some(BraceFormatResult::Parsed(parsed)) = parsed else {
-                    return;
-                };
-                for field in &parsed.fields {
-                    rows.write(BraceFormatFieldRow {
-                        id: self.nodes.node_cell(&syntax, id),
-                        ordinal: Integer::from(i64::try_from(field.ordinal.0).unwrap_or(i64::MAX)),
-                        context: self.spelling.fixed_word(
-                            words,
-                            memo,
-                            context_name(&field.context),
-                        ),
-                        parent_ordinal: parent_ordinal(&field.context),
-                        selector_kind: self.spelling.fixed_word(
-                            words,
-                            memo,
-                            selector_kind(&field.selector),
-                        ),
-                        selector_index: selector_index(&field.selector),
-                        index_overflow: selector_overflow(&field.selector),
-                        selector_name: self.spelling.word(words, selector_name(&field.selector)),
-                        file: syntax.file,
-                        span: self.nodes.span_at(&syntax, id),
-                    });
-                }
-            },
-        );
+        for BraceOutcome { id, parsed, .. } in
+            self.reader.parsed_strings(&syntax, &mut file.buffers.text)
+        {
+            let parsed = parsed.as_ref();
+            let Some(BraceFormatResult::Parsed(parsed)) = parsed else {
+                continue;
+            };
+            for field in &parsed.fields {
+                rows.write(BraceFormatFieldRow {
+                    id: self.reader.nodes.node_cell(&syntax, id),
+                    ordinal: Integer::from(i64::try_from(field.ordinal.0).unwrap_or(i64::MAX)),
+                    context: self.reader.spelling.fixed_word(
+                        words,
+                        memo,
+                        context_name(&field.context),
+                    ),
+                    parent_ordinal: parent_ordinal(&field.context),
+                    selector_kind: self.reader.spelling.fixed_word(
+                        words,
+                        memo,
+                        selector_kind(&field.selector),
+                    ),
+                    selector_index: selector_index(&field.selector),
+                    index_overflow: selector_overflow(&field.selector),
+                    selector_name: self
+                        .reader
+                        .spelling
+                        .word(words, selector_name(&field.selector)),
+                    file: syntax.file,
+                    span: self.reader.nodes.span_at(&syntax, id),
+                });
+            }
+        }
         if whole == SyntaxCompleteness::Incomplete {
             rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
         }

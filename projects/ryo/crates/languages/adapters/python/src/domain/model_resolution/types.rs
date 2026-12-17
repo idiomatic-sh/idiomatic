@@ -27,14 +27,13 @@ pub(crate) struct ResolutionModel {
     pub resolved: Vec<Position>,
 }
 
-/// The whole-file resolution pass selected at link time.
+/// Namespace lookups for single-name resolution.
 #[derive(Clone, Debug)]
-pub(crate) struct ResolutionBuilder<I, L, R> {
-    /// Lexical for the linked worker.
-    pub(crate) lexical: L,
-    /// Resolution for the linked worker.
-    pub(crate) resolution: R,
-
-    /// Kit selected by the provider.
-    pub(crate) instruments: I,
+pub(super) struct ResolutionInputs<C, D, N> {
+    /// Follow global and nonlocal declarations.
+    pub(super) declarations: C,
+    /// Look up the definitions indexed for a namespace.
+    pub(super) definitions: D,
+    /// Recognize builtin names.
+    pub(super) names: N,
 }

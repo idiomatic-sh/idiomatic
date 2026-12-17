@@ -11,7 +11,8 @@ use crate::domain::raw_format::types::{
     BraceArgumentIndex, BraceFieldContext, BraceFieldCount, BraceFormatError, BraceFormatField,
     BraceSelector, BraceSelectorText, BraceSpecText, ParsedBraceFormat,
 };
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
 /// Validate selector syntax and classify its root.
 fn parse_field_name(name: FormatInput<'_>) -> Result<FieldType, BraceFormatError> {

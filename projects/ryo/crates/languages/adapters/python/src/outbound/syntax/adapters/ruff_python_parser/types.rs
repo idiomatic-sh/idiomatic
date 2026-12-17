@@ -1,16 +1,25 @@
 //! The types of the `ruff_python_parser` adapter: plain data, public fields and derives, with no constructor and no inherent impl.
+use crate::domain::language::types::PythonSourceKind;
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
 use crate::domain::model_lexical::types::EmbeddedSite;
 use crate::domain::node::types::{ChildField, StringSite, WalkBuffers, Wholeness};
-use crate::settings::Settings;
+
 use ruff_python_ast::token::{Token as RuffToken, Tokens};
 use ruff_python_ast::{AnyNodeRef, ModExpression};
 use ruff_python_parser::Parsed;
 use ruff_text_size::TextRange;
-use ryo_language::{
-    Count, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, EmbeddedMapping, FieldRequest,
-    Flag, NameText, Offset, Position, TreeImpact,
-};
+use ryo_language::Count;
+use ryo_language::DiagnosticCode;
+use ryo_language::DiagnosticMetadata;
+use ryo_language::DiagnosticPhase;
+use ryo_language::EmbeddedMapping;
+use ryo_language::Flag;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeImpact;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::types::FieldRequest;
 use std::borrow::{Borrow, Cow};
 
 /// How many nodes are open: zero outside the root.
@@ -246,23 +255,29 @@ pub(super) struct TextAround<'p> {
     pub mapping: EmbeddedMapping,
 }
 
-/// Parser settings and instrumentation shared across all passes on a file.
-#[derive(Debug)]
-pub(super) struct RuffPasses<I, N, G> {
-    /// Field projection shared by module and embedded walkers.
-    pub(super) node_fields: N,
-    /// Node operations selected at provider composition.
-    pub(super) nodes: G,
-    /// The instrument kit supplied by the language composition root.
-    pub(super) instruments: I,
-    /// The settings the factory injects: the target version the parser reads under.
-    pub(super) settings: Settings,
-}
-
 /// Module-prefix directives and diagnostics, checked before visiting declarations.
 pub(super) struct FutureDirectives {
     /// Valid postponed annotation mode for this module.
     pub(super) annotations: FutureAnnotations,
     /// Invalid imports, appended after other semantic diagnostics.
     pub(super) errors: Vec<SemanticSyntaxDiagnostic>,
+}
+/// Immutable per-file inputs passed into `visit_parsed`.
+pub(super) struct WalkInput<'a> {
+    /// Raw source bytes.
+    pub(super) text: ByteSlice<'a>,
+    /// Python vs stub source kind.
+    pub(super) source_kind: PythonSourceKind,
+    /// Whether the caller requested grammar field codes on emitted tree elements.
+    pub(super) emit_fields: FieldRequest,
+}
+
+/// Walker and carried scratch buffers returned from `module_walker`.
+pub(super) struct ModuleWalkSetup<'b, 't, Tree, N, G> {
+    /// Configured AST walker for the module.
+    pub(super) walker: Walker<'b, 't, Tree, N, G>,
+    /// Reusable embedded-site scratch buffer.
+    pub(super) segments: Vec<EmbeddedSite>,
+    /// Reusable host-position scratch buffer.
+    pub(super) hosts: Vec<Position>,
 }

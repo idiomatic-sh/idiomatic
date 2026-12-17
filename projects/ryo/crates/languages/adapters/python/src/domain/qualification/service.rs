@@ -1,7 +1,8 @@
 //! Emit the versioned names of the builtin catalog.
 use super::interface::QualificationServicePort;
 use super::types::Builtin;
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
 /// The worker's measured projection of the qualification vocabulary.
 pub(super) struct QualificationService<I> {

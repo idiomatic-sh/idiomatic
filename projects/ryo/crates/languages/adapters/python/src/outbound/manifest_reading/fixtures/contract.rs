@@ -5,7 +5,10 @@ use super::super::types::Claim;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::packages::types::MetadataDemand;
 use crate::{cases, selects};
-use ryo_language::{FilePath, ManifestFile, ManifestText, ToolMessage};
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 
 /// What a row of the contract asks of an adapter.
 #[derive(Clone, Copy, Debug)]

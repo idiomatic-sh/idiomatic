@@ -4,7 +4,10 @@ use super::interface::{InventoryContextServicePort, ModuleContextServicePort};
 use super::types::{
     Basenames, Markers, ModuleDecision, ModuleDottedPath, PackageModule, PackageRootName,
 };
-use ryo_language::{Instruments, NameText, PointName, ProjectInventoryCompleteness};
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::author::types::ProjectInventoryCompleteness;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
@@ -43,13 +46,13 @@ fn module_path(file: &Path, package: Option<&Path>) -> ModuleDecision {
 }
 
 /// The `module_context` concept's implementation.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct ModuleContextService<I> {
     /// Worker selected when the project was linked.
     instruments: I,
 }
 
-impl<I> ModuleContextService<I> {
+impl<I: Instruments> ModuleContextService<I> {
     /// Bind the project kit before resolving any source paths.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
@@ -104,12 +107,10 @@ impl<I: Instruments> ModuleContextServicePort for ModuleContextService<I> {
         }
     }
 
-    type Inventory = InventoryResolver<I>;
+    type Inventory = Self;
 
     fn inventory(&self) -> Self::Inventory {
-        InventoryResolver {
-            instruments: self.instruments.clone(),
-        }
+        self.clone()
     }
 
     fn relative_to(&self, root: &Path, path: &Path) -> Option<PathBuf> {
@@ -140,14 +141,7 @@ impl<I: Instruments> ModuleContextServicePort for ModuleContextService<I> {
     }
 }
 
-/// Ancestry search for sources in a host-supplied inventory.
-#[derive(Debug)]
-pub(super) struct InventoryResolver<I> {
-    /// Kit selected at provider construction.
-    instruments: I,
-}
-
-impl<I: Instruments> InventoryContextServicePort for InventoryResolver<I> {
+impl<I: Instruments> InventoryContextServicePort for ModuleContextService<I> {
     fn given(
         &self,
         file: &Path,
@@ -158,6 +152,7 @@ impl<I: Instruments> InventoryContextServicePort for InventoryResolver<I> {
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
+                // Keep the capture identity stable across the worker migration.
                 stringify!(InventoryResolver.given)
             )),
             || {

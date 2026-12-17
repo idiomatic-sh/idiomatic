@@ -2,7 +2,8 @@
 
 use super::types::Note;
 use crate::domain::node::types::SyntaxFile;
-use ryo_language::{ByteSlice, FileColumns};
+use ryo_language::FileColumns;
+use ryo_language::author::types::ByteSlice;
 
 /// The `fact_notes` concept interface.
 pub(crate) trait FactNotesServicePort: Send + Sync + 'static {

@@ -1,12 +1,11 @@
 //! The `terminal_facts` service's cases: how the functions of a source end.
-use super::interface::TerminalFacts as _;
-use super::service::TerminalFactsService;
+use super::interface::TerminalFactsServicePort;
+
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
+use crate::fixtures as syntax_files;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::syntax_files;
 use ruff_python_ast::AnyNodeRef;
 
 /// A source.
@@ -49,26 +48,28 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(source: Input) -> &'static str {
+fn subject(facts: &impl TerminalFactsServicePort, source: Input) -> &'static str {
     let mut shown: Vec<&'static str> = Vec::new();
     syntax_files::with_file(source, &mut |file| {
-        for numbered in NodeService.typed_nodes(file) {
+        for numbered in crate::fixtures::contracts::nodes().typed_nodes(file) {
             if let AnyNodeRef::StmtFunctionDef(function) = numbered.node {
-                shown.push(<&str>::from(
-                    TerminalFactsService::new(
-                        crate::fixtures::contracts::spelling(),
-                        NodeService,
-                        QuietKit,
-                    )
-                    .outcome(function),
-                ));
+                shown.push(<&str>::from(facts.outcome(function)));
             }
         }
     });
     Box::leak(shown.join("|").into_boxed_str())
 }
 
+fn check(service: impl TerminalFactsServicePort) -> impl Fn(Input) -> Result<Value, Failure> {
+    move |input| Ok(subject(&service, input))
+}
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let subject = check(super::factory::new(
+        crate::fixtures::contracts::spelling(),
+        crate::fixtures::contracts::nodes(),
+        crate::domain::terminal_flow::factory::new(QuietKit),
+        QuietKit,
+    ));
+    cases::run(CASES, Word::Succeeds, subject);
 }

@@ -1,7 +1,10 @@
 //! Expected fixture rows for every Python relation fixture under `tests/fixtures/relations/`.
 
-use super::contract::Expected;
+use super::contract::{Expected, Reading};
+use super::tables_fake::Expected as TypedExpected;
 use ryo_language::Relation;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FillExtent;
 
 /// Declares one fixture module by including its `expected.rs` file without `#[path]`.
 macro_rules! fixture_module {
@@ -194,8 +197,28 @@ pub(crate) struct RelationFixture {
 }
 
 /// Builds one `RelationFixture` entry.
-fn fixture(relation: Relation, expected: Expected) -> RelationFixture {
-    RelationFixture { relation, expected }
+fn fixture(relation: Relation, expected: TypedExpected) -> RelationFixture {
+    let answer = if matches!(
+        relation,
+        Relation::SemanticChild
+            | Relation::SemanticSyntax
+            | Relation::SyntaxTree
+            | Relation::SyntaxChild
+    ) {
+        None
+    } else {
+        Some(FactAnswer::Answered(all_columns_extent(relation)))
+    };
+    RelationFixture {
+        relation,
+        expected: Expected {
+            relation: expected.relation,
+            reading: Reading {
+                rows: expected.rows,
+                answer,
+            },
+        },
+    }
 }
 
 /// Typed expected rows for each member of this provider’s production collection.
@@ -284,52 +307,71 @@ pub(crate) fn catalog_fixtures() -> Vec<RelationFixture> {
 
 /// Returns expected decoded rows for Python's named `indent-region` relation fixture.
 #[must_use = "returns expected decoded rows for indent-region"]
-pub(crate) fn indent_region_expected() -> Expected {
+pub(crate) fn indent_region_expected() -> TypedExpected {
     indent_region::expected()
 }
 
 /// The specification belonging to the interpolated price field.
-pub(super) fn format_specs_expected() -> Expected {
+pub(super) fn format_specs_expected() -> TypedExpected {
     format_specs::expected()
 }
 
 /// Returns the diagnostics of the module containing conflicting declarations.
 #[must_use = "returns the semantic diagnostic rows"]
-pub(super) fn semantic_diagnostics_expected() -> Expected {
+pub(super) fn semantic_diagnostics_expected() -> TypedExpected {
     semantic_diagnostics::expected()
 }
 
 /// Unsupported type alias on Python 3.7.
-pub(super) fn python37_expected() -> Expected {
+pub(super) fn python37_expected() -> TypedExpected {
     python37::expected()
 }
 
 /// A loop-carried mutation changes the read on the next iteration.
-pub(super) fn mutations_expected() -> Expected {
+pub(super) fn mutations_expected() -> TypedExpected {
     mutations::expected()
 }
 
 /// Complete scalar grammar answers for the two independent percent-format requests.
-pub(super) fn percent_fields_expected() -> Expected {
+pub(super) fn percent_fields_expected() -> TypedExpected {
     percent::fields()
 }
 
 /// The adapter must preserve the diagnostic of the malformed conversion.
-pub(super) fn percent_error_expected() -> Expected {
+pub(super) fn percent_error_expected() -> TypedExpected {
     percent::malformed()
 }
 
 /// The complete `ConstantKey` answer for the `number_keys` fixture.
-pub(super) fn number_keys_expected() -> Expected {
+pub(super) fn number_keys_expected() -> TypedExpected {
     number_keys::expected()
 }
 
 /// The complete `FunctionTerminal` answer for the `terminal_branch` fixture.
-pub(super) fn terminal_branch_expected() -> Expected {
+pub(super) fn terminal_branch_expected() -> TypedExpected {
     terminal_branch::expected()
 }
 
 /// The complete `StaticCall` answer for the `callee_category` fixture.
-pub(super) fn callee_category_expected() -> Expected {
+pub(super) fn callee_category_expected() -> TypedExpected {
     callee_category::expected()
+}
+/// Exact response promised to an all-column request. The format reader
+/// emits a complete batch independent of the requested projection.
+pub(super) fn all_columns_extent(relation: Relation) -> FillExtent {
+    if matches!(
+        relation,
+        Relation::FormatSpecification
+            | Relation::LiteralExpressionParse
+            | Relation::FormatParse
+            | Relation::FormatField
+            | Relation::RawFormatSegment
+            | Relation::RawFormatField
+            | Relation::BraceFormatField
+            | Relation::BraceFormatParse
+    ) {
+        FillExtent::Whole
+    } else {
+        FillExtent::Asked
+    }
 }

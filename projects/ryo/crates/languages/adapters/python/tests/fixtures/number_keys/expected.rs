@@ -1,5 +1,5 @@
 // One integer and one exactly equal float must share the last occurrence as representative.
-use super::super::contract::{ConstantKeyExpectedRow, Expected, expected_rows, file, node, span};
+use super::super::reading::{ConstantKeyExpectedRow, Expected, expected_rows, file, node, span};
 
 /// Both source occurrences keep distinct positions and the same key.
 pub(super) fn expected() -> Expected {

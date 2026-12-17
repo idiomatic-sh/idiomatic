@@ -13,7 +13,11 @@ use super::types::{
 use crate::domain::patterns::constants::{HERE, SEPARATOR};
 use crate::domain::patterns::interface::PatternsServicePort;
 use crate::domain::patterns::types::{Directory, PackageMembership, PatternPart, WorkspaceEntry};
-use ryo_language::{DependencyOrigin, FileId, FilePath, Instruments, PointName};
+use ryo_language::DependencyOrigin;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::FilePath;
 
 /// The directory above `directory`; the root above the root.
 fn above(directory: Directory<'_>) -> Directory<'_> {

@@ -1,24 +1,30 @@
 //! Bind syntactic literal validity independently of embedded AST publication.
 use crate::domain::literal_expression_parsing::constants::CARRIER_OPEN;
-use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
+use crate::domain::literal_expression_parsing::interface::{
+    LiteralExpressionParsingProjectionServicePort as _, LiteralExpressionParsingServicePort,
+};
 use crate::domain::literal_expression_parsing::types::{
     CarrierInput, LiteralAnswer, LiteralDialect, LiteralParseOutcome,
 };
-use crate::domain::literal_facts::interface::WriteLiteralFacts;
+use crate::domain::literal_facts::interface::LiteralFactsServicePort;
 use crate::domain::model::types::TextBuffer;
-use crate::domain::model_view::interface::BuildModel;
+use crate::inbound::use_cases::walk::readers::ProjectionReader;
+
+use crate::domain::model_view::types::PythonFile;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::raw_format::types::RawFormatToken;
-use crate::domain::relations::types::PythonFile;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
 use ruff_python_ast::AnyNodeRef;
 use ruff_text_size::Ranged as _;
-use ryo_language::{
-    Dictionary, LiteralExpressionParseRow, Position, Rows, SyntaxCompleteness, TokenText,
-};
+use ryo_language::Dictionary;
+use ryo_language::LiteralExpressionParseRow;
+use ryo_language::Position;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::TokenText;
+use ryo_language::author::types::SyntaxCompleteness;
 
 /// Fills `literal-expression-parse` rows through an injected `LiteralExpressionOutboundPort`.
 pub(crate) struct LiteralExpressionReader<'p, L, W, G, T> {
@@ -38,7 +44,7 @@ impl<
     L,
     W: LiteralExpressionParsingServicePort<Nodes = G>,
     G: NodeServicePort,
-    T: WriteLiteralFacts,
+    T: LiteralFactsServicePort,
 > LiteralExpressionReader<'p, L, W, G, T>
 where
     L: LiteralExpressionOutboundPort,
@@ -100,20 +106,30 @@ where
             LiteralDialect::PythonStringAnnotation,
         )
     }
-
+}
+impl<
+    L,
+    W: LiteralExpressionParsingServicePort<Nodes = G>,
+    G: NodeServicePort,
+    T: LiteralFactsServicePort,
+    Out,
+> ProjectionReader<'_, LiteralExpressionReader<'_, L, W, G, T>, Out>
+where
+    L: LiteralExpressionOutboundPort,
+{
     /// Writes `literal-expression-parse` rows for `file` into `rows`.
-    pub(crate) fn fill_parse(
-        &self,
-        file: &mut PythonFile<'_, impl BuildModel>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<LiteralExpressionParseRow>,
-    ) {
+    pub(crate) fn fill_parse(&mut self, file: &mut PythonFile<'_>, words: &mut Dictionary)
+    where
+        Out: Rows<LiteralExpressionParseRow>,
+    {
+        let rows = &mut *self.rows;
         let syntax = file.syntax;
         let memo = &mut file.model.words.get_mut().fixed;
         let carrier = &mut file.buffers.text;
         let tokens = &mut file.buffers.positions;
         tokens.clear();
         let outcomes = self
+            .reader
             .nodes
             .semantic_nodes_of_kind(&syntax, Kind::Node(Node::Constant))
             .filter_map(|Numbered { id, node }| {
@@ -122,9 +138,12 @@ where
                 }
                 Some(LiteralAnswer {
                     id,
-                    outcome: self.parsed_as_annotation(&syntax, node, tokens, carrier),
+                    outcome: self
+                        .reader
+                        .parsed_as_annotation(&syntax, node, tokens, carrier),
                 })
             });
-        self.writer.parse_rows(&syntax, outcomes, words, memo, rows);
+        W::Projection::from((self.reader.writer, &mut *rows))
+            .parse_rows(&syntax, outcomes, words, memo);
     }
 }

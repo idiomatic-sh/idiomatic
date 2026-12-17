@@ -1,17 +1,17 @@
 //! The `literal_facts` service's cases: what the literals of a source are and hold.
-use super::interface::{LiteralFacts as _, WriteLiteralFacts as _};
-use super::service::{LiteralFactsService, LiteralWriter};
+use super::interface::LiteralFactsServicePort;
+use crate::domain::raw_format::types::RawFormatToken;
+
 use super::types::StringValue;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
 use crate::domain::node::types::Numbered;
 use crate::domain::numeric_literals::interface::NumericLiteralsServicePort as _;
+use crate::fixtures as syntax_files;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::syntax_files;
-use ryo_language::{Flag, ProjectInputsServicePort as _};
+use ryo_language::Flag;
 
 /// A source.
 type Input = &'static str;
@@ -39,22 +39,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(source: Input) -> &'static str {
+fn subject(literals: &impl LiteralFactsServicePort, source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     syntax_files::with_file(source, &mut |file| {
         let (mut buffer, mut pieces) = (TextBuffer::default(), Vec::new());
         let numbers = crate::domain::numeric_literals::factory::new(
             crate::fixtures::contracts::spelling(),
-            NodeService,
-            ryo_language::factory::new(QuietKit).decoded(),
+            crate::fixtures::contracts::nodes(),
+            ryo_language::author::concepts::decoded::factory::new(QuietKit),
             QuietKit,
         );
-        let literals = LiteralWriter::new(
-            crate::fixtures::contracts::spelling(),
-            NodeService,
-            QuietKit,
-        );
-        for Numbered { id, node } in NodeService.typed_nodes(file) {
+        for Numbered { id, node } in crate::fixtures::contracts::nodes().typed_nodes(file) {
             if let Some(found) = numbers.number(file, id, &mut buffer) {
                 let exact = found.exact == Flag::Raised;
                 shown.push(format!(
@@ -62,13 +57,13 @@ fn subject(source: Input) -> &'static str {
                     <&str>::from(found.kind),
                     buffer.0
                 ));
-            } else if let Some(found) = LiteralFactsService.properties(node) {
+            } else if let Some(found) = literals.properties(node) {
                 let zero = found.zero == Flag::Raised;
                 shown.push(format!("{} zero={zero}", <&str>::from(found.kind)));
             } else {
                 // A node that is no number and no primitive literal may still be an f-string.
             }
-            match LiteralFactsService.string_value(node, &mut buffer) {
+            match literals.string_value(node, &mut buffer) {
                 Some(StringValue::Known(text)) => {
                     let loads = literals.specifier(file, id) == Flag::Raised;
                     shown.push(format!("holds {:?} loads={loads}", <&str>::from(text)));
@@ -76,11 +71,11 @@ fn subject(source: Input) -> &'static str {
                 Some(StringValue::Interpolated) => shown.push("interpolates".to_owned()),
                 None => {}
             }
-            if LiteralFactsService.bytes_hex(node, &mut buffer).is_some() {
+            if literals.bytes_hex(node, &mut buffer).is_some() {
                 shown.push(format!("hex {}", buffer.0));
             }
             pieces.clear();
-            literals.fragments(node, |piece| pieces.push(piece));
+            pieces.extend(literals.fragments(node));
             shown.extend(
                 pieces
                     .iter()
@@ -91,7 +86,27 @@ fn subject(source: Input) -> &'static str {
     Box::leak(shown.join("|").into_boxed_str())
 }
 
+fn check(literals: &impl LiteralFactsServicePort) {
+    assert_eq!(
+        literals
+            .raw_body(RawFormatToken("r'\\n'"))
+            .map(|value| value.0),
+        Some("\\n")
+    );
+    assert_eq!(
+        literals
+            .raw_body(RawFormatToken("b'\\n'"))
+            .map(|value| value.0),
+        None
+    );
+}
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let literals = super::factory::new(
+        crate::fixtures::contracts::spelling(),
+        crate::fixtures::contracts::nodes(),
+        QuietKit,
+    );
+    check(&literals);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&literals, input)));
 }

@@ -6,13 +6,18 @@ use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::raw_format::types::{RawFormatBody, RawFormatToken};
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{
-    BytesLiteralRow, Dictionary, Flag, InterpolatedStringLiteralRow, LiteralPropertiesRow,
-    Position, Rows, StringLiteralRow,
-};
+use ryo_language::BytesLiteralRow;
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::InterpolatedStringLiteralRow;
+use ryo_language::LiteralPropertiesRow;
+use ryo_language::Position;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::StringLiteralRow;
 
 /// The `literal_facts` concept interface.
-pub(crate) trait LiteralFacts {
+pub(crate) trait LiteralFactsServicePort {
     /// The kind of a primitive literal and whether it is zero, empty or true, from the parser's payload; none for any other node.
     #[must_use = "caller emits literal properties or resolves literal types from this value"]
     fn properties(&self, node: AnyNodeRef<'_>) -> Option<Properties>;
@@ -34,16 +39,22 @@ pub(crate) trait LiteralFacts {
 
     /// The value of a bytes literal as lowercase hexadecimal octets, written into `hex`; nothing for any other node.
     fn bytes_hex(&self, node: AnyNodeRef<'_>, hex: &mut TextBuffer) -> Option<()>;
-}
+    /// Observer shared with each projection.
+    type Recorder: Instruments;
+    /// Borrow the selected observer.
+    fn instruments(&self) -> &Self::Recorder;
+    /// Bind one destination before producing any rows.
+    type Projection<'a, Out>: From<(&'a Self, &'a mut Out)> + LiteralProjectionServicePort<Out>
+    where
+        Self: 'a,
+        Out: 'a;
 
-/// Stream one literal relation in syntax order for a requested file.
-pub(crate) trait WriteLiteralFacts {
     /// Borrow an ordinary string's original body without its prefix and delimiters.
     fn raw_body<'a>(&self, token: RawFormatToken<'a>) -> Option<RawFormatBody<'a>>;
 
     /// The literal pieces of the f-string `node`, in the order they are written: its plain string parts and the literal text between
     /// the interpolations of its f-string parts (a format spec's pieces are its interpolation's, not the string's).
-    fn fragments<'n>(&self, node: AnyNodeRef<'n>, on_piece: impl FnMut(LiteralPiece<'n>));
+    fn fragments<'n>(&self, node: AnyNodeRef<'n>) -> impl Iterator<Item = LiteralPiece<'n>>;
 
     /// The string tokens of the string `node` into `tokens`, in the order they are written: one for each part of an implicit
     /// concatenation. Nothing for a node that is no string.
@@ -58,38 +69,37 @@ pub(crate) trait WriteLiteralFacts {
     /// `importlib.import_module(..)`, the callee as it is written.
     #[must_use = "returns a value that should be used by the caller"]
     fn specifier(&self, file: &SyntaxFile<'_>, id: Position) -> Flag;
-
+}
+/// Write directly to one bound relation destination.
+pub(crate) trait LiteralProjectionServicePort<Out> {
     /// Write all bytes literal rows for this syntax tree.
     fn bytes_literal_rows(
-        &self,
+        &mut self,
         syntax: &SyntaxFile<'_>,
         owned: &[Position],
         hex: &mut TextBuffer,
         words: &mut Dictionary,
-        rows: &mut impl Rows<BytesLiteralRow>,
-    );
+    ) where
+        Out: Rows<BytesLiteralRow>;
     /// Write all string literal rows for this syntax tree.
     fn string_literal_rows(
-        &self,
+        &mut self,
         syntax: &SyntaxFile<'_>,
         owned: &[Position],
         joined: &mut TextBuffer,
         words: &mut Dictionary,
-        rows: &mut impl Rows<StringLiteralRow>,
-    );
+    ) where
+        Out: Rows<StringLiteralRow>;
     /// Write all interpolated string literal rows for this syntax tree.
-    fn interpolated_string_literal_rows(
-        &self,
-        syntax: &SyntaxFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<InterpolatedStringLiteralRow>,
-    );
+    fn interpolated_string_literal_rows(&mut self, syntax: &SyntaxFile<'_>, words: &mut Dictionary)
+    where
+        Out: Rows<InterpolatedStringLiteralRow>;
     /// Write all literal properties rows for this syntax tree.
     fn literal_properties_rows(
-        &self,
+        &mut self,
         syntax: &SyntaxFile<'_>,
         memo: &mut FixedWords,
         words: &mut Dictionary,
-        rows: &mut impl Rows<LiteralPropertiesRow>,
-    );
+    ) where
+        Out: Rows<LiteralPropertiesRow>;
 }

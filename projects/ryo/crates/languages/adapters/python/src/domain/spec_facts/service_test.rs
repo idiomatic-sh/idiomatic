@@ -6,15 +6,19 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::{NodeIndexServicePort, NodeServicePort as _};
-use crate::domain::node::service::NodeService;
+use crate::fixtures as syntax_files;
+use crate::fixtures::SyntaxFixture;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::syntax_files;
-use crate::fixtures::syntax_files::SyntaxFixture;
 use ruff_python_ast::PySourceType;
 use ruff_python_parser::ParseOptions;
-use ryo_language::{
-    Count, FieldCode, FileTrees, Instruments, MeasurementCount, OutcomeName, PointName, Position,
-};
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::TreesServicePort as FileTrees;
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -47,7 +51,7 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     syntax_files::with_file(source, &mut |file| {
         let mut owned = Vec::new();
-        let facts = super::factory::new(NodeService, QuietKit);
+        let facts = super::factory::new(crate::fixtures::contracts::nodes(), QuietKit);
         facts.owned_fields(file, &mut owned);
         for group in owned.chunk_by(|left, right| left.owner == right.owner) {
             for each in group {
@@ -56,8 +60,8 @@ fn subject(source: Input) -> &'static str {
                     .map_or_else(|| "-".to_owned(), |place| place.0.to_string());
                 shown.push(format!(
                     "{}:{}^{parent}",
-                    <&str>::from(NodeService.written(file, each.owner)),
-                    <&str>::from(NodeService.written(file, each.field))
+                    <&str>::from(crate::fixtures::contracts::nodes().written(file, each.owner)),
+                    <&str>::from(crate::fixtures::contracts::nodes().written(file, each.field))
                 ));
             }
         }
@@ -70,7 +74,7 @@ fn check(service: &impl SpecFactsServicePort) {
     let source = "f'{x:{width}}'\n";
     let parsed =
         ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
-    let table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let walked = SyntaxFixture::new(source, parsed.syntax(), table);
     let file = walked.file();
     let owner = Position::from(2_u32);
@@ -97,8 +101,9 @@ fn check(service: &impl SpecFactsServicePort) {
 }
 #[test]
 fn succeeds() {
+    worker_index_controls_nested_field_ownership();
     check(&super::factory::new(
-        crate::domain::node::factory::new(),
+        crate::fixtures::contracts::nodes(),
         QuietKit,
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
@@ -140,11 +145,11 @@ struct FieldIndex<'a> {
 }
 impl NodeIndexServicePort for FieldIndex<'_> {
     fn index_of(&self, position: Position) -> Count {
-        NodeService.index_of(position)
+        crate::fixtures::contracts::nodes().index_of(position)
     }
     fn field_code(&self, field: Field) -> FieldCode {
         self.requested.borrow_mut().push(field);
-        NodeService.field_code(if field == Field::FormatSpec {
+        crate::fixtures::contracts::nodes().field_code(if field == Field::FormatSpec {
             self.spec
         } else {
             field
@@ -152,12 +157,11 @@ impl NodeIndexServicePort for FieldIndex<'_> {
     }
 }
 
-#[test]
 fn worker_index_controls_nested_field_ownership() {
     syntax_files::with_file("f'{x:{width}}'\n", &mut |file| {
         let requests = RefCell::new(Vec::new());
         let kit = FieldKit::default();
-        let ordinary = super::factory::new(NodeService, QuietKit);
+        let ordinary = super::factory::new(crate::fixtures::contracts::nodes(), QuietKit);
         let linked = super::factory::new(
             FieldIndex {
                 requested: &requests,
@@ -177,7 +181,7 @@ fn worker_index_controls_nested_field_ownership() {
         };
         assert_eq!(outer.owner, inner.owner);
         assert_eq!(
-            <&str>::from(NodeService.written(file, outer.owner)),
+            <&str>::from(crate::fixtures::contracts::nodes().written(file, outer.owner)),
             "f'{x:{width}}'"
         );
         assert_eq!(
@@ -199,7 +203,7 @@ fn worker_index_controls_nested_field_ownership() {
         assert_ne!(carrier.owner, nested.owner);
         assert_eq!(*requests.borrow(), [Field::FormatSpec; 2]);
         assert_eq!(
-            <&str>::from(NodeService.written(file, nested.field)),
+            <&str>::from(crate::fixtures::contracts::nodes().written(file, nested.field)),
             "{width}"
         );
     });

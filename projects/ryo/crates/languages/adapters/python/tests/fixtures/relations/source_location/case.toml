@@ -26,3 +26,9 @@ counts = {}
 
 [expected_outputs]
 "fill.source_location" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.source_location"
+point = "relations.cells.encode-row"
+calls = 22
+counts = {}

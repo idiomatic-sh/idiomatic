@@ -2,7 +2,8 @@
 
 use super::types::{EntryPresence, EntryShape, ImportedRoot, NamespaceMemberships};
 use crate::domain::fact_notes::types::Note;
-use ryo_language::{FileId, FilePath};
+use ryo_language::FileId;
+use ryo_language::author::types::FilePath;
 use std::collections::BTreeSet;
 
 /// The `project_namespace` concept interface.
@@ -15,6 +16,20 @@ pub(crate) trait ProjectNamespaceServicePort {
     #[must_use = "returns a value that should be used by the caller"]
     fn imported_roots_of(&self, number: FileId, note: &Note) -> BTreeSet<ImportedRoot>;
 
+    /// Bind the project lookup for this observation batch.
+    type Session<'a, F>: NamespaceQueriesServicePort
+    where
+        Self: 'a,
+        F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>;
+
+    /// Borrow this worker before binding the observation source of one request.
+    fn session<'a, F>(&'a self) -> impl FnOnce(F) -> Self::Session<'a, F>
+    where
+        F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>;
+}
+
+/// Namespace operations with a bound observation source.
+pub(crate) trait NamespaceQueriesServicePort {
     /// Immediate entries needed to classify only the imported roots demanded by the query, pruning
     /// child probes under any search root whose parent directory is provably `Absent` (REQ-LANGUAGES-8).
     #[must_use = "returns a value that should be used by the caller"]
@@ -22,7 +37,6 @@ pub(crate) trait ProjectNamespaceServicePort {
         &self,
         search_roots: Option<&[FilePath]>,
         roots: &[ImportedRoot],
-        known_directory: impl Fn(&FilePath) -> Option<EntryPresence>,
     ) -> Vec<FilePath>;
 
     /// Interpret only the supplied observations. Missing observations remain Unknown, never Absent.
@@ -32,6 +46,5 @@ pub(crate) trait ProjectNamespaceServicePort {
         search_roots: Option<&[FilePath]>,
         roots: &[ImportedRoot],
         incomplete_notes: Vec<FileId>,
-        candidate: impl Fn(&FilePath, EntryShape) -> Option<EntryPresence>,
     ) -> NamespaceMemberships;
 }

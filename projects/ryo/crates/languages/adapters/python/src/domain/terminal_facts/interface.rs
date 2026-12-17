@@ -4,35 +4,38 @@ use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::terminal_flow::types::TerminalOutcome;
 use ruff_python_ast::{Stmt, StmtFunctionDef, StmtTry};
-use ryo_language::{Dictionary, FunctionTerminalRow, NameText, Rows};
+use ryo_language::Dictionary;
+use ryo_language::FunctionTerminalRow;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::RowsServicePort as Rows;
 
 /// The `terminal_facts` concept interface.
-pub(crate) trait TerminalFacts {
-    /// The statement fold borrowed from the requested file pass.
-    type Flow<'i>: StatementFlow
-    where
-        Self: 'i;
-
-    /// Bind one outcome algebra to the worker for this function.
-    fn flow(&self) -> Self::Flow<'_>;
+pub(crate) trait TerminalFactsServicePort: StatementFlowServicePort {
+    /// The observer shared by projections of this worker.
+    type Recorder: Instruments;
+    /// Borrow the selected observer.
+    fn instruments(&self) -> &Self::Recorder;
 
     /// How the body of a function ends, as the relation names it: `implicit` when it falls off its end, `raise`,
     /// `return-or-raise`, or `conditional-return` when one path returns and another falls off.
     #[must_use = "returns a value that should be used by the caller"]
     fn outcome(&self, function: &StmtFunctionDef) -> NameText<'static>;
 
+    /// Attach the selected row destination to this statement reader.
+    type Output<'a, O: Rows<FunctionTerminalRow> + 'a>: From<(&'a Self, &'a mut O)>
+        + TerminalRowsServicePort
+    where
+        Self: 'a;
+}
+/// A relation projection with a bound destination.
+pub(crate) trait TerminalRowsServicePort {
     /// Write the outcomes of all visible functions in declaration-kind order.
-    fn rows(
-        &self,
-        file: &SyntaxFile<'_>,
-        words: &mut Dictionary,
-        memo: &mut FixedWords,
-        rows: &mut impl Rows<FunctionTerminalRow>,
-    );
+    fn rows(&mut self, file: &SyntaxFile<'_>, words: &mut Dictionary, memo: &mut FixedWords);
 }
 
 /// Read the parser's statements with one bound outcome algebra.
-pub(crate) trait StatementFlow {
+pub(crate) trait StatementFlowServicePort {
     /// How a run of statements ends: the sequence of its statements' outcomes, implicit when none ends it, and whether a `break`
     /// leaves the loop around it before a `return` or a `raise` stands in its way.
     fn run_ending(&self, statements: &[Stmt]) -> Ending;

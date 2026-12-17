@@ -4,7 +4,8 @@ use super::super::interface::NotesOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::Note;
 use crate::{cases, selects};
-use ryo_language::{ByteSlice, Bytes};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 
 /// What a row of the contract asks of an adapter.
 #[derive(Clone, Copy, Debug)]
@@ -71,7 +72,7 @@ fn answer(adapter: &impl NotesOutboundPort, probe: Probe) -> Result<Value, Notes
             let sentinel = vec![9_u8; 8_usize];
             let mut room = Bytes::from(sentinel.clone());
             adapter.write(&Note::default(), &mut room);
-            let written: &[u8] = <&[u8]>::from(room.as_slice());
+            let written: &[u8] = <&[u8]>::from(ByteSlice::from(&room));
             shown(!written.is_empty() && written != sentinel.as_slice())
         }
     }

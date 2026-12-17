@@ -44,3 +44,9 @@ operation = "fill.literal_properties"
 point = "ryo_python::domain::literal_facts::service::LiteralWriter.literal_properties_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.literal_properties"
+point = "relations.cells.encode-row"
+calls = 5
+counts = {}

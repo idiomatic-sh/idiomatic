@@ -1,6 +1,6 @@
 // A loop can carry the later assignment back to this read.
 
-use super::super::contract::{
+use super::super::reading::{
     BindingReadExpectedRow, Expected, expected_rows, file, name, node, number, span,
 };
 

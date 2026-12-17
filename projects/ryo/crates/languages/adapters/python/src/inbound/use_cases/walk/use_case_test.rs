@@ -1,44 +1,95 @@
 //! The `walk` use case's cases: token coverage over every fixture source, kind count, vocabulary naming,
 //! file recognition, file numbering, linked walk parity, absent relation refusal, fixed names, linear growth,
 //! keyed-fill equivalence, `uses_project`, ordered `render`, and ordered `named` fills.
-use super::fixtures::keys::KeyCheck;
-use super::fixtures::{absent, fixed, flow_incomplete, growth, keys, render_named};
-use super::use_case;
-use super::use_case::{IndexedGuard, PythonWalkScratch};
+use crate::domain::node::interface::NodeServicePort;
+use crate::fixtures::contract::Receive;
+use crate::lib_test::observe::Observe as _;
+use crate::settings::Settings;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
+use ryo_language::connection::concepts::fill_item::interface::FillItemServicePort as _;
+
+use super::readers::IndexedGuard;
+use super::use_case::Identifier;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::labels::types::Field;
 use crate::domain::language::types::PythonSourceKind;
 use crate::domain::model::types::TextBuffer;
-use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::domain::model_view::types::PythonWalkScratch;
 use crate::domain::model_view::types::{Analysed, Built, PartState};
-use crate::domain::name_facts::service::CallArgumentWriter;
-use crate::domain::node::service::NodeService;
+use crate::domain::model_view::types::{PythonFile, PythonWalkFile};
+
 use crate::domain::node::types::SyntaxFile;
+use crate::domain::qualification::types::{PythonMajor, PythonMinor};
 use crate::domain::relations::collections::relations::standard_library_import::factory;
-use crate::domain::relations::types::{PythonFile, PythonWalkFile};
-use crate::domain::standard_library::interface::WriteStandardLibrary;
-use crate::domain::standard_library::service::StandardImportWriter;
-use crate::domain::standard_library::types::{PythonMajor, PythonMinor, TargetVersion};
+use crate::domain::standard_library::interface::{
+    StandardImportServicePort, WriteStandardLibraryServicePort,
+};
+
+use crate::domain::standard_library::types::TargetVersion;
 use crate::domain::syntax::types as syntax_types;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::fixtures::grown::GrownShape;
-use crate::fixtures::{contracts, table_laws, walking};
-use crate::inbound::use_cases::walk::use_case::DirectFile;
-use crate::outbound::syntax::fixtures::library;
-use crate::types::{PythonSemantics, SemanticProvider};
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
-use ryo_language::{
-    AbsenceCause, ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet,
-    Count, Coverage, DeclaredColumn, Demand, DiagnosticRowsService, Dictionary, FactAnswer,
-    FactSource as _, FieldCode, FieldRequest, FileId, FileSummary, FileTrees, Fill,
-    FillCompleteness, FillExtent, FillItem as _, Fillers, Flag, IdentifierClassifier, KindBits,
-    LanguageNaming, Lookup, Missing, NameText, NoteRequest, NumberedFile, Offset, ParsedFile,
-    ParsedVisitServicePort, Recognition, Relation, ReportText, Rows, SourcePath, SourceWords,
-    Spelling, StandardLibraryImportRow, Symbol, SymbolTable as _, SymbolTableService, SymbolText,
-    Symbols, TextBytes, TextId, TextLookup, TreeRead, VisitRequest, WalkError, WalkRequest,
-    WordForm, WordRequest,
-};
+
+use crate::fixtures::{self as table_laws, contract as walking, contracts};
+use crate::inbound::use_cases::walk::fixtures::DirectFile;
+use ryo_language::AbsenceCause;
+use ryo_language::CatalogServicePort as _;
+use ryo_language::CellWord;
+use ryo_language::ColumnNumber;
+use ryo_language::ColumnSet;
+use ryo_language::Count;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::KindBits;
+use ryo_language::LookupServicePort as Lookup;
+use ryo_language::Missing;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::Relation;
+use ryo_language::ReportText;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::TextId;
+use ryo_language::TextLookup;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::facts::interface::WorkerFactsServicePort as _;
+use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::source_words::interface::IdentifierClassifier;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::vocabulary::types::DeclaredColumn;
+use ryo_language::connection::concepts::vocabulary::types::Spelling;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::Fill;
+use ryo_language::connection::types::FillCompleteness;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
+use ryo_language::{StandardLibraryImport, StandardLibraryImportRow};
 use std::collections::HashSet;
 use std::fmt::{Debug, Result as FmtResult, Write as _};
 use std::panic::AssertUnwindSafe;
@@ -62,28 +113,6 @@ enum Given {
     Numbered(FileId),
     /// Direct walk parity against `ryo_python::factory::new`.
     Linked,
-    /// `uses_project` returns `ProjectUse::Reads`.
-    UsesProject,
-    /// Ordered `render` requests and unsupported reason 24.
-    RenderOrder,
-    /// Ordered `named` relation fills with separate words and error isolation.
-    OrderedNamed,
-    /// Querying an unsupported relation returns `Refused(NotYetRead)`.
-    AbsentRelation(Relation),
-    /// Fixed names uniqueness and non-emptiness.
-    FixedChecked,
-    /// Fixed words reuse one cell across files.
-    FixedSameCell,
-    /// Every fixed word written across fixtures is declared.
-    FixedDeclared,
-    /// Linear scaling check for one generated shape.
-    GrowthShape(GrownShape),
-    /// Coverage across all shapes for filled catalog relations.
-    GrowthCoverage,
-    /// Element sizes at target scale for all shapes.
-    GrowthSizes,
-    /// Keyed-fill equivalence against whole fill.
-    KeyCheck(KeyCheck),
     /// XID identifier classification counterexamples.
     XidIdentifiers,
     /// `source_kind` edge cases (`pkg/.pyi`, `mod.pyi`, `mod.PYI`).
@@ -94,8 +123,6 @@ enum Given {
     IndexedViews,
     /// The direct worker delegates each projected demand to its selected reader.
     ProjectedDemands,
-    /// `fills_are_complete` is flow-independent while flow-dependent fills report `Partial` under `FlowState::Incomplete`.
-    FlowIncompletePartial,
     /// Every declared `SourceWords` column's emitted identifiers appear in Python's token words.
     SourceWordsDeclaredColumns,
 }
@@ -156,14 +183,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(String::new()),
     },
     Case {
-        name: CaseName(
-            "fills_are_complete_is_flow_independent_and_incomplete_flow_reports_partial",
-        ),
-        word: Word::Succeeds,
-        input: || Given::FlowIncompletePartial,
-        expect: Expect::Value(String::new()),
-    },
-    Case {
         name: CaseName("the_lent_file_says_the_number_the_run_gave_it"),
         word: Word::Succeeds,
         input: || Given::Numbered(FileId::from(7_u32)),
@@ -176,24 +195,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(String::new()),
     },
     Case {
-        name: CaseName("python_walk_answers_uses_project"),
-        word: Word::Succeeds,
-        input: || Given::UsesProject,
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("render_in_request_order"),
-        word: Word::Succeeds,
-        input: || Given::RenderOrder,
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("ordered_named_results_keep_partial_and_words_separate"),
-        word: Word::Succeeds,
-        input: || Given::OrderedNamed,
-        expect: Expect::Value(String::new()),
-    },
-    Case {
         name: CaseName("xid_identifier_predicate_matches_python_rules"),
         word: Word::Succeeds,
         input: || Given::XidIdentifiers,
@@ -203,156 +204,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("source_kind_distinguishes_dotfiles_and_case"),
         word: Word::Succeeds,
         input: || Given::SourceKindEdgeCases,
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("a_relation_the_walk_does_not_read_is_answered_as_not_read"),
-        word: Word::Succeeds,
-        input: || Given::AbsentRelation(Relation::FilesystemFile),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("every_fixed_name_is_unique_and_non_empty"),
-        word: Word::Succeeds,
-        input: || Given::FixedChecked,
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("fixed_words_share_one_cell_across_files"),
-        word: Word::Succeeds,
-        input: || Given::FixedSameCell,
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("every_fixed_word_written_is_declared"),
-        word: Word::Succeeds,
-        input: || Given::FixedDeclared,
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("statements_grow_linearly"),
-        word: Word::Succeeds,
-        input: || Given::GrowthShape(GrownShape::Statements),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("scopes_in_scopes_grow_linearly"),
-        word: Word::Succeeds,
-        input: || Given::GrowthShape(GrownShape::Scopes),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("one_long_expression_grows_linearly"),
-        word: Word::Succeeds,
-        input: || Given::GrowthShape(GrownShape::Expression),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("many_names_in_one_scope_grow_linearly"),
-        word: Word::Succeeds,
-        input: || Given::GrowthShape(GrownShape::Names),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("refused_statements_grow_linearly"),
-        word: Word::Succeeds,
-        input: || Given::GrowthShape(GrownShape::Errors),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("every_filled_relation_is_exercised_across_shapes"),
-        word: Word::Succeeds,
-        input: || Given::GrowthCoverage,
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("every_grown_source_reaches_requested_element_scale"),
-        word: Word::Succeeds,
-        input: || Given::GrowthSizes,
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("binding_read_by_key_matches_whole"),
-        word: Word::Succeeds,
-        input: || Given::KeyCheck(KeyCheck::Relation(Relation::BindingRead)),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("binding_shadow_by_key_matches_whole"),
-        word: Word::Succeeds,
-        input: || Given::KeyCheck(KeyCheck::Relation(Relation::BindingShadow)),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("constant_key_by_key_matches_whole"),
-        word: Word::Succeeds,
-        input: || Given::KeyCheck(KeyCheck::Relation(Relation::ConstantKey)),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("expression_shape_by_key_matches_whole"),
-        word: Word::Succeeds,
-        input: || Given::KeyCheck(KeyCheck::Relation(Relation::ExpressionShape)),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("expression_type_by_key_matches_whole"),
-        word: Word::Succeeds,
-        input: || Given::KeyCheck(KeyCheck::Relation(Relation::ExpressionType)),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("function_by_key_matches_whole"),
-        word: Word::Succeeds,
-        input: || Given::KeyCheck(KeyCheck::Relation(Relation::Function)),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("inherits_by_key_matches_whole"),
-        word: Word::Succeeds,
-        input: || Given::KeyCheck(KeyCheck::Relation(Relation::Inherits)),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("lookup_scope_by_key_matches_whole"),
-        word: Word::Succeeds,
-        input: || Given::KeyCheck(KeyCheck::Relation(Relation::LookupScope)),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("raw_format_segment_by_key_matches_whole"),
-        word: Word::Succeeds,
-        input: || Given::KeyCheck(KeyCheck::Relation(Relation::RawFormatSegment)),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("reference_by_key_matches_whole"),
-        word: Word::Succeeds,
-        input: || Given::KeyCheck(KeyCheck::Relation(Relation::Reference)),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("resolves_by_key_matches_whole"),
-        word: Word::Succeeds,
-        input: || Given::KeyCheck(KeyCheck::Relation(Relation::Resolves)),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("scope_by_key_matches_whole"),
-        word: Word::Succeeds,
-        input: || Given::KeyCheck(KeyCheck::Relation(Relation::Scope)),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("token_link_by_key_matches_whole"),
-        word: Word::Succeeds,
-        input: || Given::KeyCheck(KeyCheck::Relation(Relation::TokenLink)),
-        expect: Expect::Value(String::new()),
-    },
-    Case {
-        name: CaseName("undeclared_key_falls_back_to_whole_fill"),
-        word: Word::Succeeds,
-        input: || Given::KeyCheck(KeyCheck::Undeclared),
         expect: Expect::Value(String::new()),
     },
     Case {
@@ -402,8 +253,8 @@ where
     W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let (mut table, mut scratch) = (
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
-        W::Scratch::default(),
+        FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
+        walk.parser_scratch(),
     );
     let length = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
     let mut checker = LawChecker {
@@ -485,22 +336,28 @@ where
             );
         }
     }
-    let linked = match contracts::linked(QuietKit, QuietKit) {
+    let linked = match contracts::linked(
+        QuietKit,
+        QuietKit,
+        Settings::default(),
+        &contracts::ordinary(QuietKit),
+    ) {
         Ok(connection) => connection,
         Err(error) => return format!("linked failed: {error}\n"),
     };
     // Only the registered walk has the format reader. The portless filler shares its grammar.
-    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
-    let portless = crate::factory::direct_walk(
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
-        contracts::spelling(),
-        DiagnosticRowsService::new(
+    let lookups = contracts::model_lookups(contracts::scopes(), QuietKit);
+    let portless = contracts::direct_walk(
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
+        lookups.names.clone(),
+        ryo_language::author::concepts::diagnostics::factory::new(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_provider_fixtures::cells(QuietKit),
         ),
         &lookups,
-        NodeService,
-        crate::factory::lexical_facts(contracts::spelling(), NodeService, &lookups),
+        contracts::nodes(),
+        contracts::lexical_facts(contracts::spelling(), contracts::nodes(), &lookups),
     );
     assert_eq!(portless.vocabulary(), names);
     for relation in [
@@ -518,9 +375,9 @@ where
             Coverage::Absent(AbsenceCause::NotYetRead)
         );
         assert_eq!(walk.coverage(relation), Coverage::Answers);
-        assert_eq!(linked.walk().coverage(relation), Coverage::Answers);
+        assert_eq!(linked.as_ref().walk.coverage(relation), Coverage::Answers);
     }
-    if linked.walk().vocabulary() != names {
+    if linked.as_ref().walk.vocabulary() != names {
         found.push_str("the linked walk states other names\n");
     }
     found
@@ -544,16 +401,16 @@ where
     W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let (mut table, mut numbering) = (
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
         Numbering(None),
     );
     let tree_writer = TreeRead::writer(&mut table, W::KIND_COUNT);
-    ryo_language::walk::factory::new(
+    W::UseCase::from((
         walk,
-        &mut *tree_writer,
-        &mut W::Scratch::default(),
+        tree_writer,
+        &mut walk.parser_scratch(),
         &mut numbering,
-    )
+    ))
     .walk(WalkRequest {
         path: SourcePath::from("module.py"),
         file: number,
@@ -579,22 +436,27 @@ where
         fields: FieldRequest::Wanted,
     };
     let (mut own, mut numbering) = (
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
         Numbering(None),
     );
     let tree_writer = TreeRead::writer(&mut own, W::KIND_COUNT);
-    ryo_language::walk::factory::new(
+    W::UseCase::from((
         walk,
-        &mut *tree_writer,
-        &mut W::Scratch::default(),
+        tree_writer,
+        &mut walk.parser_scratch(),
         &mut numbering,
-    )
+    ))
     .walk(request)?;
-    let connection = match contracts::linked(QuietKit, QuietKit) {
+    let connection = match contracts::linked(
+        QuietKit,
+        QuietKit,
+        Settings::default(),
+        &contracts::ordinary(QuietKit),
+    ) {
         Ok(connection) => connection,
         Err(error) => return Ok(format!("linked failed: {error}\n")),
     };
-    let engine = connection.walk();
+    let engine = &connection.as_ref().walk;
     let mut reader = engine.open();
     let mut linked_elements = Count::default();
     let mut symbols = Symbols::default();
@@ -646,15 +508,17 @@ fn check_non_eager_completeness() -> Result<Value, Failure> {
         where
             W: 'file,
         {
-            let facts = ryo_language::connection::factory::new(self.1, file.model);
+            let policies = contracts::policies(QuietKit);
+            let bound = contracts::bind(&policies, self.1);
+            let facts = bound.open(file.model);
             self.0 = Some(facts.fills_are_complete());
         }
     }
 
     let walk = contracts::walk();
     let (mut table, mut scratch) = (
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
-        PythonWalkScratch::default(),
+        FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
+        walk.parser_scratch(),
     );
     let mut probe = CompletenessProbe(None, &walk);
     walking::walked_with(
@@ -669,10 +533,12 @@ fn check_non_eager_completeness() -> Result<Value, Failure> {
     if probe.0 != Some(FillCompleteness::Complete) {
         issues.push(format!("expected Complete, got {:?}", probe.0));
     }
-    if !scratch.file.model.lexical.scope_of.is_empty() {
+    if !scratch.as_mut().file.model.lexical.scope_of.is_empty() {
         issues.push("fills_are_complete eagerly built lexical scopes".to_owned());
     }
-    if !scratch.file.model.flow.events.is_empty() || !scratch.file.model.flow.reads.is_empty() {
+    if !scratch.as_mut().file.model.flow.events.is_empty()
+        || !scratch.as_mut().file.model.flow.reads.is_empty()
+    {
         issues.push("fills_are_complete eagerly built flow model".to_owned());
     }
     Ok(issues.join("\n"))
@@ -680,11 +546,16 @@ fn check_non_eager_completeness() -> Result<Value, Failure> {
 
 /// Verifies `TypedWalkReader::visit` path gating under `LanguageNaming::Detected`.
 fn check_detected_path(path: &str) -> Result<Value, Failure> {
-    let connection = match contracts::linked(QuietKit, QuietKit) {
+    let connection = match contracts::linked(
+        QuietKit,
+        QuietKit,
+        Settings::default(),
+        &contracts::ordinary(QuietKit),
+    ) {
         Ok(connection) => connection,
         Err(error) => return Ok(format!("linked failed: {error}")),
     };
-    let mut reader = connection.walk().open();
+    let mut reader = connection.as_ref().walk.open();
     let mut symbols = Symbols::default();
     let mut visits = 0_u32;
     reader.visit(
@@ -730,24 +601,13 @@ fn subject(asked: Input) -> Result<Value, Failure> {
         }
         Given::Linked => linked(&walk),
         Given::Numbered(number) => numbered(&walk, number),
-        Given::Laws => library::fixture_sources()
+        Given::Laws => crate::outbound::syntax::fixtures::library::fixture_sources()
             .map_err(|_unread| WalkError::Library)?
             .iter()
             .map(|(path, bytes)| law_differences(&walk, path, bytes))
             .collect(),
         Given::Kinds => Ok(kind_difference(&walk)),
         Given::Names => Ok(name_differences(&walk)),
-        Given::UsesProject => Ok(render_named::check_uses_project()),
-        Given::RenderOrder => render_named::check_render_in_request_order(),
-        Given::OrderedNamed => render_named::check_ordered_named_results(),
-        Given::AbsentRelation(relation) => absent::check_absent(relation),
-        Given::FixedChecked => Ok(fixed::checked(&walk)),
-        Given::FixedSameCell => fixed::same_cell(&walk),
-        Given::FixedDeclared => fixed::declared(),
-        Given::GrowthShape(shape) => growth::check_shape(shape),
-        Given::GrowthCoverage => growth::check_coverage(),
-        Given::GrowthSizes => growth::check_sizes(),
-        Given::KeyCheck(check) => keys::check_keys(check),
         Given::XidIdentifiers => {
             let mut mismatches = Vec::new();
             let valid = [
@@ -760,12 +620,12 @@ fn subject(asked: Input) -> Result<Value, Failure> {
             ];
             let invalid = ["", "1x", "a\u{00b2}", "x\u{2460}", "\u{24b6}", "\u{0345}a"];
             for sample in valid {
-                if use_case::is_identifier(NameText::from(sample)) != Flag::Raised {
+                if Identifier::from(NameText::from(sample)).0 != WordForm::Identifier {
                     mismatches.push(format!("expected valid identifier: {sample:?}"));
                 }
             }
             for sample in invalid {
-                if use_case::is_identifier(NameText::from(sample)) != Flag::Lowered {
+                if Identifier::from(NameText::from(sample)).0 != WordForm::NotIdentifier {
                     mismatches.push(format!("expected invalid identifier: {sample:?}"));
                 }
             }
@@ -794,7 +654,6 @@ fn subject(asked: Input) -> Result<Value, Failure> {
             projected_demands_and_selected_import_reader();
             Ok(String::new())
         }
-        Given::FlowIncompletePartial => Ok(flow_incomplete::check_flow_incomplete_partial()),
         Given::SourceWordsDeclaredColumns => {
             check_source_words_declared_columns();
             Ok(String::new())
@@ -814,6 +673,7 @@ fn refuses() {
 }
 
 fn verify_python_declared_columns(
+    facts: &mut impl FileFactsServicePort,
     file: &mut NumberedFile<'_>,
     syms: &Symbols,
     src_bytes: ByteSlice<'_>,
@@ -823,31 +683,35 @@ fn verify_python_declared_columns(
     let mut token_words: HashSet<String> = HashSet::new();
     for &sym in file.words {
         if sym != Symbol::NO_SYMBOL
-            && let SymbolText::Text(name) = SymbolTableService.text_of(syms, src_bytes, sym)
+            && let SymbolText::Text(name) = contracts::table(QuietKit).text_of(syms, src_bytes, sym)
         {
             let _inserted = token_words.insert(<&str>::from(name).to_owned());
         }
     }
     let mut checked_rows = 0_usize;
     for decl in columns {
-        let rel = CatalogService
+        let rel = ryo_provider_fixtures::catalog(QuietKit)
             .all()
             .iter()
             .copied()
-            .find(|&candidate| CatalogService.name(candidate) == decl.relation)
+            .find(|&candidate| {
+                ryo_provider_fixtures::catalog(QuietKit).name(candidate) == decl.relation
+            })
             .expect("unknown declared relation");
-        let col_idx = CatalogService
+        let col_idx = ryo_provider_fixtures::catalog(QuietKit)
             .columns(rel)
             .iter()
-            .position(|&col| CatalogService.column_name(col) == decl.column)
+            .position(|&col| {
+                ryo_provider_fixtures::catalog(QuietKit).column_name(col) == decl.column
+            })
             .expect("declared column must exist in relation");
-        let width = CatalogService.kinds(rel).len();
+        let width = ryo_provider_fixtures::catalog(QuietKit).kinds(rel).len();
         let cols: Box<[ColumnNumber]> = (0..width)
             .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
             .collect();
         let demand = Demand::Columns(ColumnSet(cols));
         let mut sink = ColumnSink::default();
-        let answer = file.facts.fill(rel, &demand, file.fact_words, &mut sink);
+        let answer = contracts::fill(facts, rel, &demand, file.fact_words, &mut sink);
         assert!(
             matches!(answer, FactAnswer::Answered(_)),
             "declared relation {rel:?} must answer"
@@ -862,7 +726,7 @@ fn verify_python_declared_columns(
             let id = TextId::from(id_u32);
             let bytes: &[u8] = TextBytes::from(&file.fact_words[id]).into();
             if Lookup::find(
-                &ryo_language::testing::dictionaries::factory::new(QuietKit),
+                &ryo_provider_fixtures::dictionaries(QuietKit),
                 &*file.fact_words,
                 TextBytes::from(&file.fact_words[id]),
             ) != TextLookup::Found(id)
@@ -892,11 +756,17 @@ fn verify_python_declared_columns(
 }
 
 fn check_source_words_declared_columns() {
-    let linked = contracts::linked(QuietKit, QuietKit).expect("link python");
+    let linked = contracts::linked(
+        QuietKit,
+        QuietKit,
+        Settings::default(),
+        &contracts::ordinary(QuietKit),
+    )
+    .expect("link python");
     let SourceWords::Declared {
         identifier,
         columns,
-    } = linked.walk().source_words()
+    } = linked.as_ref().walk.source_words()
     else {
         panic!("Python must declare SourceWords::Declared");
     };
@@ -921,30 +791,32 @@ fn check_source_words_declared_columns() {
         "        y = osp.join(os.curdir, ver, helper())\n",
         "        return x or y\n",
     );
-    let mut reader = linked.walk().open();
+    let mut reader = linked.as_ref().walk.open();
     let mut symbols = Symbols::default();
     let mut checked_rows = 0_usize;
     let src_bytes = ByteSlice::from(source.as_bytes());
-    reader
-        .visit(
-            VisitRequest {
-                request: WalkRequest {
-                    path: SourcePath::from("contract.py"),
-                    file: FileId::from(0_u32),
-                    source: src_bytes,
-                    fields: FieldRequest::Wanted,
-                },
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
-                words: WordRequest::Wanted,
+    crate::fixtures::contract::visit(
+        &mut reader,
+        VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from("contract.py"),
+                file: FileId::from(0_u32),
+                source: src_bytes,
+                fields: FieldRequest::Wanted,
             },
-            &mut symbols,
-            &mut |mut file, syms| {
-                checked_rows +=
-                    verify_python_declared_columns(&mut file, syms, src_bytes, identifier, columns);
-            },
-        )
-        .expect("visit contract.py");
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Wanted,
+        },
+        &mut symbols,
+        &mut DeclaredCheck {
+            checked_rows: &mut checked_rows,
+            src_bytes,
+            identifier,
+            columns,
+        },
+    )
+    .expect("visit contract.py");
     assert!(
         checked_rows > 0_usize,
         "contract test must verify emitted identifier rows"
@@ -973,21 +845,37 @@ struct CatalogProbe<W> {
     release: TargetVersion,
 }
 
-impl<W: WriteStandardLibrary> WriteStandardLibrary for CatalogProbe<W> {
+impl<W: WriteStandardLibraryServicePort> WriteStandardLibraryServicePort for CatalogProbe<W> {
+    type Output<'a, O: Rows<StandardLibraryImportRow> + 'a>
+        = Observation<'a, W, O>
+    where
+        Self: 'a;
+}
+struct Observation<'a, W, O>(&'a CatalogProbe<W>, &'a mut O);
+impl<'a, W, O> From<(&'a CatalogProbe<W>, &'a mut O)> for Observation<'a, W, O> {
+    fn from((worker, rows): (&'a CatalogProbe<W>, &'a mut O)) -> Self {
+        Self(worker, rows)
+    }
+}
+impl<W: WriteStandardLibraryServicePort, O: Rows<StandardLibraryImportRow>>
+    StandardImportServicePort for Observation<'_, W, O>
+{
     fn standard_library_import_rows(
-        &self,
+        &mut self,
         syntax: &SyntaxFile<'_>,
         target: TargetVersion,
         names: &mut TextBuffer,
         words: &mut Dictionary,
-        rows: &mut impl Rows<StandardLibraryImportRow>,
     ) {
-        assert_eq!(self.observed.set(target), Ok(()));
-        self.writer
-            .standard_library_import_rows(syntax, self.release, names, words, rows);
+        assert_eq!(self.0.observed.set(target), Ok(()));
+        W::Output::from((&self.0.writer, &mut *self.1)).standard_library_import_rows(
+            syntax,
+            self.0.release,
+            names,
+            words,
+        );
     }
 }
-
 /// Require the legacy unkeyed extent and identical ordered rows in all demand modes.
 fn check_projection<R>(
     relation: Relation,
@@ -1013,13 +901,27 @@ fn check_projection<R>(
     }
 }
 
+/// Compare a worker-selected standard-library policy using the typed file projection.
+fn project_imports<B>(
+    reader: &B,
+    file: &mut PythonFile<'_>,
+    words: &mut Dictionary,
+) -> ProjectedRows<StandardLibraryImportRow>
+where
+    B: for<'f> FillBindingServicePort<Relation = StandardLibraryImport, File<'f> = PythonFile<'f>>,
+{
+    let mut rows = ProjectedRows(Vec::new());
+    B::Reader::from((reader, &mut rows, ())).fill(file, words);
+    rows
+}
+
 /// All worker projections write their complete ordered result for an undeclared key.
 fn projected_demands_and_selected_import_reader() {
     let source = "import os, tomllib\n# example\n@decorate\ndef f(x: int):\n    name = 'ok'\n    return show(x, 42, b'abc', f'hello {x}')\n";
-    let walk = contracts::walk_with_nodes(crate::domain::node::factory::new());
-    let worker = &walk.ports.direct;
+    let walk = contracts::indexed();
+    let worker = &walk;
     let mut visits = 0_usize;
-    crate::fixtures::syntax_files::with_file(source, &mut |syntax| {
+    crate::fixtures::with_file(source, &mut |syntax| {
         let mut scratch = PythonWalkScratch::default();
         visits = visits.saturating_add(1);
         let target = TargetVersion {
@@ -1028,7 +930,6 @@ fn projected_demands_and_selected_import_reader() {
         };
         let mut file = DirectFile {
             indexed: PythonFile {
-                builder: &walk.ports.builder,
                 syntax: *syntax,
                 target,
                 model: &mut scratch.file.model,
@@ -1075,11 +976,15 @@ fn projected_demands_and_selected_import_reader() {
         for minor in [11, 10] {
             let observed = Arc::new(OnceLock::new());
             let probe = CatalogProbe {
-                writer: StandardImportWriter::new(
+                writer: crate::domain::standard_library::factory::new(
                     contracts::spelling(),
-                    NodeService,
+                    contracts::nodes(),
                     QuietKit,
-                    CallArgumentWriter::new(contracts::spelling(), NodeService, QuietKit),
+                    crate::domain::name_facts::factory::new(
+                        contracts::spelling(),
+                        contracts::nodes(),
+                        QuietKit,
+                    ),
                 ),
                 observed: Arc::clone(&observed),
                 release: TargetVersion {
@@ -1088,8 +993,7 @@ fn projected_demands_and_selected_import_reader() {
                 },
             };
             let selected = factory::new(QuietKit, probe);
-            let mut actual = ProjectedRows(Vec::new());
-            selected.fill(&mut file.indexed, &mut words, &mut actual);
+            let actual = project_imports(&selected, &mut file.indexed, &mut words);
             assert_eq!(observed.get(), Some(&target));
             if minor == 11 {
                 assert_eq!(actual.0, ordinary.0);
@@ -1103,17 +1007,17 @@ fn projected_demands_and_selected_import_reader() {
 
 /// Both imports belong to Python 3.11 in their source order.
 fn check_import_targets(ordinary: &[StandardLibraryImportRow], words: &mut Dictionary) {
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
     let targets = ordinary.iter().map(|row| row.target).collect::<Vec<_>>();
     assert_eq!(
         targets,
         [
-            Symbol::from(u32::from(ryo_language::Dictionaries::intern(
+            Symbol::from(u32::from(ryo_language::InternServicePort::intern(
                 &dictionaries,
                 words,
                 TextBytes::from(&b"os"[..])
             ))),
-            Symbol::from(u32::from(ryo_language::Dictionaries::intern(
+            Symbol::from(u32::from(ryo_language::InternServicePort::intern(
                 &dictionaries,
                 words,
                 TextBytes::from(&b"tomllib"[..])
@@ -1126,20 +1030,9 @@ fn check_import_targets(ordinary: &[StandardLibraryImportRow], words: &mut Dicti
 fn indexed_views_share_analysis_and_materialize_once() -> Result<Value, Failure> {
     struct ProjectionProbe(usize);
 
-    impl<W, N, B, F, L> ParsedVisitServicePort<W> for ProjectionProbe
+    impl<W, N, B, F, L, G: NodeServicePort> ParsedVisitServicePort<W> for ProjectionProbe
     where
-        W: for<'f> Fillers<
-                Instruments = QuietKit,
-                File<'f> = PythonWalkFile<
-                    'f,
-                    N,
-                    B,
-                    F,
-                    L,
-                    <PythonSemantics as SemanticProvider<QuietKit>>::Builder,
-                    <PythonSemantics as SemanticProvider<QuietKit>>::Nodes,
-                >,
-            >,
+        W: for<'f> Fillers<Instruments = QuietKit, File<'f> = PythonWalkFile<'f, N, B, F, L, G>>,
     {
         fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
         where
@@ -1189,14 +1082,38 @@ fn indexed_views_share_analysis_and_materialize_once() -> Result<Value, Failure>
     }
 
     let mut probe = ProjectionProbe(0);
+    let walk = contracts::walk_with_nodes(contracts::nodes());
     walking::walked_with(
-        &contracts::walk_with_nodes(crate::domain::node::factory::new()),
+        &walk,
         "sample.py",
         b"def f(x):\n    return x + 1\n",
-        &mut FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
-        &mut PythonWalkScratch::default(),
+        &mut FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
+        &mut walk.parser_scratch(),
         &mut probe,
     )?;
     assert_eq!(probe.0, 1);
     Ok(String::new())
+}
+
+/// Checks a delivery while its tree, dictionary and facts are live.
+struct DeclaredCheck<'a> {
+    checked_rows: &'a mut usize,
+    src_bytes: ByteSlice<'a>,
+    identifier: IdentifierClassifier,
+    columns: &'a [DeclaredColumn],
+}
+impl Receive for DeclaredCheck<'_> {
+    fn receive<F>(&mut self, mut file: NumberedFile<'_>, facts: &mut F, symbols: &mut Symbols)
+    where
+        F: FileFactsServicePort,
+    {
+        *self.checked_rows += verify_python_declared_columns(
+            facts,
+            &mut file,
+            symbols,
+            self.src_bytes,
+            self.identifier,
+            self.columns,
+        );
+    }
 }

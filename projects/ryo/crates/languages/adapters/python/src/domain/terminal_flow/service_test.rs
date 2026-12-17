@@ -1,7 +1,7 @@
 //! Unit tests for `terminal_flow` outcome algebra and fixed names.
 use super::constants::{CONDITIONAL_RETURN, FIXED_NAMES, IMPLICIT, RAISE, RETURN_OR_RAISE};
-use super::interface::TerminalFlow as _;
-use super::service::TerminalFlowService;
+use super::interface::TerminalFlowServicePort;
+
 use super::types::{Returns, TerminalOutcome};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -27,18 +27,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 /// Evaluates `and_then`, `branch`, and `has_return` while asserting the fixed name list.
-fn subject((left, right): Input) -> Value {
+fn subject(flow: &impl TerminalFlowServicePort, (left, right): Input) -> Value {
     assert_eq!(
         FIXED_NAMES,
         &[IMPLICIT, RAISE, RETURN_OR_RAISE, CONDITIONAL_RETURN].map(ryo_language::NameText::from)
     );
-    let flow = TerminalFlowService::new(&QuietKit);
+
     let seq = flow.and_then(left, right);
     let br = flow.branch(left, right);
     (seq, br, flow.has_return(seq))
 }
 
+fn check(service: impl TerminalFlowServicePort) -> impl Fn(Input) -> Result<Value, Failure> {
+    move |input| Ok(subject(&service, input))
+}
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let subject = check(super::factory::new(QuietKit));
+    cases::run(CASES, Word::Succeeds, subject);
 }

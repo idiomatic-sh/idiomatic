@@ -18,7 +18,7 @@ roles = ["input"]
 sha256 = "4355a46b19d348dc2f57c046f8ef63d4538ebb936000f3c9ee954a27460dd865"
 
 [components]
-"ruff.write_module" = "src/outbound/syntax/adapters/ruff_python_parser/writer/service.rs"
+"ruff.write_module" = "src/outbound/syntax/adapters/ruff_python_parser/passes/writer.rs"
 "fill.function.key" = "src/domain/relations/collections/relations/function/item.rs"
 "fill.function" = "src/domain/relations/collections/relations/function/item.rs"
 
@@ -45,11 +45,11 @@ counts = { key_count = 1, key_ordinal = 1 }
 "fill.function" = ["decoded-rows"]
 
 [entry_clocks]
-"ruff.write_module" = "ryo_python::outbound::syntax::adapters::ruff_python_parser::writer::service::RuffPasses.write_module"
+"ruff.write_module" = "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::writer::RuffPasses.write_module"
 
 [[points]]
 operation = "ruff.write_module"
-point = "ryo_python::outbound::syntax::adapters::ruff_python_parser::writer::service::RuffPasses.write_module"
+point = "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::writer::RuffPasses.write_module"
 calls = 1
 counts = {}
 
@@ -62,5 +62,17 @@ counts = {}
 [[points]]
 operation = "fill.function.key"
 point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.function"
+point = "relations.cells.encode-row"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "fill.function.key"
+point = "relations.cells.encode-row"
 calls = 1
 counts = {}

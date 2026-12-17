@@ -3,13 +3,13 @@
 //! conversion), the same operators and keywords, and children of the same shapes in the same fields; parentheses, delimiters and
 //! trivia are no structure. A shape is a key of the engine's shape words, interned exactly; a class is named by its last member
 //! in the file, and a node that holds a node with no shape has none.
-use super::interface::ShapeFacts;
+use super::interface::ShapeFactsServicePort;
 use super::types::{Pending, ShapeBuild, ShapeReading};
 use crate::domain::expression_shapes::types::ShapeToken;
 use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
-use crate::domain::model::interface::{Model as _, PrepareKeyTable as _};
-use crate::domain::model::service::ModelService;
+use crate::domain::model::interface::ModelServicePort;
+
 use crate::domain::model::types::KeyTableState;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::interface::NodeServicePort;
@@ -25,34 +25,61 @@ use crate::domain::tokens::types::Token;
 use ruff_python_ast::{
     AnyNodeRef, FStringPartRef, InterpolatedStringElement, InterpolatedStringElements, Number,
 };
-use ryo_language::{
-    Count, Element, Instruments, InternedKey, Keys as _, KeysService, NameText, PointName,
-    Position, PropertyId, ShapeWord, TokenText, TreeLookup,
-};
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::PropertyId;
+use ryo_language::TokenText;
+use ryo_language::TreeLookupServicePort as TreeLookup;
+use ryo_language::author::concepts::keys::interface::KeysServicePort;
+use ryo_language::author::concepts::keys::types::InternedKey;
+use ryo_language::author::concepts::keys::types::ShapeWord;
 use std::fmt::{Display, Result as FmtResult, Write as _};
 
 /// The `shape_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct ShapeFactsService<I, G, Voc, Q> {
+pub(super) struct ShapeFactsService<I, G, Voc, Q, K, M> {
     /// Resolves syntax properties on the current file.
     lookup: Q,
     /// Worker-selected spelling operations.
     spelling: Voc,
     /// Syntax node access selected by the provider.
     nodes: G,
+    /// Worker-selected key index operations.
+    keys: K,
+    /// Selected table growth and refusal policy.
+    model: M,
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort>
-    ShapeFactsService<I, G, Voc, Q>
+impl<
+    K: KeysServicePort,
+    M: ModelServicePort,
+    Q: TreeLookup,
+    Voc: NameBatchServicePort,
+    I: Instruments,
+    G: NodeServicePort,
+> ShapeFactsService<I, G, Voc, Q, K, M>
 {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
-    pub(crate) const fn new(lookup: Q, spelling: Voc, nodes: G, instruments: I) -> Self {
+    pub(super) const fn new(
+        lookup: Q,
+        spelling: Voc,
+        nodes: G,
+        keys: K,
+        model: M,
+        instruments: I,
+    ) -> Self {
         Self {
             lookup,
             spelling,
             nodes,
+            keys,
+            model,
             instruments,
         }
     }
@@ -70,7 +97,7 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePor
     /// Appends a property of the node whose value is one of the language's fixed words.
     fn property(&self, build: &mut ShapeBuild<'_>, named: PropertyId, value: NameText<'_>) {
         let text = self.spelling.word(build.words, value);
-        let _room = KeysService.push_key_word(
+        let _room = self.keys.push_key_word(
             &mut build.index.index,
             ShapeWord::Property {
                 property: named,
@@ -87,7 +114,7 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePor
         let text = self
             .spelling
             .word(build.words, NameText::from(build.text.0.as_str()));
-        let _room = KeysService.push_key_word(
+        let _room = self.keys.push_key_word(
             &mut build.index.index,
             ShapeWord::Property {
                 property: named,
@@ -132,7 +159,7 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePor
             let text = self
                 .spelling
                 .word(build.words, NameText::from(build.text.0.as_str()));
-            let _room = KeysService.push_key_word(
+            let _room = self.keys.push_key_word(
                 &mut build.index.index,
                 ShapeWord::Property {
                     property: SCALAR_VALUE,
@@ -155,7 +182,7 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePor
                 let text = self
                     .spelling
                     .word(build.words, NameText::from(build.text.0.as_str()));
-                let _room = KeysService.push_key_word(
+                let _room = self.keys.push_key_word(
                     &mut build.index.index,
                     ShapeWord::Property {
                         property: INTERPOLATION_DEBUG,
@@ -178,7 +205,9 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePor
             let text = self
                 .spelling
                 .word(build.words, NameText::from(build.text.0.as_str()));
-            let _room = KeysService.push_key_word(&mut build.index.index, ShapeWord::Literal(text));
+            let _room = self
+                .keys
+                .push_key_word(&mut build.index.index, ShapeWord::Literal(text));
             build.text.0.clear();
             *pending = Pending::Nothing;
         }
@@ -205,7 +234,7 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePor
                         .id_of(element)
                         .and_then(|id| self.class_of(build, id))
                     {
-                        let _room = KeysService.push_key_word(
+                        let _room = self.keys.push_key_word(
                             &mut build.index.index,
                             ShapeWord::Child {
                                 field: self.nodes.field_code(Field::Values),
@@ -272,8 +301,9 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePor
         };
         if let Some(spelling) = name {
             let text = self.spelling.word(build.words, NameText::from(spelling));
-            let _room =
-                KeysService.push_key_word(&mut build.index.index, ShapeWord::Identifier(text));
+            let _room = self
+                .keys
+                .push_key_word(&mut build.index.index, ShapeWord::Identifier(text));
         }
         self.flush(build, &mut pending);
         ShapeReading::ByValue
@@ -297,7 +327,7 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePor
                             == self.nodes.field_code(wanted)
                         && let Some(class) = self.class_of(build, place)
                     {
-                        let _room = KeysService.push_key_word(
+                        let _room = self.keys.push_key_word(
                             &mut build.index.index,
                             ShapeWord::Child {
                                 field: self.nodes.field_code(wanted),
@@ -314,7 +344,7 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePor
             if let Some(place) = self.nodes.place_of_id(file.tree, *child) {
                 if let Some(class) = self.class_of(build, place) {
                     let field = Element::from((file.table, *child)).field;
-                    let _room = KeysService.push_key_word(
+                    let _room = self.keys.push_key_word(
                         &mut build.index.index,
                         ShapeWord::Child {
                             field,
@@ -330,7 +360,7 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePor
                     TokenText::AsWritten => self.nodes.written(file, *child),
                 };
                 let text = self.spelling.word(build.words, spelling);
-                let _room = KeysService.push_key_word(
+                let _room = self.keys.push_key_word(
                     &mut build.index.index,
                     ShapeWord::Token { kind: bits, text },
                 );
@@ -341,8 +371,14 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePor
     }
 }
 
-impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> ShapeFacts
-    for ShapeFactsService<I, G, Voc, Q>
+impl<
+    K: KeysServicePort,
+    M: ModelServicePort,
+    Q: TreeLookup,
+    Voc: NameBatchServicePort,
+    I: Instruments,
+    G: NodeServicePort,
+> ShapeFactsServicePort for ShapeFactsService<I, G, Voc, Q, K, M>
 {
     /// Operators are meaningful; separators, redundant parentheses and lexical trivia are not.
     fn shape_token(&self, token: Token) -> Option<ShapeToken> {
@@ -380,9 +416,9 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePor
             stringify!(::),
             stringify!(ShapeFactsService.shapes)
         )));
-        KeysService.clear_keys(&mut build.index.index);
-        if ModelService
-            .preparer(&self.instruments)
+        self.keys.clear_keys(&mut build.index.index);
+        if self
+            .model
             .prepare_key_table(build.index, Count::from(file.tree.nodes.len()))
             == KeyTableState::Partial
         {
@@ -408,15 +444,17 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, G: NodeServicePor
             if !whole {
                 continue;
             }
-            let _room = KeysService.push_key_word(&mut build.index.index, ShapeWord::Kind(bits));
+            let _room = self
+                .keys
+                .push_key_word(&mut build.index.index, ShapeWord::Kind(bits));
             self.payload(build, *node);
             if self.valued(build, *node) == ShapeReading::ByChildren {
                 self.children(file, build, at, kind);
             }
             let InternedKey::Representative(class) =
-                KeysService.intern_key(&mut build.index.index, at)
+                self.keys.intern_key(&mut build.index.index, at)
             else {
-                ModelService.refuse_key_table(build.index);
+                self.model.refuse_key_table(build.index);
                 break;
             };
             if let Some(slot) = build.index.classes.get_mut(id) {

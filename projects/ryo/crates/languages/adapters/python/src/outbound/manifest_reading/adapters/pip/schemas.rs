@@ -19,10 +19,16 @@ use crate::domain::packages::types::{
 use crate::domain::patterns::types::{Directory, PatternPart};
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::types::ManifestRead;
-use ryo_language::{
-    ByteSlice, DependencyFingerprint, DependencyKind, DependencyOrigin, FilePath, NameText,
-    Optionality, ProjectDependency, ProjectDependencyState, ToolMessage,
-};
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::NameText;
+use ryo_language::Optionality;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::DependencyFingerprint;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::ProjectDependency;
+use ryo_language::author::types::ProjectDependencyState;
+use ryo_language::author::types::ToolMessage;
 
 /// 128-bit FNV-1a offset basis for consulted include fingerprints.
 const FNV1A_OFFSET_BASIS: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;

@@ -5,10 +5,16 @@ use crate::domain::name_facts::types::ParameterPlace;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::unresolved_names::types::{Dottedness, Unresolved};
 use ruff_python_ast::Expr;
-use ryo_language::{CallArgumentRow, Dictionary, Integer, NameText, Position, Rows};
+use ryo_language::CallArgumentRow;
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::Position;
+use ryo_language::RowsServicePort as Rows;
 
 /// The `name_facts` concept interface.
-pub(crate) trait NameFacts {
+pub(crate) trait NameSyntaxServicePort {
     /// Writes the dotted name a name or an attribute chain writes after what `dotted_name` holds; says whether the expression is one.
     fn dotted(&self, expression: &Expr, dotted_name: &mut TextBuffer) -> Dottedness;
 
@@ -22,7 +28,12 @@ pub(crate) trait NameFacts {
 }
 
 /// Stream the requested facts in syntax order.
-pub(crate) trait WriteNameFacts {
+pub(crate) trait NameFactsServicePort: NameSyntaxServicePort {
+    /// The observer shared by projections of this worker.
+    type Recorder: Instruments;
+    /// Borrow the selected observer.
+    fn instruments(&self) -> &Self::Recorder;
+
     /// How the parameter at `id` takes its argument, its place among the parameters of its callable, and the callable: none for a node
     /// that is no parameter of a parameter list.
     #[must_use = "returns a value that should be used by the caller"]
@@ -50,11 +61,15 @@ pub(crate) trait WriteNameFacts {
         names: &'b mut TextBuffer,
     ) -> Option<Decoration<'b>>;
 
+    /// Keep the output borrowed only for the active query.
+    type Arguments<'a, O: Rows<CallArgumentRow> + 'a>: From<(&'a Self, &'a mut O)>
+        + CallArgumentServicePort
+    where
+        Self: 'a;
+}
+
+/// Argument rows for a selected syntax file and destination.
+pub(crate) trait CallArgumentServicePort {
     /// Emit the complete result of one file request.
-    fn call_argument_rows(
-        &self,
-        syntax: &SyntaxFile<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<CallArgumentRow>,
-    );
+    fn call_argument_rows(&mut self, syntax: &SyntaxFile<'_>, words: &mut Dictionary);
 }

@@ -1,5 +1,7 @@
 //! Plain application-owned format parser values.
-use ryo_language::{Integer, NameText, Position};
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::Position;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 
 /// The grammar used to parse a caller-selected format input.
@@ -247,4 +249,12 @@ pub(crate) struct PercentOutcome {
     pub(crate) id: Position,
     /// Grammar answer, unavailable when interpolation determines the input.
     pub(crate) parsed: Option<FormatParseResult>,
+}
+
+/// Operations selected for one worker.
+pub(super) struct FormatSyntaxInputs<N, Voc> {
+    /// Selected spelling.
+    pub(super) spelling: Voc,
+    /// Selected nodes.
+    pub(super) nodes: N,
 }

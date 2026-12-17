@@ -1,22 +1,27 @@
 //! Parse native source, report frontend diagnostics, and schedule embedded expression writing.
-use super::types::RuffPasses;
-use super::walk::service as walk;
-use super::walk::service::WalkInput;
-use crate::domain::language::types::PythonSourceKind;
-use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::model_view::interface::ParsedModuleServicePort;
+use super::passes::ModuleEntryServicePort as _;
+use super::passes::{RuffPasses, Traversals, walk};
+
 use crate::domain::model_view::types::{Built, ParsedModule, PythonScratch};
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::{WalkedAst, WalkedTree};
+use crate::domain::node::types::WalkedAst;
 use crate::domain::node_fields::interface::NodeFieldsServicePort;
 use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
-use crate::domain::string_annotations::types::FormSource;
+use crate::outbound::syntax::interface::ParsedModuleServicePort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
+
 use crate::settings::Settings;
 use crate::types::PythonPoint;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{
-    CountName, Instruments, MeasurementCount, PointName, Position, TreeRead, WalkError, WalkRequest,
-};
+
+use ryo_language::Instruments;
+
+use ryo_language::PointName;
+
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 
 /// The `ruff_python_parser` syntax adapter.
 #[derive(Debug)]
@@ -48,56 +53,9 @@ impl<I: Instruments, N, G, H: StringAnnotationsServicePort>
             annotations,
         }
     }
-    /// The places of the strings the walk met since it last asked that the language reads as type expressions.
-    fn type_hosts(
-        &self,
-        scratch: &mut PythonScratch,
-        built: &mut Built,
-        tree: &WalkedTree<'_>,
-        hosts: &mut Vec<Position>,
-    ) {
-        *built = Built::default();
-        hosts.clear();
-        if tree.strings.is_empty() {
-            return;
-        }
-        let strings_examined = u64::try_from(tree.strings.len()).unwrap_or(u64::MAX);
-        let model_mark = self
-            .passes
-            .instruments
-            .enter(PointName::from(PythonPoint::WalkModel));
-        let typed = TypedTree {
-            segments: &tree.segments,
-            parents: &tree.parents,
-            ends: &tree.ends,
-            nodes: &tree.nodes,
-            annotations: tree.annotations,
-            declarations: tree.declarations,
-        };
-        self.annotations
-            .form_imports(typed, &tree.imports, &mut scratch.forms);
-        self.annotations.type_strings(
-            &mut FormSource {
-                tree: typed,
-                imports: &scratch.forms,
-                model: &mut scratch.model,
-                built,
-                path: &mut scratch.path,
-            },
-            &tree.strings,
-            hosts,
-        );
-        self.passes.instruments.leave(
-            model_mark,
-            &[MeasurementCount {
-                name: CountName::from(crate::domain::language::constants::COUNT_STRINGS),
-                value: strings_examined.into(),
-            }],
-        );
-    }
 }
 
-impl<I, N, G, H> SyntaxOutboundPort<I> for SyntaxRuffPythonParserAdapter<I, N, G, H>
+impl<I, N, G, H> SyntaxReadServicePort<I> for SyntaxRuffPythonParserAdapter<I, N, G, H>
 where
     I: Instruments,
     N: NodeFieldsServicePort + Send + Sync + 'static,
@@ -105,6 +63,9 @@ where
     H: StringAnnotationsServicePort + Send + Sync + 'static,
 {
     type Scratch = PythonScratch;
+    fn scratch(&self) -> Self::Scratch {
+        PythonScratch::default()
+    }
     type Reader<'a, Tree: TreeRead> = SyntaxRuffPythonParserReader<'a, Tree, I, N, G, H>;
 }
 
@@ -168,7 +129,7 @@ impl<
     N: NodeFieldsServicePort,
     G: NodeServicePort,
     H: StringAnnotationsServicePort,
-> SyntaxReadServicePort for SyntaxRuffPythonParserReader<'_, Tree, I, N, G, H>
+> BoundSyntaxServicePort for SyntaxRuffPythonParserReader<'_, Tree, I, N, G, H>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         if self.mark.is_some() {
@@ -181,37 +142,36 @@ impl<
             stringify!(::),
             stringify!(SyntaxRuffPythonParserAdapter.read)
         ))));
-        let input = WalkInput {
-            text: request.source,
-            source_kind: PythonSourceKind::from(request.path),
-            emit_fields: request.fields,
-        };
-        let scratch = &mut *self.scratch;
-        let buffers = std::mem::take(&mut scratch.walk);
-        let (ast, returned) = worker
-            .passes
-            .walked(&input, writer, buffers, &mut |tree, hosts| {
-                worker.type_hosts(scratch, &mut self.built, tree, hosts);
-            });
-        scratch.walk = returned;
+        let ast = <RuffPasses<I, N, G> as Traversals>::Pass::from((
+            &worker.passes,
+            &worker.annotations,
+            writer,
+            &mut *self.scratch,
+            &mut self.built,
+        ))
+        .parse(request);
         self.ast = Some(ast);
         Ok(())
     }
 }
 
-impl<I, N, G, H> ParsedModuleServicePort<I> for SyntaxRuffPythonParserAdapter<I, N, G, H>
+impl<I, N, G, H> SyntaxOutboundPort<I> for SyntaxRuffPythonParserAdapter<I, N, G, H>
 where
     I: Instruments,
     N: NodeFieldsServicePort + Send + Sync + 'static,
     G: NodeServicePort + Send + Sync + 'static,
     H: StringAnnotationsServicePort + Send + Sync + 'static,
 {
-    fn parsed<'r, Tree>(
-        reader: &'r mut Self::Reader<'_, Tree>,
-    ) -> Result<ParsedModule<'r>, WalkError>
-    where
-        Tree: TreeRead,
-    {
+    fn settings(&self) -> Settings {
+        self.passes.settings
+    }
+    type Session<'a, T: TreeRead> = <Self as SyntaxReadServicePort<I>>::Reader<'a, T>;
+}
+impl<T: TreeRead, I: Instruments, N, G, H> ParsedModuleServicePort
+    for SyntaxRuffPythonParserReader<'_, T, I, N, G, H>
+{
+    fn parsed(&mut self) -> Result<ParsedModule<'_>, WalkError> {
+        let reader = self;
         let ast = reader.ast.as_ref().ok_or(WalkError::Library)?;
         let writer = reader.writer.take().ok_or(WalkError::Library)?;
         let instruments = &reader.worker.passes.instruments;

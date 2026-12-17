@@ -8,7 +8,7 @@ use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::fixtures::contract::Sample;
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::Claim;
-use ryo_language::FilePath;
+use ryo_language::author::types::FilePath;
 
 /// The path of a file.
 type Input = &'static str;

@@ -1,17 +1,58 @@
 //! Telemetry contract for `ryo_python`: verifies strict LIFO `(seq, name)` span nesting,
 //! empty open-span stack after both happy-path and error-path calls (parse errors, `Unsupported`,
 //! malformed manifests, `ProjectContext` errors), and non-zero measurement counts including `consulted`.
-use super::table_fill::ColumnSink;
+use super::contract::QuietKit;
+use super::tables_fake::ColumnSink;
 use crate::support::contract::FixtureLanguage;
-use ryo_language::{
-    BindingReadColumn, BindingShadowColumn, ByteSlice, Catalog as _, CatalogService, CellWord,
-    Column, ColumnNumber, Demand, FactAnswer, FieldRequest, FileId, FilePath, FillExtent,
-    GivenProjectInventory, Instruments, LanguageNaming, LookupScopeColumn, ManifestFile,
-    ManifestText, MeasurementCount, NoteRequest, NumberedReader, ObservedEntries, OutcomeName,
-    PointName, ProjectError, ProjectFileRows, ProjectInventoryCompleteness, ProjectRequest,
-    ProjectSearchScope, ReferenceColumn, Relation, Repository, ResolvesColumn, RootPath,
-    ScopeColumn, SourcePath, Symbols, VisitRequest, WalkError, WalkRequest, WordRequest,
-};
+use crate::support::observe::Observe as _;
+use crate::support::tables_fake::{self, CheckFile};
+use ryo_language::BindingReadColumn;
+use ryo_language::BindingShadowColumn;
+use ryo_language::CatalogServicePort as _;
+use ryo_language::CellWord;
+use ryo_language::Column;
+use ryo_language::ColumnNumber;
+use ryo_language::Demand;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::LookupScopeColumn;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::ReferenceColumn;
+use ryo_language::Relation;
+use ryo_language::ResolvesColumn;
+use ryo_language::ScopeColumn;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ProjectInventoryCompleteness;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -71,7 +112,7 @@ impl PointLog {
         let parent = Some(
             "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter.read",
         );
-        let module_options = "ryo_python::outbound::syntax::adapters::ruff_python_parser::options::service::RuffPasses.module_options";
+        let module_options = "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::options::RuffPasses.module_options";
         let configuration: Vec<_> = guard
             .parents
             .iter()
@@ -89,48 +130,48 @@ impl PointLog {
         assert_eq!(
             modules,
             [Some(
-                "ryo_python::outbound::syntax::adapters::ruff_python_parser::writer::service::RuffPasses.write_module"
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::writer::RuffPasses.write_module"
             )],
             "only the module writer projects the body"
         );
         assert_eq!(
             configuration,
             [Some(
-                "ryo_python::outbound::syntax::adapters::ruff_python_parser::walk::service::RuffPasses.parse_module"
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::walk::RuffPasses.parse_module"
             )],
             "one native configuration per module parse"
         );
         for (point, calls) in [
             (
-                "ryo_python::outbound::syntax::adapters::ruff_python_parser::walk::service::RuffPasses.parse_module",
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::walk::RuffPasses.parse_module",
                 1,
             ),
             (
-                "ryo_python::outbound::syntax::adapters::ruff_python_parser::writer::service::RuffPasses.write_module",
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::writer::RuffPasses.write_module",
                 1,
             ),
             (
-                "ryo_python::outbound::syntax::adapters::ruff_python_parser::lexical::service::RuffPasses.complete",
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::lexical::RuffPasses.complete",
                 recovery,
             ),
             (
-                "ryo_python::outbound::syntax::adapters::ruff_python_parser::future::service::RuffPasses.directives",
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::future::RuffPasses.directives",
                 semantic,
             ),
             (
-                "ryo_python::outbound::syntax::adapters::ruff_python_parser::scopes::service::RuffPasses.module_scope",
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::scopes::RuffPasses.module_scope",
                 semantic,
             ),
             (
-                "ryo_python::outbound::syntax::adapters::ruff_python_parser::declaration::service::RuffPasses.declarations",
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::declaration::RuffPasses.declarations",
                 semantic,
             ),
             (
-                "ryo_python::outbound::syntax::adapters::ruff_python_parser::annotation::service::RuffPasses.annotations",
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::annotation::RuffPasses.annotations",
                 semantic,
             ),
             (
-                "ryo_python::outbound::syntax::adapters::ruff_python_parser::embedded::service::RuffPasses.write_round",
+                "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::embedded::RuffPasses.write_round",
                 rounds,
             ),
         ] {
@@ -267,12 +308,15 @@ impl Instruments for PointLog {
 }
 
 /// Checks no selected hosts, a shared batch, and a nested forward reference.
-fn exercise_string_rounds(language: &FixtureLanguage, log: &PointLog) {
+fn exercise_string_rounds(
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    log: &PointLog,
+) {
     const ATTRIBUTE: &str =
         "ryo_python::domain::expression_fields::service::ExpressionFieldWriter.attribute_fields";
-    const MODULE: &str = "ryo_python::outbound::syntax::adapters::ruff_python_parser::writer::service::RuffPasses.write_module";
-    const EMBEDDED: &str = "ryo_python::outbound::syntax::adapters::ruff_python_parser::embedded::service::RuffPasses.write_round";
-    let mut reader = language.walk().open();
+    const MODULE: &str = "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::writer::RuffPasses.write_module";
+    const EMBEDDED: &str = "ryo_python::outbound::syntax::adapters::ruff_python_parser::passes::embedded::RuffPasses.write_round";
+    let mut reader = language.as_ref().walk.as_ref().open();
 
     let mut symbols = Symbols::default();
     let mixed = "x: 'os.PathLike' = os.name\n";
@@ -294,19 +338,15 @@ fn exercise_string_rounds(language: &FixtureLanguage, log: &PointLog) {
             words: WordRequest::Unwanted,
         };
         let mut sink = ColumnSink::default();
-        let walked = reader.visit(request, &mut symbols, &mut |file, _| {
-            let relation = Relation::EmbeddedExpression;
-            let answer = file.facts.fill(
-                relation,
-                &super::conformance::all_columns_demand(relation),
-                file.fact_words,
-                &mut sink,
-            );
-            assert!(
-                matches!(answer, FactAnswer::Answered(_)),
-                "embedded fill for {source}: {answer:?}"
-            );
-        });
+        let walked = tables_fake::check_file(
+            &mut reader,
+            request,
+            &mut symbols,
+            ReaderProbe::Embedded(Embedded {
+                sink: &mut sink,
+                source,
+            }),
+        );
         assert!(walked.is_ok(), "walk {source}: {walked:?}");
         assert_eq!(
             sink.columns.first().map(Vec::len),
@@ -340,8 +380,11 @@ fn exercise_string_rounds(language: &FixtureLanguage, log: &PointLog) {
 }
 
 /// Exercises `WalkSyntax`, `WalkFinished`, and `WalkModel` telemetry points on `language`.
-fn exercise_walk_points(language: &FixtureLanguage, log: &PointLog) {
-    let mut reader = language.walk().open();
+fn exercise_walk_points(
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    log: &PointLog,
+) {
+    let mut reader = language.as_ref().walk.as_ref().open();
 
     let mut symbols = Symbols::default();
     let source =
@@ -357,20 +400,7 @@ fn exercise_walk_points(language: &FixtureLanguage, log: &PointLog) {
         notes: NoteRequest::Wanted,
         words: WordRequest::Unwanted,
     };
-    let walked = reader.visit(request, &mut symbols, &mut |file, _symbols| {
-        let mut sink = ColumnSink::default();
-        let answer = file.facts.fill(
-            Relation::Defines,
-            &Demand::Exists,
-            file.fact_words,
-            &mut sink,
-        );
-        assert!(
-            matches!(answer, FactAnswer::Answered(_)),
-            "points walk Defines fill must answer: {answer:?}"
-        );
-        sink.recycle();
-    });
+    let walked = tables_fake::check_file(&mut reader, request, &mut symbols, Exists);
     assert!(walked.is_ok(), "walk should succeed: {walked:?}");
     assert!(
         log.entered_inside(
@@ -396,12 +426,12 @@ fn exercise_walk_points(language: &FixtureLanguage, log: &PointLog) {
     );
     log.assert_parser_passes(0, 1, 1);
     log.assert_balanced_and_reset("happy walk");
-    exercise_walk_error_points(&mut *reader, &mut symbols, log);
+    exercise_walk_error_points(&mut reader, &mut symbols, log);
 }
 
 /// Exercises error-path span balancing for parse-error and unsupported walk requests.
 fn exercise_walk_error_points(
-    reader: &mut dyn NumberedReader,
+    reader: &mut impl NumberedReader,
 
     symbols: &mut Symbols,
     log: &PointLog,
@@ -473,7 +503,10 @@ fn exercise_walk_error_points(
 }
 
 /// Exercises `ProjectManifest` and `ProjectContext` across happy and error paths.
-fn exercise_project_points(language: &FixtureLanguage, log: &PointLog) {
+fn exercise_project_points(
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    log: &PointLog,
+) {
     // Happy path: valid manifest + complete Given inventory recording consulted markers.
     let root = RootPath::from(".".to_owned());
     let files = [
@@ -498,7 +531,7 @@ fn exercise_project_points(language: &FixtureLanguage, log: &PointLog) {
         Relation::ProjectNamespaceMembership,
         Relation::ManifestDiagnostic,
     ];
-    let observed_entries = ObservedEntries::new(Vec::new());
+    let observed_entries = ObservedEntries::default();
     let given_inventory = GivenProjectInventory {
         entries: Vec::new(),
         completeness: ProjectInventoryCompleteness::CompleteWithinDeclaredScope,
@@ -516,10 +549,12 @@ fn exercise_project_points(language: &FixtureLanguage, log: &PointLog) {
         search_scope: &search_scope,
     };
     let mut project_symbols = Symbols::default();
-    let mut out = ProjectFileRows::new();
-    let resolved = language
-        .project()
-        .project(&project_request, &mut project_symbols, &mut out);
+    let mut out = ProjectFileRows::default();
+    let resolved = language.as_ref().project.as_ref().project(
+        &project_request,
+        &mut project_symbols,
+        &mut out,
+    );
     assert!(
         resolved.is_ok(),
         "project resolve should succeed: {resolved:?}"
@@ -572,7 +607,10 @@ fn exercise_project_points(language: &FixtureLanguage, log: &PointLog) {
 }
 
 /// Exercises error-path span balancing for malformed manifests and invalid disk-root context.
-fn exercise_project_error_points(language: &FixtureLanguage, log: &PointLog) {
+fn exercise_project_error_points(
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    log: &PointLog,
+) {
     // Error path 3: bad manifest still balances ProjectManifest cleanly.
     let bad_root = RootPath::from(".".to_owned());
     let bad_files = [FilePath::from("pyproject.toml".to_owned())];
@@ -582,7 +620,7 @@ fn exercise_project_error_points(language: &FixtureLanguage, log: &PointLog) {
     }];
     let empty_note = [ByteSlice::from(&b""[..])];
     let bad_wanted = [Relation::PackageDependency, Relation::ManifestDiagnostic];
-    let empty_observed = ObservedEntries::new(Vec::new());
+    let empty_observed = ObservedEntries::default();
     let default_inventory = GivenProjectInventory::default();
     let default_scope = ProjectSearchScope::default();
     let bad_manifest_req = ProjectRequest {
@@ -597,10 +635,9 @@ fn exercise_project_error_points(language: &FixtureLanguage, log: &PointLog) {
         search_scope: &default_scope,
     };
     let mut bad_syms = Symbols::default();
-    let mut bad_out = ProjectFileRows::new();
-    let bad_res = language
-        .project()
-        .project(&bad_manifest_req, &mut bad_syms, &mut bad_out);
+    let mut bad_out = ProjectFileRows::default();
+    let project = language.as_ref().project.as_ref();
+    let bad_res = project.project(&bad_manifest_req, &mut bad_syms, &mut bad_out);
     assert!(
         bad_res.is_ok(),
         "malformed manifest should record refusal without failing project(): {bad_res:?}"
@@ -647,10 +684,8 @@ fn exercise_project_error_points(language: &FixtureLanguage, log: &PointLog) {
         search_scope: &default_scope,
     };
     let mut ctx_syms = Symbols::default();
-    let mut ctx_out = ProjectFileRows::new();
-    let ctx_err = language
-        .project()
-        .project(&bad_ctx_req, &mut ctx_syms, &mut ctx_out);
+    let mut ctx_out = ProjectFileRows::default();
+    let ctx_err = project.project(&bad_ctx_req, &mut ctx_syms, &mut ctx_out);
     assert!(
         matches!(ctx_err, Err(ProjectError::Context { .. })),
         "invalid disk root must return ProjectError::Context: {ctx_err:?}"
@@ -675,6 +710,13 @@ fn exercise_project_error_points(language: &FixtureLanguage, log: &PointLog) {
 
 /// Link-time vocabulary spans must share the registered walk's recorder.
 fn check_linked_vocabulary(log: &PointLog) {
+    assert_eq!(
+        log.scope_count(
+            "ryo_language::walk::concepts::registrar::service::RegistrarService.symbol_table"
+        ),
+        2,
+        "both manifest and walk registration must use the selected symbol policy"
+    );
     assert_eq!(
         log.scope_count("language.vocabulary"),
         1,
@@ -794,7 +836,10 @@ pub(crate) fn run() {
 
 /// A syntax-only read builds no model. Resolution shares the lexical pass with flow, and
 /// repeating any of the requests must return the same columns without rebuilding anything.
-fn exercise_semantic_passes(language: &FixtureLanguage, log: &PointLog) {
+fn exercise_semantic_passes(
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    log: &PointLog,
+) {
     check_semantic_passes(language, log, "x = 1\nx\n", 1, 1, 1, 1);
     // The nonlocal target skips middle. Rebuild definitions with its corrected owner.
     check_semantic_passes(
@@ -813,7 +858,7 @@ fn exercise_semantic_passes(language: &FixtureLanguage, log: &PointLog) {
 
 /// Exercise each demand twice on exactly the same file and verify the ordered prefix of work.
 fn check_semantic_passes(
-    language: &FixtureLanguage,
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     log: &PointLog,
     source: &str,
     definition_passes: usize,
@@ -850,7 +895,7 @@ fn check_semantic_passes(
         "ryo_python::domain::model_frames::service::FrameInterpreter.interpret",
     ];
     flow.extend(std::iter::repeat_n(BINDING_SCOPE, flow_lookups));
-    let mut reader = language.walk().open();
+    let mut reader = language.as_ref().walk.as_ref().open();
 
     let mut symbols = Symbols::default();
     let request = VisitRequest {
@@ -865,42 +910,18 @@ fn check_semantic_passes(
         words: WordRequest::Unwanted,
     };
     let mut visits = 0_usize;
-    let walked = reader.visit(request, &mut symbols, &mut |file, _| {
-        visits += 1;
-        let mut expected = Vec::new();
-        for (relation, stages) in [
-            (Relation::SourceLocation, [].as_slice()),
-            (Relation::Defines, lexical.as_slice()),
-            (Relation::Resolves, resolution.as_slice()),
-            (Relation::BindingRead, flow.as_slice()),
-        ] {
-            expected.extend_from_slice(stages);
-            let mut first = ColumnSink::default();
-            let mut second = ColumnSink::default();
-            for sink in [&mut first, &mut second] {
-                let answer = file.facts.fill(
-                    relation,
-                    &super::conformance::all_columns_demand(relation),
-                    file.fact_words,
-                    sink,
-                );
-                assert!(
-                    matches!(answer, FactAnswer::Answered(_)),
-                    "{relation:?}: {answer:?}"
-                );
-                assert_eq!(
-                    log.semantic_passes().as_slice(),
-                    expected.as_slice(),
-                    "{relation:?}"
-                );
-            }
-            assert!(
-                first.columns.first().is_some_and(|rows| !rows.is_empty()),
-                "{relation:?}"
-            );
-            assert_eq!(first.columns, second.columns, "repeated {relation:?}");
-        }
-    });
+    let walked = tables_fake::check_file(
+        &mut reader,
+        request,
+        &mut symbols,
+        ReaderProbe::SemanticStages(SemanticStages {
+            visits: &mut visits,
+            log,
+            lexical,
+            resolution,
+            flow,
+        }),
+    );
     assert_eq!(walked, Ok(()), "semantic walk");
     assert_eq!(visits, 1, "one visited file");
     for writer in [
@@ -918,8 +939,11 @@ fn check_semantic_passes(
 }
 
 /// Both kinds of functions share a single batch. Unannotated files skip evaluation entirely.
-fn exercise_writers(language: &FixtureLanguage, log: &PointLog) {
-    let mut reader = language.walk().open();
+fn exercise_writers(
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    log: &PointLog,
+) {
+    let mut reader = language.as_ref().walk.as_ref().open();
 
     let mut symbols = Symbols::default();
     for (source, evaluations) in [
@@ -942,23 +966,15 @@ fn exercise_writers(language: &FixtureLanguage, log: &PointLog) {
         };
         let mut terminals = ColumnSink::default();
         let mut annotations = ColumnSink::default();
-        let walked = reader.visit(request, &mut symbols, &mut |file, _| {
-            for (relation, sink) in [
-                (Relation::FunctionTerminal, &mut terminals),
-                (Relation::AnnotationEvaluation, &mut annotations),
-            ] {
-                let answer = file.facts.fill(
-                    relation,
-                    &super::conformance::all_columns_demand(relation),
-                    file.fact_words,
-                    sink,
-                );
-                assert!(
-                    matches!(answer, FactAnswer::Answered(_)),
-                    "{relation:?}: {answer:?}"
-                );
-            }
-        });
+        let walked = tables_fake::check_file(
+            &mut reader,
+            request,
+            &mut symbols,
+            ReaderProbe::RowWriters(RowWriters {
+                terminals: &mut terminals,
+                annotations: &mut annotations,
+            }),
+        );
         assert_eq!(walked, Ok(()), "writer walk for {source}");
         assert_eq!(
             terminals.columns.first().map(Vec::len),
@@ -999,12 +1015,12 @@ fn exercise_writers(language: &FixtureLanguage, log: &PointLog) {
 /// Each expression index is independent. Reading the same node by key after the whole
 /// relation must reuse the index and produce the same single row on this file.
 fn exercise_expression_passes(
-    language: &FixtureLanguage,
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     log: &PointLog,
     source: &str,
     normalizations: usize,
 ) {
-    let mut reader = language.walk().open();
+    let mut reader = language.as_ref().walk.as_ref().open();
 
     let mut symbols = Symbols::default();
     let request = VisitRequest {
@@ -1019,73 +1035,15 @@ fn exercise_expression_passes(
         words: WordRequest::Unwanted,
     };
     let mut visits = 0_usize;
-    let walked = reader.visit(request, &mut symbols, &mut |file, _| {
-        visits += 1;
-        let preparation = "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table";
-        assert_eq!(log.scope_count(preparation), 0, "unused key tables");
-        for (relation, point, tables) in [
-            (
-                Relation::ConstantKey,
-                "ryo_python::domain::key_facts::service::KeyFactsService.keyed",
-                1,
-            ),
-            (
-                Relation::ExpressionType,
-                "ryo_python::domain::type_facts::service::TypeFactsService.resolutions",
-                1,
-            ),
-            (
-                Relation::ExpressionShape,
-                "ryo_python::domain::shape_facts::service::ShapeFactsService.shapes",
-                2,
-            ),
-        ] {
-            assert_eq!(log.scope_count(point), 0, "unused {relation:?}");
-            let mut all = ColumnSink::default();
-            let answer = file.facts.fill(
-                relation,
-                &super::conformance::all_columns_demand(relation),
-                file.fact_words,
-                &mut all,
-            );
-            assert!(
-                matches!(answer, FactAnswer::Answered(_)),
-                "whole {relation:?}: {answer:?}"
-            );
-            assert_eq!(
-                log.scope_count(preparation),
-                tables,
-                "table for {relation:?}"
-            );
-            assert_eq!(log.scope_count(point), 1, "first {relation:?}");
-            assert_eq!(
-                all.columns.first().map(Vec::len),
-                Some(1),
-                "one node id for {relation:?}"
-            );
-            for key in all.columns.iter().take(1).flatten() {
-                let demand = Demand::Key {
-                    column: ColumnNumber::from(0_u32),
-                    key: *key,
-                };
-                let mut selected = ColumnSink::default();
-                let keyed = file
-                    .facts
-                    .fill(relation, &demand, file.fact_words, &mut selected);
-                assert!(
-                    matches!(keyed, FactAnswer::Answered(_)),
-                    "keyed {relation:?}: {keyed:?}"
-                );
-                assert_eq!(all.columns, selected.columns, "same node for {relation:?}");
-                assert_eq!(
-                    log.scope_count(preparation),
-                    tables,
-                    "reused table for {relation:?}"
-                );
-                assert_eq!(log.scope_count(point), 1, "reused {relation:?}");
-            }
-        }
-    });
+    let walked = tables_fake::check_file(
+        &mut reader,
+        request,
+        &mut symbols,
+        ReaderProbe::ExpressionStages(ExpressionStages {
+            visits: &mut visits,
+            log,
+        }),
+    );
     assert_eq!(walked, Ok(()), "expression walk");
     assert_eq!(visits, 1, "one expression file");
     let keys = "ryo_python::domain::key_facts::service::KeyFactsService.keyed";
@@ -1105,7 +1063,10 @@ fn exercise_expression_passes(
 }
 
 /// Exercise one populated selection, a repeat, and a miss for each semantic key.
-fn exercise_keyed_writers(language: &FixtureLanguage, log: &PointLog) {
+fn exercise_keyed_writers(
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    log: &PointLog,
+) {
     let request = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("keys.py"),
@@ -1118,82 +1079,15 @@ fn exercise_keyed_writers(language: &FixtureLanguage, log: &PointLog) {
         words: WordRequest::Unwanted,
     };
     let mut visits = 0_usize;
-    let walked = language
-        .walk()
-        .open()
-        .visit(request, &mut Symbols::default(), &mut |file, _| {
-            visits += 1;
-            for (relation, key_column, point) in keyed_writers() {
-                let mut all = ColumnSink::default();
-                let whole = file.facts.fill(
-                    relation,
-                    &super::conformance::all_columns_demand(relation),
-                    file.fact_words,
-                    &mut all,
-                );
-                assert_eq!(
-                    whole,
-                    FactAnswer::Answered(FillExtent::Asked),
-                    "whole {relation:?}"
-                );
-                assert_eq!(
-                    log.scope_count(point),
-                    0,
-                    "whole bypasses keyed {relation:?}"
-                );
-                let ordinal = CatalogService
-                    .columns(relation)
-                    .iter()
-                    .position(|column| *column == key_column);
-                let selected =
-                    ordinal.and_then(|at| all.columns.get(at).zip(u32::try_from(at).ok()));
-                let mut requests = 0;
-                let populated = selected
-                    .into_iter()
-                    .filter_map(|(keys, number)| keys.first().map(|key| (keys, number, key)));
-                for (keys, number, key) in populated {
-                    let expected: Vec<Vec<_>> = all
-                        .columns
-                        .iter()
-                        .map(|cells| {
-                            cells
-                                .iter()
-                                .zip(keys)
-                                .filter_map(|(cell, candidate)| (candidate == key).then_some(*cell))
-                                .collect()
-                        })
-                        .collect();
-                    let empty = vec![Vec::new(); all.columns.len()];
-                    for (value, wanted) in [
-                        (*key, &expected),
-                        (*key, &expected),
-                        (CellWord::from(u64::MAX), &empty),
-                    ] {
-                        let demand = Demand::Key {
-                            column: ColumnNumber::from(number),
-                            key: value,
-                        };
-                        let mut rows = ColumnSink::default();
-                        let answer = file
-                            .facts
-                            .fill(relation, &demand, file.fact_words, &mut rows);
-                        requests += 1;
-                        assert_eq!(
-                            answer,
-                            FactAnswer::Answered(FillExtent::Asked),
-                            "keyed {relation:?}"
-                        );
-                        assert_eq!(&rows.columns, wanted, "{relation:?} request {requests}");
-                        assert_eq!(
-                            log.scope_count(point),
-                            requests,
-                            "one batch per {relation:?} request"
-                        );
-                    }
-                }
-                assert_eq!(requests, 3, "expected a populated {relation:?} key");
-            }
-        });
+    let walked = tables_fake::check_file(
+        &mut language.as_ref().walk.as_ref().open(),
+        request,
+        &mut Symbols::default(),
+        ReaderProbe::KeyWriters(KeyWriters {
+            visits: &mut visits,
+            log,
+        }),
+    );
     assert_eq!(walked, Ok(()), "keyed walk");
     assert_eq!(visits, 1, "one keyed file");
     log.assert_balanced_and_reset("keyed rows");
@@ -1236,7 +1130,10 @@ fn keyed_writers() -> [(Relation, Column, &'static str); 6] {
 }
 
 /// One writer per demand, including files without matching syntax.
-fn exercise_file_writers(language: &FixtureLanguage, log: &PointLog) {
+fn exercise_file_writers(
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    log: &PointLog,
+) {
     let writers = [
         (
             Relation::BytesLiteral,
@@ -1338,7 +1235,7 @@ fn exercise_file_writers(language: &FixtureLanguage, log: &PointLog) {
 
 /// Repeated demands return identical rows and use one writer span per call.
 fn exercise_batches<const N: usize>(
-    language: &FixtureLanguage,
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     log: &PointLog,
     writers: [(Relation, &'static str); N],
     cases: [(&str, [usize; N]); 2],
@@ -1353,12 +1250,12 @@ fn exercise_batches<const N: usize>(
 
 /// Compare independently expected row counts and measurement counts on two demands.
 fn exercise_row_clocks<const N: usize>(
-    language: &FixtureLanguage,
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     log: &PointLog,
     writers: [(Relation, &'static str); N],
     cases: [(&str, [usize; N], [usize; N]); 2],
 ) {
-    let mut reader = language.walk().open();
+    let mut reader = language.as_ref().walk.as_ref().open();
 
     let mut symbols = Symbols::default();
     for (source, expected, clocks) in cases {
@@ -1374,38 +1271,19 @@ fn exercise_row_clocks<const N: usize>(
             words: WordRequest::Unwanted,
         };
         let mut visits = 0_usize;
-        let walked = reader.visit(request, &mut symbols, &mut |file, _| {
-            visits += 1;
-            for (((relation, point), count), calls) in writers.into_iter().zip(expected).zip(clocks)
-            {
-                assert_eq!(log.scope_count(point), 0, "unused {relation:?}");
-                let demand = super::conformance::all_columns_demand(relation);
-                let mut first = ColumnSink::default();
-                let mut second = ColumnSink::default();
-                for (round, rows) in [(1, &mut first), (2, &mut second)] {
-                    let answer = file.facts.fill(relation, &demand, file.fact_words, rows);
-                    assert_eq!(
-                        answer,
-                        FactAnswer::Answered(super::conformance::all_columns_extent(relation)),
-                        "{relation:?}"
-                    );
-                    assert_eq!(
-                        rows.columns.first().map(Vec::len),
-                        Some(count),
-                        "{relation:?} on {source}"
-                    );
-                    assert_eq!(
-                        log.scope_count(point),
-                        round * calls,
-                        "measurement calls per request for {relation:?}"
-                    );
-                }
-                assert_eq!(
-                    first.columns, second.columns,
-                    "same ordered {relation:?} rows"
-                );
-            }
-        });
+        let walked = tables_fake::check_file(
+            &mut reader,
+            request,
+            &mut symbols,
+            WriterClocks {
+                source,
+                visits: &mut visits,
+                log,
+                writers,
+                expected,
+                clocks,
+            },
+        );
         assert_eq!(walked, Ok(()), "batch walk for {source}");
         assert_eq!(visits, 1, "one file for {source}");
         log.assert_balanced_and_reset("row writers");
@@ -1427,7 +1305,10 @@ fn assert_link_demand(log: &PointLog, expected: usize, scenario: &str) {
 }
 
 /// The percent grammar emits summaries even for malformed inputs, fields only for successful ones.
-fn exercise_percent_writers(language: &FixtureLanguage, log: &PointLog) {
+fn exercise_percent_writers(
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    log: &PointLog,
+) {
     exercise_batches(
         language,
         log,
@@ -1471,7 +1352,10 @@ fn assert_package_reads(log: &PointLog, additional: usize) {
 }
 
 /// Reuse the buffers over several literals and a malformed middle segment.
-fn exercise_raw_fields(language: &FixtureLanguage, log: &PointLog) {
+fn exercise_raw_fields(
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    log: &PointLog,
+) {
     exercise_batches(
         language,
         log,
@@ -1484,7 +1368,10 @@ fn exercise_raw_fields(language: &FixtureLanguage, log: &PointLog) {
 }
 
 /// Exercise the independent grammar and embedded expression passes.
-fn exercise_string_readers(language: &FixtureLanguage, log: &PointLog) {
+fn exercise_string_readers(
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    log: &PointLog,
+) {
     exercise_percent_writers(language, log);
     exercise_raw_fields(language, log);
     exercise_batches(
@@ -1508,7 +1395,10 @@ fn exercise_string_readers(language: &FixtureLanguage, log: &PointLog) {
 }
 
 /// Each requested numeric batch contains exactly one float. Other literals never invoke the formatter.
-fn exercise_binary64_writer(language: &FixtureLanguage, log: &PointLog) {
+fn exercise_binary64_writer(
+    language: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+    log: &PointLog,
+) {
     exercise_batches(
         language,
         log,
@@ -1518,4 +1408,404 @@ fn exercise_binary64_writer(language: &FixtureLanguage, log: &PointLog) {
         )],
         [("1, 2.0, 3j, True\n", [2]), ("1.25\n", [1])],
     );
+}
+
+/// Verify the selected relation output while the provider lends this file.
+struct WriterClocks<'a, const N: usize> {
+    /// Input text used for mismatch reports.
+    source: &'a str,
+    /// Completed file deliveries.
+    visits: &'a mut usize,
+    /// Instrumentation events for this file.
+    log: &'a PointLog,
+    /// Observed writers.
+    writers: [(Relation, &'static str); N],
+    /// Observed expected.
+    expected: [usize; N],
+    /// Observed clocks.
+    clocks: [usize; N],
+}
+impl<const N: usize> CheckFile for WriterClocks<'_, N> {
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        _symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self {
+            source,
+            visits,
+            log,
+            writers,
+            expected,
+            clocks,
+        } = self;
+        *visits += 1;
+        for (((relation, point), count), calls) in writers.into_iter().zip(expected).zip(clocks) {
+            assert_eq!(log.scope_count(point), 0, "unused {relation:?}");
+            let demand = super::conformance::all_columns_demand(relation);
+            let mut first = ColumnSink::default();
+            let mut second = ColumnSink::default();
+            for (round, rows) in [(1, &mut first), (2, &mut second)] {
+                let answer = tables_fake::fill(facts, relation, &demand, file.fact_words, rows);
+                assert_eq!(
+                    answer,
+                    FactAnswer::Answered(super::relations::all_columns_extent(relation)),
+                    "{relation:?}"
+                );
+                assert_eq!(
+                    rows.columns.first().map(Vec::len),
+                    Some(count),
+                    "{relation:?} on {source}"
+                );
+                assert_eq!(
+                    log.scope_count(point),
+                    round * calls,
+                    "measurement calls per request for {relation:?}"
+                );
+            }
+            assert_eq!(
+                first.columns, second.columns,
+                "same ordered {relation:?} rows"
+            );
+        }
+    }
+}
+
+/// Verify the selected relation output while the provider lends this file.
+struct KeyWriters<'a> {
+    /// Completed file deliveries.
+    visits: &'a mut usize,
+    /// Instrumentation events for this file.
+    log: &'a PointLog,
+}
+impl KeyWriters<'_> {
+    /// Compare keyed rows to a full read.
+    fn inspect(self, file: &mut NumberedFile<'_>, facts: &mut impl FileFactsServicePort) {
+        let Self { visits, log } = self;
+        *visits += 1;
+        for (relation, key_column, point) in keyed_writers() {
+            let mut all = ColumnSink::default();
+            let whole = tables_fake::fill(
+                facts,
+                relation,
+                &super::conformance::all_columns_demand(relation),
+                file.fact_words,
+                &mut all,
+            );
+            assert_eq!(
+                whole,
+                FactAnswer::Answered(FillExtent::Asked),
+                "whole {relation:?}"
+            );
+            assert_eq!(
+                log.scope_count(point),
+                0,
+                "whole bypasses keyed {relation:?}"
+            );
+            let ordinal = ryo_provider_fixtures::catalog(QuietKit)
+                .columns(relation)
+                .iter()
+                .position(|column| *column == key_column);
+            let selected = ordinal.and_then(|at| all.columns.get(at).zip(u32::try_from(at).ok()));
+            let mut requests = 0;
+            let populated = selected
+                .into_iter()
+                .filter_map(|(keys, number)| keys.first().map(|key| (keys, number, key)));
+            for (keys, number, key) in populated {
+                let expected: Vec<Vec<_>> = all
+                    .columns
+                    .iter()
+                    .map(|cells| {
+                        cells
+                            .iter()
+                            .zip(keys)
+                            .filter_map(|(cell, candidate)| (candidate == key).then_some(*cell))
+                            .collect()
+                    })
+                    .collect();
+                let empty = vec![Vec::new(); all.columns.len()];
+                for (value, wanted) in [
+                    (*key, &expected),
+                    (*key, &expected),
+                    (CellWord::from(u64::MAX), &empty),
+                ] {
+                    let demand = Demand::Key {
+                        column: ColumnNumber::from(number),
+                        key: value,
+                    };
+                    let mut rows = ColumnSink::default();
+                    let answer =
+                        tables_fake::fill(facts, relation, &demand, file.fact_words, &mut rows);
+                    requests += 1;
+                    assert_eq!(
+                        answer,
+                        FactAnswer::Answered(FillExtent::Asked),
+                        "keyed {relation:?}"
+                    );
+                    assert_eq!(&rows.columns, wanted, "{relation:?} request {requests}");
+                    assert_eq!(
+                        log.scope_count(point),
+                        requests,
+                        "one batch per {relation:?} request"
+                    );
+                }
+            }
+            assert_eq!(requests, 3, "expected a populated {relation:?} key");
+        }
+    }
+}
+
+/// Verify the selected relation output while the provider lends this file.
+struct ExpressionStages<'a> {
+    /// Completed file deliveries.
+    visits: &'a mut usize,
+    /// Instrumentation events for this file.
+    log: &'a PointLog,
+}
+impl ExpressionStages<'_> {
+    /// Check expression table reuse.
+    fn inspect(self, file: &mut NumberedFile<'_>, facts: &mut impl FileFactsServicePort) {
+        let Self { visits, log } = self;
+        *visits += 1;
+        let preparation = "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table";
+        assert_eq!(log.scope_count(preparation), 0, "unused key tables");
+        for (relation, point, tables) in [
+            (
+                Relation::ConstantKey,
+                "ryo_python::domain::key_facts::service::KeyFactsService.keyed",
+                1,
+            ),
+            (
+                Relation::ExpressionType,
+                "ryo_python::domain::type_facts::service::TypeFactsService.resolutions",
+                1,
+            ),
+            (
+                Relation::ExpressionShape,
+                "ryo_python::domain::shape_facts::service::ShapeFactsService.shapes",
+                2,
+            ),
+        ] {
+            assert_eq!(log.scope_count(point), 0, "unused {relation:?}");
+            let mut all = ColumnSink::default();
+            let answer = tables_fake::fill(
+                facts,
+                relation,
+                &super::conformance::all_columns_demand(relation),
+                file.fact_words,
+                &mut all,
+            );
+            assert!(
+                matches!(answer, FactAnswer::Answered(_)),
+                "whole {relation:?}: {answer:?}"
+            );
+            assert_eq!(
+                log.scope_count(preparation),
+                tables,
+                "table for {relation:?}"
+            );
+            assert_eq!(log.scope_count(point), 1, "first {relation:?}");
+            assert_eq!(
+                all.columns.first().map(Vec::len),
+                Some(1),
+                "one node id for {relation:?}"
+            );
+            for key in all.columns.iter().take(1).flatten() {
+                let demand = Demand::Key {
+                    column: ColumnNumber::from(0_u32),
+                    key: *key,
+                };
+                let mut selected = ColumnSink::default();
+                let keyed =
+                    tables_fake::fill(facts, relation, &demand, file.fact_words, &mut selected);
+                assert!(
+                    matches!(keyed, FactAnswer::Answered(_)),
+                    "keyed {relation:?}: {keyed:?}"
+                );
+                assert_eq!(all.columns, selected.columns, "same node for {relation:?}");
+                assert_eq!(
+                    log.scope_count(preparation),
+                    tables,
+                    "reused table for {relation:?}"
+                );
+                assert_eq!(log.scope_count(point), 1, "reused {relation:?}");
+            }
+        }
+    }
+}
+
+/// Verify the selected relation output while the provider lends this file.
+struct RowWriters<'a> {
+    /// Observed terminals.
+    terminals: &'a mut ColumnSink,
+    /// Observed annotations.
+    annotations: &'a mut ColumnSink,
+}
+impl RowWriters<'_> {
+    /// Count terminal and annotation rows.
+    fn inspect(self, file: &mut NumberedFile<'_>, facts: &mut impl FileFactsServicePort) {
+        let Self {
+            terminals,
+            annotations,
+        } = self;
+        for (relation, sink) in [
+            (Relation::FunctionTerminal, terminals),
+            (Relation::AnnotationEvaluation, annotations),
+        ] {
+            let answer = tables_fake::fill(
+                facts,
+                relation,
+                &super::conformance::all_columns_demand(relation),
+                file.fact_words,
+                sink,
+            );
+            assert!(
+                matches!(answer, FactAnswer::Answered(_)),
+                "{relation:?}: {answer:?}"
+            );
+        }
+    }
+}
+
+/// Verify the selected relation output while the provider lends this file.
+struct SemanticStages<'a> {
+    /// Completed file deliveries.
+    visits: &'a mut usize,
+    /// Instrumentation events for this file.
+    log: &'a PointLog,
+    /// Observed lexical.
+    lexical: Vec<&'static str>,
+    /// Observed resolution.
+    resolution: Vec<&'static str>,
+    /// Observed flow.
+    flow: Vec<&'static str>,
+}
+impl SemanticStages<'_> {
+    /// Check the order of semantic passes.
+    fn inspect(self, file: &mut NumberedFile<'_>, facts: &mut impl FileFactsServicePort) {
+        let Self {
+            visits,
+            log,
+            lexical,
+            resolution,
+            flow,
+        } = self;
+        *visits += 1;
+        let mut expected = Vec::new();
+        for (relation, stages) in [
+            (Relation::SourceLocation, [].as_slice()),
+            (Relation::Defines, lexical.as_slice()),
+            (Relation::Resolves, resolution.as_slice()),
+            (Relation::BindingRead, flow.as_slice()),
+        ] {
+            expected.extend_from_slice(stages);
+            let mut first = ColumnSink::default();
+            let mut second = ColumnSink::default();
+            for sink in [&mut first, &mut second] {
+                let answer = tables_fake::fill(
+                    facts,
+                    relation,
+                    &super::conformance::all_columns_demand(relation),
+                    file.fact_words,
+                    sink,
+                );
+                assert!(
+                    matches!(answer, FactAnswer::Answered(_)),
+                    "{relation:?}: {answer:?}"
+                );
+                assert_eq!(
+                    log.semantic_passes().as_slice(),
+                    expected.as_slice(),
+                    "{relation:?}"
+                );
+            }
+            assert!(
+                first.columns.first().is_some_and(|rows| !rows.is_empty()),
+                "{relation:?}"
+            );
+            assert_eq!(first.columns, second.columns, "repeated {relation:?}");
+        }
+    }
+}
+
+/// Verify the selected relation output while the provider lends this file.
+struct Exists;
+impl CheckFile for Exists {
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        _symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let mut sink = ColumnSink::default();
+        let answer = tables_fake::fill(
+            facts,
+            Relation::Defines,
+            &Demand::Exists,
+            file.fact_words,
+            &mut sink,
+        );
+        assert!(
+            matches!(answer, FactAnswer::Answered(_)),
+            "points walk Defines fill must answer: {answer:?}"
+        );
+        sink.recycle();
+    }
+}
+
+/// Verify the selected relation output while the provider lends this file.
+struct Embedded<'a> {
+    /// Output columns retained between calls.
+    sink: &'a mut ColumnSink,
+    /// Source of the interpolation probe.
+    source: &'a str,
+}
+impl Embedded<'_> {
+    /// Read the interpolated expressions.
+    fn inspect(self, file: &mut NumberedFile<'_>, facts: &mut impl FileFactsServicePort) {
+        let Self { sink, source } = self;
+        let relation = Relation::EmbeddedExpression;
+        let answer = tables_fake::fill(
+            facts,
+            relation,
+            &super::conformance::all_columns_demand(relation),
+            file.fact_words,
+            sink,
+        );
+        assert!(
+            matches!(answer, FactAnswer::Answered(_)),
+            "embedded fill for {source}: {answer:?}"
+        );
+    }
+}
+
+/// Distinct inputs for the same file-delivery assertion.
+enum ReaderProbe<'a> {
+    /// Read the interpolated expressions.
+    Embedded(Embedded<'a>),
+    /// Compare keyed rows to a full read.
+    KeyWriters(KeyWriters<'a>),
+    /// Check expression table reuse.
+    ExpressionStages(ExpressionStages<'a>),
+    /// Check the order of semantic passes.
+    SemanticStages(SemanticStages<'a>),
+    /// Count terminal and annotation rows.
+    RowWriters(RowWriters<'a>),
+}
+impl CheckFile for ReaderProbe<'_> {
+    fn inspect(
+        self,
+        mut file: NumberedFile<'_>,
+        _symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        match self {
+            Self::Embedded(probe) => probe.inspect(&mut file, facts),
+            Self::KeyWriters(probe) => probe.inspect(&mut file, facts),
+            Self::ExpressionStages(probe) => probe.inspect(&mut file, facts),
+            Self::SemanticStages(probe) => probe.inspect(&mut file, facts),
+            Self::RowWriters(probe) => probe.inspect(&mut file, facts),
+        }
+    }
 }

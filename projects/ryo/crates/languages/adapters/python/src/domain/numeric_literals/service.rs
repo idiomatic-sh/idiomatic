@@ -11,10 +11,16 @@ use crate::domain::syntax::constants::{FLOAT_SCALAR, INTEGER_SCALAR};
 use crate::domain::syntax::types::Kind;
 use num_bigint::BigUint;
 use ruff_python_ast::{AnyNodeRef, Int, Number};
-use ryo_language::{
-    Decoded, Dictionary, Flag, FloatBits, FloatBuffer, Instruments, NameText, NumericLiteralRow,
-    PointName, Position,
-};
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::NumericLiteralRow;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
+use ryo_language::author::concepts::decoded::types::FloatBits;
+use ryo_language::author::concepts::decoded::types::FloatBuffer;
 use std::fmt::Write as _;
 
 /// Maximum bytes needed to hold any exact float literal's significant digits.

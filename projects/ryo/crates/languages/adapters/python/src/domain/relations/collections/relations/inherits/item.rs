@@ -2,25 +2,29 @@
 //! `Generic`); a starred base has the unknown value of a star base, any other the unknown value of a dynamic base. A keyword such as
 //! `metaclass=` is no base.
 use crate::domain::model::types::TextBuffer;
-use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
+
 use crate::domain::model_names::interface::NameBatchServicePort;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::model_view::types::PythonFile;
+use crate::domain::name_facts::interface::NameSyntaxServicePort;
+
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::domain::unresolved_names::interface::UnresolvedNames as _;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
-use crate::types::IndexedFile;
 use ruff_python_ast::{AnyNodeRef, Expr};
-use ryo_language::{
-    Dictionary, FillItem, Inherits, InheritsRow, Instruments, KeyedFillItem, NameText, Position,
-};
+use ryo_language::Dictionary;
+use ryo_language::Inherits;
+use ryo_language::InheritsRow;
+use ryo_language::NameText;
+use ryo_language::Position;
 
 /// Reads the `inherits` rows of one Python file from its syntax tree.
-pub(super) struct InheritsItem<I, G, Voc> {
+pub(super) struct InheritsItem<I, H, G, Voc, S> {
+    /// Argument and dotted name policy.
+    names: H,
+    /// Selected scope projection.
+    scope: S,
     /// Worker-selected spelling operations.
     spelling: Voc,
     /// Recorder selected by the worker.
@@ -29,10 +33,14 @@ pub(super) struct InheritsItem<I, G, Voc> {
     nodes: G,
 }
 
-impl<Voc: NameBatchServicePort, I, G> InheritsItem<I, G, Voc> {
+impl<H: NameSyntaxServicePort, S: ModelLexicalServicePort, Voc: NameBatchServicePort, I, G>
+    InheritsItem<I, H, G, Voc, S>
+{
     /// Bind the reader at worker construction.
-    pub(super) const fn new(spelling: Voc, instruments: I, nodes: G) -> Self {
+    pub(super) const fn new(names: H, scope: S, spelling: Voc, instruments: I, nodes: G) -> Self {
         Self {
+            names,
+            scope,
             spelling,
             instruments,
             nodes,
@@ -40,7 +48,14 @@ impl<Voc: NameBatchServicePort, I, G> InheritsItem<I, G, Voc> {
     }
 }
 
-impl<Voc: NameBatchServicePort, I, G: NodeServicePort> InheritsItem<I, G, Voc> {
+impl<
+    H: NameSyntaxServicePort,
+    S: ModelLexicalServicePort,
+    Voc: NameBatchServicePort,
+    I,
+    G: NodeServicePort,
+> InheritsItem<I, H, G, Voc, S>
+{
     /// The row of the base `expression` of the class at `class`; none for an expression the walk gave no id.
     fn base_row(
         &self,
@@ -51,8 +66,8 @@ impl<Voc: NameBatchServicePort, I, G: NodeServicePort> InheritsItem<I, G, Voc> {
         expression: &Expr,
     ) -> Option<InheritsRow> {
         let at = self.nodes.id_of(expression)?;
-        let target = match NameFactsService.base(expression, name) {
-            Some(reason) => UnresolvedNamesService.unknown(reason),
+        let target = match self.names.base(expression, name) {
+            Some(reason) => self.spelling.unknown(reason),
             None => self.spelling.word(words, NameText::from(name.0.as_ref())),
         };
         Some(InheritsRow {
@@ -67,8 +82,8 @@ impl<Voc: NameBatchServicePort, I, G: NodeServicePort> InheritsItem<I, G, Voc> {
     /// The class whose arguments hold the node `at` directly, with those arguments' bases: none for a node that stands anywhere
     /// else.
     fn bases_above<'f>(&self, file: &SyntaxFile<'f>, at: Position) -> Option<Numbered<'f>> {
-        let arguments = ModelLexicalService.parent_of(file.tree, at);
-        let class = ModelLexicalService.parent_of(file.tree, arguments);
+        let arguments = self.scope.parent_of(file.tree, at);
+        let class = self.scope.parent_of(file.tree, arguments);
         let node = self.nodes.node_at(file, class)?;
         let held = matches!(
             self.nodes.node_at(file, arguments)?,
@@ -80,22 +95,10 @@ impl<Voc: NameBatchServicePort, I, G: NodeServicePort> InheritsItem<I, G, Voc> {
 }
 
 // The engine fills `inherits` from the walked file: every row of the file, or the row of one base, read from the class above it.
-impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> FillItem
-    for InheritsItem<I, G, Voc>
-{
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = Inherits;
-
-    ryo_language::fills! {
-        method InheritsItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-        ) {
+ryo_language::fills! {
+    InheritsItem<I,H:NameSyntaxServicePort, G: NodeServicePort, Voc: NameBatchServicePort,S:ModelLexicalServicePort> => Inherits, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
             let name = &mut file.buffers.text;
-            for Numbered { id, node } in self.nodes.nodes_of_kind(&file.syntax, Kind::Node(Node::ClassDef)) {
+            for Numbered { id, node } in owner.nodes.nodes_of_kind(&file.syntax, Kind::Node(Node::ClassDef)) {
                 let AnyNodeRef::StmtClassDef(class) = node else {
                     continue;
                 };
@@ -103,34 +106,24 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> FillItem
                     continue;
                 };
                 for expression in &arguments.args {
-                    if let Some(row) = self.base_row(&file.syntax, words, name, id, expression) {
+                    if let Some(row) = owner.base_row(&file.syntax, words, name, id, expression) {
                         rows.write(row);
                     }
                 }
             }
         }
-    }
-}
-
-impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> KeyedFillItem
-    for InheritsItem<I, G, Voc>
-{
-    ryo_language::fills! {
-        method InheritsItem, self, kit = &self.instruments;
-        keys(Inherits);
-        key(ryo_language::Column::Inherits(ryo_language::InheritsColumn::Occurrence)) |file, words, key, rows| {
-            let Some(at) = self.nodes.keyed_node(&file.syntax, key) else {
+        key(ryo_language::Column::Inherits(ryo_language::InheritsColumn::Occurrence)) |file, words, key, rows, owner| {
+            let Some(at) = owner.nodes.keyed_node(&file.syntax, key) else {
                 return;
             };
-            let Some(Numbered { id, node: AnyNodeRef::StmtClassDef(class) }) = self.bases_above(&file.syntax, at) else {
+            let Some(Numbered { id, node: AnyNodeRef::StmtClassDef(class) }) = owner.bases_above(&file.syntax, at) else {
                 return;
             };
             let bases = class.arguments.iter().flat_map(|arguments| &arguments.args);
-            for expression in bases.filter(|expression| self.nodes.id_of(*expression) == Some(at)) {
-                if let Some(row) = self.base_row(&file.syntax, words, &mut file.buffers.text, id, expression) {
+            for expression in bases.filter(|expression| owner.nodes.id_of(*expression) == Some(at)) {
+                if let Some(row) = owner.base_row(&file.syntax, words, &mut file.buffers.text, id, expression) {
                     rows.write(row);
                 }
             }
         }
-    }
 }

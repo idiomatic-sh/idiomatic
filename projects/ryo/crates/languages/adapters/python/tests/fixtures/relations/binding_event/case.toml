@@ -108,3 +108,9 @@ operation = "fill.binding_event"
 point = "symbols.intern"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.binding_event"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}

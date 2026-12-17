@@ -4,7 +4,8 @@ use super::interface::PatternsServicePort;
 use super::types::{PackageMembership, WorkspaceEntry};
 use crate::domain::patterns::constants::{ANY_ONE, ANY_PARTS, ANY_RUN, HERE, SEPARATOR};
 use crate::domain::patterns::types::{Directory, Matching, Pattern, PatternPart};
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
 /// Whether the parts of a pattern name the parts of a directory one by one.
 fn parts_match(wanted: &[PatternPart<'_>], found: &[PatternPart<'_>]) -> Matching {

@@ -84,3 +84,21 @@ operation = "fill.token_link.key.target"
 point = "ryo_python::domain::token_links::service::TokenScanner.scan"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.token_link"
+point = "relations.cells.encode-row"
+calls = 16
+counts = {}
+
+[[points]]
+operation = "fill.token_link.key.source"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.token_link.key.target"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

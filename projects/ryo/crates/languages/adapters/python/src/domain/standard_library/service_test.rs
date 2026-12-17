@@ -1,6 +1,7 @@
 //! Release and platform controls for imported module roots.
-use super::interface::StandardLibrary as _;
-use super::service::StandardLibraryService;
+use super::interface::StandardLibraryServicePort;
+use crate::fixtures::contract::QuietKit;
+
 use super::types::{ModulePath, StandardLibraryMembership};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -146,11 +147,34 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(input: Input) -> Value {
-    StandardLibraryService.contains(TargetVersion::from(input.version), ModulePath(input.module))
+fn subject(service: &impl StandardLibraryServicePort, input: Input) -> Value {
+    service.contains(TargetVersion::from(input.version), ModulePath(input.module))
 }
-
+fn check(service: &impl StandardLibraryServicePort) {
+    let release = TargetVersion::from(Version::Py310);
+    assert_eq!(
+        service.contains(release, ModulePath("os.path")),
+        StandardLibraryMembership::Standard
+    );
+    assert_eq!(
+        service.contains(release, ModulePath("os_tools.path")),
+        StandardLibraryMembership::Other
+    );
+}
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let kit = QuietKit;
+    let names = crate::domain::name_facts::factory::new(
+        crate::fixtures::contracts::spelling(),
+        crate::fixtures::contracts::nodes(),
+        kit,
+    );
+    let service = super::factory::new(
+        crate::fixtures::contracts::spelling(),
+        crate::fixtures::contracts::nodes(),
+        kit,
+        names,
+    );
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }

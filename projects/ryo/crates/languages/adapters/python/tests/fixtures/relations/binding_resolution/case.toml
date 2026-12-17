@@ -782,3 +782,69 @@ operation = "fill.binding_resolution.py"
 point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c2.py"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c3-conditional-delete.py"
+point = "relations.cells.encode-row"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c3-delete.py"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c3-routed.py"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c3.py"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c5-method.py"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c5-outside.py"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c6.py"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c8.py"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.c9.py"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_resolution.py"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

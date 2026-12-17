@@ -3,15 +3,21 @@ use super::interface::RenderingServicePort;
 use super::types::{RenderRole, RenderedText};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::fixtures as syntax_files;
+use crate::fixtures::SyntaxFixture;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::syntax_files;
-use crate::fixtures::syntax_files::SyntaxFixture;
 use ruff_python_ast::{AnyNodeRef, PySourceType};
 use ruff_python_parser::ParseOptions;
-use ryo_language::{
-    Dictionaries, FileTrees, Flag, FrozenDictionary, NameText, Position, RenderContext,
-    RenderOutcome, RenderRequest, TextBytes,
-};
+use ryo_language::Flag;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::Position;
+use ryo_language::RenderContext;
+use ryo_language::RenderOutcome;
+use ryo_language::RenderRequest;
+use ryo_language::TextBytes;
+use ryo_language::TreesServicePort as FileTrees;
 
 type Input = (&'static str, RenderRole);
 type Value = Option<&'static str>;
@@ -68,7 +74,7 @@ fn check(service: &impl RenderingServicePort) {
     let source = "value\n";
     let parsed =
         ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
-    let table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let walked = SyntaxFixture::new(source, parsed.syntax(), table);
     let file = walked.file();
     let at = Position::from(2_u32);
@@ -83,7 +89,7 @@ fn check(service: &impl RenderingServicePort) {
         service.render(expr, RenderRole::AttributeReceiver, file.text),
         expected
     );
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
     let mut words = Dictionaries::layer(&dictionaries, &FrozenDictionary::default());
     let text = dictionaries.intern(&mut words, TextBytes::from(b"value".as_slice()));
     let expected_rendering = RenderOutcome::Rendered(text);

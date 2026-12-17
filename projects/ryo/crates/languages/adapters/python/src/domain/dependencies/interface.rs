@@ -3,7 +3,8 @@ use crate::domain::packages::types::{
     Checkout, Dependency, PackageSet, Revision, Specifier, Wired, Wiring, Written,
 };
 use crate::domain::patterns::types::PatternPart;
-use ryo_language::{FilePath, Flag};
+use ryo_language::Flag;
+use ryo_language::author::types::FilePath;
 
 /// The `dependencies` concept interface.
 pub(crate) trait DependenciesServicePort {

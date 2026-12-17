@@ -3,9 +3,10 @@
 use super::item::ManifestDiagnosticItem;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::fixtures::projects;
-use crate::fixtures::projects::{Reading, Show, Shown, WITH_A_BROKEN_MANIFEST, WORKSPACE};
-use ryo_language::{ManifestDiagnosticRow, Relation};
+use crate::fixtures::project;
+use crate::fixtures::project::{Reading, Show, Shown, WITH_A_BROKEN_MANIFEST, WORKSPACE};
+use ryo_language::ManifestDiagnosticRow;
+use ryo_language::Relation;
 
 /// The manifests and files of a repository: each file with its path and its text.
 type Input = &'static [(&'static str, &'static str)];
@@ -70,11 +71,16 @@ impl Show for ManifestDiagnosticRow {
 }
 
 fn subject(files: Input) -> Value {
-    projects::reading::<ManifestDiagnosticItem>(files)
+    project::reading::<ManifestDiagnosticItem, _>(&crate::fixtures::manifest::worker(), files)
 }
 
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    crate::fixtures::manifest::check(&ManifestDiagnosticItem, Relation::ManifestDiagnostic, CASES);
+    crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
+        &ManifestDiagnosticItem,
+        Relation::ManifestDiagnostic,
+        CASES,
+    );
 }

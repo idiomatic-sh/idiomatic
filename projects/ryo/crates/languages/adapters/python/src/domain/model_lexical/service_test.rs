@@ -1,18 +1,19 @@
 //! The `lexical` service's cases: what a class of node is to the name rules, on values, and the scope a node of a parsed
 //! source is evaluated in.
-use super::interface::{BuildLexical as _, ModelLexical as _};
-use super::service::ModelLexicalService;
-use super::types::{LexicalBuilder, LexicalModel, NodeClass, ScopeForm, SyntaxForm};
+use super::interface::{BuildLexicalServicePort as _, ModelLexicalServicePort};
+use super::types::{LexicalModel, NodeClass, ScopeForm, SyntaxForm};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::model_names::interface::InternNames;
+use crate::domain::model_names::interface::InternNamesServicePort;
 use crate::domain::model_names::types::{NameCode, NameTable};
-use crate::domain::model_view::interface::SemanticsAccess as _;
+
 use crate::domain::model_view::types::ModelPart;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::fixtures::model_view;
-use crate::outbound::syntax::fixtures::model_view::ModelFixture;
-use ryo_language::{FileId, NameText, Position};
+use crate::outbound::syntax::fixtures::library as model_view;
+use crate::outbound::syntax::fixtures::library::ModelFixture;
+use ryo_language::FileId;
+use ryo_language::NameText;
+use ryo_language::Position;
 use std::cell::RefCell;
 
 /// What a row asks.
@@ -102,9 +103,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Gives the module and star distinguishable codes, recording their order.
+#[derive(Clone)]
 struct ImportNames<'a>(&'a RefCell<Vec<String>>);
 
-impl InternNames for ImportNames<'_> {
+impl InternNamesServicePort for ImportNames<'_> {
     fn intern(&self, _table: &mut NameTable, text: NameText<'_>) -> NameCode {
         let value = <&str>::from(text);
         self.0.borrow_mut().push(value.to_owned());
@@ -116,23 +118,18 @@ impl InternNames for ImportNames<'_> {
     }
 }
 
-fn subject(input: Input) -> Value {
+fn subject(service: &impl ModelLexicalServicePort, input: Input) -> Value {
     match input {
-        Question::Class(class) => Answer::Class(
-            ModelLexicalService.scope_form(class),
-            ModelLexicalService.syntax_form(class),
-        ),
+        Question::Class(class) => {
+            Answer::Class(service.scope_form(class), service.syntax_form(class))
+        }
         Question::Wildcard => {
             let calls = RefCell::new(Vec::new());
-            let builder = LexicalBuilder {
-                lexical: ModelLexicalService,
-                names: ImportNames(&calls),
-                instruments: QuietKit,
-            };
+            let builder = super::factory::new(ImportNames(&calls), QuietKit);
             let mut model = LexicalModel::default();
             let mut names = NameTable::default();
             model_view::viewed(
-                &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
+                &mut ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit)),
                 "from source import *\n",
                 FileId::from(0),
                 &mut |view| {
@@ -154,14 +151,14 @@ fn subject(input: Input) -> Value {
         Question::Scopes(source) => {
             let mut scopes = Vec::new();
             model_view::viewed(
-                &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
+                &mut ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit)),
                 source,
                 FileId::from(0),
                 &mut |view| {
                     let lexical = &view.semantics(ModelPart::Lexical).model.lexical;
                     for (number, class) in lexical.class.iter().enumerate() {
                         if *class == NodeClass::Name {
-                            let scope = ModelLexicalService.scope_at(
+                            let scope = service.scope_at(
                                 lexical,
                                 Position::from(u32::try_from(number).unwrap_or(u32::MAX)),
                             );
@@ -181,7 +178,27 @@ fn subject(input: Input) -> Value {
     }
 }
 
+fn check(service: &impl ModelLexicalServicePort) {
+    assert_eq!(
+        service.scope_form(NodeClass::ClassDef),
+        Some(ScopeForm::Class)
+    );
+    assert_eq!(
+        service.syntax_form(NodeClass::ClassDef),
+        SyntaxForm::Statement
+    );
+    assert_eq!(
+        service.scope_form(NodeClass::Lambda),
+        Some(ScopeForm::Lambda)
+    );
+    assert_eq!(
+        service.syntax_form(NodeClass::Lambda),
+        SyntaxForm::Expression
+    );
+}
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service = crate::fixtures::contracts::scopes();
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }

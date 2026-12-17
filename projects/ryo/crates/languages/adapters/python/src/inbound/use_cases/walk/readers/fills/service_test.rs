@@ -2,16 +2,20 @@
 use super::interface::FillsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::literal_facts::service::LiteralWriter;
-use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::node::service::NodeService;
 use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::domain::relations::collections::relations::fixtures::contract::Source;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{
-    AbsenceCause, Comment, Coverage, DiagnosticRowsService, FileTrees, Instruments, Relation,
-};
+use crate::settings::Settings;
+use crate::types::ReaderViews;
+use ryo_language::AbsenceCause;
+use ryo_language::Comment;
+use ryo_language::Instruments;
+use ryo_language::Relation;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::types::Coverage;
 use ryo_replay::PointProbe;
+use std::sync::Arc;
 
 type Input = Relation;
 type Value = Coverage;
@@ -56,27 +60,43 @@ where
 }
 
 fn subject(input: Input) -> Value {
-    let provider =
-        crate::fixtures::contracts::linked(QuietKit, QuietKit).expect("link the production worker");
-    provider.walk().coverage(input)
+    let provider = crate::fixtures::contracts::linked(
+        QuietKit,
+        QuietKit,
+        Settings::default(),
+        &crate::fixtures::contracts::ordinary(QuietKit),
+    )
+    .expect("link the production worker");
+    provider.as_ref().walk.coverage(input)
 }
 
 #[test]
 fn succeeds() {
-    let nodes = NodeService;
-    let literals = LiteralWriter::new(crate::fixtures::contracts::spelling(), nodes, QuietKit);
-    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
+    let nodes = crate::fixtures::contracts::nodes();
+    let lookups =
+        crate::fixtures::contracts::model_lookups(crate::fixtures::contracts::scopes(), QuietKit);
+    let literals =
+        crate::domain::literal_facts::factory::new(lookups.names.clone(), nodes.clone(), QuietKit);
     let readers = crate::factory::build_readers(
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
-        crate::fixtures::contracts::spelling(),
-        DiagnosticRowsService::new(
+        ReaderViews {
+            view: Arc::new(lookups.builder()),
+            nodes: nodes.clone(),
+            lexical: crate::fixtures::contracts::lexical_facts(
+                crate::fixtures::contracts::spelling(),
+                nodes.clone(),
+                &lookups,
+            ),
+        },
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
+        lookups.names.clone(),
+        ryo_language::author::concepts::diagnostics::factory::new(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_provider_fixtures::cells(QuietKit),
         ),
         &lookups,
-        nodes,
         literals,
-        crate::factory::lexical_facts(crate::fixtures::contracts::spelling(), nodes, &lookups),
+        ryo_language::walk::factory::new(QuietKit),
     );
     check(&super::factory::new(QuietKit, readers));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));

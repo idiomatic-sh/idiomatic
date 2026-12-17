@@ -4,7 +4,8 @@ use super::service::IndentRegionService;
 use crate::domain::layout_facts::interface::LayoutFactsServicePort;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::node::interface::NodeServicePort;
-use ryo_language::{Cells, Instruments};
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::Instruments;
 
 /// Bind syntax access, indentation scanning and column encoding.
 pub(crate) fn new(

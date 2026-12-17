@@ -4,9 +4,14 @@ use crate::domain::format_syntax::types::FormatParseResult;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
-use ryo_language::{
-    Dictionary, FileColumns, Position, RawFormatFieldRow, Rows, SyntaxCompleteness, TokenText,
-};
+use ryo_language::Dictionary;
+use ryo_language::FileColumns;
+use ryo_language::Instruments;
+use ryo_language::Position;
+use ryo_language::RawFormatFieldRow;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::TokenText;
+use ryo_language::author::types::SyntaxCompleteness;
 
 /// Write a complete raw field request.
 pub(crate) trait RawFormatServicePort {
@@ -21,14 +26,26 @@ pub(crate) trait RawFormatServicePort {
     /// Combine parser and lexer completeness for the source.
     fn source_whole(&self, completeness: Wholeness) -> SyntaxCompleteness;
 
+    /// Recorder shared across requests.
+    type Recorder: Instruments;
+    /// Retain the selected kit on the projection.
+    fn instruments(&self) -> &Self::Recorder;
+    /// Bind the chosen row destination for one projection.
+    type Projection<'a, Out>: From<(&'a Self, &'a mut Out)> + RawFormatProjectionServicePort<Out>
+    where
+        Self: 'a,
+        Out: 'a;
+}
+/// Write directly to the bound destination.
+pub(crate) trait RawFormatProjectionServicePort<Out> {
     /// Missing segments mark a literal whose grammar answers were incomplete.
     /// Group fields by literal and preserve segment order and ordinal.
     fn field_rows(
-        &self,
+        &mut self,
         segments: impl Iterator<Item = Option<RawSegment>>,
         syntax: &SyntaxFile<'_>,
         words: &mut Dictionary,
         memo: &mut FixedWords,
-        rows: &mut impl Rows<RawFormatFieldRow>,
-    );
+    ) where
+        Out: Rows<RawFormatFieldRow>;
 }

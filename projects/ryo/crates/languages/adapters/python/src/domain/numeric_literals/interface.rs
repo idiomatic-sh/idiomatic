@@ -3,7 +3,9 @@ use super::types::NumberFacts;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
-use ryo_language::{Dictionary, NumericLiteralRow, Position};
+use ryo_language::Dictionary;
+use ryo_language::NumericLiteralRow;
+use ryo_language::Position;
 
 /// The `numeric_literals` concept interface.
 pub(crate) trait NumericLiteralsServicePort {

@@ -1,24 +1,25 @@
 //! One reverse-preorder fold for every function and compound statement.
-use super::interface::TerminalFlow;
+use super::interface::TerminalFlowServicePort;
 use crate::domain::terminal_flow::types::TerminalOutcome::{
     ConditionalReturn, Implicit, None, Raise, RaiseOrReturn, Return,
 };
 use crate::domain::terminal_flow::types::{Returns, TerminalOutcome};
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
 /// The `terminal_flow` concept's implementation.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct TerminalFlowService<'i, I> {
-    /// Borrowed for the complete statement fold.
-    instruments: &'i I,
+pub(super) struct TerminalFlowService<I> {
+    /// Bound for the complete statement fold.
+    instruments: I,
 }
-impl<'i, I> TerminalFlowService<'i, I> {
+impl<I: Instruments> TerminalFlowService<I> {
     /// Use the worker that requested this function's outcome.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: Instruments> TerminalFlow for TerminalFlowService<'_, I> {
+impl<I: Instruments> TerminalFlowServicePort for TerminalFlowService<I> {
     fn has_return(&self, value: TerminalOutcome) -> Returns {
         Returns(matches!(value, Return | RaiseOrReturn | ConditionalReturn))
     }

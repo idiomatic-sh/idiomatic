@@ -1,7 +1,7 @@
 //! The `call_argument` relation of the language: each argument of a call, by its place among the arguments as they are written.
-use crate::domain::name_facts::interface::WriteNameFacts;
-use crate::types::IndexedFile;
-use ryo_language::{CallArgument, FillItem, Instruments};
+use crate::domain::model_view::types::PythonFile;
+use crate::domain::name_facts::interface::{CallArgumentServicePort as _, NameFactsServicePort};
+use ryo_language::CallArgument;
 
 /// Reads the `call-argument` rows of one Python file from its syntax tree.
 pub(super) struct CallArgumentItem<I, W> {
@@ -21,18 +21,8 @@ impl<I, W> CallArgumentItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: WriteNameFacts> FillItem for CallArgumentItem<I, W> {
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = CallArgument;
-    ryo_language::fills! {
-        method CallArgumentItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
-        ) {
-            self.writer.call_argument_rows(&file.syntax, words, rows);
+ryo_language::fills! {
+    CallArgumentItem<I, W: NameFactsServicePort> => CallArgument, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            W::Arguments::from((&owner.writer,rows)).call_argument_rows(&file.syntax,words);
         }
-    }
 }

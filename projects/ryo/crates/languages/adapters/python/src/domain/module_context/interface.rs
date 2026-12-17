@@ -1,7 +1,7 @@
 //! The `module_context` concept's interface.
 
 use super::types::{Basenames, Markers, ModuleDecision};
-use ryo_language::ProjectInventoryCompleteness;
+use ryo_language::author::types::ProjectInventoryCompleteness;
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},

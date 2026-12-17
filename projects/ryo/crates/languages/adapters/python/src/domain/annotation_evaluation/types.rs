@@ -1,6 +1,8 @@
 //! The types of the `annotation_evaluation` concept.
 
-use ryo_language::{Flag, NameText, Position};
+use ryo_language::Flag;
+use ryo_language::NameText;
+use ryo_language::Position;
 
 /// Whether the module states `from __future__ import annotations`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

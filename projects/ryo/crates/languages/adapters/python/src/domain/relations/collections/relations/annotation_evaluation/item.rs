@@ -1,14 +1,21 @@
 //! Write when Python evaluates each element of an annotation, from the walked file.
 use super::constants::INCOMPLETE;
-use crate::domain::annotation_evaluation::interface::AnnotationEvaluationServicePort;
+use crate::domain::annotation_evaluation::interface::{
+    AnnotationEvaluationServicePort, AnnotationTraversalServicePort as _,
+};
 use crate::domain::model_names::interface::NameBatchServicePort;
-use crate::domain::relations::collections::relations::compiler_feature::feature_flag;
+use crate::domain::model_view::types::PythonFile;
+use crate::domain::node::interface::NodeServicePort;
 use crate::domain::syntax::constants::MODULE_FUTURE_ANNOTATIONS;
-use crate::types::IndexedFile;
-use ryo_language::{AnnotationEvaluation, FillItem, Instruments, Position, TreeLookup};
+use crate::domain::syntax::types::RecordedAnnotations;
+use ryo_language::AnnotationEvaluation;
+use ryo_language::Position;
+use ryo_language::TreeLookupServicePort as TreeLookup;
 
 /// Reads when each element of an annotation is evaluated.
-pub(super) struct AnnotationEvaluationItem<I, E, Voc, Q> {
+pub(super) struct AnnotationEvaluationItem<I, E, Voc, Q, G> {
+    /// Encode nodes through the selected syntax reader.
+    nodes: G,
     /// Resolves syntax properties on the current file.
     lookup: Q,
     /// Worker-selected spelling operations.
@@ -19,10 +26,17 @@ pub(super) struct AnnotationEvaluationItem<I, E, Voc, Q> {
     evaluations: E,
 }
 
-impl<Q: TreeLookup, Voc: NameBatchServicePort, I, E> AnnotationEvaluationItem<I, E, Voc, Q> {
+impl<Q: TreeLookup, Voc: NameBatchServicePort, I, E, G> AnnotationEvaluationItem<I, E, Voc, Q, G> {
     /// Bind the reader at worker construction.
-    pub(super) const fn new(lookup: Q, spelling: Voc, instruments: I, evaluations: E) -> Self {
+    pub(super) const fn new(
+        nodes: G,
+        lookup: Q,
+        spelling: Voc,
+        instruments: I,
+        evaluations: E,
+    ) -> Self {
         Self {
+            nodes,
             lookup,
             spelling,
             instruments,
@@ -32,40 +46,28 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I, E> AnnotationEvaluationItem<I,
 }
 
 // The engine fills `annotation-evaluation` from the walked file: every row of the file, once.
-impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, E: AnnotationEvaluationServicePort>
-    FillItem for AnnotationEvaluationItem<I, E, Voc, Q>
-{
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = AnnotationEvaluation;
-
-    ryo_language::fills! {
-        method AnnotationEvaluationItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows_out: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-        ) {
+ryo_language::fills! {
+    AnnotationEvaluationItem<I, E: AnnotationEvaluationServicePort, Voc: NameBatchServicePort, Q: TreeLookup,G:NodeServicePort> => AnnotationEvaluation, file<'f>(PythonFile<'f>) |file, words, rows_out, _kit, owner| {
             /// One row of the relation.
             type Out = <AnnotationEvaluation as ryo_language::RelationsItem>::Row;
-            if file.syntax.completeness.syntax != ryo_language::SyntaxCompleteness::Complete {
+            if file.syntax.completeness.syntax != ryo_language::author::types::SyntaxCompleteness::Complete {
                 rows_out.partial(ryo_language::ReportText::from(INCOMPLETE), ryo_language::Missing::Any);
-            } else if self.evaluations.has_annotation(file.syntax.table) == ryo_language::Flag::Raised {
-                let future = feature_flag(self.lookup.property_of(file.syntax.table,Position::from(0), MODULE_FUTURE_ANNOTATIONS));
-                let target = self.evaluations.target(future, file.target);
+            } else if owner.evaluations.has_annotation(file.syntax.table) == ryo_language::Flag::Raised {
+                let future = RecordedAnnotations::from(owner.lookup.property_of(file.syntax.table,Position::from(0), MODULE_FUTURE_ANNOTATIONS)).0;
+                let target = owner.evaluations.target(future, file.target);
                 let memo = &mut file.model.words.get_mut().fixed;
                 let number = file.syntax.file;
-                for answer in self.evaluations.rows(
+                for answer in E::Traversal::from((&owner.evaluations,&mut file.buffers.annotations)).rows(
                     file.syntax.table,
                     target,
                     file.syntax.tree.segments.iter().map(|segment| segment.root),
-                    &mut file.buffers.annotations,
+
                 ) {
                     rows_out.write(Out {
-                        id: ryo_language::Cells::node_id(&ryo_language::CellsService, number, answer.id),
-                        root: ryo_language::Cells::node_id(&ryo_language::CellsService, number, answer.root),
-                        evaluation: self.spelling.fixed_word(words, memo, answer.evaluation),
-                        mode: self.spelling.fixed_word(words, memo, answer.mode),
+                        id: owner.nodes.node_cell(&file.syntax, answer.id),
+                        root: owner.nodes.node_cell(&file.syntax, answer.root),
+                        evaluation: owner.spelling.fixed_word(words, memo, answer.evaluation),
+                        mode: owner.spelling.fixed_word(words, memo, answer.mode),
                         file: number,
                     });
                 }
@@ -73,5 +75,4 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments, E: AnnotationEval
                 // No annotations present in this file.
             }
         }
-    }
 }

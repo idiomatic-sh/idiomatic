@@ -4,7 +4,10 @@ use super::super::fixtures::contract::Source;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::{contracts, relations};
-use ryo_language::{AnnotationEvaluation, Missing, PartialRows};
+use ryo_language::AnnotationEvaluation;
+use ryo_language::Missing;
+use ryo_language::connection::types::PartialOrigin;
+use ryo_language::connection::types::PartialRows;
 use ryo_replay::PointProbe;
 
 type Input = Source;
@@ -35,6 +38,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             Source::Partial(
                 "def f(:",
                 PartialRows {
+                    origin: PartialOrigin::Unspecified,
                     cause: "incomplete syntax for annotation-evaluation"
                         .to_owned()
                         .into(),

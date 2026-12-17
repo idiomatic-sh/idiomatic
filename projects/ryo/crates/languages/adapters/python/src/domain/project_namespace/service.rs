@@ -2,14 +2,18 @@
 use super::constants::{
     DIRECTORY_SUFFIX, INIT_SUFFIX, MODULE_SUFFIX, STUB_INIT_SUFFIX, STUB_SUFFIX,
 };
-use super::interface::ProjectNamespaceServicePort;
+use super::interface::{NamespaceQueriesServicePort, ProjectNamespaceServicePort};
 use super::types::{
     EntryKind, EntryPresence, EntryShape, FilesystemPath, ImportPath, ImportedRoot,
     MembershipState, NamespaceMembership, NamespaceMemberships, Prefix, PrefixProbeOutcome,
     ProbeBuffer,
 };
 use crate::domain::fact_notes::types::Note;
-use ryo_language::{FileId, FilePath, Instruments, NameText, PointName};
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::author::types::FilePath;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Dotted prefixes and their filesystem spellings, from the first component onward.
@@ -65,100 +69,11 @@ fn sorted_prefixes(roots: &[ImportedRoot]) -> Vec<Prefix> {
     ordered
 }
 
-/// Classifies one prefix across all declared `search_roots`, skipping the five child probes under
-/// any root where the parent directory was already observed `EntryPresence::Absent` (REQ-LANGUAGES-8),
-/// and skipping `__init__.py`/`__init__.pyi` when the prefix's own directory is `Absent`.
-/// A parent answered `Unknown` (`None`) is still probed so uncertainty is never lost.
-fn classify(
-    search_roots: Option<&[FilePath]>,
-    prefix: &Prefix,
-    parent_directories: Option<&[Option<EntryPresence>]>,
-    buf: &mut ProbeBuffer,
-    candidate: &impl Fn(&FilePath, EntryShape) -> Option<EntryPresence>,
-) -> PrefixProbeOutcome {
-    let Some(search_roots) = search_roots else {
-        return PrefixProbeOutcome {
-            kinds: vec![EntryKind::Unknown],
-            directories: Vec::new(),
-        };
-    };
-    let mut module_present = false;
-    let mut package_present = false;
-    let mut namespace_present = false;
-    let mut unknown = false;
-    let mut dir_states = Vec::with_capacity(search_roots.len());
-    let fs = &prefix.filesystem;
-    for (root_index, search) in search_roots.iter().enumerate() {
-        let parent_absent = parent_directories
-            .and_then(|states| states.get(root_index))
-            .is_some_and(|state| *state == Some(EntryPresence::Absent));
-        if parent_absent {
-            dir_states.push(Some(EntryPresence::Absent));
-            continue;
-        }
-        let module = candidate(
-            &join_probe(buf, search, fs, NameText::from(MODULE_SUFFIX)),
-            EntryShape::File,
-        );
-        let stub = candidate(
-            &join_probe(buf, search, fs, NameText::from(STUB_SUFFIX)),
-            EntryShape::File,
-        );
-        let directory = candidate(
-            &join_probe(buf, search, fs, NameText::from(DIRECTORY_SUFFIX)),
-            EntryShape::Directory,
-        );
-        dir_states.push(directory);
-        module_present |=
-            module == Some(EntryPresence::Present) || stub == Some(EntryPresence::Present);
-        if directory == Some(EntryPresence::Absent) {
-            unknown |= module.is_none() || stub.is_none();
-            continue;
-        }
-        let initializer = candidate(
-            &join_probe(buf, search, fs, NameText::from(INIT_SUFFIX)),
-            EntryShape::File,
-        );
-        let stub_initializer = candidate(
-            &join_probe(buf, search, fs, NameText::from(STUB_INIT_SUFFIX)),
-            EntryShape::File,
-        );
-        package_present |= directory == Some(EntryPresence::Present)
-            && (initializer == Some(EntryPresence::Present)
-                || stub_initializer == Some(EntryPresence::Present));
-        namespace_present |= directory == Some(EntryPresence::Present)
-            && initializer == Some(EntryPresence::Absent)
-            && stub_initializer == Some(EntryPresence::Absent);
-        unknown |= [module, stub, directory, initializer, stub_initializer]
-            .into_iter()
-            .any(|state| state.is_none());
-    }
-    let mut kinds = Vec::new();
-    for (present, kind) in [
-        (module_present, EntryKind::Module),
-        (package_present, EntryKind::Package),
-        (namespace_present, EntryKind::Namespace),
-    ] {
-        if present {
-            kinds.push(kind);
-        }
-    }
-    if unknown {
-        kinds.push(EntryKind::Unknown);
-    } else if kinds.is_empty() {
-        kinds.push(EntryKind::Absent);
-    } else {
-        // Known entry kinds already recorded.
-    }
-    PrefixProbeOutcome {
-        kinds,
-        directories: dir_states,
-    }
-}
-
 /// The `project_namespace` concept's implementation.
 #[derive(Debug)]
-pub(super) struct ProjectNamespaceService<I> {
+pub(super) struct ProjectNamespaceService<I, F = ()> {
+    /// Observation source bound for this call.
+    lookup: F,
     /// Kit bound to the linked project.
     instruments: I,
 }
@@ -167,7 +82,10 @@ impl<I: Instruments> ProjectNamespaceService<I> {
     /// Bind the project kit before either file or project resolution.
     #[must_use = "returns the namespace resolver"]
     pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+        Self {
+            instruments,
+            lookup: (),
+        }
     }
 }
 
@@ -206,11 +124,125 @@ impl<I: Instruments> ProjectNamespaceServicePort for ProjectNamespaceService<I> 
         roots
     }
 
+    type Session<'a, F>
+        = ProjectNamespaceService<&'a I, F>
+    where
+        Self: 'a,
+        F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>;
+
+    fn session<'a, F>(&'a self) -> impl FnOnce(F) -> Self::Session<'a, F>
+    where
+        F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>,
+    {
+        move |lookup| ProjectNamespaceService {
+            instruments: &self.instruments,
+            lookup,
+        }
+    }
+}
+
+impl<I: Instruments, F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>>
+    ProjectNamespaceService<&I, F>
+{
+    /// Classifies one prefix across all declared `search_roots`, skipping the five child probes under
+    /// any root where the parent directory was already observed `EntryPresence::Absent` (REQ-LANGUAGES-8),
+    /// and skipping `__init__.py`/`__init__.pyi` when the prefix's own directory is `Absent`.
+    /// A parent answered `Unknown` (`None`) is still probed so uncertainty is never lost.
+    fn classify(
+        &self,
+        search_roots: Option<&[FilePath]>,
+        prefix: &Prefix,
+        parent_directories: Option<&[Option<EntryPresence>]>,
+        buf: &mut ProbeBuffer,
+    ) -> PrefixProbeOutcome {
+        let Some(search_roots) = search_roots else {
+            return PrefixProbeOutcome {
+                kinds: vec![EntryKind::Unknown],
+                directories: Vec::new(),
+            };
+        };
+        let mut module_present = false;
+        let mut package_present = false;
+        let mut namespace_present = false;
+        let mut unknown = false;
+        let mut dir_states = Vec::with_capacity(search_roots.len());
+        let fs = &prefix.filesystem;
+        for (root_index, search) in search_roots.iter().enumerate() {
+            let parent_absent = parent_directories
+                .and_then(|states| states.get(root_index))
+                .is_some_and(|state| *state == Some(EntryPresence::Absent));
+            if parent_absent {
+                dir_states.push(Some(EntryPresence::Absent));
+                continue;
+            }
+            let module = (self.lookup)(
+                &join_probe(buf, search, fs, NameText::from(MODULE_SUFFIX)),
+                EntryShape::File,
+            );
+            let stub = (self.lookup)(
+                &join_probe(buf, search, fs, NameText::from(STUB_SUFFIX)),
+                EntryShape::File,
+            );
+            let directory = (self.lookup)(
+                &join_probe(buf, search, fs, NameText::from(DIRECTORY_SUFFIX)),
+                EntryShape::Directory,
+            );
+            dir_states.push(directory);
+            module_present |=
+                module == Some(EntryPresence::Present) || stub == Some(EntryPresence::Present);
+            if directory == Some(EntryPresence::Absent) {
+                unknown |= module.is_none() || stub.is_none();
+                continue;
+            }
+            let initializer = (self.lookup)(
+                &join_probe(buf, search, fs, NameText::from(INIT_SUFFIX)),
+                EntryShape::File,
+            );
+            let stub_initializer = (self.lookup)(
+                &join_probe(buf, search, fs, NameText::from(STUB_INIT_SUFFIX)),
+                EntryShape::File,
+            );
+            package_present |= directory == Some(EntryPresence::Present)
+                && (initializer == Some(EntryPresence::Present)
+                    || stub_initializer == Some(EntryPresence::Present));
+            namespace_present |= directory == Some(EntryPresence::Present)
+                && initializer == Some(EntryPresence::Absent)
+                && stub_initializer == Some(EntryPresence::Absent);
+            unknown |= [module, stub, directory, initializer, stub_initializer]
+                .into_iter()
+                .any(|state| state.is_none());
+        }
+        let mut kinds = Vec::new();
+        for (present, kind) in [
+            (module_present, EntryKind::Module),
+            (package_present, EntryKind::Package),
+            (namespace_present, EntryKind::Namespace),
+        ] {
+            if present {
+                kinds.push(kind);
+            }
+        }
+        if unknown {
+            kinds.push(EntryKind::Unknown);
+        } else if kinds.is_empty() {
+            kinds.push(EntryKind::Absent);
+        } else {
+            // Known entry kinds already recorded.
+        }
+        PrefixProbeOutcome {
+            kinds,
+            directories: dir_states,
+        }
+    }
+}
+
+impl<I: Instruments, F: Fn(&FilePath, EntryShape) -> Option<EntryPresence>>
+    NamespaceQueriesServicePort for ProjectNamespaceService<&I, F>
+{
     fn candidates(
         &self,
         search_roots: Option<&[FilePath]>,
         roots: &[ImportedRoot],
-        known_directory: impl Fn(&FilePath) -> Option<EntryPresence>,
     ) -> Vec<FilePath> {
         let Some(search_roots) = search_roots else {
             return Vec::new();
@@ -249,7 +281,7 @@ impl<I: Instruments> ProjectNamespaceServicePort for ProjectNamespaceService<I> 
                     NameText::from(STUB_SUFFIX),
                 ));
                 let dir_path = join_probe(&mut buf, search, fs, NameText::from(DIRECTORY_SUFFIX));
-                let dir_state = known_directory(&dir_path);
+                let dir_state = (self.lookup)(&dir_path, EntryShape::Directory);
                 let _: bool = candidates.insert(dir_path);
                 dir_states.push(dir_state);
                 if dir_state != Some(EntryPresence::Absent) {
@@ -277,7 +309,6 @@ impl<I: Instruments> ProjectNamespaceServicePort for ProjectNamespaceService<I> 
         search_roots: Option<&[FilePath]>,
         roots: &[ImportedRoot],
         incomplete_notes: Vec<FileId>,
-        candidate: impl Fn(&FilePath, EntryShape) -> Option<EntryPresence>,
     ) -> NamespaceMemberships {
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
@@ -296,7 +327,7 @@ impl<I: Instruments> ProjectNamespaceServicePort for ProjectNamespaceService<I> 
                 .rsplit_once('.')
                 .and_then(|(parent, _)| directories.get(&ImportPath::from(parent)))
                 .map(Vec::as_slice);
-            let outcome = classify(search_roots, prefix, parent_dirs, &mut buf, &candidate);
+            let outcome = self.classify(search_roots, prefix, parent_dirs, &mut buf);
             let _prev = classified.insert(prefix.dotted.clone(), outcome.kinds);
             let _prev_dir = directories.insert(prefix.dotted.clone(), outcome.directories);
         }

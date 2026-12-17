@@ -3,7 +3,8 @@ use super::interface::ConstantNumbersServicePort;
 use crate::domain::constant_numbers::types::{Binary64, ExactInteger, FloatPayload, RealKey};
 use core::cmp::Ordering;
 use num_traits::ToPrimitive as _;
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 use std::ops::Neg;
 
 /// The first binary64 value outside the nonnegative `u64` normalization range.

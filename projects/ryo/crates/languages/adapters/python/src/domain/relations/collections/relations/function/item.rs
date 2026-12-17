@@ -1,14 +1,15 @@
 //! The `function` relation of the language: every `def`, async or not, at any depth, methods included; a lambda is no function.
 use crate::domain::model_names::interface::NameBatchServicePort;
+use crate::domain::model_view::types::PythonFile;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::types::IndexedFile;
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{
-    Dictionary, FillItem, Function, FunctionRow, Instruments, KeyedFillItem, NameText,
-};
+use ryo_language::Dictionary;
+use ryo_language::Function;
+use ryo_language::FunctionRow;
+use ryo_language::NameText;
 
 /// Reads the `function` rows of one Python file from its syntax tree.
 pub(super) struct FunctionItem<I, G, Voc> {
@@ -54,44 +55,22 @@ impl<Voc: NameBatchServicePort, I, G: NodeServicePort> FunctionItem<I, G, Voc> {
 }
 
 // The engine fills `function` from the walked file: every row of the file, or the row of one definition, read from its node.
-impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> FillItem
-    for FunctionItem<I, G, Voc>
-{
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = Function;
-
-    ryo_language::fills! {
-        method FunctionItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-        ) {
+ryo_language::fills! {
+    FunctionItem<I, G: NodeServicePort, Voc: NameBatchServicePort> => Function, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
             for kind in [Node::FunctionDef, Node::AsyncFunctionDef] {
-                for numbered in self.nodes.nodes_of_kind(&file.syntax, Kind::Node(kind)) {
-                    if let Some(row) = self.function_row(&file.syntax, words, numbered) {
+                for numbered in owner.nodes.nodes_of_kind(&file.syntax, Kind::Node(kind)) {
+                    if let Some(row) = owner.function_row(&file.syntax, words, numbered) {
                         rows.write(row);
                     }
                 }
             }
         }
-    }
-}
-
-impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> KeyedFillItem
-    for FunctionItem<I, G, Voc>
-{
-    ryo_language::fills! {
-        method FunctionItem, self, kit = &self.instruments;
-        keys(Function);
-        key(ryo_language::Column::Function(ryo_language::FunctionColumn::Id)) |file, words, key, rows| {
-            let found = self.nodes.keyed_node(&file.syntax, key)
-                .and_then(|id| self.nodes.node_at(&file.syntax, id).map(|node| Numbered { id, node }))
-                .and_then(|numbered| self.function_row(&file.syntax, words, numbered));
+        key(ryo_language::Column::Function(ryo_language::FunctionColumn::Id)) |file, words, key, rows, owner| {
+            let found = owner.nodes.keyed_node(&file.syntax, key)
+                .and_then(|id| owner.nodes.node_at(&file.syntax, id).map(|node| Numbered { id, node }))
+                .and_then(|numbered| owner.function_row(&file.syntax, words, numbered));
             if let Some(row) = found {
                 rows.write(row);
             }
         }
-    }
 }

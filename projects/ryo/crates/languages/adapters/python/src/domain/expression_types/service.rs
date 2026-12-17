@@ -1,64 +1,104 @@
 //! Project inferred basic types into whole-file and keyed relation rows.
-use super::interface::ExpressionTypesServicePort;
+use super::interface::{ExpressionTypesProjectionServicePort, ExpressionTypesServicePort};
+use super::types::ExpressionTypesInputs;
 use crate::domain::expression_types::types::Resolution;
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
-use crate::domain::syntax::{service as syntax, types as syntax_types};
-use ryo_language::{
-    CellWord, Dictionary, Element, ExpressionTypeRow, Instruments, NameText, PointName, Position,
-    Rows,
-};
+use crate::domain::syntax::types as syntax_types;
+use ryo_language::CellWord;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::ExpressionTypeRow;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::RowsServicePort as Rows;
 
 /// Write rows with the syntax reader and recorder selected for this worker.
-pub(super) struct ExpressionTypesService<I, N, Voc> {
-    /// Worker-selected spelling operations.
-    spelling: Voc,
-    /// Worker recorder.
+pub(super) struct ExpressionTypesService<I, Source, Out = ()> {
+    /// Provider recorder.
     instruments: I,
-    /// Syntax reader selected at composition.
-    nodes: N,
+    /// Dependencies of the worker or a reference to that worker for one request.
+    types: Source,
+    /// Row destination for one request.
+    rows: Out,
 }
 
 impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort>
-    ExpressionTypesService<I, N, Voc>
+    ExpressionTypesService<I, ExpressionTypesInputs<N, Voc>>
 {
     /// Bind the node reader and recorder for this worker.
     pub(super) const fn new(spelling: Voc, nodes: N, instruments: I) -> Self {
         Self {
-            spelling,
             instruments,
-            nodes,
+            types: ExpressionTypesInputs { spelling, nodes },
+            rows: (),
         }
     }
 }
 
 impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort> ExpressionTypesServicePort
-    for ExpressionTypesService<I, N, Voc>
+    for ExpressionTypesService<I, ExpressionTypesInputs<N, Voc>>
+{
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    type Projection<'a, Out>
+        = ExpressionTypesService<&'a I, &'a Self, &'a mut Out>
+    where
+        Self: 'a,
+        Out: 'a;
+}
+impl<'a, Out, I: Instruments, Worker: ExpressionTypesServicePort<Recorder = I>>
+    From<(&'a Worker, &'a mut Out)> for ExpressionTypesService<&'a I, &'a Worker, &'a mut Out>
+{
+    fn from((types, rows): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            types,
+            rows,
+            instruments: types.instruments(),
+        }
+    }
+}
+impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort, Out>
+    ExpressionTypesProjectionServicePort<Out>
+    for ExpressionTypesService<
+        &I,
+        &ExpressionTypesService<I, ExpressionTypesInputs<N, Voc>>,
+        &mut Out,
+    >
 {
     fn type_rows(
-        &self,
+        &mut self,
         file: &SyntaxFile<'_>,
         words: &mut Dictionary,
         memo: &mut FixedWords,
         id: Position,
         found: &Resolution,
-        rows: &mut impl Rows<ExpressionTypeRow>,
-    ) {
-        if syntax::category_of(syntax_types::kind_of(Element::from((file.table, id)).kind))
+    ) where
+        Out: Rows<ExpressionTypeRow>,
+    {
+        if Category::from(syntax_types::kind_of(Element::from((file.table, id)).kind))
             != Category::Expression
         {
             return;
         }
         let mut write = |resolution: NameText<'static>, kind: NameText<'static>| {
-            rows.write(ExpressionTypeRow {
-                id: self.nodes.node_cell(file, id),
-                resolution: self.spelling.fixed_word(words, memo, resolution),
-                type_: self.spelling.fixed_word(words, memo, kind),
+            self.rows.write(ExpressionTypeRow {
+                id: self.types.types.nodes.node_cell(file, id),
+                resolution: self
+                    .types
+                    .types
+                    .spelling
+                    .fixed_word(words, memo, resolution),
+                type_: self.types.types.spelling.fixed_word(words, memo, kind),
                 file: file.file,
-                span: self.nodes.span_at(file, id),
+                span: self.types.types.nodes.span_at(file, id),
             });
         };
         let name = crate::domain::expression_types::constants::name;
@@ -76,31 +116,38 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort> ExpressionTy
     }
 
     fn keyed_types(
-        &self,
+        &mut self,
         file: &SyntaxFile<'_>,
         key: CellWord,
         types: &[Resolution],
         words: &mut Dictionary,
         memo: &mut FixedWords,
-        rows: &mut impl Rows<ExpressionTypeRow>,
-    ) {
-        let Some(place) = self.nodes.keyed_place(file.file, file.tree, key) else {
+    ) where
+        Out: Rows<ExpressionTypeRow>,
+    {
+        let Some(place) = self
+            .types
+            .types
+            .nodes
+            .keyed_place(file.file, file.tree, key)
+        else {
             return;
         };
-        if let Some(found) = types.get(usize::from(self.nodes.index_of(place))) {
-            let id = self.nodes.table_id(file.tree.segments, place);
-            self.type_rows(file, words, memo, id, found, rows);
+        if let Some(found) = types.get(usize::from(self.types.types.nodes.index_of(place))) {
+            let id = self.types.types.nodes.table_id(file.tree.segments, place);
+            self.type_rows(file, words, memo, id, found);
         }
     }
 
     fn expression_type_rows(
-        &self,
+        &mut self,
         syntax: &SyntaxFile<'_>,
         types: &[Resolution],
         words: &mut Dictionary,
         memo: &mut FixedWords,
-        rows: &mut impl Rows<ExpressionTypeRow>,
-    ) {
+    ) where
+        Out: Rows<ExpressionTypeRow>,
+    {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -108,8 +155,8 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort> ExpressionTy
         )));
         for (place, found) in types.iter().enumerate() {
             let place = Position::from(u32::try_from(place).unwrap_or(u32::MAX));
-            let id = self.nodes.table_id(syntax.tree.segments, place);
-            self.type_rows(syntax, words, memo, id, found, rows);
+            let id = self.types.types.nodes.table_id(syntax.tree.segments, place);
+            self.type_rows(syntax, words, memo, id, found);
         }
 
         self.instruments.leave(mark, &[]);

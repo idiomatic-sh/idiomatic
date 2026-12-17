@@ -1,7 +1,10 @@
 //! The `terminal_facts` service: a fold over the parser's own statements. How a function's body ends is a fold of how
 //! each of its statements ends; a statement's ending is read from its own clauses, and a function or a class defined inside
 //! ends nothing of the body around it, so each statement of a file is read once.
-use super::interface::{StatementFlow, TerminalFacts};
+use super::interface::{
+    StatementFlowServicePort, TerminalFactsServicePort, TerminalRowsServicePort,
+};
+use super::types::TerminalFactsInputs;
 use super::types::{AlternativeCoverage, Ending};
 use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
@@ -12,11 +15,16 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::terminal_flow::constants::{
     CONDITIONAL_RETURN, IMPLICIT, RAISE, RETURN_OR_RAISE,
 };
-use crate::domain::terminal_flow::interface::TerminalFlow as _;
-use crate::domain::terminal_flow::service::TerminalFlowService;
+use crate::domain::terminal_flow::interface::TerminalFlowServicePort;
+
 use crate::domain::terminal_flow::types::{Breaks, TerminalOutcome, WildcardPattern};
 use ruff_python_ast::{AnyNodeRef, ExceptHandler, Pattern, Stmt, StmtFunctionDef, StmtTry};
-use ryo_language::{Dictionary, FunctionTerminalRow, Instruments, NameText, PointName, Rows};
+use ryo_language::Dictionary;
+use ryo_language::FunctionTerminalRow;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::RowsServicePort as Rows;
 
 /// Whether a pattern takes every subject: a capture, a wildcard, or alternatives that each do.
 fn takes_all(pattern: &Pattern) -> WildcardPattern {
@@ -46,73 +54,93 @@ fn always_breaks(statements: &[Stmt]) -> Breaks {
 
 /// The `terminal_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct TerminalFactsService<I, G, Voc> {
-    /// Worker-selected spelling operations.
-    spelling: Voc,
-    /// Syntax node access selected by the provider.
-    nodes: G,
-    /// Kit selected by the provider.
+pub(super) struct TerminalFactsService<I, Source, O = ()> {
+    /// Selected inputs or a borrow of the worker owning them.
+    statements: Source,
+    /// Worker-selected recorder.
     instruments: I,
+    /// Bound row destination for the requested projection.
+    rows: O,
 }
-impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort>
-    TerminalFactsService<I, G, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, T: TerminalFlowServicePort>
+    TerminalFactsService<I, TerminalFactsInputs<G, Voc, T>>
 {
     /// Bind one writer to the linked provider.
     #[must_use = "returns the bound writer"]
-    pub(crate) const fn new(spelling: Voc, nodes: G, instruments: I) -> Self {
+    pub(super) const fn new(spelling: Voc, nodes: G, flow: T, instruments: I) -> Self {
         Self {
-            spelling,
-            nodes,
+            statements: TerminalFactsInputs {
+                spelling,
+                nodes,
+                flow,
+            },
             instruments,
+            rows: (),
         }
     }
 }
 
-impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> TerminalFacts
-    for TerminalFactsService<I, G, Voc>
+impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort, T: TerminalFlowServicePort>
+    TerminalFactsServicePort for TerminalFactsService<I, TerminalFactsInputs<G, Voc, T>>
 {
-    type Flow<'i>
-        = TerminalFlowService<'i, I>
-    where
-        Self: 'i;
-
-    fn flow(&self) -> Self::Flow<'_> {
-        TerminalFlowService::new(&self.instruments)
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
     }
-
+    type Output<'a, O: Rows<FunctionTerminalRow> + 'a>
+        = TerminalFactsService<&'a I, &'a Self, &'a mut O>
+    where
+        Self: 'a;
     fn outcome(&self, function: &StmtFunctionDef) -> NameText<'static> {
-        NameText::from(match self.flow().run_ending(&function.body).terminal {
+        NameText::from(match self.run_ending(&function.body).terminal {
             TerminalOutcome::None | TerminalOutcome::Implicit => IMPLICIT,
             TerminalOutcome::Raise => RAISE,
             TerminalOutcome::Return | TerminalOutcome::RaiseOrReturn => RETURN_OR_RAISE,
             TerminalOutcome::ConditionalReturn => CONDITIONAL_RETURN,
         })
     }
+}
+impl<'a, I: Instruments, Worker: TerminalFactsServicePort<Recorder = I>, O>
+    From<(&'a Worker, &'a mut O)> for TerminalFactsService<&'a I, &'a Worker, &'a mut O>
+{
+    fn from((worker, rows): (&'a Worker, &'a mut O)) -> Self {
+        Self {
+            statements: worker,
+            instruments: worker.instruments(),
+            rows,
+        }
+    }
+}
 
-    fn rows(
-        &self,
-        file: &SyntaxFile<'_>,
-        words: &mut Dictionary,
-        memo: &mut FixedWords,
-        rows: &mut impl Rows<FunctionTerminalRow>,
-    ) {
+impl<
+    I: Instruments,
+    G: NodeServicePort,
+    V: NameBatchServicePort,
+    T: TerminalFlowServicePort,
+    O: Rows<FunctionTerminalRow>,
+> TerminalRowsServicePort
+    for TerminalFactsService<&I, &TerminalFactsService<I, TerminalFactsInputs<G, V, T>>, &mut O>
+{
+    fn rows(&mut self, file: &SyntaxFile<'_>, words: &mut Dictionary, memo: &mut FixedWords) {
+        let worker = self.statements;
+        let inputs = &worker.statements;
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(TerminalFactsService.rows)
         )));
         for kind in [Node::FunctionDef, Node::AsyncFunctionDef] {
-            for Numbered { id, node } in self.nodes.nodes_of_kind(file, Kind::Node(kind)) {
+            for Numbered { id, node } in inputs.nodes.nodes_of_kind(file, Kind::Node(kind)) {
                 let AnyNodeRef::StmtFunctionDef(function) = node else {
                     continue;
                 };
-                rows.write(FunctionTerminalRow {
-                    id: self.nodes.node_cell(file, id),
-                    outcome: self
+                self.rows.write(FunctionTerminalRow {
+                    id: inputs.nodes.node_cell(file, id),
+                    outcome: inputs
                         .spelling
-                        .fixed_word(words, memo, self.outcome(function)),
+                        .fixed_word(words, memo, worker.outcome(function)),
                     file: file.file,
-                    span: self.nodes.span_at(file, id),
+                    span: inputs.nodes.span_at(file, id),
                 });
             }
         }
@@ -120,7 +148,9 @@ impl<Voc: NameBatchServicePort, I: Instruments, G: NodeServicePort> TerminalFact
     }
 }
 
-impl<I: Instruments> StatementFlow for TerminalFlowService<'_, I> {
+impl<I, G, V, T: TerminalFlowServicePort> StatementFlowServicePort
+    for TerminalFactsService<I, TerminalFactsInputs<G, V, T>>
+{
     /// How a run of statements ends: the sequence of its statements' outcomes, implicit when none ends it, and whether a `break`
     /// leaves the loop around it before a `return` or a `raise` stands in its way.
     fn run_ending(&self, statements: &[Stmt]) -> Ending {
@@ -129,7 +159,7 @@ impl<I: Instruments> StatementFlow for TerminalFlowService<'_, I> {
         let mut returned_or_raised = false;
         for statement in statements {
             let each = self.ending(statement);
-            terminal = self.and_then(terminal, each.terminal);
+            terminal = self.statements.flow.and_then(terminal, each.terminal);
             // A later return or raise cannot cancel a break that was already reachable.
             returned_or_raised |= matches!(statement, Stmt::Return(_) | Stmt::Raise(_));
             breaks.0 |= !returned_or_raised && each.breaks.0;
@@ -149,7 +179,7 @@ impl<I: Instruments> StatementFlow for TerminalFlowService<'_, I> {
     fn settled(&self, coverage: AlternativeCoverage, joined: TerminalOutcome) -> TerminalOutcome {
         if coverage == AlternativeCoverage::Exhaustive {
             joined
-        } else if self.has_return(joined).0 {
+        } else if self.statements.flow.has_return(joined).0 {
             TerminalOutcome::ConditionalReturn
         } else {
             TerminalOutcome::None
@@ -163,22 +193,31 @@ impl<I: Instruments> StatementFlow for TerminalFlowService<'_, I> {
         let mut breaks = body.breaks.0;
         for ExceptHandler::ExceptHandler(handler) in &statement.handlers {
             let each = self.run_ending(&handler.body);
-            handlers = self.branch(handlers, each.terminal);
+            handlers = self.statements.flow.branch(handlers, each.terminal);
             breaks |= each.breaks.0;
         }
         let orelse = self.run_ending(&statement.orelse);
         let finally = self.run_ending(&statement.finalbody);
         let mut terminal = TerminalOutcome::None;
-        if self.has_return(body.terminal).0 {
-            terminal = self.and_then(terminal, TerminalOutcome::ConditionalReturn);
+        if self.statements.flow.has_return(body.terminal).0 {
+            terminal = self
+                .statements
+                .flow
+                .and_then(terminal, TerminalOutcome::ConditionalReturn);
         }
-        terminal = self.and_then(terminal, finally.terminal);
+        terminal = self.statements.flow.and_then(terminal, finally.terminal);
         if statement.orelse.is_empty() {
-            if self.has_return(handlers).0 {
-                terminal = self.and_then(terminal, TerminalOutcome::ConditionalReturn);
+            if self.statements.flow.has_return(handlers).0 {
+                terminal = self
+                    .statements
+                    .flow
+                    .and_then(terminal, TerminalOutcome::ConditionalReturn);
             }
         } else {
-            terminal = self.and_then(terminal, self.branch(handlers, orelse.terminal));
+            terminal = self.statements.flow.and_then(
+                terminal,
+                self.statements.flow.branch(handlers, orelse.terminal),
+            );
         }
         Ending {
             terminal,
@@ -196,11 +235,13 @@ impl<I: Instruments> StatementFlow for TerminalFlowService<'_, I> {
         let terminal = if inside.breaks.0 {
             inside.terminal
         } else {
-            self.and_then(inside.terminal, after.terminal)
+            self.statements
+                .flow
+                .and_then(inside.terminal, after.terminal)
         };
         Ending {
             terminal,
-            breaks: Breaks(!self.has_return(inside.terminal).0 && after.breaks.0),
+            breaks: Breaks(!self.statements.flow.has_return(inside.terminal).0 && after.breaks.0),
         }
     }
 
@@ -228,7 +269,7 @@ impl<I: Instruments> StatementFlow for TerminalFlowService<'_, I> {
                     if clause.test.is_none() {
                         coverage = AlternativeCoverage::Exhaustive;
                     }
-                    joined = self.branch(joined, each.terminal);
+                    joined = self.statements.flow.branch(joined, each.terminal);
                     breaks |= each.breaks.0;
                 }
                 Ending {
@@ -241,7 +282,7 @@ impl<I: Instruments> StatementFlow for TerminalFlowService<'_, I> {
                 let mut coverage = AlternativeCoverage::Partial;
                 for case in &matching.cases {
                     let each = self.run_ending(&case.body);
-                    joined = self.branch(joined, each.terminal);
+                    joined = self.statements.flow.branch(joined, each.terminal);
                     if case.guard.is_none() && takes_all(&case.pattern).0 {
                         coverage = AlternativeCoverage::Exhaustive;
                     }

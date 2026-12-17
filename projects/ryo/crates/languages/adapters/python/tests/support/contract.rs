@@ -1,13 +1,27 @@
 //! Shared typed expectation and cell-decoding helpers for Python conformance tests.
-use ryo_language::{
-    ByteSlice, DiagnosticRowsService, FileTrees, FixedNamesError, Instruments, LanguageConnection,
-    MeasurementCount, NameText, OrdinaryRegistration, OutcomeName, PointName, ProjectDependencies,
-    ProjectInputsServicePort as _, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
-    TextRoles, WalkSelection,
-};
+use super::tables_fake::{Cell, offset_to_point};
+use super::wiring;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::MeasurementCount;
+use ryo_language::NameText;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::types::ReaderRoles;
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::{Element, FileColumns, FileSummary, Position, Symbol};
 use ryo_python::settings::Settings;
-
-include!("../../src/fixtures/reading.rs");
 
 /// Borrowed context for projecting the four native tree relations from `FileColumns`.
 pub(crate) struct TreeView<'a> {
@@ -69,7 +83,11 @@ pub(crate) fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>)
             let word_text = if sym == Symbol::NO_SYMBOL {
                 String::new()
             } else {
-                match SymbolTableService.text_of(view.symbols, ByteSlice::from(view.source), sym) {
+                match wiring::table(QuietKit).text_of(
+                    view.symbols,
+                    ByteSlice::from(view.source),
+                    sym,
+                ) {
                     SymbolText::Text(text) => <&str>::from(text).to_owned(),
                     SymbolText::NoBytes | SymbolText::NotUtf8 => String::new(),
                 }
@@ -122,7 +140,9 @@ pub(crate) fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>)
 }
 
 /// Build the provider with the same instrumentation for files and dictionaries.
-pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, FixedNamesError>
+pub(crate) fn provider<I>(
+    kit: I,
+) -> Result<LanguageConnection<impl NumberedServicePort, impl LinkedServicePort>, FixedNamesError>
 where
     I: Instruments,
 {
@@ -133,39 +153,51 @@ where
 pub(crate) fn configured_provider<I>(
     kit: I,
     settings: Settings,
-) -> Result<LanguageConnection, FixedNamesError>
+) -> Result<LanguageConnection<impl NumberedServicePort, impl LinkedServicePort>, FixedNamesError>
 where
     I: Instruments,
 {
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
-    let trees = ryo_language::testing::trees::factory::new(kit.clone());
+    let project_kit = kit.clone();
+    let dependencies = move || ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(project_kit.clone()),
+        context: ryo_language::author::concepts::project_context::factory::new(project_kit.clone()),
+    };
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit.clone());
+    let trees = ryo_provider_fixtures::trees(kit.clone());
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
-    let project = kit.clone();
-    let dependencies = ryo_language::factory::new(WalkSelection {
-        instruments: kit.clone(),
-        project: move || ProjectDependencies {
-            files: ryo_language::factory::new(project.clone()).files(),
-            context: ryo_language::factory::new(project.clone()).context(),
-        },
-        worker: move |observer| TextRoles {
+    let selected =
+        ryo_language::factory::new(kit.clone(), dependencies, move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: CellsService,
-            source: (),
-            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            cells: ryo_provider_fixtures::cells(observer.clone()),
+            source: ReaderRoles {
+                terms: ryo_provider_fixtures::terms(observer.clone()),
+                selector: ryo_language::walk::factory::new(observer.clone()),
+            },
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer.clone(),
+                words.clone(),
+                ryo_provider_fixtures::cells(observer.clone()),
+            ),
             relations: settings,
-        },
-    })
-    .registration();
+        });
     ryo_python::factory::new(
-        kit,
-        dependencies,
+        selected,
         dictionaries,
-        &mut OrdinaryRegistration(SymbolTableService, trees),
+        ryo_provider_fixtures::cells(kit.clone()),
+        ryo_provider_fixtures::catalog(kit.clone()),
+        ryo_provider_fixtures::description(kit.clone()),
+        &ryo_language::walk::concepts::registrar::factory::new(
+            ryo_language::author::concepts::token_words::factory::new(
+                wiring::table(kit.clone()),
+                kit.clone(),
+            ),
+            trees,
+            kit,
+        ),
     )
 }
-
 ryo_replay::provider_fixture!(provider);
 
 /// Silent `Instruments` kit shared by integration test binaries.
@@ -180,4 +212,22 @@ impl Instruments for QuietKit {
     fn leave(&self, _start: Self::Start, _counts: &[MeasurementCount]) {}
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+/// Expected answer for one typed relation fixture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Expected {
+    /// Relation folder name.
+    pub(crate) relation: &'static str,
+    /// Independently declared rows and coverage.
+    pub(crate) reading: Reading,
+}
+
+/// A complete relation observation on the source fixture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Reading {
+    /// Decoded cells using the fixture's independent node numbering.
+    pub(crate) rows: Vec<Vec<Cell>>,
+    /// Tree projections have no fact fill. Provider fills carry their original answer.
+    pub(crate) answer: Option<FactAnswer>,
 }

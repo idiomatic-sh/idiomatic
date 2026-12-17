@@ -5,8 +5,8 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::fixtures::shown;
-use crate::outbound::manifest_reading::fixtures::shown::Files;
+use crate::outbound::manifest_reading::fixtures;
+use crate::outbound::manifest_reading::fixtures::Files;
 use crate::{cases, selects};
 
 /// The manifests of a case: the first is read.
@@ -75,7 +75,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Result<Value, Failure> {
-    shown::declared_by(
+    fixtures::declared_by(
         |_| factory::new(contract::requirement_ports(), QuietKit),
         files,
     )

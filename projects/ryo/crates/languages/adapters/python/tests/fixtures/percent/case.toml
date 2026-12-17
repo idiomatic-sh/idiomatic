@@ -15,7 +15,7 @@ sha256 = "a1d5c468a14e8a619c60d01d257b7450fa4c799d42897568602c078dfbd392dd"
 [[files]]
 path = "expected.rs"
 roles = ["expected"]
-sha256 = "de5f1e530b1fc1e05d28ebf347787282400afea57a7f415b79eee312795f874c"
+sha256 = "53c524605bff894a5f49a9cf6a078c2a24add5c784bce911f3c321fc692a6322"
 
 [components]
 "percent.adapter" = "src/outbound/format_syntax/adapters/ruff_literal_cformat/adapter.rs"

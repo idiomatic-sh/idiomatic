@@ -4,14 +4,12 @@ use super::types::FlowModel;
 use crate::domain::model_names::types::NameCode;
 
 use crate::domain::model_reaching::types::FlowSource;
-use ryo_language::{Count, Position};
+use ryo_language::Count;
+use ryo_language::Position;
 
 /// Build and index the flow data held by `SemanticModel`. Keyed fills read this same
-/// file-owned model through `FlowIndex`, independent of the selected builder.
-pub(crate) trait ModelFlow: BuildFlow
-where
-    FlowModel: FlowIndex,
-{
+/// file-owned model through the same worker's index operations.
+pub(crate) trait ModelFlowServicePort: BuildFlowServicePort + FlowIndexServicePort {
     /// Lists the reads by the name each reads, in evaluation order under one name: one sort of the reads, made once for a file.
     fn list_reads(&self, model: &mut FlowModel);
 
@@ -24,17 +22,17 @@ where
 }
 
 /// Builds the file's flow model.
-pub(crate) trait BuildFlow {
+pub(crate) trait BuildFlowServicePort {
     /// Interprets the schedule of one file. A schedule whose phases or alternatives do not pair up leaves the flow incomplete.
     fn build(&self, model: &mut FlowModel, source: FlowSource<'_, '_, '_>);
 }
 
 /// Ordered lookup in a file's indexes, materialized by the requesting fill.
-pub(crate) trait FlowIndex {
+pub(crate) trait FlowIndexServicePort {
     /// Read positions matching one interned name.
-    fn reads_of(&self, name: NameCode) -> impl Iterator<Item = Count>;
+    fn reads_of(&self, flow: &FlowModel, name: NameCode) -> impl Iterator<Item = Count>;
     /// Shadow positions matching one binding.
-    fn shadows_of(&self, binding: Position) -> impl Iterator<Item = Count>;
+    fn shadows_of(&self, flow: &FlowModel, binding: Position) -> impl Iterator<Item = Count>;
     /// Read positions matching one reference.
-    fn references_of(&self, reference: Position) -> impl Iterator<Item = Count>;
+    fn references_of(&self, flow: &FlowModel, reference: Position) -> impl Iterator<Item = Count>;
 }

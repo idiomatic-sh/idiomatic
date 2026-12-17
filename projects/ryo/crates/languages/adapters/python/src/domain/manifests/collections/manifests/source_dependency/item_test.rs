@@ -3,8 +3,8 @@
 use super::item::SourceDependencyItem;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::fixtures::projects;
-use crate::fixtures::projects::{Reading, WORKSPACE};
+use crate::fixtures::project;
+use crate::fixtures::project::{Reading, WORKSPACE};
 use ryo_language::Relation;
 
 /// The manifests and files of a repository: each file with its path and its text.
@@ -45,11 +45,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    projects::reading::<SourceDependencyItem>(files)
+    project::reading::<SourceDependencyItem, _>(&crate::fixtures::manifest::worker(), files)
 }
 
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    crate::fixtures::manifest::check(&SourceDependencyItem, Relation::SourceDependency, CASES);
+    crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
+        &SourceDependencyItem,
+        Relation::SourceDependency,
+        CASES,
+    );
 }

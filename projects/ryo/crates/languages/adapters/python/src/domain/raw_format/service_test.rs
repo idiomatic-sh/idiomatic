@@ -1,21 +1,25 @@
 //! The `raw_format` service's cases: the body of a raw token.
-use super::interface::RawFormatServicePort;
+use super::interface::{RawFormatProjectionServicePort as _, RawFormatServicePort};
 use super::types::{RawFormatToken, RawSegment, SegmentOrdinal};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::literal_facts::interface::WriteLiteralFacts as _;
-use crate::domain::literal_facts::service::LiteralWriter;
+use crate::domain::literal_facts::interface::LiteralFactsServicePort as _;
 use crate::domain::model_names::types::FixedWords;
+use crate::fixtures::SyntaxFixture;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::{Projected, symbol};
-use crate::fixtures::syntax_files::SyntaxFixture;
-use crate::fixtures::{contracts, syntax_files};
+use crate::fixtures::{self as syntax_files, contracts};
 use ruff_python_ast::PySourceType;
 use ruff_python_parser::ParseOptions;
-use ryo_language::{
-    ByteSpan, FileId, FileSummary, FileTrees, FillExtent, Offset, Position, RawFormatField,
-    RawFormatFieldRow,
-};
+use ryo_language::ByteSpan;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::RawFormatField;
+use ryo_language::RawFormatFieldRow;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::connection::types::FillExtent;
 
 /// A raw string token.
 type Input = &'static str;
@@ -53,13 +57,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(token: Input) -> Value {
-    LiteralWriter::new(
-        contracts::spelling(),
-        crate::domain::node::factory::new(),
-        QuietKit,
-    )
-    .raw_body(RawFormatToken(token))
-    .map(|body| body.0)
+    crate::domain::literal_facts::factory::new(contracts::spelling(), contracts::nodes(), QuietKit)
+        .raw_body(RawFormatToken(token))
+        .map(|body| body.0)
 }
 
 /// The module, statement, expression and string literal occupy indices zero through three.
@@ -92,7 +92,10 @@ fn expected_projection() -> Projected<RawFormatFieldRow> {
 }
 
 /// Check the worker projection on a single string expression.
-fn check(service: &impl RawFormatServicePort) {
+fn check<S>(service: &S)
+where
+    S: RawFormatServicePort,
+{
     let expected = expected_projection();
     let source = syntax_files::PERCENT_LITERAL;
     let parsed =
@@ -100,7 +103,7 @@ fn check(service: &impl RawFormatServicePort) {
     let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
     );
     let file = fixture.file();
     let id = syntax_files::literal_id(&file);
@@ -122,15 +125,15 @@ fn check(service: &impl RawFormatServicePort) {
     );
     assert_eq!(
         service.source_whole(file.completeness),
-        ryo_language::SyntaxCompleteness::Complete
+        ryo_language::author::types::SyntaxCompleteness::Complete
     );
     assert_eq!(
         service.segments_whole(&[]),
-        ryo_language::SyntaxCompleteness::Incomplete
+        ryo_language::author::types::SyntaxCompleteness::Incomplete
     );
     assert_eq!(
         service.segments_whole(&[Some(contracts::positional_string())]),
-        ryo_language::SyntaxCompleteness::Complete
+        ryo_language::author::types::SyntaxCompleteness::Complete
     );
     let segments = std::iter::once(Some(RawSegment {
         id,
@@ -140,24 +143,26 @@ fn check(service: &impl RawFormatServicePort) {
     }));
     let mut emitted = Projected::default();
     assert_ne!(emitted, expected);
-    service.field_rows(segments, &file, &mut words, &mut memo, &mut emitted);
+    S::Projection::from((service, &mut emitted)).field_rows(segments, &file, &mut words, &mut memo);
     assert_eq!(emitted, expected);
     check_boundaries(service);
 }
 
 /// Keep the original boundary checks alongside the complete row comparison.
-fn check_boundaries(service: &impl RawFormatServicePort) {
+fn check_boundaries<S>(service: &S)
+where
+    S: RawFormatServicePort,
+{
     syntax_files::with_file("'value'\n", &mut |file| {
         let mut words = contracts::projection_words();
         let mut memo = FixedWords::default();
 
         let mut rows = Projected::default();
-        service.field_rows(
+        S::Projection::from((service, &mut rows)).field_rows(
             std::iter::once(None),
             file,
             &mut words,
             &mut memo,
-            &mut rows,
         );
         assert_eq!(rows.rows.len(), 0);
         assert_eq!(rows.partial, 1);
@@ -176,9 +181,9 @@ fn succeeds() {
         )],
     );
     check(&super::factory::new(
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
         contracts::spelling(),
-        crate::domain::node::factory::new(),
+        contracts::nodes(),
         QuietKit,
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));

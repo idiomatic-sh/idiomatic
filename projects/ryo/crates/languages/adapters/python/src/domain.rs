@@ -3,6 +3,7 @@
 pub(crate) mod annotation_evaluation;
 pub(crate) mod binding_facts;
 pub(crate) mod brace_grammar;
+pub(crate) mod buffers;
 pub(crate) mod constant_numbers;
 pub(crate) mod dependencies;
 pub(crate) mod expression_fields;

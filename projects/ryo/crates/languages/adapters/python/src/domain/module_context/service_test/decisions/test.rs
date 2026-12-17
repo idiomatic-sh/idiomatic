@@ -2,6 +2,10 @@
 use super::fixtures;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::module_context::factory;
+use crate::domain::module_context::interface::ModuleContextServicePort;
+use crate::fixtures::contract::QuietKit;
+use std::path::Path;
 
 /// Which scenario a row runs.
 #[derive(Clone, Copy, Debug)]
@@ -154,7 +158,17 @@ fn subject(given: Input) -> &'static str {
     Box::leak(observed.into_boxed_str())
 }
 
+fn check(service: &impl ModuleContextServicePort) {
+    let names = service
+        .basenames(Path::new("pkg/sample.py"))
+        .expect("a source below a package");
+    assert_eq!(<&str>::from(names.module), "sample");
+    assert_eq!(<&str>::from(names.package), "pkg");
+}
+
 #[test]
 fn succeeds() {
+    let service = factory::new(QuietKit);
+    check(&service);
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

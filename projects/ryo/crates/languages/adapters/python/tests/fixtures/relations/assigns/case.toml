@@ -50,3 +50,9 @@ operation = "fill.assigns"
 point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.assigns"
+point = "relations.cells.encode-row"
+calls = 7
+counts = {}

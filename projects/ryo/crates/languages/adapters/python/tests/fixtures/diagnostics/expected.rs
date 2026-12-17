@@ -1,6 +1,6 @@
 // A global declaration after an annotation, a walrus in that annotation,
 // and a late future import preserve the AST and report in pass order.
-use super::super::contract::{
+use super::super::reading::{
     Expected, SyntaxErrorExpectedRow, expected_rows, file, name, node, span,
 };
 

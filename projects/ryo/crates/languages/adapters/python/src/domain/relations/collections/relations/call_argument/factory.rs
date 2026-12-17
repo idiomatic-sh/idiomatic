@@ -1,20 +1,25 @@
 //! Construct the worker's `call_argument` reader.
 use super::item::CallArgumentItem;
-use crate::domain::name_facts::interface::WriteNameFacts;
-use crate::types::IndexedFile;
-use ryo_language::{CallArgument, FillItem, Instruments};
+use crate::domain::model_view::types::PythonFile;
+use crate::domain::name_facts::interface::NameFactsServicePort;
+use ryo_language::CallArgument;
+use ryo_language::Instruments;
+use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
 
 /// Bind the caller's inputs for the worker's lifetime.
 pub(crate) fn new<I, W>(
     instruments: I,
     writer: W,
-) -> impl for<'a> FillItem<Instruments = I, Relation = CallArgument, File<'a> = IndexedFile<'a, I>>
-+ Send
+) -> impl for<'a> FillBindingServicePort<
+    Instruments = I,
+    Relation = CallArgument,
+    File<'a> = PythonFile<'a>,
+> + Send
 + Sync
 + 'static
 where
     I: Instruments,
-    W: WriteNameFacts + Send + Sync + 'static,
+    W: NameFactsServicePort + Send + Sync + 'static,
 {
     CallArgumentItem::new(instruments, writer)
 }

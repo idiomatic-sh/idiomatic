@@ -1,7 +1,8 @@
 //! Emit optional primitive-literal properties from parser-owned payloads.
-use crate::domain::literal_facts::interface::WriteLiteralFacts;
-use crate::types::IndexedFile;
-use ryo_language::{FillItem, Instruments, LiteralProperties};
+use crate::domain::literal_facts::interface::LiteralFactsServicePort;
+use crate::domain::literal_facts::interface::LiteralProjectionServicePort as _;
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::LiteralProperties;
 
 /// The optional Python primitive-literal reader.
 pub(super) struct LiteralPropertiesItem<I, W> {
@@ -21,18 +22,8 @@ impl<I, W> LiteralPropertiesItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: WriteLiteralFacts> FillItem for LiteralPropertiesItem<I, W> {
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = LiteralProperties;
-    ryo_language::fills! {
-        method LiteralPropertiesItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<ryo_language::LiteralPropertiesRow>,
-        ) {
-            self.writer.literal_properties_rows(&file.syntax, &mut file.model.words.get_mut().fixed, words, rows);
+ryo_language::fills! {
+    LiteralPropertiesItem<I, W: LiteralFactsServicePort> => LiteralProperties, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
+            W::Projection::from((&owner.writer,rows)).literal_properties_rows(&file.syntax, &mut file.model.words.get_mut().fixed, words);
         }
-    }
 }

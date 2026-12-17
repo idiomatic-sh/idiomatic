@@ -5,14 +5,21 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::{Category, Node};
 use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::domain::relations::collections::relations::fixtures::contract::Source;
+use crate::fixtures::SyntaxFixture;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::syntax_files::SyntaxFixture;
 use ruff_python_ast::PySourceType;
 use ruff_python_parser::ParseOptions;
-use ryo_language::{
-    Annotates, Assigns, CatalogMembership, FileTrees, Instruments, MeasurementCount, OutcomeName,
-    PointName, Position, RelationsItem, StaticCall,
-};
+use ryo_language::Annotates;
+use ryo_language::Assigns;
+use ryo_language::CatalogMembership;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::RelationsItem;
+use ryo_language::StaticCall;
+use ryo_language::TreesServicePort as FileTrees;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -58,7 +65,7 @@ fn check(service: &impl NodeCategoriesServicePort) {
     let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
     );
     let file = fixture.file();
     let expected = vec![Position::from(2), Position::from(3)];

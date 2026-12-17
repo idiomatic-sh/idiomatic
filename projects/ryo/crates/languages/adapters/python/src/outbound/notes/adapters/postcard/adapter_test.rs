@@ -7,7 +7,9 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesOutboundPort as _;
 use crate::{cases, selects};
-use ryo_language::{ByteSlice, Bytes, Offset};
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 
 type Input = &'static [u8];
 type Value = usize;
@@ -59,7 +61,7 @@ fn succeeds() {
     };
     let mut bytes = Bytes::from(vec![9, 9]);
     adapter.write(&note, &mut bytes);
-    assert_eq!(<&[u8]>::from(bytes.as_slice()), ONE_IMPORT);
+    assert_eq!(<&[u8]>::from(ByteSlice::from(&bytes)), ONE_IMPORT);
     assert_eq!(adapter.note_in(ByteSlice::from(ONE_IMPORT)), Ok(note));
     cases::run(CASES, Word::Succeeds, subject);
 }

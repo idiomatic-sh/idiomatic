@@ -2,17 +2,17 @@
 use super::interface::ModelDeclarationsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::domain::model_lexical::interface::ModelLexicalServicePort as _;
 use crate::domain::model_lexical::types::{NodeClass, ScopeRedirect};
-use crate::domain::model_names::interface::FindName as _;
-use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_view::interface::SemanticsAccess as _;
+use crate::domain::model_names::interface::FindNameServicePort as _;
+
 use crate::domain::model_view::types::ModelPart;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::fixtures::model_view;
-use crate::outbound::syntax::fixtures::model_view::{IndexedModel, ModelFixture};
-use ryo_language::{FileId, NameText, Position};
+use crate::outbound::syntax::fixtures::library as model_view;
+use crate::outbound::syntax::fixtures::library::{IndexedModel, ModelFixture};
+use ryo_language::FileId;
+use ryo_language::NameText;
+use ryo_language::Position;
 
 /// The source and the name asked about in its last function.
 type Input = (&'static str, &'static str);
@@ -59,10 +59,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((source, name): Input) -> Value {
-    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
+    let lookups =
+        crate::fixtures::contracts::model_lookups(crate::fixtures::contracts::scopes(), QuietKit);
     let mut answer = None;
     model_view::viewed(
-        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit)),
         source,
         FileId::from(0),
         &mut |view| {
@@ -72,7 +73,8 @@ fn subject((source, name): Input) -> Value {
                 .class
                 .iter()
                 .rposition(|class| *class == NodeClass::FunctionDef);
-            let code = ModelNamesService.find(&model.names, NameText::from(name));
+            let code =
+                crate::fixtures::contracts::spelling().find(&model.names, NameText::from(name));
             if let (Some(function), Some(code)) = (function, code) {
                 answer = lookups.declarations.redirect_of(
                     &model.lexical,
@@ -126,10 +128,11 @@ const NAMESPACES: &[Case<Input, Where, Failure>] = &[
 ];
 
 fn bound_in((source, name): Input) -> Where {
-    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
+    let lookups =
+        crate::fixtures::contracts::model_lookups(crate::fixtures::contracts::scopes(), QuietKit);
     let mut answer = "";
     model_view::viewed(
-        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit)),
         source,
         FileId::from(0),
         &mut |view| {
@@ -140,14 +143,15 @@ fn bound_in((source, name): Input) -> Where {
                 .class
                 .iter()
                 .rposition(|class| *class == NodeClass::FunctionDef);
-            let code = ModelNamesService.find(&model.names, NameText::from(name));
+            let code =
+                crate::fixtures::contracts::spelling().find(&model.names, NameText::from(name));
             if let (Some(function), Some(code)) = (function, code) {
                 let scope = lookups.declarations.redirected(
                     &model.lexical,
                     Position::from(u32::try_from(function).unwrap_or(u32::MAX)),
                     code,
                 );
-                let span = ModelLexicalService.span_of(tree, scope);
+                let span = crate::fixtures::contracts::scopes().span_of(tree, scope);
                 let text = source
                     .get(
                         usize::try_from(u32::from(span.start)).unwrap_or(0)
@@ -164,7 +168,7 @@ fn bound_in((source, name): Input) -> Where {
 
 /// Exercise the production port against a parsed module with known bindings.
 fn check(service: &impl ModelDeclarationsServicePort) {
-    let mut fixture = ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut fixture = ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit));
     let parsed = model_view::module("def f():\n    global x\n    x = 1\n", fixture.settings);
     let indexed = IndexedModel::new(&mut fixture, &parsed);
     let mut file = indexed.view(&mut fixture, FileId::from(0));
@@ -182,7 +186,7 @@ fn check(service: &impl ModelDeclarationsServicePort) {
         )
         .expect("position"),
     );
-    let name = ModelLexicalService.name_of(&model.lexical, at);
+    let name = crate::fixtures::contracts::scopes().name_of(&model.lexical, at);
     let module = crate::domain::model_lexical::constants::MODULE;
     assert_eq!(
         service.lexical_scope(&model.lexical, read.tree, at),
@@ -202,7 +206,10 @@ fn check(service: &impl ModelDeclarationsServicePort) {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(ModelLexicalService, QuietKit));
+    check(&super::factory::new(
+        crate::fixtures::contracts::scopes(),
+        QuietKit,
+    ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     cases::run(NAMESPACES, Word::Succeeds, |input| Ok(bound_in(input)));
 }

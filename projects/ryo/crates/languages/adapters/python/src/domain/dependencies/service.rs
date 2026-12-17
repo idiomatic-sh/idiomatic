@@ -11,7 +11,13 @@ use crate::domain::packages::types::{
 };
 use crate::domain::patterns::constants::SEPARATOR;
 use crate::domain::patterns::types::{Directory, PackageMembership, PatternPart};
-use ryo_language::{DependencyOrigin, FileId, FilePath, Flag, Instruments, PointName, Symbol};
+use ryo_language::DependencyOrigin;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Symbol;
+use ryo_language::author::types::FilePath;
 
 /// The condition of a requirement whose source carries one too: both must hold.
 fn conditioned(requirement: &Marker, source: Option<&Marker>) -> Marker {

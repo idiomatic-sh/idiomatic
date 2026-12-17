@@ -3,7 +3,12 @@ use super::types::{
     FStringInput, FormatSpecText, NestedFields, StandardFormatTarget, StandardSpecOutcome,
 };
 use crate::domain::format_syntax::types::FormatCharacter;
-use ryo_language::{Dictionary, FormatSpecificationRow, NameText, Rows, Symbol};
+use ryo_language::Dictionary;
+use ryo_language::FormatSpecificationRow;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::Symbol;
 
 /// The `standard_format_spec` concept interface.
 pub(crate) trait StandardFormatSpecServicePort {
@@ -30,11 +35,21 @@ pub(crate) trait StandardFormatSpecServicePort {
     /// The presentation type an invalid specification names, as a word of the file; the word of no text for any other outcome.
     fn invalid_type_word(&self, words: &mut Dictionary, outcome: StandardSpecOutcome) -> Symbol;
 
+    /// Recorder shared across requests.
+    type Recorder: Instruments;
+    /// Retain the selected kit on the projection.
+    fn instruments(&self) -> &Self::Recorder;
+    /// Bind the chosen row destination for one projection.
+    type Projection<'a, Out>: From<(&'a Self, &'a mut Out)>
+        + StandardFormatSpecProjectionServicePort<Out>
+    where
+        Self: 'a,
+        Out: 'a;
+}
+/// Write directly to the bound destination.
+pub(crate) trait StandardFormatSpecProjectionServicePort<Out> {
     /// Stream each f-string's fields in source order.
-    fn fstring_rows(
-        &self,
-        input: FStringInput<'_, '_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<FormatSpecificationRow>,
-    );
+    fn fstring_rows(&mut self, input: FStringInput<'_, '_>, words: &mut Dictionary)
+    where
+        Out: Rows<FormatSpecificationRow>;
 }

@@ -1,11 +1,9 @@
 //! Project the frontend-owned module flag; no linter visitation or source-order snapshots.
 use crate::domain::model_names::interface::NameBatchServicePort;
-use crate::domain::syntax::constants::{
-    MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
-    MODULE_FUTURE_ANNOTATIONS_ENABLED,
-};
-use crate::types::IndexedFile;
-use ryo_language::{CompilerFeature, FillItem, Flag, Instruments, PropertyText, TreeLookup};
+use crate::domain::model_view::types::PythonFile;
+use crate::domain::syntax::{constants::MODULE_FUTURE_ANNOTATIONS, types::RecordedAnnotations};
+use ryo_language::CompilerFeature;
+use ryo_language::TreeLookupServicePort as TreeLookup;
 
 /// Read one explicit Python future-annotations flag, independent of native deferred annotations.
 pub(super) struct CompilerFeatureItem<I, Voc, Q> {
@@ -27,44 +25,20 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I> CompilerFeatureItem<I, Voc, Q>
         }
     }
 }
-/// Decode only the centralized syntax property vocabulary; missing/invalid remains unknown.
-pub(crate) fn feature_flag(mode: PropertyText<'_>) -> Option<Flag> {
-    match mode {
-        PropertyText::Recorded(text) => match <&str>::from(text) {
-            MODULE_FUTURE_ANNOTATIONS_ENABLED => Some(Flag::Raised),
-            MODULE_FUTURE_ANNOTATIONS_DISABLED => Some(Flag::Lowered),
-            _ => None,
-        },
-        PropertyText::Unrecorded => None,
-    }
-}
-
 // The engine fills `compiler-feature` from the walked file: every row of the file, once.
-impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments> FillItem
-    for CompilerFeatureItem<I, Voc, Q>
-{
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = CompilerFeature;
-
-    ryo_language::fills! {
-        method CompilerFeatureItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-        ) {
+ryo_language::fills! {
+    CompilerFeatureItem<I, Voc: NameBatchServicePort, Q: TreeLookup> => CompilerFeature, file<'f>(PythonFile<'f>) |file, words, rows, _kit, owner| {
             /// One row of the relation.
             type Row = <CompilerFeature as ryo_language::RelationsItem>::Row;
             let memo = &mut file.model.words.get_mut().fixed;
-            let mode = self.lookup.property_of(file.syntax.table,
+            let mode = owner.lookup.property_of(file.syntax.table,
                 ryo_language::Position::from(0),
                 MODULE_FUTURE_ANNOTATIONS,
             );
-            match feature_flag(mode) {
+            match RecordedAnnotations::from(mode).0 {
                 Some(enabled) => rows.write(Row {
                     file: file.syntax.file,
-                    feature: self.spelling.fixed_word(words, memo, ryo_language::NameText::from(super::constants::FUTURE_ANNOTATIONS)),
+                    feature: owner.spelling.fixed_word(words, memo, ryo_language::NameText::from(super::constants::FUTURE_ANNOTATIONS)),
                     enabled,
                 }),
                 None => rows.partial(
@@ -73,5 +47,4 @@ impl<Q: TreeLookup, Voc: NameBatchServicePort, I: Instruments> FillItem
                 ),
             }
         }
-    }
 }

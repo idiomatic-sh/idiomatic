@@ -1,9 +1,11 @@
 //! The `scope` relation of the language: the module of a file, and a function, a class, a lambda or a comprehension, each under the
 //! scope that encloses it, the module's for the outermost; the module encloses itself.
-use crate::domain::keyed_rows::interface::KeyedRowsServicePort;
-use crate::domain::lexical_facts::interface::LexicalFactsServicePort;
-use crate::types::IndexedFile;
-use ryo_language::{FillItem, Instruments, KeyedFillItem, Scope};
+use crate::domain::keyed_rows::interface::{KeyedProjectionServicePort as _, KeyedRowsServicePort};
+use crate::domain::lexical_facts::interface::{
+    LexicalFactsServicePort, LexicalProjectionServicePort as _,
+};
+use crate::domain::model_view::types::PythonFile;
+use ryo_language::Scope;
 use std::sync::Arc;
 
 /// Reads the `scope` rows of one Python file from its syntax tree.
@@ -27,33 +29,11 @@ impl<I, W, K> ScopeItem<I, W, K> {
     }
 }
 
-impl<I: Instruments, W: LexicalFactsServicePort, K: KeyedRowsServicePort> FillItem
-    for ScopeItem<I, W, K>
-{
-    type Instruments = I;
-    type File<'f> = IndexedFile<'f, I>;
-    type Relation = Scope;
-
-    ryo_language::fills! {
-        method ScopeItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            _words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<<Self::Relation as ryo_language::RelationsItem>::Row>,
-        ) {
-            self.lexical.scope_rows(file, rows);
+ryo_language::fills! {
+    ScopeItem<I, W: LexicalFactsServicePort, K: KeyedRowsServicePort> => Scope, file<'f>(PythonFile<'f>) |file, _words, rows, _kit, owner| {
+            W::Projection::from((owner.lexical.as_ref(),file,rows)).scope_rows();
         }
-    }
-}
-
-impl<I: Instruments, W: LexicalFactsServicePort, K: KeyedRowsServicePort> KeyedFillItem
-    for ScopeItem<I, W, K>
-{
-    ryo_language::fills! {
-        method ScopeItem, self, kit = &self.instruments;
-        keys(Scope);
-        key(ryo_language::Column::Scope(ryo_language::ScopeColumn::Child)) |file, _words, key, rows| {
-            self.keyed.scope_rows_of(file, key, rows);
+        key(ryo_language::Column::Scope(ryo_language::ScopeColumn::Child)) |file, _words, key, rows, owner| {
+            K::Projection::from((owner.keyed.as_ref(),file,rows)).scope_rows_of(key);
         }
-    }
 }

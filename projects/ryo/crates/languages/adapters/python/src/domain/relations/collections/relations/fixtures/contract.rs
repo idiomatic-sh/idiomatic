@@ -2,9 +2,13 @@
 use crate::fixtures::contract::{Key, Reading};
 use crate::fixtures::reading;
 use crate::fixtures::reading::{Cell, Expected};
-use ryo_language::{
-    CatalogMembership, CellKind, ColumnNumber, FactAnswer, FillExtent, PartialRows, RelationsItem,
-};
+use ryo_language::CatalogMembership;
+use ryo_language::CellKind;
+use ryo_language::ColumnNumber;
+use ryo_language::RelationsItem;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::PartialRows;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A captured fixture or a boundary with its independently specified result.
@@ -79,7 +83,7 @@ pub(crate) fn check_keys<Item>(
     Item: RelationsItem,
     CatalogMembership: From<[Item; 0]>,
 {
-    let relation = Item::relation();
+    let relation = Item::RELATION;
     assert!(!Item::KEYS.is_empty(), "{relation:?} has no keyed column");
     let columns = Item::COLUMNS;
     for (ordinal, name) in Item::KEYS.iter().enumerate() {
@@ -92,7 +96,7 @@ pub(crate) fn check_keys<Item>(
             .position(|column| column == name)
             .expect("catalog key column");
         let column = ColumnNumber::from(u32::try_from(index).expect("column fits"));
-        let kind = Item::kinds()[index];
+        let kind = Item::KINDS[index];
         let check_file =
             |shown: &str, text: &str, mut expected: Vec<Vec<Cell>>, answer: FactAnswer| {
                 let keys: BTreeSet<_> = expected.iter().map(|row| &row[index]).collect();

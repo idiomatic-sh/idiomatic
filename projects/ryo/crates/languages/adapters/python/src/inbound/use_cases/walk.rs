@@ -4,9 +4,10 @@ mod constants;
 pub(crate) mod factory;
 #[macro_use]
 pub(crate) mod readers;
-pub(crate) mod use_case;
+#[macro_use]
+mod use_case;
 
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;
 #[cfg(test)]
 mod use_case_test;

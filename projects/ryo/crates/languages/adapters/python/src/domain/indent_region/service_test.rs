@@ -1,18 +1,41 @@
 //! Unit tests for Python's named `indent-region` relation.
+use super::interface::IndentProjectionServicePort as _;
+use crate::settings::Settings;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::connection::concepts::facts::interface::{
+    FileFactsServicePort, NamedFillServicePort as _,
+};
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+
 use super::constants::INDENT_REGION;
 use super::interface::IndentRegionServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::fixtures::syntax_files::SyntaxFixture;
+use crate::fixtures::SyntaxFixture;
+use crate::fixtures::contract::{ColumnSink, QuietKit, Receive};
 use ruff_python_ast::PySourceType;
 use ruff_python_parser::ParseOptions;
-use ryo_language::{
-    ByteSlice, Cells as _, CellsService, Dictionaries, FieldRequest, FileId, FileRows, FileTrees,
-    FrozenDictionary, Integer, LanguageNaming, NameRef, NamedRequest, NoteRequest, SourcePath,
-    Symbols, SyntaxCompleteness, TableFill, ToolMessage, Value as RyoLanguageValue, VisitRequest,
-    WalkRequest, WordRequest,
-};
+use ryo_language::CellsServicePort as _;
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::Integer;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameRef;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::Value as RyoLanguageValue;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FileRows;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NamedRequest;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
 
 /// Source snippet fed into the `indent-region` named relation test.
 #[derive(Clone, Copy, Debug)]
@@ -58,21 +81,26 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Runs `indent-region` over `source` and returns `(complete, columns, rows)`.
-fn subject(input: Input) -> Value {
+fn subject(indentation: &impl IndentRegionServicePort, input: Input) -> Value {
     let Input::Walk(source) = input else {
-        return reused();
+        return reused(indentation);
     };
     assert_eq!(INDENT_REGION.name, NameRef::literal("indent-region"));
     assert_eq!(INDENT_REGION.columns.len(), 7_usize);
 
-    let connection = match crate::fixtures::contracts::linked(QuietKit, QuietKit) {
+    let connection = match crate::fixtures::contracts::linked(
+        QuietKit,
+        QuietKit,
+        Settings::default(),
+        &crate::fixtures::contracts::ordinary(QuietKit),
+    ) {
         Ok(connection) => connection,
         Err(error) => panic!("linked failed: {error}"),
     };
-    let mut reader = connection.walk().open();
+    let mut reader = connection.as_ref().walk.open();
 
     let mut symbols = Symbols::default();
-    let named_refs = [&INDENT_REGION];
+
     let request = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from("indent.py"),
@@ -84,84 +112,67 @@ fn subject(input: Input) -> Value {
         notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
-    let mut complete = None;
-    let mut column_count = 0_usize;
-    let mut row_count = 0_usize;
-    let visited = reader.visit(request, &mut symbols, &mut |file, _symbols| {
-        let mut sink = ColumnSink::default();
-        let mut words = Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(QuietKit),
-            &FrozenDictionary::default(),
-        );
-        let mut sinks: [&mut dyn TableFill; 1] = [&mut sink];
-        let named_req = NamedRequest {
-            relations: &named_refs,
-            words: &mut words,
-        };
-        let results = file.facts.named(named_req, &mut sinks);
-        assert_eq!(results.len(), 1_usize);
-        complete = Some(matches!(results.first(), Some(Ok(FileRows::Complete))));
-        assert!(matches!(
-            results.first(),
-            Some(Ok(FileRows::Complete | FileRows::Partial(_)))
-        ));
-        column_count = sink.columns.len();
-        row_count = sink.columns.first().map_or(0_usize, Vec::len);
-        assert_eq!(sink.puts, column_count);
-        assert!(sink.takes >= sink.puts);
-        sink.recycle();
-    });
+    let mut counts = IndentCounts::default();
+    let visited = crate::fixtures::contract::visit(&mut reader, request, &mut symbols, &mut counts);
+    let IndentCounts {
+        complete,
+        column_count,
+        row_count,
+    } = counts;
     assert_eq!(visited, Ok(()), "visit must succeed: {visited:?}");
     (complete.expect("the visitor ran"), column_count, row_count)
 }
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(
+    let reader = super::factory::new(
         crate::fixtures::contracts::spelling(),
-        crate::domain::node::factory::new(),
+        crate::fixtures::contracts::nodes(),
         crate::domain::layout_facts::factory::new(
-            crate::domain::node::factory::new(),
+            crate::fixtures::contracts::nodes(),
             crate::domain::token_links::factory::new(QuietKit),
             QuietKit,
         ),
-        CellsService,
+        ryo_provider_fixtures::cells(QuietKit),
         QuietKit,
-    ));
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    );
+    check(&reader);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&reader, input)));
 }
 
 /// Run a complete scan followed by a failed scan through the same buffers.
-fn reused() -> Value {
+fn reused<S>(reader: &S) -> Value
+where
+    S: IndentRegionServicePort,
+{
     let mut result = None;
-    crate::fixtures::syntax_files::with_file("if True:\n    pass\n", &mut |syntax| {
-        let reader = super::factory::new(
-            crate::fixtures::contracts::spelling(),
-            crate::domain::node::factory::new(),
-            crate::domain::layout_facts::factory::new(
-                crate::domain::node::factory::new(),
-                crate::domain::token_links::factory::new(QuietKit),
-                QuietKit,
-            ),
-            CellsService,
-            QuietKit,
-        );
+    crate::fixtures::with_file("if True:\n    pass\n", &mut |syntax| {
         let mut regions = Vec::new();
         let mut open = Vec::new();
         let mut words = Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &ryo_provider_fixtures::dictionaries(QuietKit),
             &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
         assert!(matches!(
-            reader.fill(syntax, &mut regions, &mut open, &mut words, &mut sink),
+            S::Projection::from((reader, &mut sink)).fill(
+                syntax,
+                &mut regions,
+                &mut open,
+                &mut words
+            ),
             FileRows::Complete
         ));
         assert_eq!(regions.len(), 2);
         sink.recycle();
         let mut broken = *syntax;
         broken.completeness.lexical = SyntaxCompleteness::Incomplete;
-        let answer = reader.fill(&broken, &mut regions, &mut open, &mut words, &mut sink);
+        let answer = S::Projection::from((reader, &mut sink)).fill(
+            &broken,
+            &mut regions,
+            &mut open,
+            &mut words,
+        );
         result = Some((
             matches!(answer, FileRows::Complete),
             sink.columns.len(),
@@ -172,14 +183,17 @@ fn reused() -> Value {
 }
 
 /// An incomplete stream must never publish the previous module's columns.
-fn check(service: &impl IndentRegionServicePort) {
+fn check<S>(service: &S)
+where
+    S: IndentRegionServicePort,
+{
     let source = "if x:\n    pass\n";
     let parsed =
         ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
     let fixture = SyntaxFixture::new(
         source,
         parsed.syntax(),
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+        FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
     );
     let mut file = fixture.file();
     let mut words = crate::fixtures::contracts::projection_words();
@@ -187,21 +201,62 @@ fn check(service: &impl IndentRegionServicePort) {
     let mut regions = Vec::new();
     let mut open = Vec::new();
     assert_eq!(
-        service.fill(&file, &mut regions, &mut open, &mut words, &mut sink),
+        S::Projection::from((service, &mut sink)).fill(&file, &mut regions, &mut open, &mut words),
         FileRows::Complete
     );
-    let number = |value| CellsService.to_bits(RyoLanguageValue::Number(Integer::from(value)));
+    let number = |value| {
+        ryo_provider_fixtures::cells(QuietKit)
+            .to_bits(RyoLanguageValue::Number(Integer::from(value)))
+    };
     assert_eq!(sink.columns.len(), 7);
     assert_eq!(sink.columns[3], [number(0_i64), number(6_i64)]);
     assert_eq!(sink.columns[4], [number(15_i64), number(15_i64)]);
     sink.recycle();
     file.completeness.lexical = SyntaxCompleteness::Incomplete;
     assert_eq!(
-        service.fill(&file, &mut regions, &mut open, &mut words, &mut sink),
+        S::Projection::from((service, &mut sink)).fill(&file, &mut regions, &mut open, &mut words),
         FileRows::Partial(ToolMessage::from(
             "indentation regions require a complete balanced lexical stream".to_owned()
         ))
     );
     assert_eq!(sink.columns.len(), 0);
     assert_eq!(regions.len(), 0);
+}
+
+/// Checks a delivery while its tree, dictionary and facts are live.
+#[derive(Default)]
+struct IndentCounts {
+    complete: Option<bool>,
+    column_count: usize,
+    row_count: usize,
+}
+impl Receive for IndentCounts {
+    fn receive<F>(&mut self, _file: NumberedFile<'_>, facts: &mut F, _symbols: &mut Symbols)
+    where
+        F: FileFactsServicePort,
+    {
+        let named_refs = [&INDENT_REGION];
+        let mut sink = ColumnSink::default();
+        let mut words = Dictionaries::layer(
+            &ryo_provider_fixtures::dictionaries(QuietKit),
+            &FrozenDictionary::default(),
+        );
+        let mut sinks: [&mut ColumnSink; 1] = [&mut sink];
+        let named_req = NamedRequest {
+            relations: &named_refs,
+            words: &mut words,
+        };
+        let results = F::Named::from((facts, &mut sinks[..])).named(named_req);
+        assert_eq!(results.len(), 1_usize);
+        self.complete = Some(matches!(results.first(), Some(Ok(FileRows::Complete))));
+        assert!(matches!(
+            results.first(),
+            Some(Ok(FileRows::Complete | FileRows::Partial(_)))
+        ));
+        self.column_count = sink.columns.len();
+        self.row_count = sink.columns.first().map_or(0_usize, Vec::len);
+        assert_eq!(sink.puts, self.column_count);
+        assert!(sink.takes >= sink.puts);
+        sink.recycle();
+    }
 }

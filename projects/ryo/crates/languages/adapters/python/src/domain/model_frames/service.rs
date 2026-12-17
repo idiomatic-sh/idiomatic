@@ -1,13 +1,17 @@
 //! The frame interpreter maintains sparse environments for the flow pass. Each frame records
 //! only names written in that frame. Alternative arms are joined as sets.
-use super::interface::{FrameLookup, FrameTraversal, ModelFrames};
+use super::interface::{FrameLookupServicePort, FrameTraversalServicePort, ModelFramesServicePort};
 use super::types::{
     Doubt, FlowFrame, FrameAction, FrameCode, FrameCursor, FrameModel, FrameState, NameAbsence,
     OpenBranch, ReachPlace, Reaching, SlotKey,
 };
 use crate::domain::model::types::{BindingAction, BindingSchedule};
 use crate::domain::model_lexical::types::NamespaceKey;
-use ryo_language::{Count, Instruments, Integer, PointName, Position};
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// Writes what `frame` holds of `key`.
 fn store(model: &mut FrameModel, frame: FrameCode, key: NamespaceKey, value: Reaching) {
@@ -25,34 +29,36 @@ fn arena_end(model: &FrameModel) -> ReachPlace {
 
 /// The `model_frames` concept's implementation.
 #[derive(Clone, Debug)]
-pub(crate) struct ModelFramesService<I> {
+pub(super) struct ModelFramesService<I, S = ()> {
+    /// Active cursor only for the duration of a borrowed traversal.
+    cursor: S,
     /// Kit selected by the provider for frame traversal.
     instruments: I,
 }
 impl<I: Instruments> ModelFramesService<I> {
     /// Bind the provider's measuring kit to schedule traversal.
     #[must_use = "returns the bound frame interpreter"]
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I) -> Self {
+        Self {
+            instruments,
+            cursor: (),
+        }
     }
 }
-impl<I: Instruments> ModelFrames for ModelFramesService<I> {
-    fn interpret<'s>(&'s self, schedule: &'s BindingSchedule) -> impl FrameTraversal + 's {
-        let mark = self.instruments.enter(PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            // Preserve the published replay identity of the previously separate pass.
-            stringify!(FrameInterpreter.interpret)
-        )));
-        FrameCursor {
-            frames: self,
-            instruments: &self.instruments,
-            mark: Some(mark),
-            steps: schedule.steps.iter().enumerate(),
-            phases: schedule.phases.iter(),
-            frame: None,
-            phase: None,
-        }
+impl<I: Instruments> ModelFramesServicePort for ModelFramesService<I> {
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    type Traversal<'s>
+        = ModelFramesService<&'s I, FrameCursor<'s, Self, I>>
+    where
+        Self: 's;
+    fn interpret<'s>(
+        &'s self,
+        schedule: &'s BindingSchedule,
+    ) -> impl FrameTraversalServicePort + 's {
+        Self::Traversal::from((self, schedule))
     }
     fn clear(&self, model: &mut FrameModel) {
         model.active = Count::from(0);
@@ -196,59 +202,92 @@ impl<I: Instruments> ModelFrames for ModelFramesService<I> {
     }
 }
 
-impl<F: ModelFrames, I: Instruments> FrameTraversal for FrameCursor<'_, F, I> {
+impl<'s, F: ModelFramesServicePort<Recorder = I>, I: Instruments> From<(&'s F, &'s BindingSchedule)>
+    for ModelFramesService<&'s I, FrameCursor<'s, F, I>>
+{
+    fn from((worker, schedule): (&'s F, &'s BindingSchedule)) -> Self {
+        let mark = worker.instruments().enter(PointName::from(concat!(
+            module_path!(),
+            stringify!(::),
+            // Preserve the published replay identity of the previously separate pass.
+            stringify!(FrameInterpreter.interpret)
+        )));
+        Self {
+            instruments: worker.instruments(),
+            cursor: FrameCursor {
+                frames: worker,
+                instruments: worker.instruments(),
+                mark: Some(mark),
+                steps: schedule.steps.iter().enumerate(),
+                phases: schedule.phases.iter(),
+                frame: None,
+                phase: None,
+            },
+        }
+    }
+}
+impl<F: ModelFramesServicePort, I: Instruments> FrameTraversalServicePort
+    for ModelFramesService<&I, FrameCursor<'_, F, I>>
+{
     fn advance(&mut self, model: &mut FrameState) -> Option<FrameAction> {
-        for (cursor, step) in self.steps.by_ref() {
+        for (cursor, step) in self.cursor.steps.by_ref() {
             match step.action {
                 BindingAction::BeginPhase => {
                     let parent = if cursor == 0 {
                         None
                     } else {
-                        let task = self.phases.next()?;
+                        let task = self.cursor.phases.next()?;
 
                         let found = model.phase_frames.get(&task.parent).copied()?;
-                        self.phase = Some(task.kind);
+                        self.cursor.phase = Some(task.kind);
                         Some(found)
                     };
-                    self.frame = Some(self.frames.open(&mut model.frames, parent));
+                    self.cursor.frame = Some(self.cursor.frames.open(&mut model.frames, parent));
                 }
                 BindingAction::EndPhase => {
                     if !model.branches.is_empty() {
                         return None;
                     }
-                    if let Some(finished) = self.frame.take() {
+                    if let Some(finished) = self.cursor.frame.take() {
                         let _: Option<FrameCode> =
                             model.phase_frames.insert(step.occurrence, finished);
                     }
                 }
                 BindingAction::BeginAlternatives => {
-                    let current = self.frame?;
+                    let current = self.cursor.frame?;
                     model.branches.push(OpenBranch {
                         target: current,
                         arms: Count::from(model.arms.len()),
                     });
-                    self.frame = Some(self.frames.open(&mut model.frames, Some(current)));
+                    self.cursor.frame =
+                        Some(self.cursor.frames.open(&mut model.frames, Some(current)));
                 }
                 BindingAction::NextAlternative => {
-                    let (Some(branch), Some(arm)) = (model.branches.last().copied(), self.frame)
+                    let (Some(branch), Some(arm)) =
+                        (model.branches.last().copied(), self.cursor.frame)
                     else {
                         return None;
                     };
                     model.arms.push(arm);
-                    self.frame = Some(self.frames.open(&mut model.frames, Some(branch.target)));
+                    self.cursor.frame = Some(
+                        self.cursor
+                            .frames
+                            .open(&mut model.frames, Some(branch.target)),
+                    );
                 }
                 BindingAction::EndAlternatives => {
-                    let (Some(branch), Some(arm)) = (model.branches.pop(), self.frame) else {
+                    let (Some(branch), Some(arm)) = (model.branches.pop(), self.cursor.frame)
+                    else {
                         return None;
                     };
                     model.arms.push(arm);
-                    self.frames.join(
+                    self.cursor.frames.join(
                         &mut model.frames,
                         branch.target,
                         model.arms.get(usize::from(branch.arms)..)?,
                     );
                     model.arms.truncate(usize::from(branch.arms));
-                    self.frame = Some(branch.target);
+                    self.cursor.frame = Some(branch.target);
                 }
                 BindingAction::Read
                 | BindingAction::Bind
@@ -257,13 +296,13 @@ impl<F: ModelFrames, I: Instruments> FrameTraversal for FrameCursor<'_, F, I> {
                 | BindingAction::Cleanup
                 | BindingAction::Global
                 | BindingAction::Nonlocal => {
-                    let current = self.frame?;
+                    let current = self.cursor.frame?;
                     let ordinal = Integer::from(i64::try_from(cursor).unwrap_or(i64::MAX));
                     return Some(FrameAction::Name {
                         frame: current,
                         step: *step,
                         ordinal,
-                        phase: self.phase,
+                        phase: self.cursor.phase,
                     });
                 }
             }
@@ -281,7 +320,7 @@ impl<F, I: Instruments> Drop for FrameCursor<'_, F, I> {
     }
 }
 
-impl<I: Instruments> FrameLookup for ModelFramesService<I> {
+impl<I: Instruments> FrameLookupServicePort for ModelFramesService<I> {
     fn lookup(&self, model: &FrameModel, frame: FrameCode, key: NamespaceKey) -> Option<Reaching> {
         let mut current = frame;
         loop {

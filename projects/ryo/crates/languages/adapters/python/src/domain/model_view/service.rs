@@ -1,47 +1,103 @@
 //! Lazily build and read the provider's selected semantic stages.
-use super::interface::{BuildModel, ModelView, SemanticsAccess};
-use super::types::{Built, ModelBuilder, ModelPart, ModelRead, PartState, SemanticModel};
+use super::interface::{BindingPasses, ModelViewServicePort};
+use super::types::{Built, ModelPart, ModelRead, PartState, PythonFile, SemanticModel};
 use crate::domain::model::types::BindingAnnotationTiming;
-use crate::domain::model_declarations::interface::BuildDeclarations;
-use crate::domain::model_definitions::interface::{BuildDefinitions, ModelDefinitionsServicePort};
+use crate::domain::model_declarations::interface::BuildDeclarationsServicePort;
+use crate::domain::model_definitions::interface::{
+    BuildDefinitionsServicePort, ModelDefinitionsServicePort,
+};
 use crate::domain::model_definitions::types::Routing;
-use crate::domain::model_flow::interface::ModelFlow;
-use crate::domain::model_lexical::interface::BuildLexical;
+use crate::domain::model_flow::interface::{FlowIndexServicePort, ModelFlowServicePort};
+use crate::domain::model_lexical::interface::BuildLexicalServicePort;
 use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::model_names::interface::ModelNames;
+use crate::domain::model_names::interface::ModelNamesServicePort;
 use crate::domain::model_reaching::types::FlowSource;
-use crate::domain::model_resolution::interface::BuildResolution;
+use crate::domain::model_resolution::interface::BuildResolutionServicePort;
 use crate::domain::model_schedule::constants::LAZY_ANNOTATIONS_FROM;
-use crate::domain::model_schedule::interface::ModelSchedule;
+use crate::domain::model_schedule::interface::ModelScheduleServicePort;
 use crate::domain::model_schedule::types::ScheduleSource;
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
-/// The `model_view` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelViewService;
+/// Materializes the file's requested stages once with the provider's bound passes.
+#[derive(Clone, Debug)]
+pub(super) struct ModelViewService<I, L, C, D, R, S, F, N, A> {
+    /// Lexical operations.
+    lexical: L,
+    /// Declarations operations.
+    declarations: C,
+    /// Definitions operations.
+    definitions: D,
+    /// Resolution operations.
+    resolution: R,
+    /// Schedule operations.
+    schedule: S,
+    /// Flow operations.
+    flow: F,
+    /// Names operations.
+    names: N,
+    /// Redirect nonlocal bindings after the initial pass.
+    routing: A,
 
-impl ModelView for ModelViewService {
-    fn read<'a, V>(&self, view: &'a mut V, part: ModelPart) -> ModelRead<'a>
-    where
-        V: SemanticsAccess,
-    {
-        view.semantics(part)
+    /// Provider kit.
+    instruments: I,
+}
+impl<I: Instruments, L, C, D, R, S, F, N, A> ModelViewService<I, L, C, D, R, S, F, N, A> {
+    /// Bind the ordered passes to this worker.
+    pub(super) fn new(
+        passes: BindingPasses<L, C, D, R>,
+        schedule: S,
+        flow: F,
+        names: N,
+        routing: A,
+        instruments: I,
+    ) -> Self {
+        let BindingPasses {
+            lexical,
+            declarations,
+            definitions,
+            resolution,
+        } = passes;
+        Self {
+            lexical,
+            declarations,
+            definitions,
+            resolution,
+            schedule,
+            flow,
+            names,
+            routing,
+            instruments,
+        }
     }
 }
-
 impl<
     I: Instruments,
-    L: BuildLexical,
-    C: BuildDeclarations,
-    D: BuildDefinitions,
-    R: BuildResolution,
-    S: ModelSchedule,
-    F: ModelFlow,
-    N: ModelNames,
+    L: BuildLexicalServicePort,
+    C: BuildDeclarationsServicePort,
+    D: BuildDefinitionsServicePort,
     A: ModelDefinitionsServicePort,
-> BuildModel for ModelBuilder<I, L, C, D, R, S, F, N, A>
+    R: BuildResolutionServicePort,
+    S: ModelScheduleServicePort,
+    F: ModelFlowServicePort,
+    N: ModelNamesServicePort,
+> ModelViewServicePort for ModelViewService<I, L, C, D, R, S, F, N, A>
 {
     type Instruments = I;
+    fn index(&self) -> &impl FlowIndexServicePort {
+        &self.flow
+    }
+    fn read<'a>(&self, file: &'a mut PythonFile<'_>, part: ModelPart) -> ModelRead<'a> {
+        let tree = file.syntax.tree;
+        self.built(file.model, &mut file.built, part, tree);
+        ModelRead {
+            model: file.model,
+            table: file.syntax.table,
+            tree,
+            file: file.syntax.file,
+            syntax: file.syntax.completeness.syntax,
+        }
+    }
     fn built(
         &self,
         model: &mut SemanticModel,

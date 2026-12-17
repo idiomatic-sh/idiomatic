@@ -60,3 +60,9 @@ operation = "fill.implicit_symbol"
 point = "ryo_python::domain::qualification::service::BuiltinWriter.builtin_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.implicit_symbol"
+point = "relations.cells.encode-row"
+calls = 173
+counts = {}

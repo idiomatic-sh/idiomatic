@@ -1,26 +1,29 @@
 //! The `reaching` service of the model: determines which definitions of a name can reach a point of
 //! the schedule using the provider’s scope, name and frame operations. Every definition that can reach is stated; none is preferred.
-use super::interface::{ListMutations, ModelReaching};
+use super::interface::{ListMutationsServicePort, ModelReachingServicePort};
 use super::types::{
     Binds, FlowCandidate, FlowReadState, FlowSource, MutationList, ReachModel, RegionRepeat,
 };
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAction, BindingStep};
 use crate::domain::model_declarations::interface::ModelDeclarationsServicePort;
 use crate::domain::model_definitions::interface::ModelDefinitionsServicePort;
-use crate::domain::model_frames::interface::FrameLookup;
+use crate::domain::model_frames::interface::FrameLookupServicePort;
 use crate::domain::model_frames::types::{Doubt, FrameCode, FrameModel, NameAbsence};
 use crate::domain::model_lexical::constants::MODULE;
-use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 use crate::domain::model_lexical::types::{NameUse, NamespaceKey, NodeClass, ScopeForm};
 use crate::domain::model_names::constants::NO_NAME;
-use crate::domain::model_names::interface::ModelNames;
+use crate::domain::model_names::interface::ModelNamesServicePort;
 use crate::domain::model_names::types::NameCode;
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{Count, Instruments, PointName, Position};
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// Bound reaching pass for a whole file.
 #[derive(Clone, Debug)]
-pub(crate) struct ModelReachingService<I, L, D, C, F, N> {
+pub(super) struct ModelReachingService<I, L, D, C, F, N> {
     /// Lexical operations.
     lexical: L,
     /// Definition lookup.
@@ -36,16 +39,16 @@ pub(crate) struct ModelReachingService<I, L, D, C, F, N> {
 }
 impl<
     I: Instruments,
-    L: ModelLexical,
+    L: ModelLexicalServicePort,
     D: ModelDefinitionsServicePort,
     C: ModelDeclarationsServicePort,
-    F: FrameLookup,
-    N: ModelNames,
+    F: FrameLookupServicePort,
+    N: ModelNamesServicePort,
 > ModelReachingService<I, L, D, C, F, N>
 {
     /// Bind the provider's semantic operations and measuring kit.
     #[must_use = "returns the bound reaching pass"]
-    pub(crate) const fn new(
+    pub(super) const fn new(
         lexical: L,
         definitions: D,
         declarations: C,
@@ -140,12 +143,12 @@ impl<
 }
 impl<
     I: Instruments,
-    L: ModelLexical,
+    L: ModelLexicalServicePort,
     D: ModelDefinitionsServicePort,
     C: ModelDeclarationsServicePort,
-    F: FrameLookup,
-    N: ModelNames,
-> ModelReaching for ModelReachingService<I, L, D, C, F, N>
+    F: FrameLookupServicePort,
+    N: ModelNamesServicePort,
+> ModelReachingServicePort for ModelReachingService<I, L, D, C, F, N>
 {
     fn clear(&self, model: &mut ReachModel) {
         model.candidates.clear();
@@ -354,12 +357,12 @@ impl<
 }
 impl<
     I: Instruments,
-    L: ModelLexical,
+    L: ModelLexicalServicePort,
     D: ModelDefinitionsServicePort,
     C: ModelDeclarationsServicePort,
-    F: FrameLookup,
-    N: ModelNames,
-> ListMutations for ModelReachingService<I, L, D, C, F, N>
+    F: FrameLookupServicePort,
+    N: ModelNamesServicePort,
+> ListMutationsServicePort for ModelReachingService<I, L, D, C, F, N>
 {
     fn list_mutations(&self, model: &mut ReachModel, source: FlowSource<'_, '_, '_>) {
         let mark = self.instruments.enter(PointName::from(concat!(

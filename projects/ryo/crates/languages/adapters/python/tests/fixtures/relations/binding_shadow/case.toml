@@ -238,3 +238,15 @@ operation = "fill.binding_shadow.key"
 point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.py"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.binding_shadow.key"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

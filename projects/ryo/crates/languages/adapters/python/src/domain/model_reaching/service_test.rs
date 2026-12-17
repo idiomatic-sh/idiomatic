@@ -1,17 +1,14 @@
 //! The `reaching` service's cases: how many names of a parsed source some step binds or unbinds.
-use super::interface::ListMutations as _;
+use super::interface::ListMutationsServicePort;
 use super::types::{FlowSource, ReachModel};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::model_frames::service::ModelFramesService;
-use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::model_reaching::service::ModelReachingService;
-use crate::domain::model_view::interface::SemanticsAccess as _;
+use ryo_language::FileId;
+
 use crate::domain::model_view::types::ModelPart;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::fixtures::model_view;
-use crate::outbound::syntax::fixtures::model_view::ModelFixture;
+use crate::outbound::syntax::fixtures::library as model_view;
+use crate::outbound::syntax::fixtures::library::ModelFixture;
 use ryo_language::Count;
 
 /// The source.
@@ -44,25 +41,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(source: Input) -> Value {
-    let lookups = crate::factory::model_lookups(ModelLexicalService, QuietKit);
+fn subject(service: &impl ListMutationsServicePort, source: Input) -> Value {
     let mut reach = ReachModel::default();
     model_view::viewed(
-        &mut ModelFixture::new(&ryo_language::testing::trees::factory::new(QuietKit)),
+        &mut ModelFixture::new(&ryo_provider_fixtures::trees(QuietKit)),
         source,
-        ryo_language::file_id_from_le_bytes((0_u32).to_le_bytes()),
+        FileId::from(0_u32),
         &mut |view| {
             let tree = view.tree;
             let model = view.semantics(ModelPart::Flow).model;
-            ModelReachingService::new(
-                ModelLexicalService,
-                lookups.definitions.clone(),
-                lookups.declarations.clone(),
-                ModelFramesService::new(QuietKit),
-                ModelNamesService,
-                QuietKit,
-            )
-            .list_mutations(
+            service.list_mutations(
                 &mut reach,
                 FlowSource {
                     names: &model.names,
@@ -77,7 +65,25 @@ fn subject(source: Input) -> Value {
     reach.mutation_count
 }
 
+fn check(service: &impl ListMutationsServicePort) {
+    assert_eq!(subject(service, "x = y\ny = x\n"), Count(2_usize));
+}
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service = {
+        let lookups = crate::fixtures::contracts::model_lookups(
+            crate::fixtures::contracts::scopes(),
+            QuietKit,
+        );
+        crate::domain::model_reaching::factory::new(
+            crate::fixtures::contracts::scopes(),
+            lookups.definitions.clone(),
+            lookups.declarations.clone(),
+            crate::domain::model_frames::factory::new(QuietKit),
+            crate::fixtures::contracts::spelling(),
+            QuietKit,
+        )
+    };
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }

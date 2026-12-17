@@ -2,7 +2,9 @@
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
 use crate::domain::model_names::types::{KeyHasher, NameCode};
 use ruff_python_ast::AnyNodeRef;
-use ryo_language::{Count, EmbeddedMapping, Position};
+use ryo_language::Count;
+use ryo_language::EmbeddedMapping;
+use ryo_language::Position;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::BuildHasherDefault;
 
@@ -257,15 +259,4 @@ pub(crate) struct LexicalModel {
     pub hazards: Vec<NameHazard>,
     /// Where each imported name comes from, in source order.
     pub imports: Vec<ImportOrigin>,
-}
-
-/// The whole-file lexical pass selected at link time.
-#[derive(Clone, Debug)]
-pub(crate) struct LexicalBuilder<I, L, N> {
-    /// Maps parser nodes into scopes, names and lexical context.
-    pub(crate) lexical: L,
-    /// Interns names in the file's table.
-    pub(crate) names: N,
-    /// Kit selected by the provider.
-    pub(crate) instruments: I,
 }

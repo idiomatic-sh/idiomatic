@@ -3,7 +3,8 @@ use crate::domain::brace_grammar::interface::BraceGrammarServicePort;
 use crate::domain::format_syntax::types::FormatInput;
 use crate::domain::raw_format::types::BraceFormatResult;
 use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
 /// The parser selected for decoded Python brace-format strings.
 #[derive(Debug)]

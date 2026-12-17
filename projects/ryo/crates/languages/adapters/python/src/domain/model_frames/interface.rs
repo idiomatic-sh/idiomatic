@@ -4,12 +4,23 @@ use super::types::{FrameAction, FrameState};
 use super::types::{FrameCode, FrameModel, NameAbsence, Reaching};
 use crate::domain::model::types::BindingSchedule;
 use crate::domain::model_lexical::types::NamespaceKey;
-use ryo_language::Position;
+use ryo_language::{Instruments, Position};
 
 /// The `model_frames` concept interface.
-pub(crate) trait ModelFrames: FrameLookup {
+pub(crate) trait ModelFramesServicePort: FrameLookupServicePort {
+    /// Recorder shared by every frame in one traversal.
+    type Recorder: Instruments;
+    /// The operation points belong to the calling worker.
+    fn instruments(&self) -> &Self::Recorder;
+    /// A traversal uses the same control operations from its first phase to its last.
+    type Traversal<'s>: From<(&'s Self, &'s BindingSchedule)> + FrameTraversalServicePort
+    where
+        Self: 's;
     /// Interpret a schedule into the file's open control stack and name events.
-    fn interpret<'s>(&'s self, schedule: &'s BindingSchedule) -> impl FrameTraversal + 's;
+    fn interpret<'s>(
+        &'s self,
+        schedule: &'s BindingSchedule,
+    ) -> impl FrameTraversalServicePort + 's;
 
     /// Forgets the file's frames, keeping the buffers.
     fn clear(&self, model: &mut FrameModel);
@@ -39,14 +50,14 @@ pub(crate) trait ModelFrames: FrameLookup {
 }
 
 /// Traversal of a single schedule, from the first frame to completion.
-pub(crate) trait FrameTraversal {
+pub(crate) trait FrameTraversalServicePort {
     /// Yield the next name action or completion. Return `None` if the schedule requires a missing
     /// phase task, parent frame, current frame or alternative, or ends a phase with open alternatives.
     fn advance(&mut self, model: &mut FrameState) -> Option<FrameAction>;
 }
 
 /// Read-only frame operations required by reaching analysis.
-pub(crate) trait FrameLookup {
+pub(crate) trait FrameLookupServicePort {
     /// What `frame` holds of `key`: its own slot, or the nearest one of the frames it was opened from.
     fn lookup(&self, model: &FrameModel, frame: FrameCode, key: NamespaceKey) -> Option<Reaching>;
 

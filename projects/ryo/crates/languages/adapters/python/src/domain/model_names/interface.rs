@@ -3,10 +3,15 @@
 use super::types::{FactWords, FixedWords, NameCode, NameTable, NameWords};
 use crate::domain::qualification::types::Version;
 
-use ryo_language::{Dictionary, NameText, Symbol};
+use crate::domain::unresolved_names::types::Unresolved;
+use ryo_language::Dictionary;
+use ryo_language::NameText;
+use ryo_language::Symbol;
 
 /// The `model_names` concept interface.
-pub(crate) trait ModelNames: InternNames + FindName {
+pub(crate) trait ModelNamesServicePort:
+    InternNamesServicePort + FindNameServicePort + NameBatchServicePort
+{
     /// The text of the name `code`; none for the code of no name and for the unknown names of a wildcard import.
     #[must_use = "returns a value that should be used by the caller"]
     fn text_of<'a>(&self, table: &'a NameTable, code: NameCode) -> Option<NameText<'a>>;
@@ -21,6 +26,8 @@ pub(crate) trait ModelNames: InternNames + FindName {
 
 /// Resolve a complete vocabulary for a projection in declaration order.
 pub(crate) trait NameBatchServicePort: Clone + Send + Sync + 'static {
+    /// Emit the catalog symbol associated with an unresolved Python construct.
+    fn unknown(&self, reason: Unresolved) -> Symbol;
     /// The word of `text` among the file's words.
     fn word(&self, words: &mut Dictionary, text: NameText<'_>) -> Symbol;
 
@@ -57,13 +64,13 @@ pub(crate) trait NameBatchServicePort: Clone + Send + Sync + 'static {
 }
 
 /// Intern the spellings observed during one pass over a file.
-pub(crate) trait InternNames {
+pub(crate) trait InternNamesServicePort {
     /// The code of `text`, added to the table when the file has not named it yet.
     fn intern(&self, table: &mut NameTable, text: NameText<'_>) -> NameCode;
 }
 
 /// Find an existing spelling without growing the file’s name table.
-pub(crate) trait FindName {
+pub(crate) trait FindNameServicePort {
     /// The code `text` has in the table, when it is a name of the file.
     #[must_use = "returns a value that should be used by the caller"]
     fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode>;

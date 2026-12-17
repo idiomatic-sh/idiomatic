@@ -1,14 +1,13 @@
 //! The `name_facts` service's cases: the names the nodes of a source write.
-use super::interface::{NameFacts as _, WriteNameFacts as _};
-use super::service::{CallArgumentWriter, NameFactsService};
+use super::interface::NameFactsServicePort;
+
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::interface::NodeServicePort as _;
-use crate::domain::node::service::NodeService;
 use crate::domain::node::types::Numbered;
+use crate::fixtures as syntax_files;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::syntax_files;
 use ruff_python_ast::{AnyNodeRef, ArgOrKeyword};
 
 /// A source.
@@ -43,16 +42,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(source: Input) -> &'static str {
+fn subject(writer: &impl NameFactsServicePort, source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
-    let writer = CallArgumentWriter::new(
-        crate::fixtures::contracts::spelling(),
-        NodeService,
-        QuietKit,
-    );
     syntax_files::with_file(source, &mut |file| {
         let mut names = TextBuffer::default();
-        for Numbered { id, node } in NodeService.typed_nodes(file) {
+        for Numbered { id, node } in crate::fixtures::contracts::nodes().typed_nodes(file) {
             if let Some(found) = writer.imported(file, id, &mut names) {
                 let binding = found.binding.map_or("*", |name| <&str>::from(name));
                 shown.push(format!("{binding}={}", <&str>::from(found.target)));
@@ -67,7 +61,7 @@ fn subject(source: Input) -> &'static str {
             }
             if let AnyNodeRef::StmtClassDef(class) = node {
                 for expression in class.arguments.iter().flat_map(|arguments| &arguments.args) {
-                    match NameFactsService.base(expression, &mut names) {
+                    match writer.base(expression, &mut names) {
                         Some(reason) => shown.push(format!("base {reason:?}")),
                         None => shown.push(format!("base {}", names.0)),
                     }
@@ -81,7 +75,7 @@ fn subject(source: Input) -> &'static str {
                     };
                     shown.push(format!(
                         "passes {}",
-                        NameFactsService
+                        writer
                             .passed(expression)
                             .map_or("-", |name| <&str>::from(name))
                     ));
@@ -95,7 +89,16 @@ fn subject(source: Input) -> &'static str {
     Box::leak(shown.join("|").into_boxed_str())
 }
 
+fn check(service: impl NameFactsServicePort) -> impl Fn(Input) -> Result<Value, Failure> {
+    move |input| Ok(subject(&service, input))
+}
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let writer = super::factory::new(
+        crate::fixtures::contracts::spelling(),
+        crate::fixtures::contracts::nodes(),
+        QuietKit,
+    );
+    let subject = check(writer);
+    cases::run(CASES, Word::Succeeds, subject);
 }

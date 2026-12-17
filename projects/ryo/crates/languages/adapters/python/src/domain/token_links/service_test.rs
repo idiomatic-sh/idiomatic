@@ -1,11 +1,13 @@
 //! The `token_links` service's cases: the name each kind of link is stated by.
 use super::interface::TokenLinksServicePort;
-use super::types::{LinkKind, Pairing, TokenAt, TokenLink};
+use super::interface::TokenScanServicePort as _;
+use super::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{NameText, Position};
+use ryo_language::NameText;
+use ryo_language::Position;
 
 /// Every kind, in order.
 type Input = ();
@@ -37,8 +39,8 @@ fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-/// Delimiters pair in source order, and a later bad stream discards the stack.
-fn check(service: &impl TokenLinksServicePort) {
+/// Each structural edge has a distinct public label.
+fn check_labels(service: &impl TokenLinksServicePort) {
     assert_eq!(
         service.link_kind(LinkKind::Next),
         NameText::from("next-token")
@@ -51,6 +53,14 @@ fn check(service: &impl TokenLinksServicePort) {
         service.link_kind(LinkKind::Enclosing),
         NameText::from("enclosing-delimiter")
     );
+}
+
+/// Delimiters pair in source order, and a later bad stream discards the stack.
+fn check<S>(service: &S)
+where
+    S: TokenLinksServicePort,
+{
+    check_labels(service);
     let left = Position::from(3);
     let name = Position::from(4);
     let right = Position::from(5);
@@ -68,10 +78,14 @@ fn check(service: &impl TokenLinksServicePort) {
             token: Token::Rpar,
         },
     ];
-    let mut stack = Vec::new();
+    // Admission must discard an opener left by a previous file.
+    let mut stack = vec![Opener {
+        token: Token::Lsqb,
+        at: Position::from(1),
+    }];
     let mut links = Vec::new();
     assert_eq!(
-        service.scan(tokens.into_iter(), &mut stack, &mut |link| links.push(link)),
+        S::Scan::from((service, &mut |link| links.push(link))).scan(tokens.into_iter(), &mut stack),
         Pairing::Whole
     );
     assert_eq!(
@@ -101,10 +115,47 @@ fn check(service: &impl TokenLinksServicePort) {
     );
     links.clear();
     assert_eq!(
-        service.scan(tokens.into_iter().take(1), &mut stack, &mut |link| links
-            .push(link)),
+        S::Scan::from((service, &mut |link| links.push(link)))
+            .scan(tokens.into_iter().take(1), &mut stack),
         Pairing::Lost
     );
     assert_eq!(links, Vec::<TokenLink>::new());
-    assert_eq!(stack, Vec::<super::types::Opener>::new());
+    assert_eq!(stack, Vec::<Opener>::new());
+
+    // A different destination sees only its own stream, even with reused stack storage.
+    let after = Position::from(6);
+    let broken = [
+        TokenAt {
+            id: left,
+            token: Token::Lpar,
+        },
+        TokenAt {
+            id: name,
+            token: Token::Errortoken,
+        },
+        TokenAt {
+            id: right,
+            token: Token::Name,
+        },
+        TokenAt {
+            id: after,
+            token: Token::Name,
+        },
+    ];
+    let mut recovered = Vec::new();
+    assert_eq!(
+        S::Scan::from((service, &mut |link| recovered.push(link)))
+            .scan(broken.into_iter(), &mut stack),
+        Pairing::Lost
+    );
+    assert_eq!(
+        recovered,
+        [TokenLink {
+            source: right,
+            target: after,
+            kind: LinkKind::Next
+        }]
+    );
+    assert_eq!(links, Vec::<TokenLink>::new());
+    assert_eq!(stack, Vec::<Opener>::new());
 }

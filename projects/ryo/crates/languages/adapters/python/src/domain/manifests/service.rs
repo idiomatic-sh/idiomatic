@@ -1,6 +1,8 @@
 //! The `manifests` service: the implementation of the concept's interface, with no IO and no ports.
 use super::interface::{LinksDemand, ManifestsServicePort};
-use ryo_language::{Instruments, PointName, Relation};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Relation;
 
 /// The `manifests` concept's implementation.
 #[derive(Clone, Debug)]

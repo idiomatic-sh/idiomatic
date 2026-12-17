@@ -1,18 +1,24 @@
 //! The `model_lexical` pass records each node's class, evaluation scope, names and import hazards.
 //! It visits in tree order, so parents and preceding siblings are available when a node opens.
 use super::constants::{MODULE, WILDCARD};
-use super::interface::{BuildLexical, ModelLexical};
+use super::interface::{BuildLexicalServicePort, ModelLexicalServicePort};
 use super::types::{
-    AnnotationMark, ImportLevel, ImportOrigin, ImportRename, LexicalBuilder, LexicalModel,
-    NameHazard, NameUse, NodeClass, ScopeForm, SyntaxForm, TypedTree,
+    AnnotationMark, ImportLevel, ImportOrigin, ImportRename, LexicalModel, NameHazard, NameUse,
+    NodeClass, ScopeForm, SyntaxForm, TypedTree,
 };
 use crate::domain::model_names::constants::NO_NAME;
-use crate::domain::model_names::interface::InternNames;
+use crate::domain::model_names::interface::InternNamesServicePort;
 use crate::domain::model_names::types::{NameCode, NameSlot, NameTable};
 use crate::domain::syntax::constants::DOT;
 use ruff_python_ast::{AnyNodeRef, Expr, ExprContext, HasNodeIndex as _, NodeKind};
 use ruff_text_size::Ranged as _;
-use ryo_language::{ByteSpan, Count, Instruments, NameText, Offset, PointName, Position};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// What the parser's node is to the name rules.
 fn class_of(node: AnyNodeRef<'_>) -> NodeClass {
@@ -115,14 +121,22 @@ fn annotation_of(parent: AnyNodeRef<'_>, child: AnyNodeRef<'_>) -> AnnotationMar
 }
 
 /// The `model_lexical` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelLexicalService;
-
-impl ModelLexicalService {
+#[derive(Clone, Debug)]
+pub(super) struct ModelLexicalService<I, N> {
+    /// Selected spelling index.
+    names: N,
+    /// Recorder shared by all passes.
+    instruments: I,
+}
+impl<I: Instruments, N: InternNamesServicePort> ModelLexicalService<I, N> {
+    /// Bind spelling and measurement for one worker.
+    pub(super) const fn new(names: N, instruments: I) -> Self {
+        Self { names, instruments }
+    }
     /// The scope a child of the scope node `parent` is evaluated in: the scope itself for what runs inside it (a definition's body
     /// and type parameters, a lambda's expressions), the scope around it for the rest.
     fn evaluated(
-        self,
+        &self,
         model: &LexicalModel,
         parent: Position,
         parent_class: NodeClass,
@@ -147,7 +161,7 @@ impl ModelLexicalService {
     /// comprehension. Read as `child` opens: the owner's children before `clause` are closed, so their subtree ends are final,
     /// and `clause` is itself a comprehension, so the search ends there at the latest.
     fn first_iterable(
-        self,
+        &self,
         model: &LexicalModel,
         nodes: &[AnyNodeRef<'_>],
         parents: &[Position],
@@ -181,7 +195,7 @@ impl ModelLexicalService {
     }
     /// Reads the node `at` into the model: its name, what it does with it, the annotations it holds, and whether it may define a name.
     fn read(
-        self,
+        &self,
         model: &mut LexicalModel,
         nodes: &[AnyNodeRef<'_>],
         at: Position,
@@ -248,9 +262,9 @@ impl ModelLexicalService {
         }
     }
 }
-impl ModelLexical for ModelLexicalService {
-    type Builder<I: Instruments, N: InternNames> = LexicalBuilder<I, Self, N>;
-
+impl<I: Instruments, N: InternNamesServicePort> ModelLexicalServicePort
+    for ModelLexicalService<I, N>
+{
     fn index_of(&self, at: Position) -> Count {
         Count::from(usize::try_from(u32::from(at)).unwrap_or(usize::MAX))
     }
@@ -447,7 +461,9 @@ impl ModelLexical for ModelLexicalService {
     }
 }
 
-impl<I: Instruments, L: ModelLexical, N: InternNames> BuildLexical for LexicalBuilder<I, L, N> {
+impl<I: Instruments, N: InternNamesServicePort> BuildLexicalServicePort
+    for ModelLexicalService<I, N>
+{
     fn build(&self, model: &mut LexicalModel, names: &mut NameTable, tree: TypedTree<'_, '_>) {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
@@ -471,19 +487,18 @@ impl<I: Instruments, L: ModelLexical, N: InternNames> BuildLexical for LexicalBu
             let origin = if let AnyNodeRef::Alias(alias) = node {
                 let written = alias.name.as_str();
                 let head = written.split(DOT).next().unwrap_or_default();
-                let parent = self.lexical.parent_of(tree, at);
-                let (level, module) = if let Some(AnyNodeRef::StmtImportFrom(from)) =
-                    self.lexical.node_at(tree, parent)
-                {
-                    (
-                        Some(ImportLevel(from.level)),
-                        from.module.as_ref().map_or(NO_NAME, |module| {
-                            self.names.intern(names, NameText::from(module.as_str()))
-                        }),
-                    )
-                } else {
-                    (None, NO_NAME)
-                };
+                let parent = self.parent_of(tree, at);
+                let (level, module) =
+                    if let Some(AnyNodeRef::StmtImportFrom(from)) = self.node_at(tree, parent) {
+                        (
+                            Some(ImportLevel(from.level)),
+                            from.module.as_ref().map_or(NO_NAME, |module| {
+                                self.names.intern(names, NameText::from(module.as_str()))
+                            }),
+                        )
+                    } else {
+                        (None, NO_NAME)
+                    };
                 Some(ImportOrigin {
                     at,
                     level,
@@ -499,7 +514,7 @@ impl<I: Instruments, L: ModelLexical, N: InternNames> BuildLexical for LexicalBu
             } else {
                 None
             };
-            self.lexical.opened(model, tree, at, name, origin);
+            self.opened(model, tree, at, name, origin);
         }
         self.instruments.leave(mark, &[]);
     }

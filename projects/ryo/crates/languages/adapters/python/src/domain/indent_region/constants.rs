@@ -1,6 +1,9 @@
 //! Schema declaration for Python's named `indent-region` file relation.
 
-use ryo_language::{CellKind, FileColumn, FileRelation, NameRef};
+use ryo_language::CellKind;
+use ryo_language::NameRef;
+use ryo_language::connection::types::FileColumn;
+use ryo_language::connection::types::FileRelation;
 
 /// Query name of Python's lexical indentation-region relation.
 pub(crate) const RELATION_NAME: NameRef<'static> = NameRef::literal("indent-region");

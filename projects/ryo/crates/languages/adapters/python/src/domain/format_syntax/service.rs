@@ -5,7 +5,8 @@ use super::constants::{
     PERCENT_STRING, PERCENT_UNAVAILABLE, PERCENT_UNKNOWN_INPUT, POSITIONAL, STAR_QUANTITY,
     UNMATCHED_KEY_PARENTHESES, UNSUPPORTED_FORMAT_CHARACTER, WIDTH_OR_PRECISION_TOO_LARGE,
 };
-use super::interface::FormatSyntaxServicePort;
+use super::interface::{FormatSyntaxProjectionServicePort, FormatSyntaxServicePort};
+use super::types::FormatSyntaxInputs;
 use super::types::{
     ArgumentSelection, DynamicInput, ErrorParts, FlagSpelling, FormatArgument, FormatErrorKind,
     FormatFlag, FormatFlags, FormatParseResult, FormatProperty, FormatQuantityMode, FormatSummary,
@@ -15,10 +16,18 @@ use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::SyntaxFile;
-use ryo_language::{
-    Dictionary, Flag, FormatFieldRow, FormatParseRow, Instruments, Integer, Missing, NameText,
-    PointName, ReportText, Rows, SyntaxCompleteness,
-};
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::FormatFieldRow;
+use ryo_language::FormatParseRow;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::Missing;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::ReportText;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::author::types::SyntaxCompleteness;
 use std::ops::AddAssign;
 
 /// Returns the parse summary and its stable outcome label.
@@ -156,39 +165,67 @@ fn read_whole(file: &SyntaxFile<'_>) -> SyntaxCompleteness {
 }
 
 /// Write rows with the syntax reader and recorder selected for this worker.
-pub(super) struct FormatSyntaxService<I, N, Voc> {
-    /// Worker-selected spelling operations.
-    spelling: Voc,
-    /// Worker recorder.
+pub(super) struct FormatSyntaxService<I, Source, Out = ()> {
+    /// Provider recorder.
     instruments: I,
-    /// Syntax reader selected at composition.
-    nodes: N,
+    /// Dependencies of the worker or a reference to that worker for one request.
+    grammar: Source,
+    /// Row destination for one request.
+    rows: Out,
 }
 
-impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort> FormatSyntaxService<I, N, Voc> {
+impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort>
+    FormatSyntaxService<I, FormatSyntaxInputs<N, Voc>>
+{
     /// Bind the node reader and recorder for this worker.
     pub(super) const fn new(spelling: Voc, nodes: N, instruments: I) -> Self {
         Self {
-            spelling,
             instruments,
-            nodes,
+            grammar: FormatSyntaxInputs { spelling, nodes },
+            rows: (),
         }
     }
 }
 
 impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort> FormatSyntaxServicePort
-    for FormatSyntaxService<I, N, Voc>
+    for FormatSyntaxService<I, FormatSyntaxInputs<N, Voc>>
 {
     type Nodes = N;
 
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.instruments
+    }
+    type Projection<'a, Out>
+        = FormatSyntaxService<&'a I, &'a Self, &'a mut Out>
+    where
+        Self: 'a,
+        Out: 'a;
+}
+impl<'a, Out, I: Instruments, Worker: FormatSyntaxServicePort<Recorder = I>>
+    From<(&'a Worker, &'a mut Out)> for FormatSyntaxService<&'a I, &'a Worker, &'a mut Out>
+{
+    fn from((grammar, rows): (&'a Worker, &'a mut Out)) -> Self {
+        Self {
+            grammar,
+            rows,
+            instruments: grammar.instruments(),
+        }
+    }
+}
+impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort, Out>
+    FormatSyntaxProjectionServicePort<Out>
+    for FormatSyntaxService<&I, &FormatSyntaxService<I, FormatSyntaxInputs<N, Voc>>, &mut Out>
+{
     fn parse_rows(
-        &self,
+        &mut self,
         syntax: &SyntaxFile<'_>,
         outcomes: impl Iterator<Item = PercentOutcome>,
         words: &mut Dictionary,
         memo: &mut FixedWords,
-        rows: &mut impl Rows<FormatParseRow>,
-    ) {
+    ) where
+        Out: Rows<FormatParseRow>,
+    {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -207,19 +244,33 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort> FormatSyntax
             if matches!(parsed, Some(FormatParseResult::Unavailable)) {
                 whole = SyntaxCompleteness::Incomplete;
             }
-            rows.write(FormatParseRow {
-                id: self.nodes.node_cell(syntax, id),
-                dialect: self
-                    .spelling
-                    .fixed_word(words, memo, NameText::from(PERCENT_STRING)),
-                representation: self.spelling.fixed_word(
+            self.rows.write(FormatParseRow {
+                id: self.grammar.grammar.nodes.node_cell(syntax, id),
+                dialect: self.grammar.grammar.spelling.fixed_word(
+                    words,
+                    memo,
+                    NameText::from(PERCENT_STRING),
+                ),
+                representation: self.grammar.grammar.spelling.fixed_word(
                     words,
                     memo,
                     NameText::from(DECODED_PERCENT_STRING),
                 ),
-                outcome: self.spelling.fixed_word(words, memo, summary.outcome),
-                error_category: self.spelling.fixed_word(words, memo, error.category),
-                error_character: self.spelling.word(words, NameText::from(character)),
+                outcome: self
+                    .grammar
+                    .grammar
+                    .spelling
+                    .fixed_word(words, memo, summary.outcome),
+                error_category: self.grammar.grammar.spelling.fixed_word(
+                    words,
+                    memo,
+                    error.category,
+                ),
+                error_character: self
+                    .grammar
+                    .grammar
+                    .spelling
+                    .word(words, NameText::from(character)),
                 error_index: error.index,
                 positional_consumption: Integer::from(
                     i64::try_from(summary.summary.positional_consumption.0).unwrap_or(i64::MAX),
@@ -228,22 +279,24 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort> FormatSyntax
                 dynamic_width: Flag::from(summary.summary.dynamic_width),
                 dynamic_precision: Flag::from(summary.summary.dynamic_precision),
                 file: syntax.file,
-                span: self.nodes.span_at(syntax, id),
+                span: self.grammar.grammar.nodes.span_at(syntax, id),
             });
         }
         if whole == SyntaxCompleteness::Incomplete {
-            rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
+            self.rows
+                .partial(ReportText::from(INCOMPLETE), Missing::Any);
         }
         self.instruments.leave(mark, &[]);
     }
     fn field_rows(
-        &self,
+        &mut self,
         syntax: &SyntaxFile<'_>,
         outcomes: impl Iterator<Item = PercentOutcome>,
         words: &mut Dictionary,
         memo: &mut FixedWords,
-        rows: &mut impl Rows<FormatFieldRow>,
-    ) {
+    ) where
+        Out: Rows<FormatFieldRow>,
+    {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -262,27 +315,38 @@ impl<Voc: NameBatchServicePort, I: Instruments, N: NodeServicePort> FormatSyntax
                 let mut buffer = [0_u8; 4];
                 let selection = ArgumentSelection::from(&field.argument);
                 let conversion = &*field.conversion.0.encode_utf8(&mut buffer);
-                rows.write(FormatFieldRow {
-                    id: self.nodes.node_cell(syntax, id),
+                self.rows.write(FormatFieldRow {
+                    id: self.grammar.grammar.nodes.node_cell(syntax, id),
                     ordinal: Integer::from(i64::try_from(field.ordinal.0).unwrap_or(i64::MAX)),
-                    argument_kind: self.spelling.fixed_word(words, memo, selection.kind),
-                    mapping_key: self.spelling.word(words, selection.key),
-                    conversion: self.spelling.word(words, NameText::from(conversion)),
-                    width_mode: self
+                    argument_kind: self.grammar.grammar.spelling.fixed_word(
+                        words,
+                        memo,
+                        selection.kind,
+                    ),
+                    mapping_key: self.grammar.grammar.spelling.word(words, selection.key),
+                    conversion: self
+                        .grammar
+                        .grammar
                         .spelling
-                        .fixed_word(words, memo, NameText::from(field.width)),
-                    precision_mode: self.spelling.fixed_word(
+                        .word(words, NameText::from(conversion)),
+                    width_mode: self.grammar.grammar.spelling.fixed_word(
+                        words,
+                        memo,
+                        NameText::from(field.width),
+                    ),
+                    precision_mode: self.grammar.grammar.spelling.fixed_word(
                         words,
                         memo,
                         NameText::from(field.precision),
                     ),
                     file: syntax.file,
-                    span: self.nodes.span_at(syntax, id),
+                    span: self.grammar.grammar.nodes.span_at(syntax, id),
                 });
             }
         }
         if whole == SyntaxCompleteness::Incomplete {
-            rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
+            self.rows
+                .partial(ReportText::from(INCOMPLETE), Missing::Any);
         }
         self.instruments.leave(mark, &[]);
     }
