@@ -1,13 +1,13 @@
 //! `StoredReadServicePort`, `TableColumnsServicePort`, `TableReadServicePort` and `Iterator` implementations for `WorkerReader` and `WorkerPieces`.
 use super::interface::WorkerReaderServicePort;
 use super::types::{PiecesCursor, ReaderSource, WorkerPieces};
-use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
-use crate::tables::concepts::packed_population::interface::PackedPopulationServicePort as _;
+use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
+use crate::tables::concepts::packed_population::interface::PackedPopulationServicePort;
 use crate::tables::concepts::packed_population::types::{PieceSelection, Population};
 use crate::tables::concepts::packed_words::types::PackedCell;
 use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
 use crate::tables::concepts::worker_column::types::{ColumnCursor, NodeWord};
-use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
+use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::concepts::worker_table::types::TableView;
 use crate::tables::concepts::worker_table::types::{
@@ -105,13 +105,13 @@ impl<'t, C: WorkerTableServicePort, R> WorkerPieces<'t, C, R> {
             TableStorage::Population(pop) => {
                 let selection = inner
                     .context
-                    .population()
+                    .population
                     .matching_piece_indices(pop, column, key);
                 Self::from_cursor(PiecesCursor::Population {
                     population: pop,
                     selection,
                     index: Count::from(0),
-                    rooms: inner.context.rooms(),
+                    rooms: &inner.context.rooms,
                     _pool: PhantomData,
                 })
             }
@@ -253,15 +253,14 @@ impl<C: WorkerTableServicePort> TableReadServicePort for WorkerReader<'_, C> {
                 rooms.leave_matches(start, RowCount::from(into.len()));
             }
             ReaderSource::Table(inner) => {
-                let start = inner.context.rooms().enter(StorePoint::ReaderMatching);
+                let start = inner.context.rooms.enter(StorePoint::ReaderMatching);
                 match &inner.storage {
                     TableStorage::Population(pop)
-                        if inner.context.population().reach(pop, column)
-                            == KeyReach::FilePieces =>
+                        if inner.context.population.reach(pop, column) == KeyReach::FilePieces =>
                     {
                         inner
                             .context
-                            .population()
+                            .population
                             .matching_rows(pop, column, key, into);
                     }
                     TableStorage::Owned(_)
@@ -273,7 +272,7 @@ impl<C: WorkerTableServicePort> TableReadServicePort for WorkerReader<'_, C> {
                 }
                 inner
                     .context
-                    .rooms()
+                    .rooms
                     .leave_matches(start, RowCount::from(into.len()));
             }
         }
@@ -295,12 +294,12 @@ impl<C: WorkerTableServicePort> TableReadServicePort for WorkerReader<'_, C> {
         let selected = match self.source() {
             ReaderSource::Table(inner) => match &inner.storage {
                 TableStorage::Population(pop)
-                    if inner.context.population().reach(pop, column) == KeyReach::FilePieces =>
+                    if inner.context.population.reach(pop, column) == KeyReach::FilePieces =>
                 {
                     Some(
                         inner
                             .context
-                            .population()
+                            .population
                             .find_in_population(pop, column, key),
                     )
                 }
@@ -426,7 +425,13 @@ where
         Self::Pieces::for_table(table, column, key)
     }
 }
-impl<C: WorkerTableServicePort> WorkerTableInner<C> {
+impl<P, R, X, L, A> WorkerTableInner<P, R, X, L, A>
+where
+    R: WorkerRoomServicePort,
+    X: KeptIndexesServicePort,
+    L: WorkerColumnServicePort,
+    A: PackedPopulationServicePort,
+{
     /// Reads one cell from this table backing.
     #[inline]
     fn cell_at(&self, row: RowNumber, column: ColumnNumber) -> CellWord {
@@ -448,7 +453,7 @@ impl<C: WorkerTableServicePort> WorkerTableInner<C> {
                     .as_ref()
                     .get(col_idx)
                     .map_or(CellKind::Number, |decl| decl.kind);
-                self.context.columns().lent_cell(
+                self.context.columns.lent_cell(
                     &filled.cache,
                     column,
                     row,
@@ -477,13 +482,11 @@ impl<C: WorkerTableServicePort> WorkerTableInner<C> {
                             NULL_WORD
                         }
                     }
-                    pieces => <C::Columns as WorkerColumnServicePort>::Cursor::from(
-                        ColumnCursor::Population {
-                            pieces,
-                            offsets: self.context.population().piece_offsets(pop),
-                            column,
-                        },
-                    )
+                    pieces => L::Cursor::from(ColumnCursor::Population {
+                        pieces,
+                        offsets: self.context.population.piece_offsets(pop),
+                        column,
+                    })
                     .at(row),
                 }
             }
@@ -491,32 +494,25 @@ impl<C: WorkerTableServicePort> WorkerTableInner<C> {
     }
 
     /// Opens a `ColumnReader` cursor for `column` on this table backing.
-    fn column_at(
-        &self,
-        column: ColumnNumber,
-    ) -> <C::Columns as WorkerColumnServicePort>::Cursor<'_> {
+    fn column_at(&self, column: ColumnNumber) -> L::Cursor<'_> {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         match &self.storage {
-            TableStorage::Owned(owned) => owned.columns.get(col_idx).map_or(
-                <C::Columns as WorkerColumnServicePort>::Cursor::from(ColumnCursor::Empty),
-                |col| {
-                    <C::Columns as WorkerColumnServicePort>::Cursor::from(ColumnCursor::Owned(
-                        col.as_slice(),
-                    ))
-                },
-            ),
+            TableStorage::Owned(owned) => owned
+                .columns
+                .get(col_idx)
+                .map_or(L::Cursor::from(ColumnCursor::Empty), |col| {
+                    L::Cursor::from(ColumnCursor::Owned(col.as_slice()))
+                }),
             TableStorage::Filled(filled) => {
                 let Some(col) = filled.columns.get(col_idx) else {
-                    return <C::Columns as WorkerColumnServicePort>::Cursor::from(
-                        ColumnCursor::Empty,
-                    );
+                    return L::Cursor::from(ColumnCursor::Empty);
                 };
                 let kind = filled
                     .shape
                     .as_ref()
                     .get(col_idx)
                     .map_or(CellKind::Number, |decl| decl.kind);
-                self.context.columns().lent_column(
+                self.context.columns.lent_column(
                     &filled.cache,
                     column,
                     col,
@@ -526,39 +522,29 @@ impl<C: WorkerTableServicePort> WorkerTableInner<C> {
             }
             TableStorage::Population(pop) => {
                 if let Some(full) = pop.materialized.get() {
-                    return full.columns.get(col_idx).map_or(
-                        <C::Columns as WorkerColumnServicePort>::Cursor::from(ColumnCursor::Empty),
-                        |col| {
-                            <C::Columns as WorkerColumnServicePort>::Cursor::from(
-                                ColumnCursor::Owned(col.as_slice()),
-                            )
-                        },
-                    );
+                    return full
+                        .columns
+                        .get(col_idx)
+                        .map_or(L::Cursor::from(ColumnCursor::Empty), |col| {
+                            L::Cursor::from(ColumnCursor::Owned(col.as_slice()))
+                        });
                 }
                 if col_idx >= pop.shape.as_ref().len() {
-                    return <C::Columns as WorkerColumnServicePort>::Cursor::from(
-                        ColumnCursor::Empty,
-                    );
+                    return L::Cursor::from(ColumnCursor::Empty);
                 }
                 match pop.pieces.as_slice() {
-                    [] => {
-                        <C::Columns as WorkerColumnServicePort>::Cursor::from(ColumnCursor::Empty)
-                    }
-                    [only] => only.columns.get(col_idx).map_or(
-                        <C::Columns as WorkerColumnServicePort>::Cursor::from(ColumnCursor::Empty),
-                        |stored| {
-                            <C::Columns as WorkerColumnServicePort>::Cursor::from(
-                                ColumnCursor::Packed(&stored.words, only.rows),
-                            )
-                        },
-                    ),
-                    pieces => <C::Columns as WorkerColumnServicePort>::Cursor::from(
-                        ColumnCursor::Population {
-                            pieces,
-                            offsets: self.context.population().piece_offsets(pop),
-                            column,
-                        },
-                    ),
+                    [] => L::Cursor::from(ColumnCursor::Empty),
+                    [only] => only
+                        .columns
+                        .get(col_idx)
+                        .map_or(L::Cursor::from(ColumnCursor::Empty), |stored| {
+                            L::Cursor::from(ColumnCursor::Packed(&stored.words, only.rows))
+                        }),
+                    pieces => L::Cursor::from(ColumnCursor::Population {
+                        pieces,
+                        offsets: self.context.population.piece_offsets(pop),
+                        column,
+                    }),
                 }
             }
         }
@@ -576,18 +562,14 @@ impl<C: WorkerTableServicePort> WorkerTableInner<C> {
             return MatchedRows(&[]);
         };
         let rows = usize::from(owned.rows);
-        let Ok(index) = self
-            .context
-            .indexes()
-            .get_or_build(&owned.indexes, column, {
-                col.iter()
-                    .take(rows)
-                    .map(|&word| IndexKey::from(u64::from(word)))
-            })
-        else {
+        let Ok(index) = self.context.indexes.get_or_build(&owned.indexes, column, {
+            col.iter()
+                .take(rows)
+                .map(|&word| IndexKey::from(u64::from(word)))
+        }) else {
             return MatchedRows(&[]);
         };
-        self.context.indexes().rows_for(index, key)
+        self.context.indexes.rows_for(index, key)
     }
 
     /// Looks up `key` in a filled table's lazily-built column index (one-pass exact-size key iterator).
@@ -607,7 +589,7 @@ impl<C: WorkerTableServicePort> WorkerTableInner<C> {
             .get(col_idx)
             .map_or(CellKind::Number, |decl| decl.kind);
         let rows = usize::from(filled.rows);
-        let indexes = &self.context.indexes();
+        let indexes = &self.context.indexes;
         let index = if let Some(cached) = filled.cache.cells.get(col_idx).and_then(OnceCell::get) {
             indexes.get_or_build(&filled.indexes, column, {
                 cached
@@ -645,7 +627,7 @@ impl<C: WorkerTableServicePort> WorkerTableInner<C> {
             }
         };
         index.map_or(MatchedRows(&[]), |built| {
-            self.context.indexes().rows_for(built, key)
+            self.context.indexes.rows_for(built, key)
         })
     }
 
@@ -657,20 +639,20 @@ impl<C: WorkerTableServicePort> WorkerTableInner<C> {
         key: CellWord,
     ) -> MatchedRows<'a> {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let full = self.context.population().materialize(pop);
+        let full = self.context.population.materialize(pop);
         let Some(col) = full.columns.get(col_idx) else {
             return MatchedRows(&[]);
         };
         let row_len = usize::from(full.rows);
         self.context
-            .indexes()
+            .indexes
             .get_or_build(&full.indexes, column, {
                 col.iter()
                     .take(row_len)
                     .map(|&word| IndexKey::from(u64::from(word)))
             })
             .map_or(MatchedRows(&[]), |index| {
-                self.context.indexes().rows_for(index, key)
+                self.context.indexes.rows_for(index, key)
             })
     }
 }

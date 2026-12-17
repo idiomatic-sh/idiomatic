@@ -3,15 +3,18 @@ use super::concepts;
 use super::concepts::answer_rows::interface::AnswerRowsServicePort;
 use super::concepts::distinct::interface::DistinctServicePort;
 use super::concepts::kept_indexes::interface::KeptIndexesServicePort;
+use super::concepts::packed_population::interface::PackedPopulationServicePort;
 use super::concepts::packed_table::interface::PackedTableServicePort;
 use super::concepts::packed_table::types::PackedTable;
 use super::concepts::packed_words::interface::PackedWordsServicePort;
 use super::concepts::prepared_shape::interface::PreparedShapeServicePort;
 use super::concepts::prepared_shape::types::PreparedShape;
 use super::concepts::store::interface::{ColumnStorage, Operations};
+use super::concepts::worker_column::interface::WorkerColumnServicePort;
 use super::concepts::worker_reader::interface::WorkerReaderServicePort;
-use super::concepts::worker_room::types::WorkerRoom;
-use super::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use super::concepts::worker_room::interface::WorkerRoomServicePort;
+use super::concepts::worker_table::interface::WorkerTableServicePort;
+use super::concepts::worker_table::types::WorkerTable;
 use super::concepts::worker_writer::interface::WorkerWriterServicePort;
 use super::concepts::{kept_indexes, packed_population, worker_column, worker_room, worker_table};
 use super::types::StorePoint;
@@ -77,20 +80,20 @@ pub(crate) fn indexes() -> impl KeptIndexesServicePort {
 }
 pub(crate) fn context(
     pool: impl ColumnPoolServicePort,
-    room: Rc<WorkerRoom>,
 ) -> Rc<impl WorkerTableServicePort<Kit = Off>> {
-    context_with_instruments(pool, room, Off)
+    let rooms = Rc::new(worker_room::factory::new(Off));
+    context_with_instruments(pool, rooms, Off)
 }
 /// Supply the same recording kit to the worker and its row lifecycle observer.
-pub(crate) fn context_with_instruments<I>(
+pub(crate) fn context_with_instruments<I, R>(
     pool: impl ColumnPoolServicePort,
-    room: Rc<WorkerRoom>,
+    rooms: Rc<R>,
     kit: I,
 ) -> Rc<impl WorkerTableServicePort<Kit = I>>
 where
     I: Instruments,
+    R: WorkerRoomServicePort<Start = I::Start>,
 {
-    let rooms = Rc::new(worker_room::factory::new(room, kit.clone()));
     let indexes = Rc::new(indexes());
     let populations =
         packed_population::factory::new(Rc::clone(&rooms), Rc::clone(&indexes), kit.clone());
@@ -110,7 +113,16 @@ pub(crate) fn stores(
     Store = impl WorkerTablesServicePort<
         Packed = PackedTable,
         Prepared = PreparedShape,
-        Table = impl Clone + Deref<Target = WorkerTable<impl WorkerTableServicePort>>,
+        Table = impl Clone
+                + Deref<
+            Target = WorkerTable<
+                impl ColumnPoolServicePort,
+                impl WorkerRoomServicePort,
+                impl KeptIndexesServicePort,
+                impl WorkerColumnServicePort,
+                impl PackedPopulationServicePort,
+            >,
+        >,
     >,
 > + Clone
 + Send {
@@ -240,13 +252,13 @@ where
     }
 }
 /// Bind the column codec and receiver to this worker's room and share.
-pub(crate) fn column_storage<H>(
-    room: Rc<WorkerRoom>,
-    probe: &SpanProbe,
+pub(crate) fn column_storage<R, H>(
+    rooms: Rc<R>,
     share: H,
 ) -> ColumnStorage<impl PackedWordsServicePort, impl PackedTableServicePort, impl TableServicePort, H>
+where
+    R: WorkerRoomServicePort,
 {
-    let rooms = Rc::new(worker_room::factory::new(room, probe.clone()));
     ColumnStorage {
         encoder: concepts::packed_words::factory::new(Off),
         receiver: concepts::packed_table::factory::new(

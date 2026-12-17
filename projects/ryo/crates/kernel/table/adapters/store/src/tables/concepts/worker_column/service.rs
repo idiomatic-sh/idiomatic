@@ -1,18 +1,20 @@
 //! `ColumnReadServicePort` implementation and `ColumnService` lent-column translation.
 use super::interface::WorkerColumnServicePort;
 use super::types::WordTranslation;
-use super::types::{ColumnCache, ColumnCursor, NodeWord, ReadAsks};
+use super::types::{CacheId, ColumnCache, ColumnCursor, NodeWord, ReadAsks};
 use crate::tables::concepts::packed_words::types::{PackedCell, PackedPrefix};
 use crate::tables::concepts::worker_room::types::PieceBlock;
 use crate::tables::constants::{
-    CELL_TRANSLATE_FACTOR, COLUMN_TRANSLATE_FACTOR, NODE_LOW_MASK, NULL, NULL_WORD,
+    CELL_TRANSLATE_FACTOR, COLUMN_TRANSLATE_FACTOR, MAX_SPARE_ASK_BUFFERS, NODE_LOW_MASK, NULL,
+    NULL_WORD,
 };
 use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
+use rustc_hash::FxHashMap;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber};
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 /// A `Copy` column cursor matched once per column for repeated row reads.
@@ -25,17 +27,6 @@ impl<'c> From<ColumnCursor<'c>> for ColumnReader<'c> {
     }
 }
 
-impl From<Count> for ColumnCache {
-    fn from(width: Count) -> Self {
-        let count = usize::from(width);
-        ColumnCache {
-            cells: core::iter::repeat_with(OnceCell::new).take(count).collect(),
-            reads: core::iter::repeat_with(|| Cell::new(ReadAsks(0)))
-                .take(count)
-                .collect(),
-        }
-    }
-}
 impl From<NodeWord> for CellWord {
     fn from(NodeWord(word): NodeWord) -> Self {
         translate_node(word)
@@ -119,6 +110,12 @@ pub(super) struct WorkerColumnService<I>
 where
     I: Instruments,
 {
+    /// Next monotonic identifier assigned to a new `ColumnCache`.
+    next_cache_id: Cell<CacheId>,
+    /// Per-cache lent read counters triggering translation thresholds, removed on cache release.
+    read_asks: RefCell<FxHashMap<CacheId, Vec<ReadAsks>>>,
+    /// Recycled read-ask counter buffers reused across filled tables on this worker.
+    spare_asks: RefCell<Vec<Vec<ReadAsks>>>,
     /// Injected instruments.
     instruments: I,
 }
@@ -128,7 +125,34 @@ where
 {
     /// Retain this worker's configured inputs.
     pub(super) fn new(instruments: I) -> Self {
-        Self { instruments }
+        Self {
+            next_cache_id: Cell::new(CacheId(0)),
+            read_asks: RefCell::new(FxHashMap::default()),
+            spare_asks: RefCell::new(Vec::new()),
+            instruments,
+        }
+    }
+    /// Number of live caches with tracked read-ask counters (for crate-internal leak tests).
+    #[cfg(test)]
+    pub(crate) fn tracked_caches(&self) -> Count {
+        Count::from(self.read_asks.borrow().len())
+    }
+    /// Increments the lent read counter for `(cache, column)` and returns the updated ask count.
+    fn record_ask(&self, cache: &ColumnCache, column: ColumnNumber) -> Option<ReadAsks> {
+        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        let width = cache.cells.len();
+        if col_idx >= width {
+            return None;
+        }
+        let mut asks = self.read_asks.borrow_mut();
+        let counts = asks.entry(cache.id).or_insert_with(|| {
+            let mut buf = self.spare_asks.borrow_mut().pop().unwrap_or_default();
+            buf.resize(width, ReadAsks(0));
+            buf
+        });
+        let entry = counts.get_mut(col_idx)?;
+        entry.0 = entry.0.saturating_add(1);
+        Some(*entry)
     }
     /// Translate an entire column once its probe threshold has been reached.
     fn translate_all(&self, cursor: ColumnCursor<'_>, rows: RowCount) -> Vec<CellWord> {
@@ -195,6 +219,33 @@ where
     I: Instruments,
 {
     type Cursor<'c> = ColumnReader<'c>;
+    fn new_cache(&self, width: Count) -> ColumnCache {
+        let id = self.next_cache_id.get();
+        self.next_cache_id.set(CacheId(id.0.wrapping_add(1)));
+        ColumnCache {
+            id,
+            cells: core::iter::repeat_with(OnceCell::new)
+                .take(usize::from(width))
+                .collect(),
+        }
+    }
+    fn release_cache(&self, cache: &ColumnCache) {
+        let removed = {
+            let mut asks = self.read_asks.borrow_mut();
+            if asks.is_empty() {
+                None
+            } else {
+                asks.remove(&cache.id)
+            }
+        };
+        if let Some(mut counts) = removed {
+            counts.clear();
+            let mut spare = self.spare_asks.borrow_mut();
+            if spare.len() < MAX_SPARE_ASK_BUFFERS {
+                spare.push(counts);
+            }
+        }
+    }
     /// Reads one cell of a lent column, installing a full translation once `asked * 8 >= rows`.
     #[inline]
     fn lent_cell(
@@ -215,11 +266,10 @@ where
         }
         let cursor = lent_cursor(slice, kind, words);
         if matches!(cursor, ColumnCursor::Nodes(_) | ColumnCursor::Words(_, _))
-            && let (Some(reads), Some(slot)) = (cache.reads.get(col_idx), cache.cells.get(col_idx))
+            && let (Some(asked), Some(slot)) =
+                (self.record_ask(cache, column), cache.cells.get(col_idx))
         {
-            let asked = reads.get().0.saturating_add(1);
-            reads.set(ReadAsks(asked));
-            let asked_usize = usize::try_from(asked).unwrap_or(usize::MAX);
+            let asked_usize = usize::try_from(asked.0).unwrap_or(usize::MAX);
             if asked_usize.saturating_mul(CELL_TRANSLATE_FACTOR) >= slice.len() {
                 let cached =
                     slot.get_or_init(|| self.translate_all(cursor, RowCount::from(slice.len())));
@@ -247,11 +297,10 @@ where
         }
         let cursor = lent_cursor(slice, kind, words);
         if matches!(cursor, ColumnCursor::Nodes(_) | ColumnCursor::Words(_, _))
-            && let (Some(reads), Some(slot)) = (cache.reads.get(col_idx), cache.cells.get(col_idx))
+            && let (Some(asked), Some(slot)) =
+                (self.record_ask(cache, column), cache.cells.get(col_idx))
         {
-            let asked = reads.get().0.saturating_add(1);
-            reads.set(ReadAsks(asked));
-            let asked_usize = usize::try_from(asked).unwrap_or(usize::MAX);
+            let asked_usize = usize::try_from(asked.0).unwrap_or(usize::MAX);
             if asked_usize.saturating_mul(COLUMN_TRANSLATE_FACTOR) >= slice.len() {
                 let cached =
                     slot.get_or_init(|| self.translate_all(cursor, RowCount::from(slice.len())));

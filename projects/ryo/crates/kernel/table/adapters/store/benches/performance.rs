@@ -13,10 +13,9 @@ use ryo_store::tables::concepts::packed_words::interface::PackedWordsServicePort
 use ryo_store::tables::concepts::packed_words::types::Words;
 use ryo_store::tables::concepts::prepared_shape::interface::PreparedShapeServicePort;
 use ryo_store::tables::concepts::worker_column::interface::WorkerColumnServicePort as _;
-use ryo_store::tables::concepts::worker_column::types::{ColumnCache, WordTranslation};
+use ryo_store::tables::concepts::worker_column::types::WordTranslation;
 use ryo_store::tables::concepts::worker_reader::interface::WorkerReaderServicePort;
 use ryo_store::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
-use ryo_store::tables::concepts::worker_room::types::WorkerRoom;
 use ryo_store::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use ryo_store::tables::concepts::{
     answer_reader, answer_rows, answer_writer, kept_indexes, packed_population, packed_reader,
@@ -346,10 +345,7 @@ fn check_components(
     probes: &[CellWord],
     expected: &TablesExpected,
 ) -> Result<(), ReplayError> {
-    let rooms = Rc::new(worker_room::factory::new(
-        Rc::new(WorkerRoom::default()),
-        Off,
-    ));
+    let rooms = Rc::new(worker_room::factory::new(Off));
     let indexes = Rc::new(kept_indexes::factory::new(
         ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
         Off,
@@ -505,7 +501,7 @@ where
         column.extend(data);
     }
     let retained = tables.wrap_owned_with_retained(shape.clone(), rows, columns.0, charge);
-    let cache = ColumnCache::from(Count::from(1));
+    let cache = tables.columns().new_cache(Count::from(1));
     let cursor = tables.columns().lent_column(
         &cache,
         0.into(),
@@ -532,5 +528,6 @@ where
             }
         }
     }
+    tables.columns().release_cache(&cache);
     Ok(())
 }

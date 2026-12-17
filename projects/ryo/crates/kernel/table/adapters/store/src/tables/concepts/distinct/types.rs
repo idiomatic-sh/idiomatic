@@ -1,12 +1,11 @@
-//! `DistinctKeys` iterator and its shared `WorkerRoom`-backed key storage.
+//! `DistinctKeys` iterator and its shared worker-room-backed key storage.
 
-use crate::tables::concepts::worker_room::types::WorkerRoom;
 use ryo_table::table::types::CellWord;
 use ryo_table::table::types::Count;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Backing storage for `DistinctKeys`, returning scratch memory to `WorkerRoom` on final drop.
+/// Backing storage for `DistinctKeys`, returning scratch memory to its worker room on final drop.
 #[derive(Debug)]
 pub(crate) enum DistinctKeysStorage {
     /// Empty or single constant word (zero heap allocation).
@@ -23,19 +22,19 @@ pub(crate) enum DistinctKeysStorage {
         /// Number of consecutive words in the sequence.
         len: Count,
     },
-    /// Shared sorted deduplicated vector backed by `WorkerRoom::key_scratch`.
+    /// Shared sorted deduplicated vector backed by the worker room's key scratch pool.
     Shared(Rc<SharedKeyVec>),
 }
 
-/// Shared sorted vector that returns its allocation to `WorkerRoom` when its final owner drops.
+/// Shared sorted vector that returns its allocation to its worker room when its final owner drops.
 #[derive(Debug)]
 pub(crate) struct SharedKeyVec {
-    /// Sorted unique words recycled to `room` on final drop.
-    pub(crate) words: RefCell<Vec<CellWord>>,
+    /// Sorted unique words recycled to `scratch` on final drop.
+    pub(crate) words: Vec<CellWord>,
     /// Cached key count.
     pub(crate) len: Count,
-    /// Owning worker room receiving the scratch vector on drop.
-    pub(crate) room: Rc<WorkerRoom>,
+    /// Owning worker room's key scratch pool receiving the buffer on drop.
+    pub(crate) scratch: Rc<RefCell<Vec<Vec<CellWord>>>>,
 }
 
 /// Maximum number of sorted key scratch vectors kept per worker room.
@@ -45,12 +44,12 @@ const MAX_KEY_SCRATCH_CAP: usize = 65_536;
 
 impl Drop for SharedKeyVec {
     fn drop(&mut self) {
-        let mut vector = core::mem::take(self.words.get_mut());
+        let mut vector = core::mem::take(&mut self.words);
         if vector.capacity() == 0 || vector.capacity() > MAX_KEY_SCRATCH_CAP {
             return;
         }
         vector.clear();
-        let mut cache = self.room.key_scratch.borrow_mut();
+        let mut cache = self.scratch.borrow_mut();
         if cache.len() < MAX_KEY_SCRATCH {
             cache.push(vector);
         }

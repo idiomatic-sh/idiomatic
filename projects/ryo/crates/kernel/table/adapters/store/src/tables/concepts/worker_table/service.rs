@@ -1,6 +1,9 @@
 //! `TableService` constructors, indexed row lookups, and metadata accessors for `WorkerTable`.
-use super::interface::{WorkerTable, WorkerTableServicePort};
-use super::types::{FilledInner, OwnedInner, TableId, TableStorage, TableView, WorkerTableInner};
+use super::interface::WorkerTableServicePort;
+use super::types::{
+    FilledInner, OwnedInner, TableContext, TableId, TableLease, TableStorage, TableView,
+    WorkerTable, WorkerTableInner,
+};
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
 use crate::tables::concepts::packed_population::interface::PackedPopulationServicePort;
 use crate::tables::concepts::packed_population::types::Population;
@@ -26,18 +29,10 @@ where
     L: WorkerColumnServicePort,
     A: PackedPopulationServicePort,
 {
-    /// Injected pool.
-    pool: P,
+    /// Shared worker context retained by every live table lease on this worker.
+    context: Rc<TableContext<P, R, X, L, A>>,
     /// Injected instruments.
     instruments: I,
-    /// Injected rooms.
-    rooms: Rc<R>,
-    /// Injected indexes.
-    indexes: Rc<X>,
-    /// Injected columns.
-    columns: L,
-    /// Injected population.
-    population: A,
 }
 impl<P, I, R, X, L, A> WorkerTableService<P, I, R, X, L, A>
 where
@@ -58,12 +53,14 @@ where
         population: A,
     ) -> Self {
         Self {
-            pool,
+            context: Rc::new(TableContext {
+                pool,
+                rooms,
+                indexes,
+                columns,
+                population,
+            }),
             instruments,
-            rooms,
-            indexes,
-            columns,
-            population,
         }
     }
 }
@@ -76,7 +73,7 @@ where
     L: WorkerColumnServicePort,
     A: PackedPopulationServicePort,
 {
-    type Table = TableLease<Self>;
+    type Table = TableLease<P, R, X, L, A>;
     type Pool = P;
     type Kit = I;
     type Rooms = R;
@@ -86,38 +83,30 @@ where
 
     /// Acquires up to `width` reusable columns from this worker's bounded `ColumnPoolServicePort` for a fill.
     fn take_fill_columns(&self, width: Count) -> Vec<Vec<CellWord>> {
-        let mut columns = self.pool.list(width);
+        let mut columns = self.context.pool.list(width);
         if usize::from(width) > 0 {
-            self.pool.take(RowCount::from(0), width, &mut columns);
+            self.context
+                .pool
+                .take(RowCount::from(0), width, &mut columns);
         }
         columns.0
     }
 
     /// Returns released fill columns through this worker's bounded `ColumnPoolServicePort`, dropping
     /// zero-capacity and giant outlier columns (`capacity > MAX_SPARE_COLUMN_CAP`) directly.
-    fn return_fill_columns(&self, mut columns: Vec<Vec<CellWord>>) {
-        columns.retain(|column| {
-            let cap = column.capacity();
-            cap > 0 && cap <= MAX_SPARE_COLUMN_CAP
-        });
-        if columns.is_empty() {
-            return;
+    fn return_fill_columns(&self, columns: Vec<Vec<CellWord>>) {
+        if let Some(reusable) = filter_fill_columns(columns) {
+            self.context.pool.give(reusable);
         }
-        self.pool.give(PoolColumns(columns));
     }
     /// Wraps computed columns in a `WorkerTable`.
-    fn wrap_owned(
-        self: &Rc<Self>,
-        shape: Shape,
-        rows: RowCount,
-        columns: Vec<Vec<CellWord>>,
-    ) -> Self::Table {
+    fn wrap_owned(&self, shape: Shape, rows: RowCount, columns: Vec<Vec<CellWord>>) -> Self::Table {
         self.wrap_owned_with_retained(shape, rows, columns, Count::from(0))
     }
 
     /// Wraps computed or retained columns in a `WorkerTable`, carrying `retained_cells` for pool release.
     fn wrap_owned_with_retained(
-        self: &Rc<Self>,
+        &self,
         shape: Shape,
         rows: RowCount,
         columns: Vec<Vec<CellWord>>,
@@ -125,9 +114,9 @@ where
     ) -> Self::Table {
         self.instruments.measure(StorePoint::TableOwned.into(), || {
             let width = Count::from(shape.as_ref().len());
-            let indexes = self.indexes.new_kept(width);
-            let id = TableId(self.rooms.next_stamp());
-            TableLease::from_inner(Rc::new(WorkerTableInner {
+            let indexes = self.context.indexes.new_kept(width);
+            let id = TableId(self.context.rooms.next_stamp());
+            Self::Table::from_inner(Rc::new(WorkerTableInner {
                 id,
                 storage: TableStorage::Owned(OwnedInner {
                     shape,
@@ -136,69 +125,92 @@ where
                     indexes,
                     retained_cells,
                 }),
-                context: Rc::clone(self),
+                context: Rc::clone(&self.context),
             }))
         })
     }
 
     /// Wraps a shared `FilledInner` in a `WorkerTable`.
-    fn wrap_filled(self: &Rc<Self>, filled: Rc<FilledInner>) -> Self::Table {
-        let id = TableId(self.rooms.next_stamp());
-        TableLease::from_inner(Rc::new(WorkerTableInner {
+    fn wrap_filled(&self, filled: Rc<FilledInner>) -> Self::Table {
+        let id = TableId(self.context.rooms.next_stamp());
+        Self::Table::from_inner(Rc::new(WorkerTableInner {
             id,
             storage: TableStorage::Filled(filled),
-            context: Rc::clone(self),
+            context: Rc::clone(&self.context),
         }))
     }
 
     /// Wraps a `Population` in a `WorkerTable`.
-    fn wrap_population(self: &Rc<Self>, population: Population) -> Self::Table {
-        let id = TableId(self.rooms.next_stamp());
-        TableLease::from_inner(Rc::new(WorkerTableInner {
+    fn wrap_population(&self, population: Population) -> Self::Table {
+        let id = TableId(self.context.rooms.next_stamp());
+        Self::Table::from_inner(Rc::new(WorkerTableInner {
             id,
             storage: TableStorage::Population(population),
-            context: Rc::clone(self),
+            context: Rc::clone(&self.context),
         }))
     }
     fn pool(&self) -> &Self::Pool {
-        &self.pool
+        &self.context.pool
     }
     fn instruments(&self) -> &Self::Kit {
         &self.instruments
     }
     fn rooms(&self) -> &Self::Rooms {
-        &self.rooms
+        &self.context.rooms
     }
     fn indexes(&self) -> &Self::Indexes {
-        &self.indexes
+        &self.context.indexes
     }
     fn columns(&self) -> &Self::Columns {
-        &self.columns
+        &self.context.columns
     }
     fn population(&self) -> &Self::Population {
-        &self.population
+        &self.context.population
     }
 }
-/// Returns the backing storage to its originating worker on final release.
-#[derive(Debug)]
-pub(super) struct TableLease<C: WorkerTableServicePort>(WorkerTable<C>);
 
-impl<C: WorkerTableServicePort> Deref for TableLease<C> {
-    type Target = WorkerTable<C>;
+/// Drops zero-capacity and giant outlier columns (`capacity > MAX_SPARE_COLUMN_CAP`) before returning to the pool.
+fn filter_fill_columns(mut columns: Vec<Vec<CellWord>>) -> Option<PoolColumns> {
+    columns.retain(|column| {
+        let cap = column.capacity();
+        cap > 0 && cap <= MAX_SPARE_COLUMN_CAP
+    });
+    if columns.is_empty() {
+        None
+    } else {
+        Some(PoolColumns(columns))
+    }
+}
+
+/// Shared reference to an active worker-local table payload.
+type SharedTableInner<P, R, X, L, A> = Rc<WorkerTableInner<P, R, X, L, A>>;
+
+impl<P, R, X, L, A> Deref for TableLease<P, R, X, L, A>
+where
+    P: ColumnPoolServicePort,
+    X: KeptIndexesServicePort,
+    L: WorkerColumnServicePort,
+{
+    type Target = WorkerTable<P, R, X, L, A>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl<C: WorkerTableServicePort> TableLease<C> {
-    /// Wraps a shared `WorkerTableInner` in a `WorkerTable`.
+impl<P, R, X, L, A> TableLease<P, R, X, L, A>
+where
+    P: ColumnPoolServicePort,
+    X: KeptIndexesServicePort,
+    L: WorkerColumnServicePort,
+{
+    /// Wraps a shared `WorkerTableInner` in a `TableLease`.
     #[must_use = "discarding the table handle drops its backing storage"]
-    fn from_inner(inner: Rc<WorkerTableInner<C>>) -> Self {
+    fn from_inner(inner: SharedTableInner<P, R, X, L, A>) -> Self {
         Self(WorkerTable { inner: Some(inner) })
     }
 }
-impl<'a, C: WorkerTableServicePort> From<&'a WorkerTable<C>> for TableView<'a, C> {
-    fn from(table: &'a WorkerTable<C>) -> Self {
+impl<'a, P, R, X, L, A> From<&'a WorkerTable<P, R, X, L, A>> for TableView<'a, P, R, X, L, A> {
+    fn from(table: &'a WorkerTable<P, R, X, L, A>) -> Self {
         table
             .inner
             .as_deref()
@@ -206,10 +218,10 @@ impl<'a, C: WorkerTableServicePort> From<&'a WorkerTable<C>> for TableView<'a, C
     }
 }
 #[cfg(test)]
-impl<C: WorkerTableServicePort> WorkerTable<C> {
+impl<P, R, X, L, A> WorkerTable<P, R, X, L, A> {
     /// Borrows the shared `Rc` inner handle in tests asserting zero-copy sharing.
     #[must_use = "discarding the Rc reference drops the sharing assertion"]
-    pub(crate) fn inner_rc(&self) -> Option<&Rc<WorkerTableInner<C>>> {
+    pub(crate) fn inner_rc(&self) -> Option<&SharedTableInner<P, R, X, L, A>> {
         self.inner.as_ref()
     }
 
@@ -220,8 +232,8 @@ impl<C: WorkerTableServicePort> WorkerTable<C> {
     }
 }
 
-impl<C: WorkerTableServicePort> From<&WorkerTable<C>> for RowCount {
-    fn from(table: &WorkerTable<C>) -> Self {
+impl<P, R, X, L, A> From<&WorkerTable<P, R, X, L, A>> for RowCount {
+    fn from(table: &WorkerTable<P, R, X, L, A>) -> Self {
         match table.inner.as_deref().map(|inner| &inner.storage) {
             None => Self::from(0),
             Some(TableStorage::Owned(owned)) => owned.rows,
@@ -231,7 +243,7 @@ impl<C: WorkerTableServicePort> From<&WorkerTable<C>> for RowCount {
     }
 }
 
-impl<C: WorkerTableServicePort> AsRef<Shape> for WorkerTableInner<C> {
+impl<P, R, X, L, A> AsRef<Shape> for WorkerTableInner<P, R, X, L, A> {
     fn as_ref(&self) -> &Shape {
         match &self.storage {
             TableStorage::Owned(owned) => &owned.shape,
@@ -241,7 +253,12 @@ impl<C: WorkerTableServicePort> AsRef<Shape> for WorkerTableInner<C> {
     }
 }
 
-impl<C: WorkerTableServicePort> Clone for TableLease<C> {
+impl<P, R, X, L, A> Clone for TableLease<P, R, X, L, A>
+where
+    P: ColumnPoolServicePort,
+    X: KeptIndexesServicePort,
+    L: WorkerColumnServicePort,
+{
     fn clone(&self) -> Self {
         Self(WorkerTable {
             inner: self.inner.as_ref().map(Rc::clone),
@@ -249,7 +266,12 @@ impl<C: WorkerTableServicePort> Clone for TableLease<C> {
     }
 }
 
-impl<C: WorkerTableServicePort> Drop for TableLease<C> {
+impl<P, R, X, L, A> Drop for TableLease<P, R, X, L, A>
+where
+    P: ColumnPoolServicePort,
+    X: KeptIndexesServicePort,
+    L: WorkerColumnServicePort,
+{
     fn drop(&mut self) {
         let Some(rc) = self.0.inner.take() else {
             return;
@@ -260,29 +282,31 @@ impl<C: WorkerTableServicePort> Drop for TableLease<C> {
             } = inner;
             match storage {
                 TableStorage::Owned(mut owned) => {
-                    context.indexes().recycle(&mut owned.indexes);
+                    context.indexes.recycle(&mut owned.indexes);
                     let columns = core::mem::take(&mut owned.columns);
                     let retained = owned.retained_cells;
                     if usize::from(retained) > 0 {
-                        context.pool().give_retained(retained, PoolColumns(columns));
+                        context.pool.give_retained(retained, PoolColumns(columns));
                     } else if !columns.is_empty() || columns.capacity() > 0 {
-                        context.pool().give(PoolColumns(columns));
+                        context.pool.give(PoolColumns(columns));
                     } else {
                         // Empty unretained column vector needs no pool return.
                     }
                 }
                 TableStorage::Filled(filled_rc) => {
                     if let Ok(mut filled) = Rc::try_unwrap(filled_rc) {
-                        context.indexes().recycle(&mut filled.indexes);
-                        let columns = core::mem::take(&mut filled.columns);
-                        if !columns.is_empty() {
-                            context.return_fill_columns(columns);
+                        context.indexes.recycle(&mut filled.indexes);
+                        context.columns.release_cache(&filled.cache);
+                        if let Some(reusable) =
+                            filter_fill_columns(core::mem::take(&mut filled.columns))
+                        {
+                            context.pool.give(reusable);
                         }
                     }
                 }
                 TableStorage::Population(mut population) => {
                     if let Some(full) = population.materialized.get_mut() {
-                        context.indexes().recycle(&mut full.indexes);
+                        context.indexes.recycle(&mut full.indexes);
                     }
                 }
             }

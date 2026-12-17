@@ -1,6 +1,5 @@
 //! Unit tests for `distinct` row deduplication and `DistinctKeys` iteration.
 use super::interface::DistinctServicePort;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::types_test;
 use crate::tables::types_test::test_node;
@@ -19,8 +18,7 @@ use std::rc::Rc;
 #[test]
 fn distinct_table_and_keys_deduplicate_in_order() {
     let pool = types_test::pool::new(Off);
-    let room = Rc::new(WorkerRoom::default());
-    let context = types_test::context(pool, room);
+    let context = types_test::context(pool);
     let tables = Rc::clone(&context);
     check(
         &super::factory::new(context, types_test::table().row_key(), Off),

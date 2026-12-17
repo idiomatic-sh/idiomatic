@@ -1,24 +1,21 @@
-//! Worker-local shared room (`WorkerRoom`) and per-store packed piece blocks (`PieceBlock`).
+//! Worker-local room identity, scratch buffers, and per-store packed piece blocks (`PieceBlock`).
 
-use crate::tables::concepts::packed_table::types::{
-    HomeFile, PackedId, SchemaHash, SchemaInterner,
-};
+use crate::tables::concepts::packed_table::types::{HomeFile, PackedId};
 use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
 use ryo_table::table::types::Count;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowNumber;
-use std::cell::{Cell, OnceCell, RefCell};
-use std::rc::Weak;
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 /// Stable 128-bit identity for one worker room instance (zero global state).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct RoomId(pub u128);
 
-/// Monotonic room-scoped sequence stamp minted by a `WorkerRoom`.
+/// Monotonic room-scoped sequence stamp minted by a worker room service.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RoomStamp {
     /// Worker room that minted this stamp.
@@ -82,26 +79,6 @@ pub struct DistinctScratch {
     pub(crate) order: Vec<RowNumber>,
     /// Surviving distinct row ordinals.
     pub(crate) kept: Vec<RowNumber>,
-}
-
-/// Shared worker-local state held behind one `Rc` across a `Store` and its tables.
-#[derive(Debug, Default)]
-pub struct WorkerRoom {
-    /// Unique 128-bit identity for this worker room.
-    pub(crate) room_id: RoomId,
-    /// Monotonic sequence counter minting stable packed, table, and population IDs within this room.
-    pub(crate) next_id: Cell<SequenceNumber>,
-    /// Weak cache of live `PieceBlock` instances keyed by stable `PackedId` so released populations
-    /// drop their piece postings and column references immediately.
-    pub(crate) piece_blocks: RefCell<FxHashMap<PackedId, Weak<PieceBlock>>>,
-    /// Cached canonical empty `PackedTable` blocks keyed by content-hashed `Shape`.
-    pub(crate) empty_packs: RefCell<FxHashMap<SchemaHash, Vec<EmptyPackEntry>>>,
-    /// Content-hashed schema interner for transfer and receipt.
-    pub(crate) schemas: RefCell<SchemaInterner>,
-    /// Reusable scratch for `WorkerTablesServicePort::distinct`.
-    pub(crate) distinct: RefCell<DistinctScratch>,
-    /// Reusable sorted key scratch vectors returned when the last `DistinctKeys` clone drops.
-    pub(crate) key_scratch: RefCell<Vec<Vec<CellWord>>>,
 }
 
 /// One cached empty `PackedTable` sharing its immutable schema, stable ID, and empty column slice.

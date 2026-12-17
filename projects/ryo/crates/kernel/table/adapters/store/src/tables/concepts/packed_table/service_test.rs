@@ -5,7 +5,6 @@ use crate::tables::concepts::packed_population::interface::PackedPopulationServi
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test;
 use instrumentation::Off;
@@ -26,7 +25,7 @@ use std::sync::Arc;
 
 #[test]
 fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
-    let rooms = crate::tables::concepts::worker_room::factory::new(Rc::default(), Off);
+    let rooms = crate::tables::concepts::worker_room::factory::new(Off);
     let shape_a1 = types_test::test_shape(&[("x", CellKind::Number)]);
     let shape_a2 = types_test::test_shape(&[("x", CellKind::Number)]);
     let shape_b = types_test::test_shape(&[("y", CellKind::Number)]);
@@ -87,12 +86,8 @@ fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
     assert_eq!(store.read(&zero_pop).width(), Count::from(1));
 
     // Checked usize overflow without row allocation: TooManyRows on overflow, 2^32 succeeds on 64-bit.
-    let room = Rc::new(WorkerRoom::default());
     let population = crate::tables::concepts::packed_population::factory::new(
-        Rc::new(crate::tables::concepts::worker_room::factory::new(
-            Rc::clone(&room),
-            Off,
-        )),
+        Rc::new(crate::tables::concepts::worker_room::factory::new(Off)),
         Rc::new(types_test::indexes()),
         Off,
     );
@@ -221,7 +216,7 @@ fn renumber_maps_file_and_symbol_cells_and_keeps_the_rest() {
         Half::from(12),
         Half::from(11),
     ];
-    let rooms = crate::tables::concepts::worker_room::factory::new(Rc::default(), Off);
+    let rooms = crate::tables::concepts::worker_room::factory::new(Off);
     let service = super::factory::new(
         Rc::new(rooms),
         |block| crate::tables::concepts::packed_reader::factory::new(block, &Off),
@@ -337,7 +332,7 @@ fn check_renumbered_values(remapped: &PackedTable) {
 
 #[test]
 fn reads_and_remaps_the_home_file() {
-    let rooms = crate::tables::concepts::worker_room::factory::new(Rc::default(), Off);
+    let rooms = crate::tables::concepts::worker_room::factory::new(Off);
     check(&super::factory::new(
         Rc::new(rooms),
         |block| crate::tables::concepts::packed_reader::factory::new(block, &Off),

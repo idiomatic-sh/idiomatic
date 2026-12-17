@@ -4,7 +4,6 @@ use super::types::{PieceIndex, PieceSelection};
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::types::StorePoint;
 use crate::tables::types_test;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
@@ -28,12 +27,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[test]
 fn assemble_routes_local_file_pieces_and_compares_equality() {
-    let room = Rc::new(WorkerRoom::default());
     let service = super::factory::new(
-        Rc::new(crate::tables::concepts::worker_room::factory::new(
-            Rc::clone(&room),
-            Off,
-        )),
+        Rc::new(crate::tables::concepts::worker_room::factory::new(Off)),
         Rc::new(types_test::indexes()),
         Off,
     );

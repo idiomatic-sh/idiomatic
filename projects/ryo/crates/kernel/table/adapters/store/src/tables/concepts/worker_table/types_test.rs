@@ -1,5 +1,4 @@
 //! Unit tests for `WorkerTable` type invariants, cloning and drop behavior.
-use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort as _;
 use crate::tables::types_test;
 use instrumentation::Off;
@@ -10,8 +9,7 @@ use std::rc::Rc;
 fn worker_table_clone_shares_inner_rc() {
     let shape = types_test::test_shape(&[("x", CellKind::Number)]);
     let pool = types_test::pool::new(Off);
-    let room = Rc::new(WorkerRoom::default());
-    let tables = types_test::context(pool, room);
+    let tables = types_test::context(pool);
     let table = tables.wrap_owned(shape, RowCount::from(1), vec![vec![CellWord::from(7_u64)]]);
     let cloned = table.clone();
     assert!(

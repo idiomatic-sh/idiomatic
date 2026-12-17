@@ -8,10 +8,19 @@ use crate::tables::concepts::worker_table::types::WorkerTableInner;
 use ryo_table::table::types::Count;
 use std::marker::PhantomData;
 
+/// Borrowed inner table handle matching a worker table service's components.
+type TableInnerRef<'t, C> = &'t WorkerTableInner<
+    <C as WorkerTableServicePort>::Pool,
+    <C as WorkerTableServicePort>::Rooms,
+    <C as WorkerTableServicePort>::Indexes,
+    <C as WorkerTableServicePort>::Columns,
+    <C as WorkerTableServicePort>::Population,
+>;
+
 /// Borrowed backing read by a `WorkerReader`.
 pub(crate) enum ReaderSource<'t, C: WorkerTableServicePort> {
     /// Whole table handle (computed, filled, or population).
-    Table(&'t WorkerTableInner<C>),
+    Table(TableInnerRef<'t, C>),
     /// One piece borrowed from a `Population` during `WorkerTablesServicePort::pieces`.
     Piece {
         /// Shared packed piece block.

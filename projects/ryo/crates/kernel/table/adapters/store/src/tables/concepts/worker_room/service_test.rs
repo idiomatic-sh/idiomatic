@@ -1,6 +1,5 @@
 //! Behavioral proofs of `worker_room::service` piece caching, empty pack caching, and postings.
 use super::interface::WorkerRoomServicePort;
-use super::types::{RoomId, WorkerRoom};
 use crate::tables::concepts::distinct::types::SharedKeyVec;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords, Words};
@@ -19,15 +18,12 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 #[test]
 fn empty_packed_and_piece_block_share_canonical_allocations() {
-    let room = Rc::new(WorkerRoom::default());
-    let rooms = crate::tables::concepts::worker_room::factory::new(Rc::clone(&room), Off);
-    assert_eq!(rooms.share_room().room_id, room.room_id);
+    let rooms = crate::tables::concepts::worker_room::factory::new(Off);
     let decl = types_test::test_shape(&[("v", CellKind::Number)]);
     let e1 = rooms.empty_packed(&decl);
     let e2 = rooms.empty_packed(&decl);
@@ -52,9 +48,9 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
     scratch.push(CellWord::from(1_u64));
     let ptr = scratch.as_ptr();
     drop(SharedKeyVec {
-        room: Rc::clone(&room),
+        scratch: rooms.share_key_scratch(),
         len: Count::from(scratch.len()),
-        words: RefCell::new(scratch),
+        words: scratch,
     });
     let reused = rooms.take_key_scratch();
     assert_eq!(reused.as_ptr(), ptr);
@@ -216,9 +212,7 @@ fn piece_rows_of_matches_every_encoding() {
         &[RowNumber::from(0), RowNumber::from(3)]
     );
 
-    let room = Rc::new(WorkerRoom::default());
-    let rooms = crate::tables::concepts::worker_room::factory::new(Rc::clone(&room), Off);
-    assert_eq!(rooms.share_room().room_id, room.room_id);
+    let rooms = crate::tables::concepts::worker_room::factory::new(Off);
     let block = rooms.piece_block(&packed);
     assert_eq!(
         rooms
@@ -231,16 +225,7 @@ fn piece_rows_of_matches_every_encoding() {
 #[test]
 fn room_scopes_stamps_and_per_piece_offsets() {
     let probe = SpanProbe::default();
-    check(
-        &super::factory::new(
-            Rc::new(WorkerRoom {
-                room_id: RoomId(17),
-                ..WorkerRoom::default()
-            }),
-            Clone::clone(&probe),
-        ),
-        &probe,
-    );
+    check(&super::factory::new(Clone::clone(&probe)), &probe);
 }
 fn check(service: &impl WorkerRoomServicePort<Start = PointName>, probe: &SpanProbe) {
     assert_eq!(
@@ -275,12 +260,17 @@ fn check(service: &impl WorkerRoomServicePort<Start = PointName>, probe: &SpanPr
     assert_ne!(probe.last(), expected_rows);
     service.leave_rows(rows, 5.into(), 2.into());
     assert_eq!(probe.last(), expected_rows);
-    let room = service.share_room();
-    assert_eq!(service.next_stamp().seq, SequenceNumber(0));
-    assert_eq!(service.next_packed_id().seq, SequenceNumber(1));
-    assert_eq!(service.next_words_id().seq, SequenceNumber(2));
-    assert_eq!(service.share_room().room_id, RoomId(17));
-    assert_eq!(room.next_id.get(), SequenceNumber(3));
+    let first = service.next_stamp();
+    assert_eq!(first.seq, SequenceNumber(0));
+    let packed_id = service.next_packed_id();
+    assert_eq!(packed_id.seq, SequenceNumber(1));
+    assert_eq!(packed_id.origin.0, first.room.0);
+    let words_id = service.next_words_id();
+    assert_eq!(words_id.seq, SequenceNumber(2));
+    assert_eq!(words_id.origin.0, first.room.0);
+    let next = service.next_stamp();
+    assert_eq!(next.room, first.room);
+    assert_eq!(next.seq, SequenceNumber(3));
     let shape = types_test::test_shape(&[("v", CellKind::Number)]);
     assert_eq!(service.intern_shape(&shape), shape);
     assert_eq!(service.empty_packed(&shape).rows, RowCount::from(0));

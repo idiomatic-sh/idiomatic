@@ -1,19 +1,22 @@
-//! Operations on `WorkerRoom` and `PieceBlock` postings via `RoomService`.
+//! Operations on worker room state and `PieceBlock` postings via `WorkerRoomService`.
 use super::interface::WorkerRoomServicePort;
 use super::types::{
     BoundEdge, DistinctScratch, EmptyPackEntry, PieceBlock, PiecePostingBounds, Posting, RoomId,
-    RoomStamp, WorkerRoom,
+    RoomStamp,
 };
-use crate::tables::concepts::packed_table::types::{HomeFile, PackedId, PackedTable, SchemaHash};
+use crate::tables::concepts::packed_table::types::{
+    HomeFile, PackedId, PackedTable, SchemaHash, SchemaInterner,
+};
 use crate::tables::concepts::packed_words::types::{
     OriginId, PackedCell, SequenceNumber, StoredWords, Words, WordsId,
 };
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
+use rustc_hash::FxHashMap;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellWord, Count, MatchedRows, RowCount, RowNumber};
-use std::cell::{OnceCell, RefMut};
+use std::cell::{Cell, OnceCell, RefCell, RefMut};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
@@ -31,8 +34,21 @@ pub(super) struct WorkerRoomService<I>
 where
     I: Instruments,
 {
-    /// Injected room.
-    room: Rc<WorkerRoom>,
+    /// Unique 128-bit identity for this worker room.
+    room_id: RoomId,
+    /// Monotonic sequence counter minting stable packed, table, and population IDs within this room.
+    next_id: Cell<SequenceNumber>,
+    /// Weak cache of live `PieceBlock` instances keyed by stable `PackedId` so released populations
+    /// drop their piece postings and column references immediately.
+    piece_blocks: RefCell<FxHashMap<PackedId, Weak<PieceBlock>>>,
+    /// Cached canonical empty `PackedTable` blocks keyed by content-hashed `Shape`.
+    empty_packs: RefCell<FxHashMap<SchemaHash, Vec<EmptyPackEntry>>>,
+    /// Content-hashed schema interner for transfer and receipt.
+    schemas: RefCell<SchemaInterner>,
+    /// Reusable scratch for `WorkerTablesServicePort::distinct`.
+    distinct: RefCell<DistinctScratch>,
+    /// Reusable sorted key scratch vectors returned when the last `DistinctKeys` clone drops.
+    key_scratch: Rc<RefCell<Vec<Vec<CellWord>>>>,
     /// Injected instruments.
     instruments: I,
 }
@@ -41,8 +57,17 @@ where
     I: Instruments,
 {
     /// Retain this worker's configured inputs.
-    pub(super) fn new(room: Rc<WorkerRoom>, instruments: I) -> Self {
-        Self { room, instruments }
+    pub(super) fn new(instruments: I) -> Self {
+        Self {
+            room_id: RoomId::default(),
+            next_id: Cell::new(SequenceNumber::default()),
+            piece_blocks: RefCell::new(FxHashMap::default()),
+            empty_packs: RefCell::new(FxHashMap::default()),
+            schemas: RefCell::new(SchemaInterner::default()),
+            distinct: RefCell::new(DistinctScratch::default()),
+            key_scratch: Rc::new(RefCell::new(Vec::new())),
+            instruments,
+        }
     }
     /// Build the postings for this piece only when the first lookup needs them.
     fn get_or_init_posting<'a>(
@@ -73,17 +98,17 @@ where
     I: Instruments,
 {
     type Start = I::Start;
-    /// Clones the shared worker room handle for RAII owners such as `SharedKeyVec`.
-    fn share_room(&self) -> Rc<WorkerRoom> {
-        Rc::clone(&self.room)
+    /// Clones a handle to this worker room's reusable key scratch pool for `SharedKeyVec`.
+    fn share_key_scratch(&self) -> Rc<RefCell<Vec<Vec<CellWord>>>> {
+        Rc::clone(&self.key_scratch)
     }
 
     /// Mints the next monotonic `RoomStamp` scoped to this worker room.
     fn next_stamp(&self) -> RoomStamp {
-        let seq = self.room.next_id.get();
-        self.room.next_id.set(SequenceNumber(seq.0.wrapping_add(1)));
+        let seq = self.next_id.get();
+        self.next_id.set(SequenceNumber(seq.0.wrapping_add(1)));
         RoomStamp {
-            room: self.room.room_id,
+            room: self.room_id,
             seq,
         }
     }
@@ -108,12 +133,12 @@ where
 
     /// Borrows the reusable distinct scratch buffers mutably.
     fn borrow_distinct(&self) -> RefMut<'_, DistinctScratch> {
-        self.room.distinct.borrow_mut()
+        self.distinct.borrow_mut()
     }
 
     /// Interns `shape` by content in the worker's schema interner.
     fn intern_shape(&self, shape: &Shape) -> Shape {
-        let mut interner = self.room.schemas.borrow_mut();
+        let mut interner = self.schemas.borrow_mut();
         let hash = SchemaHash::from(shape);
         let bucket = interner.buckets.entry(hash).or_default();
         if let Some(existing) = bucket.iter().find(|candidate| *candidate == shape) {
@@ -127,7 +152,7 @@ where
     /// Returns or creates the store's shared `PieceBlock` for `packed` so postings are reused across live populations.
     fn piece_block(&self, packed: &PackedTable) -> Rc<PieceBlock> {
         let packed_id = packed.id;
-        let mut blocks = self.room.piece_blocks.borrow_mut();
+        let mut blocks = self.piece_blocks.borrow_mut();
         if let Some(existing) = blocks.get(&packed_id).and_then(Weak::upgrade) {
             debug_assert_eq!(
                 &existing.shape, &packed.shape,
@@ -163,7 +188,7 @@ where
     /// Returns a canonical empty `PackedTable` for `shape`, sharing its backing across repeated empty packs.
     fn empty_packed(&self, shape: &Shape) -> PackedTable {
         let hash = SchemaHash::from(shape);
-        let mut cache = self.room.empty_packs.borrow_mut();
+        let mut cache = self.empty_packs.borrow_mut();
         let bucket = cache.entry(hash).or_default();
         if let Some(entry) = bucket.iter().find(|entry| entry.shape == *shape) {
             return entry_to_packed(entry);
@@ -187,7 +212,7 @@ where
 
     /// Borrows a cleared key scratch vector from this worker's room for `DistinctKeys`.
     fn take_key_scratch(&self) -> Vec<CellWord> {
-        let mut vector = self.room.key_scratch.borrow_mut().pop().unwrap_or_default();
+        let mut vector = self.key_scratch.borrow_mut().pop().unwrap_or_default();
         vector.clear();
         vector
     }

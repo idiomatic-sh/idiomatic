@@ -1,4 +1,4 @@
-//! Behavioral proof that dropping `KeptIndexes` recycles built index buffers to `WorkerRoom`.
+//! Behavioral proof that dropping `KeptIndexes` recycles built index buffers to the worker's index lookup.
 use super::types::KeptIndexes;
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
 use ryo_table::row_lookup::types::IndexKey;

@@ -1,11 +1,14 @@
 //! Assemble worker-local stores at the test and replay boundary.
 use instrumentation::Instruments;
 use ryo_store::tables;
+use ryo_store::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
+use ryo_store::tables::concepts::packed_population::interface::PackedPopulationServicePort;
 use ryo_store::tables::concepts::packed_table::types::PackedTable;
 use ryo_store::tables::concepts::prepared_shape::types::PreparedShape;
 use ryo_store::tables::concepts::store::interface::{ColumnStorage, Operations};
-use ryo_store::tables::concepts::worker_room::types::WorkerRoom;
-use ryo_store::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use ryo_store::tables::concepts::worker_column::interface::WorkerColumnServicePort;
+use ryo_store::tables::concepts::worker_room::interface::WorkerRoomServicePort;
+use ryo_store::tables::concepts::worker_table::types::WorkerTable;
 use ryo_store::tables::concepts::{
     answer_rows, distinct, kept_indexes, packed_population, packed_table, packed_words,
     prepared_shape, store, worker_column, worker_reader, worker_room, worker_table, worker_writer,
@@ -32,7 +35,16 @@ pub(crate) fn bind(
     Store = impl WorkerTablesServicePort<
         Packed = PackedTable,
         Prepared = PreparedShape,
-        Table = impl Clone + Deref<Target = WorkerTable<impl WorkerTableServicePort>>,
+        Table = impl Clone
+                + Deref<
+            Target = WorkerTable<
+                impl ColumnPoolServicePort,
+                impl WorkerRoomServicePort,
+                impl KeptIndexesServicePort,
+                impl WorkerColumnServicePort,
+                impl PackedPopulationServicePort,
+            >,
+        >,
     >,
 > + Clone
 + Send {
@@ -45,8 +57,7 @@ pub(crate) fn bind(
     ryo_store::factory::new(
         move |share: WorkerShare| {
             let guard = pool.share(share);
-            let room = Rc::new(WorkerRoom::default());
-            let rooms = Rc::new(worker_room::factory::new(Rc::clone(&room), kit.clone()));
+            let rooms = Rc::new(worker_room::factory::new(kit.clone()));
             let storage = ColumnStorage {
                 encoder: packed_words::factory::new(kit.clone()),
                 receiver: packed_table::factory::new(
@@ -118,7 +129,16 @@ pub(crate) fn stores(
     Store = impl WorkerTablesServicePort<
         Packed = PackedTable,
         Prepared = PreparedShape,
-        Table = impl Clone + Deref<Target = WorkerTable<impl WorkerTableServicePort>>,
+        Table = impl Clone
+                + Deref<
+            Target = WorkerTable<
+                impl ColumnPoolServicePort,
+                impl WorkerRoomServicePort,
+                impl KeptIndexesServicePort,
+                impl WorkerColumnServicePort,
+                impl PackedPopulationServicePort,
+            >,
+        >,
     >,
 > + Clone
 + Send {

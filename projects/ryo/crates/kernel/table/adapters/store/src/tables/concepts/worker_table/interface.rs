@@ -1,5 +1,5 @@
 //! Operations for worker table.
-use super::types::{FilledInner, WorkerTableInner};
+use super::types::{FilledInner, WorkerTable};
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
 use crate::tables::concepts::packed_population::interface::PackedPopulationServicePort;
 use crate::tables::concepts::packed_population::types::Population;
@@ -18,7 +18,16 @@ use std::rc::Rc;
 /// Manage table lifetimes and their worker-local resources.
 pub trait WorkerTableServicePort: Sized {
     /// Worker-owned lease whose final release returns storage.
-    type Table: Clone + Deref<Target = WorkerTable<Self>>;
+    type Table: Clone
+        + Deref<
+            Target = WorkerTable<
+                Self::Pool,
+                Self::Rooms,
+                Self::Indexes,
+                Self::Columns,
+                Self::Population,
+            >,
+        >;
     /// Configured worker-bound column pool.
     type Pool: ColumnPoolServicePort;
     /// Instrumentation shared by this worker.
@@ -37,24 +46,19 @@ pub trait WorkerTableServicePort: Sized {
     /// Return discarded provider buffers to the worker.
     fn return_fill_columns(&self, columns: Vec<Vec<CellWord>>);
     /// Publish filled columns as a pooled worker table.
-    fn wrap_owned(
-        self: &Rc<Self>,
-        shape: Shape,
-        rows: RowCount,
-        columns: Vec<Vec<CellWord>>,
-    ) -> Self::Table;
+    fn wrap_owned(&self, shape: Shape, rows: RowCount, columns: Vec<Vec<CellWord>>) -> Self::Table;
     /// Publish columns with their existing retention charge.
     fn wrap_owned_with_retained(
-        self: &Rc<Self>,
+        &self,
         shape: Shape,
         rows: RowCount,
         columns: Vec<Vec<CellWord>>,
         retained_cells: Count,
     ) -> Self::Table;
     /// Share validated provider data without copying it.
-    fn wrap_filled(self: &Rc<Self>, filled: Rc<FilledInner>) -> Self::Table;
+    fn wrap_filled(&self, filled: Rc<FilledInner>) -> Self::Table;
     /// Publish a collection of files for lazy reading.
-    fn wrap_population(self: &Rc<Self>, population: Population) -> Self::Table;
+    fn wrap_population(&self, population: Population) -> Self::Table;
     /// Borrow the worker-bound column pool.
     fn pool(&self) -> &Self::Pool;
     /// Access this worker’s instrumentation.
@@ -67,12 +71,4 @@ pub trait WorkerTableServicePort: Sized {
     fn columns(&self) -> &Self::Columns;
     /// Borrow the worker’s population reader.
     fn population(&self) -> &Self::Population;
-}
-
-/// Owning lease on a worker-local table. It shares storage on
-/// clone and returns it to its originating pool on final release.
-#[derive(Debug)]
-pub struct WorkerTable<C> {
-    /// Shared inner table state (`None` only during `Drop`).
-    pub(super) inner: Option<Rc<WorkerTableInner<C>>>,
 }

@@ -1,4 +1,4 @@
-//! Table writers (`WorkerWriter`), language fillers (`FillWriter`), and validated fills (`FillLease`).
+//! Table writers (`WorkerWriter`), language fillers (`FillWriter`), and validated fills (`ValidatedFill`).
 
 pub mod factory;
 pub mod interface;

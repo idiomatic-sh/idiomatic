@@ -5,10 +5,9 @@ use super::super::packed_population::interface::PackedPopulationServicePort as _
 use super::super::worker_column::interface::WorkerColumnServicePort as _;
 use super::super::worker_column::types::ColumnCache;
 use super::super::worker_room::interface::WorkerRoomServicePort as _;
-use super::interface::{WorkerTable, WorkerTableServicePort};
-use super::types::{FilledInner, TableStorage};
+use super::interface::WorkerTableServicePort;
+use super::types::{FilledInner, TableStorage, WorkerTable};
 use crate::tables::concepts::worker_column::types::WordTranslation;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::types_test::SpanProbe;
 use crate::tables::{concepts, types_test};
 use instrumentation::{self as timing, Instruments as _, Off};
@@ -25,8 +24,7 @@ use std::rc::Rc;
 fn table_rows_and_shape_report_owned_metadata() {
     let shape = types_test::test_shape(&[("n", CellKind::Number)]);
     let pool = types_test::pool::new(Off);
-    let room = Rc::new(WorkerRoom::default());
-    let tables = types_test::context(pool, room);
+    let tables = types_test::context(pool);
     let table = tables.wrap_owned(
         shape.clone(),
         RowCount::from(2),
@@ -39,10 +37,7 @@ fn table_rows_and_shape_report_owned_metadata() {
 #[test]
 fn worker_owns_each_backing_and_recycles_fill_buffers() {
     let probe = SpanProbe::default();
-    let rooms = Rc::new(concepts::worker_room::factory::new(
-        Rc::default(),
-        probe.clone(),
-    ));
+    let rooms = Rc::new(concepts::worker_room::factory::new(probe.clone()));
     let indexes = Rc::new(types_test::indexes());
     let population = concepts::packed_population::factory::new(
         Rc::clone(&rooms),
@@ -118,7 +113,7 @@ fn check<P>(
         .expect("valid key column");
     let matching = MatchedRows(&[RowNumber::from(0), RowNumber::from(2)]);
     assert_eq!(service.indexes().rows_for(index, 5_u64.into()), matching);
-    let cache = ColumnCache::from(Count::from(1));
+    let cache = service.columns().new_cache(Count::from(1));
     assert_eq!(
         service.columns().lent_cell(
             &cache,
@@ -196,10 +191,7 @@ fn single_fill(shape: &Shape, cache: ColumnCache, indexes: KeptIndexes) -> Rc<Fi
     })
 }
 
-fn verify_retained<C>(retained: &WorkerTable<C>)
-where
-    C: WorkerTableServicePort,
-{
+fn verify_retained<P, R, X, L, A>(retained: &WorkerTable<P, R, X, L, A>) {
     let TableStorage::Owned(owned) = &retained.inner.as_ref().expect("owned table").storage else {
         panic!("owned storage")
     };
@@ -207,10 +199,10 @@ where
     assert_eq!(owned.columns, vec![vec![CellWord::from(6_u64)]]);
 }
 
-fn verify_shared_fill<C>(validated: &WorkerTable<C>, filled: &Rc<FilledInner>)
-where
-    C: WorkerTableServicePort,
-{
+fn verify_shared_fill<P, R, X, L, A>(
+    validated: &WorkerTable<P, R, X, L, A>,
+    filled: &Rc<FilledInner>,
+) {
     let TableStorage::Filled(stored) = &validated.inner.as_ref().expect("validated table").storage
     else {
         panic!("fill storage")

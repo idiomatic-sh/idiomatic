@@ -3,7 +3,7 @@ use super::super::packed_table::types::HomeFile;
 use super::interface::StoreServicePort;
 use crate::tables::concepts::packed_table::types::PackedTable;
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
-use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use crate::tables::concepts::worker_table::types::WorkerTable;
 use crate::tables::{concepts, types_test};
 use PackedColumn::Original;
 use instrumentation::recording::Recorder;
@@ -43,7 +43,8 @@ fn pair_shape() -> Shape {
 fn open_store() -> impl WorkerTablesServicePort<
     Packed = PackedTable,
     Prepared = PreparedShape,
-    Table = impl Clone + Deref<Target = WorkerTable<impl WorkerTableServicePort>>,
+    Table = impl Clone
+            + Deref<Target = WorkerTable<impl Sized, impl Sized, impl Sized, impl Sized, impl Sized>>,
 > {
     let stores = types_test::stores(types_test::pool::new(Off), Off);
     stores.worker(WorkerShare(Count::from(1)))
@@ -337,29 +338,28 @@ fn worker_publishes_and_receives_the_same_ordered_rows() {
     let probe = SpanProbe::default();
     let pool = types_test::pool::new(probe.clone());
     let share = pool.share(WorkerShare(1.into()));
-    let room = Rc::default();
+    let rooms = Rc::new(concepts::worker_room::factory::new(probe.clone()));
     let context = types_test::context_with_instruments(
         pool.for_share(&share),
-        Rc::clone(&room),
+        Rc::clone(&rooms),
         probe.clone(),
     );
     let operations = types_test::worker_operations(Rc::clone(&context), &probe);
-    let storage = types_test::column_storage(room, &probe, share);
+    let storage = types_test::column_storage(rooms, share);
     check(
         &mut super::factory::new(context, Clone::clone(&probe), operations, storage),
         &probe,
     );
 }
 
-fn check<C, T>(
+fn check<P, R, X, L, A, T>(
     service: &mut (
              impl StoreServicePort
              + WorkerTablesServicePort<Packed = PackedTable, Table = T, Prepared = PreparedShape>
          ),
     probe: &SpanProbe,
 ) where
-    C: WorkerTableServicePort,
-    T: Clone + Deref<Target = WorkerTable<C>>,
+    T: Clone + Deref<Target = WorkerTable<P, R, X, L, A>>,
 {
     let shape = types_test::test_shape(&[("symbol", CellKind::Symbol)]);
     let width = Count::from(1);

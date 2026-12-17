@@ -44,8 +44,4 @@ pub struct PackedTable {
 pub(crate) struct SchemaInterner {
     /// Hash buckets mapping content hashes to canonical shapes.
     pub(crate) buckets: FxHashMap<SchemaHash, Vec<Shape>>,
-    /// Per-interner random origin for minted renumbered `PackedId`s.
-    pub(crate) origin: OriginId,
-    /// Monotonic sequence counter for minted renumbered `PackedId`s.
-    pub(crate) next_seq: SequenceNumber,
 }

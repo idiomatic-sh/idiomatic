@@ -1,7 +1,8 @@
 //! Unit tests for `worker_column` lent translation and `ColumnReadServicePort`.
 use super::interface::WorkerColumnServicePort;
+use super::service::WorkerColumnService;
+use super::types::NodeWord;
 use super::types::WordTranslation;
-use super::types::{ColumnCache, NodeWord};
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test;
 use instrumentation::Off;
@@ -22,7 +23,7 @@ fn lent_column_installs_cache_at_threshold() {
 }
 
 fn check(columns: &impl WorkerColumnServicePort) {
-    let cache = ColumnCache::from(Count::from(1));
+    let cache = columns.new_cache(Count::from(1));
     let slice: Vec<CellWord> = (0_u64..8)
         .map(|row| types_test::test_node(3, row))
         .collect();
@@ -88,4 +89,52 @@ fn check(columns: &impl WorkerColumnServicePort) {
         ),
         CellWord::from(7_u64)
     );
+    columns.release_cache(&cache);
+}
+
+#[test]
+fn release_cache_removes_read_ask_counters_without_leaking() {
+    let columns = WorkerColumnService::new(Off);
+    let slice: Vec<CellWord> = (0_u64..8)
+        .map(|row| types_test::test_node(3, row))
+        .collect();
+    let first = columns.new_cache(Count::from(1));
+    let second = columns.new_cache(Count::from(1));
+    assert_eq!(columns.tracked_caches(), Count::from(0));
+
+    assert_eq!(
+        columns
+            .lent_column(
+                &first,
+                ColumnNumber::from(0),
+                &slice,
+                CellKind::Node,
+                WordTranslation::Original,
+            )
+            .at(RowNumber::from(0)),
+        CellWord::from(0_u64)
+    );
+    assert_eq!(columns.tracked_caches(), Count::from(1));
+    assert!(first.cells[0].get().is_none());
+
+    // A second cache tracks its own ask count independently from the first.
+    assert_eq!(
+        columns
+            .lent_column(
+                &second,
+                ColumnNumber::from(0),
+                &slice,
+                CellKind::Node,
+                WordTranslation::Original,
+            )
+            .at(RowNumber::from(0)),
+        CellWord::from(0_u64)
+    );
+    assert_eq!(columns.tracked_caches(), Count::from(2));
+    assert!(second.cells[0].get().is_none());
+
+    columns.release_cache(&first);
+    assert_eq!(columns.tracked_caches(), Count::from(1));
+    columns.release_cache(&second);
+    assert_eq!(columns.tracked_caches(), Count::from(0));
 }

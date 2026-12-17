@@ -16,7 +16,6 @@ use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
 use ryo_table::row_key::interface::RowKeyServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber};
-use std::cell::RefCell;
 use std::rc::Rc;
 
 /// Upper capacity bound for retained distinct scratch buffers before releasing oversized allocations.
@@ -79,7 +78,7 @@ where
             instruments,
         }
     }
-    /// Deduplicates rows of `storage` in input order, reusing `WorkerRoom::distinct` scratch without cloning.
+    /// Deduplicates rows of `storage` in input order, reusing the worker room's distinct scratch without cloning.
     /// Returns `None` (zero heap allocations) when every row is already distinct.
     #[must_use = "discarding the deduplicated table drops its pooled columns"]
     fn deduplicate_storage(&self, storage: &TableStorage) -> Option<C::Table> {
@@ -247,9 +246,9 @@ where
         buf.dedup();
         let len = Count::from(buf.len());
         DistinctKeys::from_storage(DistinctKeysStorage::Shared(Rc::new(SharedKeyVec {
-            words: RefCell::new(buf),
+            words: buf,
             len,
-            room: self.context.rooms().share_room(),
+            scratch: self.context.rooms().share_key_scratch(),
         })))
     }
 }
@@ -431,8 +430,9 @@ impl Iterator for DistinctKeys {
                 let offset = u64::try_from(index).unwrap_or(u64::MAX);
                 CellWord::from(u64::from(*base).wrapping_add(offset))
             }),
-            DistinctKeysStorage::Shared(shared) => (index < usize::from(shared.len))
-                .then(|| shared.words.borrow().get(index).copied())?,
+            DistinctKeysStorage::Shared(shared) => {
+                (index < usize::from(shared.len)).then(|| shared.words.get(index).copied())?
+            }
         };
         if word.is_some() {
             self.advance();

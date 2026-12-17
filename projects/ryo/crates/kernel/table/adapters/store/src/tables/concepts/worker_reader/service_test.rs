@@ -1,6 +1,6 @@
 //! Unit tests for `WorkerReader`, `ColumnReader` `Copy`, namespace parity, reserved words, bind order, and borrow proof.
 use super::super::kept_indexes::interface::KeptIndexesServicePort as _;
-use super::super::worker_column::types::ColumnCache;
+use super::super::worker_column::interface::WorkerColumnServicePort as _;
 use super::super::worker_table::interface::WorkerTableServicePort;
 use super::super::worker_table::types::FilledInner;
 use super::interface::WorkerReaderServicePort;
@@ -343,7 +343,7 @@ fn real_fact_access_borrows_the_submitted_buffer() {
 
 #[test]
 fn distinguishes_borrowed_raw_cells_from_their_worker_view() {
-    let context = types_test::context(types_test::pool::new(Off), Rc::default());
+    let context = types_test::context(types_test::pool::new(Off));
     check_isolation(context.as_ref());
     check(&super::factory::new(Off), &context);
 }
@@ -369,7 +369,7 @@ where
             types_test::test_node(2, 7),
         ]],
         word_map: OnceCell::new(),
-        cache: ColumnCache::from(Count::from(1)),
+        cache: context.columns().new_cache(Count::from(1)),
         indexes: context.indexes().new_kept(1.into()),
     });
     let table = context.wrap_filled(Rc::clone(&filled));

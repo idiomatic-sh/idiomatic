@@ -5,6 +5,9 @@ use ryo_table::table::types::CellWord;
 /// Upper bound on cells retained when returning a filled column to the column pool (256 KiB of 8-byte words).
 pub(crate) const MAX_SPARE_COLUMN_CAP: usize = 32_768;
 
+/// Maximum number of recycled read-ask counter buffers retained per `WorkerColumnService`.
+pub(crate) const MAX_SPARE_ASK_BUFFERS: usize = 16;
+
 /// Sentinel word representing an absent cell.
 pub(crate) const NULL: u64 = u64::MAX;
 

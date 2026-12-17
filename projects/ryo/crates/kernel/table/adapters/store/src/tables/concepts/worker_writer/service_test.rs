@@ -1,11 +1,11 @@
 //! Unit tests for `FillWriter` spare reclamation across failed and successful fills.
 use super::super::prepared_shape::interface::PreparedShapeServicePort as _;
 use super::super::worker_reader::interface::WorkerReaderServicePort as _;
-use super::super::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use super::super::worker_table::interface::WorkerTableServicePort;
 use super::super::worker_table::types::TableStorage;
+use super::super::worker_table::types::WorkerTable;
 use super::interface::WorkerWriterServicePort;
 use super::service::{FillWriter, WorkerWriter};
-use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::types_test;
 use crate::tables::types_test::WorkerLocal as _;
 use instrumentation::Off;
@@ -20,7 +20,6 @@ use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::marker::PhantomData;
-use std::rc::Rc;
 
 #[test]
 fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
@@ -50,8 +49,7 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
 
     // 2. A malformed fill refused by `filled` drops its own submitted columns and automatically
     //    returns its unused available spares back to the bounded column pool.
-    let room = Rc::new(WorkerRoom::default());
-    let writers = super::factory::new(types_test::context(pool.clone(), room), Off);
+    let writers = super::factory::new(types_test::context(pool.clone()), Off);
     let mut bad_fill = writers.open_filler(&prepared);
     bad_fill.column(vec![CellWord::from(99_u64)]);
     let refused = bad_fill.filled();
@@ -138,7 +136,7 @@ fn write_take_column_reuses_pre_acquired_buffer_and_returns_displaced() {
 
 #[test]
 fn each_open_mode_preserves_the_supplied_cells() {
-    let context = types_test::context(types_test::pool::new(Off), Rc::default());
+    let context = types_test::context(types_test::pool::new(Off));
     check_isolation(context.as_ref());
     check(&super::factory::new(context, Off));
 }
@@ -256,10 +254,11 @@ where
     );
 }
 
-fn assert_single_column<C>(table: &WorkerTable<C>, word: CellWord, retained: Count)
-where
-    C: WorkerTableServicePort,
-{
+fn assert_single_column<P, R, X, L, A>(
+    table: &WorkerTable<P, R, X, L, A>,
+    word: CellWord,
+    retained: Count,
+) {
     let inner = table.inner_rc().expect("published table");
     let TableStorage::Owned(data) = &inner.storage else {
         panic!("expected owned columns")
@@ -270,7 +269,7 @@ where
 
 #[test]
 fn mixed_commands_append_to_the_same_batch_in_order() {
-    let context = types_test::context(types_test::pool::new(Off), Rc::default());
+    let context = types_test::context(types_test::pool::new(Off));
     let service = super::factory::new(context, Off);
     let shape = types_test::test_shape(&[("key", CellKind::Number)]);
     let prepared = super::super::prepared_shape::factory::new(Off).open(&shape);
@@ -295,7 +294,7 @@ fn mixed_commands_append_to_the_same_batch_in_order() {
 
 #[test]
 fn provider_recovers_the_abandoned_pooled_buffer() {
-    let context = types_test::context(types_test::pool::new(Off), Rc::default());
+    let context = types_test::context(types_test::pool::new(Off));
     let service = super::factory::new(context, Off);
     let shape = types_test::test_shape(&[("key", CellKind::Number)]);
     let prepared = super::super::prepared_shape::factory::new(Off).open(&shape);

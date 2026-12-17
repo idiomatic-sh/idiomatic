@@ -7,7 +7,7 @@ use ryo_table::table::types::CellWord;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::RowNumber;
 use ryo_table::table::types::WordMap;
-use std::cell::{Cell, OnceCell};
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 /// Count of lent reads against one column used to trigger full-column translation.
@@ -41,13 +41,17 @@ pub enum ColumnCursor<'c> {
     Empty,
 }
 
+/// Stable identifier associating one `ColumnCache` with its read-ask counters on `WorkerColumnService`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct CacheId(pub u64);
+
 /// Per-column threshold-triggered translation cache shared across views of a lent filled table.
 #[derive(Debug)]
 pub struct ColumnCache {
+    /// Service-assigned identifier keying read-ask counters on `WorkerColumnService`.
+    pub(crate) id: CacheId,
     /// Per-column lazily translated run-namespace word buffers.
     pub(crate) cells: Vec<OnceCell<Vec<CellWord>>>,
-    /// Per-column lent read counters triggering translation thresholds.
-    pub(crate) reads: Vec<Cell<ReadAsks>>,
 }
 
 /// Node with a file ordinal encoded in its high half.

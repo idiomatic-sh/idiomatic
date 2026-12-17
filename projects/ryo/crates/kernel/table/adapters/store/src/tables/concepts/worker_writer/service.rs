@@ -1,9 +1,9 @@
 //! `WriterService`, `TableWriteServicePort`, `TableFillServicePort`, and validated-fill construction for `WorkerWriter` and `FillWriter`.
 use super::interface::WorkerWriterServicePort;
-use super::types::{FillerParts, RetentionMode, WriteState};
+use super::types::{FillerParts, RetentionMode, ValidatedFill, WriteState};
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
-use crate::tables::concepts::worker_column::types::ColumnCache;
+use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort as _;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::concepts::worker_table::types::FilledInner;
@@ -308,43 +308,6 @@ impl<C: WorkerTableServicePort> FillWriter<C> {
     }
 }
 
-/// Last owner of a validated fill returns its columns to the provider pool.
-#[derive(Debug)]
-pub(super) struct FillLease<C: WorkerTableServicePort> {
-    /// Provider columns and once-installed word map.
-    inner: Rc<FilledInner>,
-    /// Resource owner retained until the last shared fill is released.
-    context: Rc<C>,
-}
-impl<C: WorkerTableServicePort> AsRef<FilledInner> for FillLease<C> {
-    fn as_ref(&self) -> &FilledInner {
-        &self.inner
-    }
-}
-impl<C: WorkerTableServicePort> Clone for FillLease<C> {
-    fn clone(&self) -> Self {
-        Self::from_parts(Rc::clone(&self.inner), Rc::clone(&self.context))
-    }
-}
-impl<C: WorkerTableServicePort> Drop for FillLease<C> {
-    fn drop(&mut self) {
-        if let Some(filled) = Rc::get_mut(&mut self.inner) {
-            self.context.indexes().recycle(&mut filled.indexes);
-            let columns = core::mem::take(&mut filled.columns);
-            if !columns.is_empty() {
-                self.context.return_fill_columns(columns);
-            }
-        }
-    }
-}
-impl<C: WorkerTableServicePort> FillLease<C> {
-    /// Wraps a validated `FilledInner` together with its shared worker context.
-    #[must_use = "discarding the validated fill drops its filled columns"]
-    pub(super) fn from_parts(inner: Rc<FilledInner>, context: Rc<C>) -> Self {
-        Self { inner, context }
-    }
-}
-
 /// Open pooled, retained and provider-owned table writers.
 pub(super) struct WorkerWriterService<C, I>
 where
@@ -376,10 +339,6 @@ where
 {
     type Writer = WorkerWriter<C>;
     type Filler = FillWriter<C>;
-    type Validated = FillLease<C>;
-    fn publish_fill(&self, slot: &Self::Validated) -> C::Table {
-        slot.context.wrap_filled(Rc::clone(&slot.inner))
-    }
     /// Opens a pooled `WorkerWriter` for the full width of `prepared`.
     fn open_pooled(&self, prepared: &PreparedShape, room: RowCount) -> Self::Writer {
         let start = self.instruments.enter(StorePoint::TablesWrite.into());
@@ -610,7 +569,7 @@ impl<C: WorkerTableServicePort> TableFillServicePort for FillWriter<C> {
 }
 
 impl<C: WorkerTableServicePort> FillWriterServicePort for FillWriter<C> {
-    type Validated = FillLease<C>;
+    type Validated = ValidatedFill<C::Table>;
     fn filled(self) -> Result<Self::Validated, TableError> {
         let context = Rc::clone(&self.context);
         let parts = self.into_parts();
@@ -659,16 +618,15 @@ impl<C: WorkerTableServicePort> FillWriterServicePort for FillWriter<C> {
             .outcome(StorePoint::TablesFilled.into(), StoreOutcome::Ok.into());
         context.rooms().leave_rows(start, row_count, row_count);
 
-        Ok(FillLease::from_parts(
-            Rc::new(FilledInner {
-                shape,
-                rows: row_count,
-                columns: submitted,
-                word_map: OnceCell::new(),
-                cache: ColumnCache::from(width),
-                indexes: context.indexes().new_kept(width),
-            }),
-            context,
-        ))
+        let filled = Rc::new(FilledInner {
+            shape,
+            rows: row_count,
+            columns: submitted,
+            word_map: OnceCell::new(),
+            cache: context.columns().new_cache(width),
+            indexes: context.indexes().new_kept(width),
+        });
+        let table = context.wrap_filled(Rc::clone(&filled));
+        Ok(ValidatedFill { filled, table })
     }
 }

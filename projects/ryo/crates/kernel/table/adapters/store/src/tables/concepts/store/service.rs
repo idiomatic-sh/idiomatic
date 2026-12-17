@@ -17,6 +17,7 @@ use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::concepts::worker_table::types::TableStorage;
 use crate::tables::concepts::worker_table::types::TableView;
 use crate::tables::concepts::worker_writer::interface::WorkerWriterServicePort;
+use crate::tables::concepts::worker_writer::types::ValidatedFill;
 
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::{StoreOutcome, StorePoint};
@@ -385,7 +386,7 @@ where
         = R::Pieces<'t>
     where
         Self: 't;
-    type Validated = W::Validated;
+    type Validated = ValidatedFill<C::Table>;
     type DistinctKeys = DistinctKeys;
 
     fn read<'t>(&self, table: &'t Self::Table) -> Self::Reader<'t>
@@ -475,7 +476,7 @@ where
     }
 
     fn bound(&self, slot: &Self::Validated) -> C::Table {
-        self.writers.publish_fill(slot)
+        slot.table.clone()
     }
 
     fn distinct(&mut self, table: Self::Table) -> C::Table {
