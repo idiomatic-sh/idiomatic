@@ -10,8 +10,8 @@ use crate::fixtures::reading::BoundReader;
 /// Check independent fixture rows using the same bound item as the local cases.
 pub(crate) fn check<T, Trees, Words>(reader: &BoundReader<T, Trees, Words>)
 where
-    Trees: ryo_language::FileTrees,
-    Words: ryo_language::Dictionaries<Instruments = ryo_replay::RecordingKit>,
+    Trees: ryo_language::TreesServicePort,
+    Words: ryo_language::InternServicePort<Instruments = ryo_replay::RecordingKit>,
     for<'a> T: ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<Instruments = ryo_replay::RecordingKit, File<'a> = RelationFile<'a>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {

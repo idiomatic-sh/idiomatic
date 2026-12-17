@@ -1,3 +1,7 @@
+## 0.3.13
+
+Recognize a uniquely declared empty enum as an unavailable associated capability when every known role implementation resolves to that enum and uses receiver methods. Keep constructors, fields, nested arguments, conditional variants and ambiguous owners subject to the factory boundary.
+
 ## 0.3.12
 
 Recognize collaborators implementing roles through shared, exclusive or parenthesized references. Stop at the outer nominal type.

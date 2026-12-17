@@ -37,7 +37,14 @@ let schema-files = capture(from=listed-files, path="file", pattern="{*dir}/schem
 let schemas = project(from=schema-files, columns=["file", "dir"]);
 let schema-test-files = capture(from=listed-files, path="file", pattern="{*dir}/schemas_test.rs", captures=["dir"]);
 let schema-tests = project(from=schema-test-files, columns=["file", "dir"]);
-let port-impls = select * from trait-names where glob_any(trait, "{?*OutboundPort,SyntaxReadServicePort}");
+let direct-ports = select impl from trait-names where glob_any(trait, "{?*OutboundPort,SyntaxReadServicePort}");
+let reader-paths = select l.impl as impl, r.node as node from trait-traits as l join type-paths as r on l.type = r.type;
+let reader-references = select l.impl as impl, r.file as file, r.target as target from reader-paths as l join "reference" as r on l.node = r.occurrence;
+let reader-imports = select l.impl as impl, r.target as target from reader-references as l join "static-import" as r on l.file = r.file and l.target = r.binding;
+let reader-direct = select impl, target from reader-references;
+let reader-targets = union(left=reader-direct, right=reader-imports);
+let sdk-readers = select impl from reader-targets where target = "ryo_language::walk::concepts::syntax_read::interface::ReadServicePort";
+let port-impls = union(left=direct-ports, right=sdk-readers);
 let port-impl-children = select l."impl" as "impl", r."child" as "node" from port-impls as l join "syntax-child" as r on l."impl" = r."parent";
 let impl-lists = select l."impl" as "impl", l."node" as "list" from port-impl-children as l join item-lists as r on l."node" = r."id";
 let list-items = select l."impl" as "impl", r."child" as "node" from impl-lists as l join "syntax-child" as r on l."list" = r."parent";
@@ -566,7 +573,8 @@ impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDiskAdapter {
     type Reader<'a, Tree: TreeRead> = SyntaxDiskReader<'a, Tree, I>;
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDiskReader<'_, Tree, I> {
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDiskReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         Ok(())
     }

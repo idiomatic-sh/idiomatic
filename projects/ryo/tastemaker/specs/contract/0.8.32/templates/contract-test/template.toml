@@ -50,8 +50,8 @@ fn subject(input: Input) -> Result<Value, Failure> {
 {% else %}    let subject = super::factory::new(
         QuietKit,
         ryo_language::author::types::ProjectDependencies {
-            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
-            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
         },
     );
 {% endif %}    compile_error!("TM: exercise the {{ part }} contract on input and return the observed result")
@@ -152,9 +152,9 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
 use ryo_language::{
-    AbsenceCause, Coverage, LinkedProject, PrimaryFileRole, ProjectEngine as _, Relation, SourcePath,
-    GivenProjectInventory, ObservedEntries, PerFileHandle, ProjectError, ProjectRequest,
-    ProjectSearchScope, Repository, RootPath,
+    AbsenceCause, Relation, author::types::{PrimaryFileRole, SourcePath, GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath},
+    connection::{types::Coverage, errors::ProjectError, concepts::manifest::types::ProjectRequest},
+    project::concepts::{provider::interface::PerFileHandle, linked::interface::LinkedServicePort as _},
 };
 
 type Input = ();
@@ -172,8 +172,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::author::types::ProjectDependencies {
-            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
-            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -190,7 +190,7 @@ fn subject((): Input) -> Result<Value, Failure> {
     let count = project.manifests().len();
     let unsupported = matches!(project.per_file(), PerFileHandle::Unsupported);
     let role = project.primary_role(SourcePath::from("src/source"));
-    let engine = LinkedProject::new(project, QuietKit);
+    let engine = ryo_language::link!(@project project, QuietKit, crate::lib_test::wiring::table(QuietKit));
     let pending = [
         Relation::PackageDependency,
         Relation::WorkspaceMember,
@@ -320,9 +320,9 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
 use ryo_language::{
-    AbsenceCause, Coverage, LinkedProject, PrimaryFileRole, ProjectEngine as _, Relation, SourcePath,
-    GivenProjectInventory, ObservedEntries, PerFileHandle, ProjectError, ProjectRequest,
-    ProjectSearchScope, Repository, RootPath,
+    AbsenceCause, Relation, author::types::{PrimaryFileRole, SourcePath, GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath},
+    connection::{types::Coverage, errors::ProjectError, concepts::manifest::types::ProjectRequest},
+    project::concepts::{provider::interface::PerFileHandle, linked::interface::LinkedServicePort as _},
 };
 
 type Input = ();
@@ -340,8 +340,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let project = super::factory::new(
         QuietKit,
         ryo_language::author::types::ProjectDependencies {
-            files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(QuietKit)),
-            context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(QuietKit)),
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
         },
     );
     let resolved = project.resolve(&ProjectRequest {
@@ -358,7 +358,7 @@ fn subject((): Input) -> Result<Value, Failure> {
     let count = project.manifests().len();
     let unsupported = matches!(project.per_file(), PerFileHandle::Unsupported);
     let role = project.primary_role(SourcePath::from("src/source"));
-    let engine = LinkedProject::new(project, QuietKit);
+    let engine = ryo_language::link!(@project project, QuietKit, crate::lib_test::wiring::table(QuietKit));
     let pending = [
         Relation::PackageDependency,
         Relation::WorkspaceMember,

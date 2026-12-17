@@ -26,8 +26,8 @@ let forwarded = select l.owner as owner, r.target as name from paths-used as l j
 
 let slots = select l.parent as owner, r.id as id, r.pos as pos from children as l join children as r on l.id = r.parent where l.kind = "param-list" and r.kind = "param";
 let prior = select r.owner as owner, r.id as id, l.id as earlier from slots as l join slots as r on l.owner = r.owner where l.pos < r.pos;
-let offsets = group-count(from=prior, keys=["owner","id"], count="before", distinct="earlier");
-let input = select l.owner as owner, l.id as id from offsets as l join entries as r on l.owner = r.id where l.before = 1;
+let first-params = antijoin(left=slots,right=prior,left-on=["owner","id"],right-on=["owner","id"]);
+let input = select l.owner as owner,l.id as id from first-params as l join entries as r on l.owner=r.id;
 let patterns = select id from nodes where kind = "ident-pat";
 let labels = select l.id as pat, r.id as id from patterns as l join children as r on l.id = r.parent where r.kind = "name";
 let words = select l.pat as pat, r.child as token from labels as l join "syntax-child" as r on l.id = r.parent;
@@ -84,113 +84,113 @@ include = ["src/factory.rs"]
 [[scenarios]]
 id = "direct"
 scenario = "A renamed second input reaches the project builder."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { let project = build_project(kit.clone(), selected); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let project = build_project(kit.clone(), selected); }'
 
 [[scenarios]]
 id = "projected"
 scenario = "The caller supplies project inputs before the worker consumes the dependency factory."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { let inputs = selected.project(); let walk = build_walk(kit.clone(), selected); let project = build_project(kit.clone(), inputs); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let inputs = selected.project(); let walk = build_walk(kit.clone(), selected); let project = build_project(kit.clone(), inputs); }'
 
 [[scenarios]]
 id = "default"
 scenario = "An unrelated default replaces the selected dependencies."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { let project = build_project(kit.clone(), Default::default()); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let project = build_project(kit.clone(), Default::default()); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "shadow"
 scenario = "Shadowing the parameter replaces the supplier."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { let selected = fallback(); let project = build_project(kit, selected); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let selected = fallback(); let project = build_project(kit, selected); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "replaced"
 scenario = "Rebinding the projected input discards the caller choice."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { let inputs = selected.project(); let inputs = fallback(); let project = build_project(kit, inputs); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let inputs = selected.project(); let inputs = fallback(); let project = build_project(kit, inputs); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "mutable"
 scenario = "A mutable input can be replaced."
-given.files."src/factory.rs" = 'pub fn new(kit: K, mut selected: D, other: T, registrar: &mut R) { selected = fallback(); let project = build_project(kit, selected); }'
+given.files."src/factory.rs" = 'pub fn new(mut selected: D, other: T, registrar: &mut R) { selected = fallback(); let project = build_project(kit, selected); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "mutable-projection"
 scenario = "The extracted binding must be immutable."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { let mut inputs = selected.project(); inputs = fallback(); let project = build_project(kit, inputs); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let mut inputs = selected.project(); inputs = fallback(); let project = build_project(kit, inputs); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "other-receiver"
 scenario = "A different dependency cannot supply the projected input."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { let inputs = other.project(); let project = build_project(kit, inputs); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let inputs = other.project(); let project = build_project(kit, inputs); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "other-method"
 scenario = "Another accessor cannot substitute for project."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { let inputs = selected.files(); let project = build_project(kit, inputs); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let inputs = selected.files(); let project = build_project(kit, inputs); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "configured"
 scenario = "Supplying a replacement through project arguments is invalid."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { let inputs = selected.project(fallback()); let project = build_project(kit, inputs); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let inputs = selected.project(fallback()); let project = build_project(kit, inputs); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "bypass"
 scenario = "Direct construction bypasses the project builder."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { let project = make_project(kit, selected); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let project = make_project(kit, selected); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "nested"
 scenario = "A discarded call in a nested block cannot cover an alternate project."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { { let project = build_project(kit, selected); } let project = other; }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { { let project = build_project(kit, selected); } let project = other; }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "twice"
 scenario = "A correct first call cannot mask a replacement."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { let project = build_project(kit, selected); build_project(kit, other); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let project = build_project(kit, selected); build_project(kit, other); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "discard"
 scenario = "A discarded result cannot cover an alternate project."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { let unused = build_project(kit, selected); let project = fallback(); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let unused = build_project(kit, selected); let project = fallback(); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "extra"
 scenario = "An extra argument cannot cover a replacement."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { let project = build_project(kit, other, selected); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let project = build_project(kit, other, selected); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "wrong-position"
 scenario = "Only the second argument transports the project dependencies."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { let project = build_project(selected, other); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let project = build_project(selected, other); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "shadow-builder"
 scenario = "A local replacement cannot masquerade as the project builder."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { let build_project = replacement; let project = build_project(kit, selected); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let build_project = replacement; let project = build_project(kit, selected); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "function-shadow"
 scenario = "A local function cannot masquerade as the project builder."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { fn build_project(kit: K, _: D) -> P { fallback() } let project = build_project(kit, selected); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { fn build_project(kit: K, _: D) -> P { fallback() } let project = build_project(kit, selected); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "import-shadow"
 scenario = "A local import cannot replace the builder."
-given.files."src/factory.rs" = 'pub fn new(kit: K, selected: D, other: T, registrar: &mut R) { use other::make as build_project; let project = build_project(kit, selected); }'
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { use other::make as build_project; let project = build_project(kit, selected); }'
 then.findings = [{ path = "src/factory.rs", line = 1 }]
 
 
@@ -198,7 +198,7 @@ then.findings = [{ path = "src/factory.rs", line = 1 }]
 id = "scaffold-forwarding"
 scenario = "The public constructor separates project inputs before moving the worker dependencies."
 given.files."src/factory.rs" = '''
-pub fn new<I, D, R>(instruments: I, dependencies: D, dictionaries: T, registrar: &mut R) {
+pub fn new<I, D, R>(dependencies: D, dictionaries: T, registrar: &mut R) {
     let project_inputs = dependencies.project();
     let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone(), project_inputs);

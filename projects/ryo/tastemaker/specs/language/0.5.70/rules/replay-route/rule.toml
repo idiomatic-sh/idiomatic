@@ -64,9 +64,13 @@ let finished = select l.file as file from endings as l join identifiers as r on 
 let dispatched = select l.file as file, l.id as id from stmts as l join opened as r on l.owner = r.owner where l.kind = "expr-stmt";
 let tries = select l.file as file, r.id as id from dispatched as l join edges as r on l.id = r.parent where r.kind = "try-expr";
 let registered = select l.file as file, r.id as id from tries as l join edges as r on l.id = r.parent where r.kind = "method-call-expr";
-let methods = select l.file as file, r.id as id from registered as l join edges as r on l.id = r.parent where r.kind = "name-ref";
+let registration-receivers = select l.id as id, r.id as node from registered as l join edges as r on l.id = r.parent where r.kind = "path-expr";
+let registration-paths = select l.id as id, r.id as path from registration-receivers as l join edges as r on l.node = r.parent where r.kind = "path";
+let suite-calls = select l.id as id from registration-paths as l join "reference" as r on l.path = r.occurrence where r.target = "suite";
+let registered-cases = select l.id as id, l.file as file from registered as l join suite-calls as r on l.id = r.id;
+let methods = select l.file as file, r.id as id from registered-cases as l join edges as r on l.id = r.parent where r.kind = "name-ref";
 let names = axis(from=methods, relation="syntax-child", direction=descendant, domain=identifiers);
-let cases = select l.file as file from names as l join identifiers as r on l.related = r.id where r.text = "run";
+let cases = select l.file as file from names as l join identifiers as r on l.related = r.id where glob_any(r.text,"{run,run_with}");
 let complete = select l.file as file from cases as l join finished as r on l.file = r.file;
 let unfinished = antijoin(left=registrations, right=complete, left-on=["file"], right-on=["file"]);
 let found = union(left=failed, right=unfinished);
@@ -76,7 +80,7 @@ emit found subject file key(file);
 [diagnostic]
 primary = "file"
 message = "The provider's conformance target lacks a replay route."
-help = "Handle test discovery and selected replay arguments in main. Use return support::run in the selected branch and replay::run(...).map_err(...) in the replay arm. Register a case with suite.run(...)? and return suite.finish()."
+help = "Handle test discovery and selected replay arguments in main. Use return support::run in the selected branch and replay::run(...).map_err(...) in the replay arm. Register a case with suite.run(...)? or suite.run_with(...)? and return suite.finish()."
 
 [given]
 files.'demo/tests/support/replay.rs' = '''
@@ -288,3 +292,30 @@ fn main() -> Result<(), String> {
 }
 '''
 then.findings = [{ path = "demo/tests/conformance.rs" }]
+
+[[scenarios]]
+id = "bound-case"
+scenario = "A selected case binds its worker through the suite."
+given.files.'demo/tests/support/replay.rs' = '''
+use ryo_replay::{ReplayError, Suite};
+
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    suite.run_with::<ReadCase, _>(std::path::Path::new(manifest_dir).join("tests/fixtures/read/case.toml"), case_input)?;
+    suite.finish()
+}
+'''
+
+[[scenarios]]
+id = "wrong-suite"
+scenario = "A different receiver cannot stand in for a suite registration."
+given.files.'demo/tests/support/replay.rs' = '''
+use ryo_replay::{ReplayError, Suite};
+
+pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
+    let mut suite = Suite::from_env(std::io::stdout())?;
+    other.run_with::<ReadCase, _>(std::path::Path::new(manifest_dir).join("tests/fixtures/read/case.toml"), case_input)?;
+    suite.finish()
+}
+'''
+then.findings = [{ path = "demo/tests/support/replay.rs" }]

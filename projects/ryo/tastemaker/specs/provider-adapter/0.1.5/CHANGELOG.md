@@ -1,3 +1,7 @@
+## 0.1.5
+
+Check the language SDK parser port separately from locally defined adapters.
+
 ## 0.1.4
 
 Check for temporary scaffold guidance as well as unfilled Rust slots.

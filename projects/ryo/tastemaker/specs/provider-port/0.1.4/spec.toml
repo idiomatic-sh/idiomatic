@@ -5,14 +5,14 @@ specs = [
 ]
 templates = [
   { template = "adapter-module", file = "adapters/{implementation:dir}.rs", count = { min = 0 }, description = "Declare each local factory, implementation and shared test beside its directory." },
-  { template = "idiomatic.arch/interface@0.1.1", file = "interface.rs", params = { kind = "port" }, description = "Name the boundary in the provider's own terms." },
+  { template = "interface", file = "interface.rs", description = "Name the boundary in the provider's own terms." },
   { template = "registry", file = "adapters.rs", description = "Register each independently selectable adapter." },
   { template = "fixtures", file = "fixtures.rs", description = "Expose the port's contract and fake for tests." },
   { template = "contract", file = "fixtures/contract.rs", description = "Check actual answers and errors from the shared behavioral cases." },
   { template = "fake", file = "fixtures/fake.rs", description = "Stand in for the port in consumer tests." },
   { template = "fake-test", file = "fixtures/fake_test.rs", description = "Verify that the fake satisfies the same contract." },
   { template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "port" }, description = "A scheduling port can use existing provider values and need no local records." },
-  { template = "idiomatic.arch/errors@0.1.0", file = "errors.rs", count = { min = 0 }, params = { kind = "port" }, description = "A total predicate port need not define new errors." },
+  { template = "errors", file = "errors.rs", count = { min = 0 }, description = "A total predicate port need not define new errors." },
 ]
 rules = [
   { rule = "idiomatic.arch/port-contract-test@0.2.0", include = ["fixtures/fake.rs", "fixtures/fake_test.rs"], description = "Run the shared checker on the fake from a real test." },
@@ -21,7 +21,7 @@ rules = [
 
 [given]
 at = "demo/src/outbound/{port}"
-files.'demo/src/outbound/cache/interface.rs' = 'pub trait CacheOutboundPort { fn read(&self, key: Key) -> Option<Entry>; }'
+files.'demo/src/outbound/cache/interface.rs' = 'pub(crate) trait CacheOutboundPort { fn read(&self, key: Key) -> Option<Entry>; }'
 files.'demo/src/outbound/cache/adapters.rs' = 'pub(crate) mod disk;'
 files.'demo/src/outbound/cache/fixtures.rs' = 'pub(crate) mod contract; pub(crate) mod fake;'
 files.'demo/src/outbound/cache/fixtures/fake.rs' = '''
@@ -65,7 +65,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "extra-port", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
 specs = [
   { spec = "idiomatic.ryo/provider-port", include = ["demo/src/outbound/{port}"] },
-  { spec = "idiomatic.ryo/provider-adapter", include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
+  { spec = "idiomatic.ryo/provider-adapter", params = { contracts = ["*OutboundPort"] }, include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
 ]
 templates = [
   { template = "idiomatic.arch/part-module", file = "demo/src/outbound/{port:dir}.rs" },
@@ -119,7 +119,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "adapter-proof", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
 specs = [
   { spec = "idiomatic.ryo/provider-port", include = ["demo/src/outbound/{port}"] },
-  { spec = "idiomatic.ryo/provider-adapter", include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
+  { spec = "idiomatic.ryo/provider-adapter", params = { contracts = ["*OutboundPort"] }, include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
 ]
 '''
 given.files.'demo/src/outbound/embedded/adapters/demo_framework.rs' = 'mod adapter; pub(crate) mod factory; #[cfg(test)] mod adapter_test;'
@@ -210,7 +210,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "adapter-proof", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
 specs = [
   { spec = "idiomatic.ryo/provider-port", include = ["demo/src/outbound/{port}"] },
-  { spec = "idiomatic.ryo/provider-adapter", include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
+  { spec = "idiomatic.ryo/provider-adapter", params = { contracts = ["*OutboundPort"] }, include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
 ]
 '''
 given.files.'demo/src/outbound/manifest_reading/adapters/demo_tool.rs' = 'mod adapter; pub(crate) mod factory; #[cfg(test)] mod adapter_test;'
@@ -330,7 +330,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "adapter-proof", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
 specs = [
   { spec = "idiomatic.ryo/provider-port", include = ["demo/src/outbound/{port}"] },
-  { spec = "idiomatic.ryo/provider-adapter", include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
+  { spec = "idiomatic.ryo/provider-adapter", params = { contracts = ["*OutboundPort"] }, include = ["demo/src/outbound/{port}/adapters/{implementation}"] },
 ]
 '''
 given.files.'demo/src/outbound/embedded/adapters/plain.rs' = 'mod adapter; pub(crate) mod factory; #[cfg(test)] mod adapter_test;'

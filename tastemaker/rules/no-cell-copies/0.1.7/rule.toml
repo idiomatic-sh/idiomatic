@@ -113,14 +113,14 @@ let method-targets = select c.path as path,c.file as file,c.target as target,m.m
 let method-owners = replace(from=method-targets,text="target",pattern="::[^:]+$",replacement="",output="owner");
 let owner-heads = replace(from=method-owners,text="owner",pattern="::.*$",replacement="",output="head");
 let owner-parts = replace(from=owner-heads,text="owner",pattern="^[^:]+",replacement="",output="suffix");
-let imported-owners = select c.path as path from owner-parts as c join imports as i on c.file=i.file and c.head=i.binding where concat(i.target,c.suffix)="ryo_language::TableFill" or concat(i.target,c.suffix)="ryo_table::table_fill::interface::TableFillServicePort";
+let imported-owners = select c.path as path from owner-parts as c join imports as i on c.file=i.file and c.head=i.binding where concat(i.target,c.suffix)="ryo_language::TableFillServicePort" or concat(i.target,c.suffix)="ryo_table::table_fill::interface::TableFillServicePort";
 let direct-owners = select path,owner as port from method-owners;
 let qualified-types = select l.anchor as anchor,r.target as port from actual-trait-side as l join pt-targets as r on l.pt=r.pt;
 let qualified-segments = select l.parent as segment,r.port as port from edges as l join qualified-types as r on l.id=r.anchor where l.kind="type-anchor";
 let qualified-paths = select l.parent as qualifier,r.port as port from edges as l join qualified-segments as r on l.id=r.segment;
 let trait-qualifiers = select c.path as path,q.port as port from port-qualifiers as c join qualified-paths as q on c.qualifier=q.qualifier;
 let all-column-owners = union(left=direct-owners,right=trait-qualifiers);
-let spelled-column-ports = select path from all-column-owners where glob_any(port,"{ryo_language::TableFill,ryo_table::table_fill::interface::TableFillServicePort}");
+let spelled-column-ports = select path from all-column-owners where glob_any(port,"{ryo_language::TableFillServicePort,ryo_table::table_fill::interface::TableFillServicePort}");
 let column-ports = union(left=spelled-column-ports,right=imported-owners);
 let column-calls = select m.call as call,m.method as method from filling-methods as m join column-ports as p on m.path=p.path;
 let let-owned = select l."context" as "let" from owned-kinds as l where l."context-kind" = "let-stmt";
@@ -400,7 +400,7 @@ let support-path-files = project(from=support-unsafe-modules,columns=["file"]);
 let support-unguarded-files = union(left=support-path-files,right=support-include-files);
 let support-exposed-packages = capture(from=support-unguarded-files,path="file",pattern="{*base}/src/{*source}",captures=["base","source"]);
 let private-support = antijoin(left=registered-support,right=support-exposed-packages,left-on=["base"],right-on=["base"]);
-let fill-ports = select * from bound-ports where glob_any(port,"{ryo_language::TableFill,ryo_table::table_fill::interface::TableFillServicePort}");
+let fill-ports = select * from bound-ports where glob_any(port,"{ryo_language::TableFillServicePort,ryo_table::table_fill::interface::TableFillServicePort}");
 let fill-sinks = select l.id as id,l.file as file,l.spelling as spelling from fill-ports as l join private-support as r on l.file=r.file;
 let fill-sink-impls = project(from=fill-sinks,columns=["id"]);
 let struct-defs = select id,file,name from "defines" where kind="struct";
@@ -1007,7 +1007,7 @@ impl Collector {
     }
 }
 
-impl ryo_language::TableFill for Collector {
+impl ryo_language::TableFillServicePort for Collector {
     fn take(&mut self) -> Vec<CellWord> {
         Vec::new()
     }
@@ -1055,7 +1055,7 @@ impl ReadingSink {
     }
 }
 
-impl ryo_language::TableFill for ReadingSink {
+impl ryo_language::TableFillServicePort for ReadingSink {
     fn column(&mut self, cells: Vec<CellWord>) {
         self.cells = cells;
     }
@@ -1071,7 +1071,7 @@ struct Collector {
     cells: Vec<CellWord>,
 }
 
-impl ryo_language::TableFill for Collector {
+impl ryo_language::TableFillServicePort for Collector {
     fn column(&mut self, cells: Vec<CellWord>) {
         self.cells = cells;
     }
@@ -1091,7 +1091,7 @@ struct ProductionSink {
     cells: Vec<CellWord>,
 }
 
-impl ryo_language::TableFill for ProductionSink {
+impl ryo_language::TableFillServicePort for ProductionSink {
     fn column(&mut self, cells: Vec<CellWord>) {
         self.cells = cells;
     }
@@ -1110,7 +1110,7 @@ struct Collector {
     cells: Vec<CellWord>,
 }
 
-impl ryo_language::TableFill for Collector {
+impl ryo_language::TableFillServicePort for Collector {
     fn column(&mut self, cells: Vec<CellWord>) {
         self.cells = cells;
     }
@@ -1129,7 +1129,7 @@ struct Collector {
     cells: Vec<CellWord>,
 }
 
-impl ryo_language::TableFill for Collector {
+impl ryo_language::TableFillServicePort for Collector {
     fn column(&mut self, cells: Vec<CellWord>) {
         self.cells = cells;
     }
@@ -1156,7 +1156,7 @@ id = "qualified-fill-return"
 scenario = "An explicit port can return the spare to its owner."
 given.files.'src/fill.rs' = '''
 use ryo_table::table_fill::interface::TableFillServicePort;
-fn fill<T: ryo_language::TableFill>(out: &mut T) {
+fn fill<T: ryo_language::TableFillServicePort>(out: &mut T) {
     let cells = TableFillServicePort::take(out);
     TableFillServicePort::column(out, cells);
 }
@@ -1168,7 +1168,7 @@ id = "qualified-fill-kept"
 scenario = "The qualified filler must return its spare."
 given.files.'src/fill.rs' = '''
 use ryo_table::table_fill::interface::TableFillServicePort;
-fn fill<T: ryo_language::TableFill>(out: &mut T) {
+fn fill<T: ryo_language::TableFillServicePort>(out: &mut T) {
     let cells = TableFillServicePort::take(out);
 }
 '''
@@ -1179,7 +1179,7 @@ id = "qualified-fill-alias"
 scenario = "A renamed port still lends storage."
 given.files.'src/fill.rs' = '''
 use ryo_table::table_fill::interface::TableFillServicePort as Offer;
-fn fill<T: ryo_language::TableFill>(out: &mut T) {
+fn fill<T: ryo_language::TableFillServicePort>(out: &mut T) {
     let cells = Offer::take(out);
 }
 '''
@@ -1189,8 +1189,8 @@ then.findings = [{ path = "src/fill.rs", line = 3 }]
 id = "qualified-language-fill"
 scenario = "A language re-export still lends storage."
 given.files.'src/fill.rs' = '''
-use ryo_language::TableFill;
-fn fill<T: ryo_language::TableFill>(out: &mut T) {
+use ryo_language::TableFillServicePort as TableFill;
+fn fill<T: ryo_language::TableFillServicePort>(out: &mut T) {
     let cells = TableFill::take(out);
 }
 '''
@@ -1201,7 +1201,7 @@ id = "qualified-fill-path"
 scenario = "A full path still lends storage."
 given.files.'src/fill.rs' = '''
 
-fn fill<T: ryo_language::TableFill>(out: &mut T) {
+fn fill<T: ryo_language::TableFillServicePort>(out: &mut T) {
     let cells = ryo_table::table_fill::interface::TableFillServicePort::take(out);
 }
 '''
@@ -1211,8 +1211,8 @@ then.findings = [{ path = "src/fill.rs", line = 3 }]
 id = "qualified-fill-projection"
 scenario = "A trait-qualified method still lends storage."
 given.files.'src/fill.rs' = '''
-use ryo_language::TableFill;
-fn fill<T: ryo_language::TableFill>(out: &mut T) {
+use ryo_language::TableFillServicePort as TableFill;
+fn fill<T: ryo_language::TableFillServicePort>(out: &mut T) {
     let cells = <T as TableFill>::take(out);
 }
 '''
@@ -1222,8 +1222,8 @@ then.findings = [{ path = "src/fill.rs", line = 3 }]
 id = "qualified-fill-foreign"
 scenario = "An unrelated method cannot discharge a real loan."
 given.files.'src/fill.rs' = '''
-use ryo_language::TableFill;
-fn fill<T: ryo_language::TableFill>(out: &mut T) {
+use ryo_language::TableFillServicePort as TableFill;
+fn fill<T: ryo_language::TableFillServicePort>(out: &mut T) {
     let cells = TableFill::take(out);
     other::TableFill::column(out, cells);
 }
@@ -1234,8 +1234,8 @@ then.findings = [{ path = "src/fill.rs", line = 3 }]
 id = "qualified-fill-borrow"
 scenario = "A nested use inside a return expression is not a handoff."
 given.files.'src/fill.rs' = '''
-use ryo_language::TableFill;
-fn fill<T: ryo_language::TableFill>(out: &mut T) {
+use ryo_language::TableFillServicePort as TableFill;
+fn fill<T: ryo_language::TableFillServicePort>(out: &mut T) {
     let cells = TableFill::take(out);
     TableFill::column(out, copy(&cells));
 }
@@ -1259,7 +1259,7 @@ id = "qualified-fill-project-alias"
 scenario = "A renamed port still lends storage."
 given.files.'src/fill.rs' = '''
 use ryo_table::table_fill::interface::TableFillServicePort as Offer;
-fn fill<T: ryo_language::TableFill>(out: &mut T) {
+fn fill<T: ryo_language::TableFillServicePort>(out: &mut T) {
     let cells = <T as Offer>::take(out);
 }
 '''
@@ -1270,7 +1270,7 @@ id = "qualified-fill-module"
 scenario = "A renamed port still lends storage."
 given.files.'src/fill.rs' = '''
 use ryo_table::table_fill::interface;
-fn fill<T: ryo_language::TableFill>(out: &mut T) {
+fn fill<T: ryo_language::TableFillServicePort>(out: &mut T) {
     let cells = interface::TableFillServicePort::take(out);
 }
 '''
@@ -1281,8 +1281,8 @@ id = "qualified-fill-package"
 scenario = "A renamed port still lends storage."
 given.files.'src/fill.rs' = '''
 use ryo_language as lang;
-fn fill<T: ryo_language::TableFill>(out: &mut T) {
-    let cells = lang::TableFill::take(out);
+fn fill<T: ryo_language::TableFillServicePort>(out: &mut T) {
+    let cells = lang::TableFillServicePort::take(out);
 }
 '''
 then.findings = [{ path = "src/fill.rs", line = 3 }]
@@ -1291,10 +1291,37 @@ then.findings = [{ path = "src/fill.rs", line = 3 }]
 id = "qualified-fill-copy"
 scenario = "A nested argument in a method call is not a direct handoff."
 given.files.'src/fill.rs' = '''
-use ryo_language::TableFill;
-fn fill<T: ryo_language::TableFill>(out: &mut T) {
+use ryo_language::TableFillServicePort as TableFill;
+fn fill<T: ryo_language::TableFillServicePort>(out: &mut T) {
     let cells = out.take();
     out.column(copy(&cells));
 }
 '''
 then.findings = [{ path = "src/fill.rs", line = 3 }]
+
+[[scenarios]]
+id = "sdk-fill-through-binding"
+scenario = "A registered test sink may import the SDK port under a local name."
+given.files.'packages/accepted/tests/support/tables_fake.rs' = '''
+use ryo_language::TableFillServicePort as TableFill;
+struct Sink { columns: Vec<Vec<CellWord>> }
+impl TableFill for Sink {
+    fn take(&mut self) -> Vec<CellWord> { Vec::new() }
+    fn column(&mut self, cells: Vec<CellWord>) { self.columns.push(cells); }
+}
+'''
+
+[[scenarios]]
+id = "foreign-fill-through-binding"
+scenario = "A different crate's matching trait cannot authorize a test store."
+given.files.'packages/accepted/tests/support/tables_fake.rs' = '''
+use other::TableFillServicePort as TableFill;
+struct Sink { columns: Vec<Vec<CellWord>> }
+impl TableFill for Sink {
+    fn column(&mut self, cells: Vec<CellWord>) { self.columns.push(cells); }
+}
+'''
+then.findings = [
+  { path = "packages/accepted/tests/support/tables_fake.rs", line = 2 },
+  { path = "packages/accepted/tests/support/tables_fake.rs", line = 4 },
+]

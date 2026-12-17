@@ -1,0 +1,64 @@
+description = "Keep binary notes and analyzed outputs only as pinned replay evidence."
+why = "A loose file or an input-only role cannot specify the expected output of a note replay."
+query = '''
+let documents = select file, id from "syntax-tree" where kind = "toml";
+let entries = project(from="entry", columns=["file","owner","occurrence","key","kind","decoded"]);
+let sections = select e.file as file, e.occurrence as entry, e.key as section, e.kind as kind from entries as e join documents as d on e.owner = d.id;
+let elements = project(from="sequence-element", columns=["owner","occurrence","kind","decoded"]);
+let lists = select entry from sections where section = "files" and kind = "sequence-of-mappings";
+let members = select e.occurrence as element from lists as l join elements as e on l.entry = e.owner;
+let artifacts = select m.id as id from members as r join "mapping" as m on r.element = m.owner where m.kind = "sequence-member";
+let properties = select e.file as file, e.owner as owner, e.occurrence as entry, e.key as key, e.kind as kind, e.decoded as value from artifacts as a join entries as e on a.id = e.owner;
+let paths = select file, owner, value from properties where key = "path" and kind = "string" and matches(value, "\S");
+let hashes = select owner from properties where key = "sha256" and kind = "string" and matches(value, "\A[0-9a-fA-F]{64}\z");
+let roles = select owner, entry from properties where key = "roles" and kind = "sequence";
+let answers = select r.owner as owner from roles as r join elements as e on r.entry = e.owner where e.kind = "string" and e.decoded = "expected";
+let pinned = select p.file as file, p.owner as owner, p.value as value from paths as p join hashes as h on p.owner = h.owner;
+let expected = select p.file as file, p.value as value from pinned as p join answers as a on p.owner = a.owner;
+let manifests = capture(from=expected, path="file", pattern="{*dir}/case.toml", captures=["dir"]);
+let targets = select path as file from "filesystem.file" where glob_any(path,"{**/note.bin,**/analyzed.txt}");
+let files = capture(from=targets, path="file", pattern="{*dir}/{name}", captures=["dir","name"]);
+let absent = antijoin(left=files, right=manifests, left-on=["dir","name"], right-on=["dir","value"]);
+emit absent subject file key(file);
+'''
+
+[diagnostic]
+primary = "file"
+message = "This note replay artifact has no pinned expected entry in the same directory."
+help = "Give the artifact a files entry with its path, expected role and SHA-256 in case.toml."
+
+[given]
+include = ["**/*"]
+files."case/note.bin" = "test"
+
+[[scenarios]]
+id = "pinned"
+scenario = "A note can serve as both input and expected bytes."
+given.files."case/case.toml" = '''
+[[files]]
+path = "note.bin"
+roles = ["input", "expected"]
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+'''
+
+[[scenarios]]
+id = "wrong-file"
+scenario = "A sibling comparison does not pin the note."
+given.files."case/case.toml" = '''
+[[files]]
+path = "other.bin"
+roles = ["expected"]
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+'''
+then.findings = [{ path = "case/note.bin" }]
+
+[[scenarios]]
+id = "only-input"
+scenario = "An input alone is not a frozen comparison."
+given.files."case/case.toml" = '''
+[[files]]
+path = "note.bin"
+roles = ["input"]
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+'''
+then.findings = [{ path = "case/note.bin" }]

@@ -377,7 +377,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
 use ryo_language::TreeReadServicePort as TreeRead;
@@ -385,9 +385,9 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments,
-    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    Count, Expansions, Instruments, OptionalCapability, Relation, UnknownName,
+    author::types::SourcePath, connection::{errors::WalkError, types::{FileRelation, ProjectUse, Recognition, WalkRequest}},
+    connection::concepts::{vocabulary::types::{ParseConfigurationIdentity, SkippedDirectory}, source_words::types::SourceWords},
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -437,7 +437,7 @@ macro_rules! forward {
 impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxReadServicePort<I> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -483,7 +483,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -494,6 +494,8 @@ where
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn parser_scratch(&self) -> Self::Scratch { crate::domain::syntax::types::Scratch { parser: self.ports.syntax.scratch(), pending: Vec::new() } }
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -571,7 +573,7 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
 
 impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -703,7 +705,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
 use ryo_language::TreeReadServicePort as TreeRead;
@@ -711,9 +713,9 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments,
-    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    Count, Expansions, Instruments, OptionalCapability, Relation, UnknownName,
+    author::types::SourcePath, connection::{errors::WalkError, types::{FileRelation, ProjectUse, Recognition, WalkRequest}},
+    connection::concepts::{vocabulary::types::{ParseConfigurationIdentity, SkippedDirectory}, source_words::types::SourceWords},
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -763,7 +765,7 @@ macro_rules! forward {
 impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxReadServicePort<I> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -809,7 +811,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -820,6 +822,8 @@ where
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn parser_scratch(&self) -> Self::Scratch { crate::domain::syntax::types::Scratch { parser: self.ports.syntax.scratch(), pending: Vec::new() } }
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -897,7 +901,7 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
 
 impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -1032,7 +1036,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
 use ryo_language::TreeReadServicePort as TreeRead;
@@ -1040,9 +1044,9 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments,
-    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    Count, Expansions, Instruments, OptionalCapability, Relation, UnknownName,
+    author::types::SourcePath, connection::{errors::WalkError, types::{FileRelation, ProjectUse, Recognition, WalkRequest}},
+    connection::concepts::{vocabulary::types::{ParseConfigurationIdentity, SkippedDirectory}, source_words::types::SourceWords},
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -1092,7 +1096,7 @@ macro_rules! forward {
 impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxReadServicePort<I> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -1138,7 +1142,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -1149,6 +1153,8 @@ where
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn parser_scratch(&self) -> Self::Scratch { crate::domain::syntax::types::Scratch { parser: self.ports.syntax.scratch(), pending: Vec::new() } }
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -1226,7 +1232,7 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
 
 impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -1346,7 +1352,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
 use ryo_language::TreeReadServicePort as TreeRead;
@@ -1354,9 +1360,9 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments,
-    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    Count, Expansions, Instruments, OptionalCapability, Relation, UnknownName,
+    author::types::SourcePath, connection::{errors::WalkError, types::{FileRelation, ProjectUse, Recognition, WalkRequest}},
+    connection::concepts::{vocabulary::types::{ParseConfigurationIdentity, SkippedDirectory}, source_words::types::SourceWords},
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -1406,7 +1412,7 @@ macro_rules! forward {
 impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxReadServicePort<I> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -1452,7 +1458,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -1463,6 +1469,8 @@ where
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn parser_scratch(&self) -> Self::Scratch { crate::domain::syntax::types::Scratch { parser: self.ports.syntax.scratch(), pending: Vec::new() } }
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -1540,7 +1548,7 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
 
 impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -1790,6 +1798,7 @@ then.findings = [
   { rule = 'idiomatic.ryo/contract/contract#template', path = 'src/inbound/use_cases/walk/use_case.rs' },
   { rule = 'idiomatic.ryo/contract/contract#template', path = 'src/inbound/use_cases/walk/use_case.rs' },
   { rule = 'idiomatic.ryo/contract/contract#template', path = 'src/inbound/use_cases/walk/use_case.rs' },
+  { rule = 'idiomatic.ryo/contract/contract#template', path = 'src/inbound/use_cases/walk/use_case.rs' },
   { rule = 'idiomatic.ryo/contract/contract-implements', path = 'src/inbound/use_cases/walk/use_case.rs' },
 ]
 
@@ -1805,7 +1814,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
 use ryo_language::TreeReadServicePort as TreeRead;
@@ -1813,9 +1822,9 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments,
-    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    Count, Expansions, Instruments, OptionalCapability, Relation, UnknownName,
+    author::types::SourcePath, connection::{errors::WalkError, types::{FileRelation, ProjectUse, Recognition, WalkRequest}},
+    connection::concepts::{vocabulary::types::{ParseConfigurationIdentity, SkippedDirectory}, source_words::types::SourceWords},
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -1865,7 +1874,7 @@ macro_rules! forward {
 impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxReadServicePort<I> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -1911,7 +1920,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -1922,6 +1931,8 @@ where
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn parser_scratch(&self) -> Self::Scratch { crate::domain::syntax::types::Scratch { parser: self.ports.syntax.scratch(), pending: Vec::new() } }
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -1999,7 +2010,7 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
 
 impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -2125,7 +2136,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
 use ryo_language::TreeReadServicePort as TreeRead;
@@ -2133,9 +2144,9 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments,
-    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    Count, Expansions, Instruments, OptionalCapability, Relation, UnknownName,
+    author::types::SourcePath, connection::{errors::WalkError, types::{FileRelation, ProjectUse, Recognition, WalkRequest}},
+    connection::concepts::{vocabulary::types::{ParseConfigurationIdentity, SkippedDirectory}, source_words::types::SourceWords},
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -2185,7 +2196,7 @@ macro_rules! forward {
 impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I> + 'static,
+    S: SyntaxReadServicePort<I> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -2231,7 +2242,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -2242,6 +2253,8 @@ where
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn parser_scratch(&self) -> Self::Scratch { crate::domain::syntax::types::Scratch { parser: self.ports.syntax.scratch(), pending: Vec::new() } }
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -2319,7 +2332,7 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
 
 impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch> + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,

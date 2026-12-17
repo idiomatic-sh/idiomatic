@@ -21,8 +21,9 @@ use super::types::Piece;
 
 {% endif -%}
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(super) struct Syntax{{ library | pascal }}Adapter<I> {
@@ -36,8 +37,9 @@ impl<I> Syntax{{ library | pascal }}Adapter<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for Syntax{{ library | pascal }}Adapter<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for Syntax{{ library | pascal }}Adapter<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = Syntax{{ library | pascal }}Reader<'a, Tree, I>;
 }
 
@@ -58,7 +60,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a Syntax{{ library | pascal }}Adapter<I>, &'
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for Syntax{{ library | pascal }}Reader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for Syntax{{ library | pascal }}Reader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
 {% if scaffold | default(false) %}        compile_error!("TM: parse request.source with {{ library }} under the injected instruments, respecting request.path and request.fields. Write events and recoverable diagnostics to self.writer and retain file data in self.scratch")
 {% else %}        let bytes: &[u8] = request.source.into();
@@ -108,8 +110,9 @@ use super::schemas::piece_kind;
 use super::types::Piece;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(super) struct SyntaxDemoParserAdapter<I> {
@@ -123,8 +126,9 @@ impl<I> SyntaxDemoParserAdapter<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxDemoParserAdapter<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxDemoParserReader<'a, Tree, I>;
 }
 
@@ -145,7 +149,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
@@ -191,8 +195,9 @@ use super::schemas::piece_kind;
 use super::types::Piece;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(super) struct SyntaxDemoParserAdapter<I> {
@@ -206,8 +211,9 @@ impl<I> SyntaxDemoParserAdapter<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxDemoParserAdapter<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxDemoParserReader<'a, Tree, I>;
 }
 
@@ -229,7 +235,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
@@ -282,8 +288,9 @@ use super::schemas::piece_kind;
 use super::types::Piece;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(super) struct SyntaxDemoParserAdapter<I> {
@@ -297,8 +304,9 @@ impl<I> SyntaxDemoParserAdapter<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxDemoParserAdapter<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxDemoParserReader<'a, Tree, I>;
 }
 
@@ -319,7 +327,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
 }
 '''
 then.findings = [
@@ -343,8 +351,9 @@ use super::schemas::piece_kind;
 use super::types::Piece;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(super) struct SyntaxDemoParserAdapter<I> {
@@ -358,7 +367,7 @@ impl<I> SyntaxDemoParserAdapter<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxDemoParserAdapter<I> {
     type Reader<'a, Tree: TreeRead> = SyntaxDemoParserReader<'a, Tree, I>;
 }
 
@@ -379,7 +388,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
@@ -409,6 +418,7 @@ impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDemoParserR
 '''
 then.findings = [
   { rule = 'language-outbound-syntax-adapters-library-adapter#template', path = 'src/outbound/syntax/adapters/demo_parser/adapter.rs' },
+  { rule = 'language-outbound-syntax-adapters-library-adapter#template', path = 'src/outbound/syntax/adapters/demo_parser/adapter.rs' },
 ]
 
 [[scenarios]]
@@ -428,8 +438,9 @@ use super::schemas::piece_kind;
 use super::types::Piece;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(super) struct SyntaxDemoParserAdapter<I> {
@@ -443,8 +454,9 @@ impl<I> SyntaxDemoParserAdapter<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxDemoParserAdapter<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
 }
 
 /// The writer and parser scratch are borrowed only for this visit.
@@ -464,7 +476,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
@@ -513,8 +525,9 @@ use super::schemas::piece_kind;
 use super::types::Piece;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(super) struct SyntaxDemoParserAdapter<I> {
@@ -528,8 +541,9 @@ impl<I> SyntaxDemoParserAdapter<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxDemoParserAdapter<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxDemoParserReader<'a, Tree, I>;
 }
 
@@ -545,7 +559,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
 {
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;

@@ -53,7 +53,7 @@ let u11 = union(left=u10, right=k12);
 let u12 = union(left=u11, right=k13);
 let u13 = union(left=u12, right=k14);
 let port-support = project(from=port-fixtures, columns=["occurrence"]);
-let provider-builder = select occurrence from paths where matches(file, "(?:^|/)benchmarks/provider/bench[.]rs$") and matches(arguments, "^\x22[.][.]/[.][.]/tests/support/provider/builder[.]rs\x22$");
+let provider-builder = select occurrence from paths where matches(file, "(?:^|/)benchmarks/provider/bench[.]rs$") and not glob_any(file,"{src/**,**/src/**,tests/**,**/tests/**}") and matches(arguments, "^\x22[.][.]/[.][.]/tests/support/provider/builder[.]rs\x22$");
 let shared = union(left=port-support, right=provider-builder);
 let kept = union(left=u13, right=shared);
 
@@ -263,6 +263,9 @@ given.files.'benchmarks/provider/bench.rs' = '''
 #[path = "../../tests/support/provider/fixtures.rs"] mod fixtures;
 #[path = "../../../tests/support/provider/builder.rs"] mod other;
 '''
+given.files.'src/benchmarks/provider/bench.rs' = '''
+#[path = "../../tests/support/provider/builder.rs"] mod wiring;
+'''
 given.files.'src/domain/bench.rs' = '''
 #[path = "../../tests/support/provider/builder.rs"] mod wiring;
 '''
@@ -270,4 +273,5 @@ then.findings = [
   { path = "benchmarks/provider/bench.rs", line = 2 },
   { path = "benchmarks/provider/bench.rs", line = 3 },
   { path = "src/domain/bench.rs", line = 1 },
+  { path = "src/benchmarks/provider/bench.rs", line = 1 },
 ]
