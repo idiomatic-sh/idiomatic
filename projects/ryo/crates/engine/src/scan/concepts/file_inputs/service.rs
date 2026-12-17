@@ -9,10 +9,12 @@ use super::types::{
     CatalogFillRequest, FileFactCache, FileInputs, FileResources, FillTiming, LazyFillState,
     LentProvider, RelationCoverage, RelationSlot, RunWordsView, WordSlice,
 };
-use crate::demand::service as demand;
+use crate::demand::interface::DemandServicePort;
+
 use crate::scan::concepts::catalog_snapshot::types::CatalogView;
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort;
 use crate::scan::constants::NO_NUMBERED_FILE_RENDER;
+use crate::scan::errors::FileRefusal;
 use crate::scan::types::{FileLanguage, ScanPoint};
 use crate::screen::interface::ScreenFileServicePort;
 use crate::screen::types::{
@@ -141,9 +143,10 @@ impl<
     F: FactAccess,
     R: FileRelationsServicePort,
     L: TreeLookupServicePort,
+    D: DemandServicePort,
     I: Instruments,
     W: WorkerWriteServicePort<Store = S>,
-> ScreenFileServicePort for FileInputsReader<'_, '_, FileInputsService<R, L, I>, S, F, W>
+> ScreenFileServicePort for FileInputsReader<'_, '_, FileInputsService<R, L, D, I>, S, F, W>
 {
     type Reader<'a>
         = S::Reader<'a>
@@ -340,7 +343,7 @@ impl<
         let req = CatalogFillRequest {
             catalog: inputs.data.catalog,
             relation: rel,
-            demand: &demand::resolve_whole_demand(
+            demand: &inputs.policy.demands().resolve_whole_demand(
                 inputs.data.bound,
                 inputs.data.catalog,
                 rel,
@@ -430,15 +433,21 @@ impl<
     F: FactAccess,
     R: FileRelationsServicePort,
     L: TreeLookupServicePort,
+    D: DemandServicePort,
     I: Instruments,
-> FilePlanServicePort for FileInputsReader<'_, '_, FileInputsService<R, L, I>, S, F>
+> FilePlanServicePort for FileInputsReader<'_, '_, FileInputsService<R, L, D, I>, S, F>
 {
     fn take_demanded_catalog(&self) -> Vec<Relation> {
         self.data.demanded_catalog.take()
     }
 }
-impl<R: FileRelationsServicePort, L: TreeLookupServicePort, I: Instruments, F: FactAccess> Resources
-    for FileResourcesReader<'_, '_, FileInputsService<R, L, I>, F>
+impl<
+    R: FileRelationsServicePort,
+    L: TreeLookupServicePort,
+    D: DemandServicePort,
+    I: Instruments,
+    F: FactAccess,
+> Resources for FileResourcesReader<'_, '_, FileInputsService<R, L, D, I>, F>
 {
     type Render<'a>
         = &'a mut Self
@@ -527,28 +536,29 @@ impl<P: FileInputsServicePort, F: FactAccess> RenderRows
 }
 /// Syntax and file word operations shared by all input views.
 #[derive(Debug, Clone)]
-pub(super) struct FileInputsService<R, L, I> {
+pub(super) struct FileInputsService<R, L, D, I> {
     /// Catalog and named table translation policy.
     relations: R,
     /// Lookup for the lent syntax tree.
     lookup: L,
+    /// Shared column widening and coverage policy.
+    demands: D,
     /// Recorder for this worker and its borrowed operations.
     instruments: I,
 }
-impl<R: FileRelationsServicePort, L: TreeLookupServicePort, I: Instruments>
-    FileInputsService<R, L, I>
-{
+impl<R, L, D, I: Instruments> FileInputsService<R, L, D, I> {
     /// Keep the selected collaborators for this worker’s lifetime.
-    pub(super) fn new(relations: R, lookup: L, instruments: I) -> Self {
+    pub(super) fn new(relations: R, lookup: L, demands: D, instruments: I) -> Self {
         Self {
             relations,
             lookup,
+            demands,
             instruments,
         }
     }
 }
-impl<R: FileRelationsServicePort, L: TreeLookupServicePort, I: Instruments> FileInputsServicePort
-    for FileInputsService<R, L, I>
+impl<R: FileRelationsServicePort, L: TreeLookupServicePort, D: DemandServicePort, I: Instruments>
+    FileInputsServicePort for FileInputsService<R, L, D, I>
 {
     type Plan<'a, 'f, S, F>
         = FileInputsReader<'a, 'f, Self, S, F>
@@ -573,6 +583,10 @@ impl<R: FileRelationsServicePort, L: TreeLookupServicePort, I: Instruments> File
         'f: 'a;
     type Relations = R;
     type Lookup = L;
+    type Demands = D;
+    fn demands(&self) -> &D {
+        &self.demands
+    }
     fn relations(&self) -> &R {
         &self.relations
     }
@@ -585,7 +599,7 @@ impl<R: FileRelationsServicePort, L: TreeLookupServicePort, I: Instruments> File
         Self: 'a,
         W: WorkerWriteServicePort + 'a;
     type Fill<'a, 'f, W, F>
-        = FileFillService<'a, 'f, Self, W, F>
+        = FileFillWriter<'a, 'f, Self, W, F>
     where
         Self: 'a,
         W: WorkerWriteServicePort + 'a,
@@ -613,10 +627,11 @@ impl<'a, P, W> From<(&'a P, &'a mut W)> for ResetWriter<'a, P, W> {
 impl<
     R: FileRelationsServicePort,
     L: TreeLookupServicePort,
+    D: DemandServicePort,
     I: Instruments,
     W: WorkerWriteServicePort<Store = S>,
     S: Tables,
-> CacheResetServicePort<S> for ResetWriter<'_, FileInputsService<R, L, I>, W>
+> CacheResetServicePort<S> for ResetWriter<'_, FileInputsService<R, L, D, I>, W>
 {
     fn release_all(&mut self, cache: &mut FileFactCache<S>) {
         for cell in &mut cache.slots {
@@ -639,7 +654,7 @@ impl<
     }
 }
 /// A scoped provider with its destination worker.
-pub(super) struct FileFillService<'a, 'f, P, W, F> {
+pub(super) struct FileFillWriter<'a, 'f, P, W, F> {
     /// Policy chosen when the worker opened.
     policy: &'a P,
     /// Exclusive loan of the worker’s table writer.
@@ -647,7 +662,7 @@ pub(super) struct FileFillService<'a, 'f, P, W, F> {
     /// Language facts lent for this file.
     provider: &'a LentProvider<'a, 'f, F>,
 }
-impl<'a, 'f, P, W, F> FileFillService<'a, 'f, P, W, F> {
+impl<'a, 'f, P, W, F> FileFillWriter<'a, 'f, P, W, F> {
     /// Borrow only the resources used by this session.
     pub(super) fn with(
         policy: &'a P,
@@ -662,7 +677,7 @@ impl<'a, 'f, P, W, F> FileFillService<'a, 'f, P, W, F> {
     }
 }
 impl<'a, 'f, P, W, F> From<(&'a P, &'a mut W, &'a LentProvider<'a, 'f, F>)>
-    for FileFillService<'a, 'f, P, W, F>
+    for FileFillWriter<'a, 'f, P, W, F>
 {
     fn from((policy, buffers, provider): (&'a P, &'a mut W, &'a LentProvider<'a, 'f, F>)) -> Self {
         Self::with(policy, buffers, provider)
@@ -703,7 +718,10 @@ impl<S: Tables, F: FactAccess, Words: FileInputsServicePort, W: WorkerWriteServi
             let req = CatalogFillRequest {
                 catalog: self.data.catalog,
                 relation,
-                demand: &demand::full_columns(self.data.catalog, relation),
+                demand: &self
+                    .policy
+                    .demands()
+                    .full_columns(self.data.catalog, relation),
                 facts: self.data.cache,
                 timing: FillTiming::Lazy,
             };
@@ -770,5 +788,24 @@ impl<S: Tables> Debug for FileFactCache<S> {
             .field(stringify!(slots), &self.slots.len())
             .field(stringify!(lazy_state), &self.lazy_state)
             .finish_non_exhaustive()
+    }
+}
+
+impl<
+    R: FileRelationsServicePort,
+    L: TreeLookupServicePort,
+    D: DemandServicePort,
+    I: Instruments,
+    W: WorkerWriteServicePort<Store = S>,
+    S: Tables,
+    F: FactAccess,
+> CatalogFillServicePort<S> for FileFillWriter<'_, '_, FileInputsService<R, L, D, I>, W, F>
+{
+    fn fill_catalog_relation(
+        &mut self,
+        req: &CatalogFillRequest<'_, S>,
+        run_words: &mut Dictionary,
+    ) -> Result<(), FileRefusal> {
+        self.policy.populate(self, req, run_words)
     }
 }

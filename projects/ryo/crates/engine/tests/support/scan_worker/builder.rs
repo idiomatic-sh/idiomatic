@@ -94,7 +94,12 @@ where
         )
     };
     let relations = file_relations::factory::new(dictionaries.clone(), table.clone(), kit.clone());
-    let inputs = file_inputs::factory::new(relations.clone(), trees.lookup().clone(), kit.clone());
+    let inputs = file_inputs::factory::new(
+        relations.clone(),
+        trees.lookup().clone(),
+        demand::factory::new(kit.clone()),
+        kit.clone(),
+    );
     let upfront = || upfront_fill::factory::new(inputs.clone(), kit.clone());
     let projection = || word_projection::factory::new(dictionaries.clone(), kit.clone());
     let groups = GroupPreparation {

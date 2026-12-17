@@ -15,7 +15,7 @@ use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_programs::bind::types::BoundGateReadsView;
 
-use crate::demand::service as demand;
+use crate::demand::interface::DemandServicePort as _;
 use crate::file_visit::types::{
     FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, UpfrontIndexState, UpfrontMaskWord,
     UpfrontRelationIndex,
@@ -230,30 +230,6 @@ fn absent_word<H>(shared: &FrozenScan<'_, H>, key: GroupKey) -> AbsentWord {
         .get(&key)
         .map_or(AbsentWord::Missing, |group| group.absent)
 }
-/// Returns `Presence::Present` iff `peer_slot` can safely be copied into `target_key`'s group
-/// without under-filling any column required by `target_key`.
-fn peer_slot_covers_target<H, T>(
-    shared: &FrozenScan<'_, H>,
-    target_key: GroupKey,
-    peer_key: GroupKey,
-    rel: Relation,
-    peer_slot: &RelationSlot<T>,
-) -> Presence {
-    if !matches!(peer_slot, RelationSlot::Table(_)) {
-        return Presence::Present;
-    }
-    let Some(target_group) = shared.state().groups.get(&target_key) else {
-        return Presence::Present;
-    };
-    let Some(peer_group) = shared.state().groups.get(&peer_key) else {
-        return Presence::Absent;
-    };
-    let catalog = &shared.state().catalog;
-    let needed = demand::group_whole_demand(&target_group.bound, catalog, rel);
-    let filled = demand::group_whole_demand(&peer_group.bound, catalog, rel);
-    demand::demand_covers(&filled, &needed)
-}
-
 /// File inputs bound to the recorder used when building group indices.
 #[derive(Clone, Debug)]
 pub(super) struct UpfrontFillService<W, I> {
@@ -263,6 +239,40 @@ pub(super) struct UpfrontFillService<W, I> {
     instruments: I,
 }
 impl<W, I: Instruments> UpfrontFillService<W, I> {
+    /// Returns `Presence::Present` iff `peer_slot` can safely be copied into `target_key`'s group
+    /// without under-filling any column required by `target_key`.
+    fn peer_slot_covers_target<H, T>(
+        &self,
+        shared: &FrozenScan<'_, H>,
+        target_key: GroupKey,
+        peer_key: GroupKey,
+        rel: Relation,
+        peer_slot: &RelationSlot<T>,
+    ) -> Presence
+    where
+        W: FileInputsServicePort,
+    {
+        if !matches!(peer_slot, RelationSlot::Table(_)) {
+            return Presence::Present;
+        }
+        let Some(target_group) = shared.state().groups.get(&target_key) else {
+            return Presence::Present;
+        };
+        let Some(peer_group) = shared.state().groups.get(&peer_key) else {
+            return Presence::Absent;
+        };
+        let catalog = &shared.state().catalog;
+        let needed = self
+            .catalog
+            .demands()
+            .group_whole_demand(&target_group.bound, catalog, rel);
+        let filled = self
+            .catalog
+            .demands()
+            .group_whole_demand(&peer_group.bound, catalog, rel);
+        self.catalog.demands().demand_covers(&filled, &needed)
+    }
+
     /// Keep the selected collaborators for this worker’s lifetime.
     pub(super) const fn new(words: W, instruments: I) -> Self {
         Self {
@@ -472,7 +482,7 @@ impl<W: FileInputsServicePort, I: Instruments, S: Tables, H, R: RunServicePort<S
                 else {
                     continue;
                 };
-                if peer_slot_covers_target(shared, target_key, peer_key, rel, peer_slot)
+                if policy.peer_slot_covers_target(shared, target_key, peer_key, rel, peer_slot)
                     == Presence::Absent
                 {
                     continue;
@@ -730,7 +740,11 @@ impl<
                 word_cache: &word_cache_cell,
             };
             for rel in provider_fills {
-                let demand = demand::group_whole_demand(&ctx.group.bound, ctx.catalog, rel);
+                let demand =
+                    policy
+                        .catalog
+                        .demands()
+                        .group_whole_demand(&ctx.group.bound, ctx.catalog, rel);
                 let fill_req = CatalogFillRequest {
                     catalog: ctx.catalog,
                     relation: rel,

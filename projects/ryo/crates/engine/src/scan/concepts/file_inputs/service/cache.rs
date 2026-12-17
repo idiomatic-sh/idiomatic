@@ -1,12 +1,13 @@
 //! Track the partial and failed reads for one catalog.
 use super::super::constants::UNAVAILABLE_CAPABILITY;
-use super::super::interface::CatalogFillServicePort;
+use crate::demand::interface::DemandServicePort;
+
 use super::super::interface::FileCacheServicePort;
 use super::super::types::{CatalogFillRequest, FillTiming, RelationSlot};
 use super::super::types::{FileFactCache, LazyFillState, RelationCoverage};
-use super::FileFillService;
+use super::FileFillWriter;
 use super::FileInputsService;
-use crate::demand::service as demand;
+
 use crate::scan::concepts::catalog_snapshot::types::{CapturedName, CatalogView};
 use crate::scan::concepts::file_relations::interface::{
     FileRelationsServicePort, RelationWriteServicePort as _,
@@ -36,7 +37,7 @@ use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
 
-impl<R, L, I> FileCacheServicePort for FileInputsService<R, L, I> {
+impl<R, L, D, I> FileCacheServicePort for FileInputsService<R, L, D, I> {
     /// Records a catalog partial read for this file.
     fn record_partial<S>(&self, cache: &FileFactCache<S>, relation: Relation, partial: PartialRead)
     where
@@ -100,14 +101,8 @@ impl<R, L, I> FileCacheServicePort for FileInputsService<R, L, I> {
         added
     }
 }
-impl<
-    R: FileRelationsServicePort,
-    L: TreeLookupServicePort,
-    I: Instruments,
-    W: WorkerWriteServicePort<Store = S>,
-    S: Tables,
-    F: FactAccess,
-> CatalogFillServicePort<S> for FileFillService<'_, '_, FileInputsService<R, L, I>, W, F>
+impl<R: FileRelationsServicePort, L: TreeLookupServicePort, D: DemandServicePort, I: Instruments>
+    FileInputsService<R, L, D, I>
 {
     /// Performs one whole synchronous fill of `req.relation` into `req.facts`, validating extents and
     /// binding symbol words on the first nonempty `Symbol` column.
@@ -115,11 +110,17 @@ impl<
     /// # Errors
     ///
     /// Returns [`FileRefusal`] when filling or extent validation fails.
-    fn fill_catalog_relation(
-        &mut self,
+    pub(super) fn populate<S, W, F>(
+        &self,
+        session: &mut FileFillWriter<'_, '_, Self, W, F>,
         req: &CatalogFillRequest<'_, S>,
         run_words: &mut Dictionary,
-    ) -> Result<(), FileRefusal> {
+    ) -> Result<(), FileRefusal>
+    where
+        S: Tables,
+        W: WorkerWriteServicePort<Store = S>,
+        F: FactAccess,
+    {
         let ordinal = CatalogView::from((req.catalog, req.relation)).number;
         let Some(slot_cell) = req.facts.slots.get(usize::from(ordinal)) else {
             return Err(FileRefusal::Operator(OperatorFault::MissingInput));
@@ -134,14 +135,16 @@ impl<
         let shape = CatalogView::from((req.catalog, req.relation))
             .shape
             .unwrap_or(&empty_shape);
-        let buffers = &mut *self.buffers;
+        let buffers = &mut *session.buffers;
         let prepared = buffers.prepare(shape);
         let mut filler = buffers.write_filled(&prepared);
-        let safe = demand::safe_whole_demand(req.catalog, req.relation, req.demand);
-        let answer = F::Fill::from((&mut **self.provider.facts.borrow_mut(), &mut filler)).fill(
+        let safe = self
+            .demands
+            .safe_whole_demand(req.catalog, req.relation, req.demand);
+        let answer = F::Fill::from((&mut **session.provider.facts.borrow_mut(), &mut filler)).fill(
             req.relation,
             &safe,
-            &mut self.provider.file_words.borrow_mut(),
+            &mut session.provider.file_words.borrow_mut(),
         );
         let rel_name = CapturedName::from((req.catalog, req.relation))
             .0
@@ -149,7 +152,7 @@ impl<
         match answer {
             FactAnswer::Refused(cause) => {
                 if cause == AbsenceCause::NotYetRead {
-                    self.policy.record_unavailable(req.facts, req.relation);
+                    self.record_unavailable(req.facts, req.relation);
                 }
                 drop(filler);
                 let empty = buffers.write(&prepared, RowCount::from(0_usize)).finish();
@@ -157,7 +160,7 @@ impl<
                 return Ok(());
             }
             FactAnswer::Partial(partial_rows) => {
-                self.policy.record_partial(
+                self.record_partial(
                     req.facts,
                     req.relation,
                     PartialRead::catalog(
@@ -171,7 +174,7 @@ impl<
         }
         let fail = |refusal: FileRefusal| -> Result<(), FileRefusal> {
             if req.timing == FillTiming::Lazy {
-                self.policy.record_lazy_failure(req.facts, req.relation);
+                self.record_lazy_failure(req.facts, req.relation);
             }
             let _set = slot_cell.set(RelationSlot::Refused(refusal.clone()));
             Err(refusal)
@@ -185,20 +188,20 @@ impl<
                 });
             }
         };
-        let file_words = self.provider.file_words.borrow();
-        let mut word_cache = self.provider.word_cache.borrow_mut();
+        let file_words = session.provider.file_words.borrow();
+        let mut word_cache = session.provider.word_cache.borrow_mut();
         let meta = CatalogFillMeta {
-            language: self.provider.language,
+            language: session.provider.language,
             relation: req.relation,
-            bounds: self.provider.bounds,
-            reserved: self.provider.reserved,
+            bounds: session.provider.bounds,
+            reserved: session.provider.reserved,
         };
         let mut word_state = FillWordState {
             file_dict: &file_words,
             run_dict: run_words,
             word_cache: &mut word_cache,
         };
-        match R::Write::from((&self.policy.relations, &mut *self.buffers))
+        match R::Write::from((&self.relations, &mut *session.buffers))
             .validate_and_bind_catalog_fill(req.catalog, &meta, &validated, &mut word_state)
         {
             Ok(table) => {

@@ -852,7 +852,12 @@ fn visit_service<I: Instruments>(
         fake_store::table(kit.clone()),
         kit.clone(),
     );
-    let inputs = file_inputs::factory::new(hosts.clone(), trees.lookup().clone(), kit.clone());
+    let inputs = file_inputs::factory::new(
+        hosts.clone(),
+        trees.lookup().clone(),
+        crate::demand::factory::new(kit.clone()),
+        kit.clone(),
+    );
     let groups = GroupPreparation {
         catalog: catalog_snapshot::factory::new(graph::relations(kit.clone()), kit.clone()),
         upfront: upfront_fill::factory::new(inputs, kit.clone()),

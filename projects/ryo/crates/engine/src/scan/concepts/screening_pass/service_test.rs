@@ -5,7 +5,7 @@ use super::types::{
     WordProjectionMode, WordProjectionRequest,
 };
 use crate::answers::types::AnswerWords;
-use crate::file_visit::interface::{FilePreparationServicePort as _, FileVisitServicePort as _};
+use crate::file_visit::interface::{FilePreparationServicePort as _, FileVisitServicePort};
 use crate::file_visit::types::{
     FilePreparation, GroupPreparation, GroupWorkerState, PreparedGroup, ReleaseSchedule,
     ScanScratch, UpfrontRelationIndex,
@@ -247,13 +247,13 @@ impl Screen for RecordingScreen {
 }
 struct RecordingReader<'a>(&'a RecordingScreen);
 impl<'a, F> From<(&'a RecordingScreen, &'a F, &'a mut ScreenScratch)> for RecordingReader<'a> {
-    fn from((s, _, _): (&'a RecordingScreen, &'a F, &'a mut ScreenScratch)) -> Self {
-        Self(s)
+    fn from((screen, _, _): (&'a RecordingScreen, &'a F, &'a mut ScreenScratch)) -> Self {
+        Self(screen)
     }
 }
 impl<'a> From<(&'a RecordingScreen, &'a mut ScreenScratch)> for RecordingReader<'a> {
-    fn from((s, _): (&'a RecordingScreen, &'a mut ScreenScratch)) -> Self {
-        Self(s)
+    fn from((screen, _): (&'a RecordingScreen, &'a mut ScreenScratch)) -> Self {
+        Self(screen)
     }
 }
 impl ScreenCleanupServicePort for RecordingReader<'_> {
@@ -451,25 +451,7 @@ where
         targets: &targets,
         paths: &[],
     };
-    let visit = crate::file_visit::factory::new(
-        FilePreparation {
-            stores: Store::default(),
-            bind: StubBind,
-            prepare_screens: RecordingScreen::default(),
-        },
-        fake_store::trees(Off).locate(),
-        GroupPreparation {
-            catalog: catalog_snapshot::factory::new(service_test::catalog(Off), Off),
-            upfront: upfront_fill::factory::new(words(), Off),
-            registrar: crossing_origins::factory::new(Off),
-        },
-        service_test::catalog(Off).terms(),
-        service_test::dictionaries(Off),
-        fake_store::table(Off),
-        file_relations::factory::new(service_test::dictionaries(Off), fake_store::table(Off), Off),
-        service_test::worker,
-        Off,
-    );
+    let visit = file_visit();
     let frozen = service_test::prepare_visit(&visit, &hosts).share(inputs);
     let core = visit.open_core(
         &frozen,
@@ -750,6 +732,7 @@ fn words() -> impl FileInputsServicePort + Clone + Send + Sync {
     file_inputs::factory::new(
         file_relations::factory::new(service_test::dictionaries(Off), fake_store::table(Off), Off),
         fake_store::trees(Off).lookup().clone(),
+        crate::demand::factory::new(Off),
         Off,
     )
 }
@@ -796,4 +779,26 @@ where
     W: FileInputsServicePort,
 {
     W::Reset::from((policy, &mut worker.buffers.writes())).release_all(&mut worker.fact_cache);
+}
+
+fn file_visit() -> impl FileVisitServicePort<Store> {
+    crate::file_visit::factory::new(
+        FilePreparation {
+            stores: Store::default(),
+            bind: StubBind,
+            prepare_screens: RecordingScreen::default(),
+        },
+        fake_store::trees(Off).locate(),
+        GroupPreparation {
+            catalog: catalog_snapshot::factory::new(service_test::catalog(Off), Off),
+            upfront: upfront_fill::factory::new(words(), Off),
+            registrar: crossing_origins::factory::new(Off),
+        },
+        service_test::catalog(Off).terms(),
+        service_test::dictionaries(Off),
+        fake_store::table(Off),
+        file_relations::factory::new(service_test::dictionaries(Off), fake_store::table(Off), Off),
+        service_test::worker,
+        Off,
+    )
 }

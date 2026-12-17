@@ -91,7 +91,7 @@ use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::interface::TableServicePort;
+use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, Count, Position, RowCount, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
@@ -709,7 +709,6 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     ));
 
     let paths = [SourcePath::from("src/tree.src")];
-    let policy = catalog_fixture();
     let mut resources = rendering(
         &policy,
         FileResources::<RefusingFile> {
@@ -872,7 +871,6 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         NativeExtent::Own
     ));
     let paths = [SourcePath::from("src/macro.src")];
-    let policy = catalog_fixture();
     let mut resources = rendering(
         &policy,
         FileResources::<RefusingFile> {
@@ -1492,6 +1490,7 @@ fn catalog_measured(kit: impl Instruments) -> impl FileInputsServicePort {
             Off,
         ),
         fake_store::trees(Off).lookup().clone(),
+        crate::demand::factory::new(kit.clone()),
         kit,
     )
 }

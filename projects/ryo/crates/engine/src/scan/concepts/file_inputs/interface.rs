@@ -1,5 +1,6 @@
 //! Worker file inputs, slot retention and scoped catalog operations.
 use super::types::{CatalogFillRequest, FileFactCache, FileInputs, FileResources, LentProvider};
+use crate::demand::interface::DemandServicePort;
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::PartialRead;
@@ -47,6 +48,10 @@ pub trait FileInputsServicePort: FileCacheServicePort {
     type Relations: FileRelationsServicePort;
     /// Query syntax for the active file.
     type Lookup: TreeLookupServicePort;
+    /// Column policy shared by operators and worker fills.
+    type Demands: DemandServicePort;
+    /// Select the same policy on every fill path.
+    fn demands(&self) -> &Self::Demands;
     /// The worker's selected relation operations.
     fn relations(&self) -> &Self::Relations;
     /// The worker's selected syntax index.

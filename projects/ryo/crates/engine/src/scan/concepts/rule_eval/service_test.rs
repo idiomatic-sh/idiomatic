@@ -81,6 +81,7 @@ fn test_file_inputs(kit: impl Instruments) -> impl FileInputsServicePort + Clone
         crate::scan::service_test::trees(kit.clone())
             .lookup()
             .clone(),
+        crate::demand::factory::new(kit.clone()),
         kit,
     )
 }

@@ -689,8 +689,12 @@ pub(crate) fn evaluation_with<I: Instruments>(
         fake_store::table(kit.clone()),
         kit.clone(),
     );
-    let inputs =
-        file_inputs::factory::new(relations, trees(kit.clone()).lookup().clone(), kit.clone());
+    let inputs = file_inputs::factory::new(
+        relations,
+        trees(kit.clone()).lookup().clone(),
+        crate::demand::factory::new(kit.clone()),
+        kit.clone(),
+    );
     let upfront = || upfront_fill::factory::new(inputs.clone(), kit.clone());
     let projection = || word_projection::factory::new(dictionaries(kit.clone()), kit.clone());
     let pass = screening_pass::factory::new(

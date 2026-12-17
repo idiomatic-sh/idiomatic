@@ -278,7 +278,12 @@ fn dispatch_visit(
 ) -> impl FileVisitServicePort<Store, Locate = impl LocateServicePort> {
     let trees = fake_store::trees(Off);
     let hosts = file_relations::factory::new(dictionaries(Off), fake_store::table(Off), Off);
-    let inputs = file_inputs::factory::new(hosts.clone(), trees.lookup().clone(), Off);
+    let inputs = file_inputs::factory::new(
+        hosts.clone(),
+        trees.lookup().clone(),
+        crate::demand::factory::new(Off),
+        Off,
+    );
     let groups = GroupPreparation {
         catalog: catalog_snapshot::factory::new(graph::relations(Off), Off),
         upfront: upfront_fill::factory::new(inputs, Off),
@@ -308,7 +313,12 @@ fn dispatch_visit(
 }
 fn real_nodes() -> impl NodeFactoryServicePort<TestStore, Off> {
     let hosts = file_relations::factory::new(dictionaries(Off), fake_store::table(Off), Off);
-    let inputs = file_inputs::factory::new(hosts, fake_store::trees(Off).lookup().clone(), Off);
+    let inputs = file_inputs::factory::new(
+        hosts,
+        fake_store::trees(Off).lookup().clone(),
+        crate::demand::factory::new(Off),
+        Off,
+    );
     rule_eval::factory::new(
         crate::answers::factory::new(Off),
         crate::completeness::factory::new(Off),

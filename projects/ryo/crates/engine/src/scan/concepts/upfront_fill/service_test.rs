@@ -69,7 +69,7 @@ use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_tree::tree_read::types::Presence;
-use ryo_tree::trees::interface::TreesServicePort;
+use ryo_tree::trees::interface::TreesServicePort as _;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
@@ -590,6 +590,7 @@ fn words() -> impl FileInputsServicePort + Clone + Send + Sync {
     file_inputs::factory::new(
         file_relations::factory::new(service_test::dictionaries(Off), fake_store::table(Off), Off),
         fake_store::trees(Off).lookup().clone(),
+        crate::demand::factory::new(Off),
         Off,
     )
 }

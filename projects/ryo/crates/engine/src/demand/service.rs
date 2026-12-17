@@ -21,9 +21,15 @@ use rustc_hash::FxHashMap;
 use ryo_language::connection::types::FileRelation;
 use ryo_operators::prepare::types::ColumnSet;
 use ryo_operators::prepare::types::Demand;
+use ryo_operators::prepare::types::PreparedOverview;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_plan::partition::types::RuleCut;
+use ryo_programs::bind::types::BoundCutView;
+use ryo_programs::bind::types::BoundGateReadsView;
+use ryo_programs::bind::types::BoundInputView;
+use ryo_programs::bind::types::BoundPlanView;
 use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::bind::types::BoundReadsView;
 use ryo_programs::bind::types::InputSource;
 use ryo_programs::bind::types::TreeNeed;
 use ryo_relations::catalog::types::Relation;
@@ -57,7 +63,7 @@ fn extend_unique_columns(acc: &mut Vec<ColumnNumber>, extra: &[ColumnNumber]) {
 /// Builds a full-width [`Demand::Columns`] covering every column of `target` in `catalog` (or
 /// [`Demand::Exists`] if `target` has zero columns).
 #[must_use = "Pass the full-width Demand into CatalogFillRequest."]
-pub(crate) fn full_columns(catalog: &CatalogSnapshot, target: Relation) -> Demand {
+fn full_columns(catalog: &CatalogSnapshot, target: Relation) -> Demand {
     let width = CatalogView::from((catalog, target)).kinds.len();
     if width == 0_usize {
         return Demand::Exists;
@@ -71,7 +77,7 @@ pub(crate) fn full_columns(catalog: &CatalogSnapshot, target: Relation) -> Deman
 /// Ensures a whole-relation cache fill never receives [`Demand::Key`] row narrowing by widening
 /// any keyed demand to [`full_columns`].
 #[must_use = "Pass the widened Demand into FactAccess::fill."]
-pub(crate) fn safe_whole_demand<'a>(
+fn safe_whole_demand<'a>(
     catalog: &CatalogSnapshot,
     target: Relation,
     demand: &'a Demand,
@@ -84,7 +90,7 @@ pub(crate) fn safe_whole_demand<'a>(
 
 /// Reports whether a table filled under `filled` supplies every column required by `needed`.
 #[must_use = "Only copy a peer group's cached table when its filled Demand covers the target group."]
-pub(crate) fn demand_covers(filled: &Demand, needed: &Demand) -> Presence {
+fn demand_covers(filled: &Demand, needed: &Demand) -> Presence {
     match needed {
         Demand::Exists => Presence::Present,
         Demand::Columns(needed_cols) => match filled {
@@ -110,14 +116,8 @@ fn collect_group_demand<'a>(
     let mut borrowed: Option<&'a Demand> = None;
     let mut merged: Option<Vec<ColumnNumber>> = None;
 
-    for entry in ryo_operators::prepare::types::PreparedOverview::from(
-        ryo_programs::bind::types::BoundPlanView::from(bound).0,
-    )
-    .demands
-    {
-        if ryo_programs::bind::types::BoundInputView::from((bound, entry.input)).0
-            != InputSource::Filled(target)
-        {
+    for entry in PreparedOverview::from(BoundPlanView::from(bound).0).demands {
+        if BoundInputView::from((bound, entry.input)).0 != InputSource::Filled(target) {
             continue;
         }
         saw_match = Presence::Present;
@@ -160,7 +160,7 @@ fn collect_group_demand<'a>(
 /// that resolve to `target`, widening to [`full_columns`] when no entry matches (unknown) or any
 /// entry carries [`Demand::Key`].
 #[must_use = "Pass the resolved whole-relation Demand into CatalogFillRequest."]
-pub(crate) fn group_whole_demand<'a>(
+fn group_whole_demand<'a>(
     bound: &'a BoundPrograms,
     catalog: &CatalogSnapshot,
     target: Relation,
@@ -180,7 +180,7 @@ pub(crate) fn group_whole_demand<'a>(
 /// - Unions `incoming` column requirements with the group's demands so multiple rules reading
 ///   different column subsets of the same relation in one file never under-fill the cached table.
 #[must_use = "Pass the resolved whole-relation Demand into CatalogFillRequest."]
-pub(crate) fn resolve_whole_demand<'a>(
+fn resolve_whole_demand<'a>(
     bound: &'a BoundPrograms,
     catalog: &CatalogSnapshot,
     target: Relation,
@@ -240,12 +240,12 @@ fn accumulate_binding_demand<H>(
     lang_decls: &'static [FileRelation],
     accum: &mut DemandAccumulator,
 ) -> Result<(), BindingRefusal> {
-    let reads = ryo_programs::bind::types::BoundReadsView::from((&group.bound, binding_num))
+    let reads = BoundReadsView::from((&group.bound, binding_num))
         .0
         .map_err(|err| BindingRefusal::from(err.to_string()))?;
     accum.demand.has_plan = Presence::Present;
     if matches!(
-        ryo_programs::bind::types::BoundCutView::from((&group.bound, binding_num))
+        BoundCutView::from((&group.bound, binding_num))
             .0
             .map_err(|error| BindingRefusal::from(error.to_string()))?,
         RuleCut::Split(_)
@@ -280,10 +280,9 @@ fn accumulate_binding_demand<H>(
             TreeNeed::Words => {}
         }
     }
-    let gate_tree =
-        ryo_programs::bind::types::BoundGateReadsView::from((&group.bound, binding_num))
-            .0
-            .map_or(reads.tree.as_ref(), |gate| gate.gate_tree);
+    let gate_tree = BoundGateReadsView::from((&group.bound, binding_num))
+        .0
+        .map_or(reads.tree.as_ref(), |gate| gate.gate_tree);
     for &need in gate_tree.iter().chain(
         ScreenDemand::from((&group.screens, binding_num))
             .tree_needs
@@ -400,6 +399,7 @@ fn compute_file_demand<H>(
 }
 
 /// Resolves and interns one worker's per-file selection demand.
+#[derive(Clone)]
 pub(super) struct DemandService<I> {
     /// Measuring adapter selected by the scan service.
     instruments: I,
@@ -419,6 +419,37 @@ impl<I> DemandServicePort for DemandService<I>
 where
     I: Instruments,
 {
+    fn full_columns(&self, catalog: &CatalogSnapshot, target: Relation) -> Demand {
+        full_columns(catalog, target)
+    }
+    fn safe_whole_demand<'a>(
+        &self,
+        catalog: &CatalogSnapshot,
+        target: Relation,
+        demand: &'a Demand,
+    ) -> Cow<'a, Demand> {
+        safe_whole_demand(catalog, target, demand)
+    }
+    fn demand_covers(&self, filled: &Demand, needed: &Demand) -> Presence {
+        demand_covers(filled, needed)
+    }
+    fn group_whole_demand<'a>(
+        &self,
+        bound: &'a BoundPrograms,
+        catalog: &CatalogSnapshot,
+        target: Relation,
+    ) -> Cow<'a, Demand> {
+        group_whole_demand(bound, catalog, target)
+    }
+    fn resolve_whole_demand<'a>(
+        &self,
+        bound: &'a BoundPrograms,
+        catalog: &CatalogSnapshot,
+        target: Relation,
+        incoming: &'a Demand,
+    ) -> Cow<'a, Demand> {
+        resolve_whole_demand(bound, catalog, target, incoming)
+    }
     fn resolve_file_demand<'a, H>(
         &self,
         common_demands: &'a mut FxHashMap<SelectionKey, FileDemand>,

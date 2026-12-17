@@ -498,6 +498,7 @@ fn words() -> impl FileInputsServicePort + Clone + Send + Sync {
             Off,
         ),
         service_test::fake_store::trees(Off).lookup().clone(),
+        crate::demand::factory::new(Off),
         Off,
     )
 }

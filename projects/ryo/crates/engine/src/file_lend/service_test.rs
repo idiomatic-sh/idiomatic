@@ -352,6 +352,7 @@ fn make_test_visit_svc() -> impl FileVisitServicePort<Store> {
     let words = crate::scan::concepts::file_inputs::factory::new(
         hosts.clone(),
         trees.lookup().clone(),
+        crate::demand::factory::new(Off),
         Off,
     );
     let groups = GroupPreparation {
