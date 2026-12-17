@@ -101,6 +101,7 @@ impl TableFill for BenchSink {
     }
 
     fn column(&mut self, cells: Vec<CellWord>) {
+        core::hint::black_box(&cells);
         self.columns.push(cells);
     }
 }
@@ -145,14 +146,13 @@ impl<F: FactSource> ConsumeServicePort for BenchSession<'_, F> {
 }
 
 /// Ask for every column of every supported relation supplied by the provider.
-fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    let reads: Vec<_> = catalog
+fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
+    catalog
         .all()
         .iter()
         .copied()
         .filter(|relation| {
-            walk.coverage(*relation) == Coverage::Answers
-                && !matches!(
+            !matches!(
                     relation,
                     Relation::SyntaxTree
                         | Relation::SyntaxChild
@@ -166,7 +166,12 @@ fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Dem
                 .collect();
             (relation, Demand::Columns(ColumnSet(columns)))
         })
-        .collect();
+        .collect()
+}
+
+/// Verify the linked worker can answer exactly the planned non-tree relations.
+fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
+    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -285,33 +290,36 @@ fn link_provider(workload: Workload<'_, '_>) {
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+    let cells = wiring::cells(kit);
+    let worker_cells = cells.clone();
+    let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: wiring::cells(observer),
+            cells: worker_cells.clone(),
             source: wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
-                wiring::cells(observer),
+                worker_cells.clone(),
             ),
             relations: wiring::terms(observer),
         }
     });
+    let catalog = wiring::catalog(kit);
+    let requests = planned(&catalog);
     let linked = ryo_{{ lang }}::factory::new(
-        kit,
         selected,
         dictionaries,
-        wiring::cells(kit),
-        wiring::catalog(kit),
+        cells,
+        catalog,
         wiring::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
     let walk = linked.as_ref().walk.as_ref();
     let consumer = BenchVisit {
-        demands: demands(&wiring::catalog(kit), walk),
+        demands: demands(requests, walk),
         sink: BenchSink::default(),
     };
     let mut worker = BenchmarkService::new(walk.open_typed(), Symbols::default(), consumer);
@@ -524,6 +532,7 @@ impl TableFill for BenchSink {
     }
 
     fn column(&mut self, cells: Vec<CellWord>) {
+        core::hint::black_box(&cells);
         self.columns.push(cells);
     }
 }
@@ -568,14 +577,13 @@ impl<F: FactSource> ConsumeServicePort for BenchSession<'_, F> {
 }
 
 /// Ask for every column of every supported relation supplied by the provider.
-fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    let reads: Vec<_> = catalog
+fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
+    catalog
         .all()
         .iter()
         .copied()
         .filter(|relation| {
-            walk.coverage(*relation) == Coverage::Answers
-                && !matches!(
+            !matches!(
                     relation,
                     Relation::SyntaxTree
                         | Relation::SyntaxChild
@@ -589,7 +597,12 @@ fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Dem
                 .collect();
             (relation, Demand::Columns(ColumnSet(columns)))
         })
-        .collect();
+        .collect()
+}
+
+/// Verify the linked worker can answer exactly the planned non-tree relations.
+fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
+    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -708,33 +721,36 @@ fn link_provider(workload: Workload<'_, '_>) {
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+    let cells = wiring::cells(kit);
+    let worker_cells = cells.clone();
+    let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: wiring::cells(observer),
+            cells: worker_cells.clone(),
             source: wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
-                wiring::cells(observer),
+                worker_cells.clone(),
             ),
             relations: wiring::terms(observer),
         }
     });
+    let catalog = wiring::catalog(kit);
+    let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
-        kit,
         selected,
         dictionaries,
-        wiring::cells(kit),
-        wiring::catalog(kit),
+        cells,
+        catalog,
         wiring::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
     let walk = linked.as_ref().walk.as_ref();
     let consumer = BenchVisit {
-        demands: demands(&wiring::catalog(kit), walk),
+        demands: demands(requests, walk),
         sink: BenchSink::default(),
     };
     let mut worker = BenchmarkService::new(walk.open_typed(), Symbols::default(), consumer);
@@ -944,6 +960,7 @@ impl TableFill for BenchSink {
     }
 
     fn column(&mut self, cells: Vec<CellWord>) {
+        core::hint::black_box(&cells);
         self.columns.push(cells);
     }
 }
@@ -988,14 +1005,13 @@ impl<F: FactSource> ConsumeServicePort for BenchSession<'_, F> {
 }
 
 /// Ask for every column of every supported relation supplied by the provider.
-fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
-    let reads: Vec<_> = catalog
+fn planned(catalog: &impl Catalog) -> Vec<(Relation, Demand)> {
+    catalog
         .all()
         .iter()
         .copied()
         .filter(|relation| {
-            walk.coverage(*relation) == Coverage::Answers
-                && !matches!(
+            !matches!(
                     relation,
                     Relation::SyntaxTree
                         | Relation::SyntaxChild
@@ -1009,7 +1025,12 @@ fn demands(catalog: &impl Catalog, walk: &impl WalkEngine) -> Vec<(Relation, Dem
                 .collect();
             (relation, Demand::Columns(ColumnSet(columns)))
         })
-        .collect();
+        .collect()
+}
+
+/// Verify the linked worker can answer exactly the planned non-tree relations.
+fn demands(mut reads: Vec<(Relation, Demand)>, walk: &impl WalkEngine) -> Vec<(Relation, Demand)> {
+    reads.retain(|(relation, _)| walk.coverage(*relation) == Coverage::Answers);
     assert!(!reads.is_empty(), "benchmark requires relation reads");
     assert_eq!(
         reads.len(),
@@ -1033,7 +1054,7 @@ trait BenchmarkServicePort {
     fn timed(&mut self, text: &str) -> Duration;
 }
 
-/// Typed worker and reusable state for one workload.
+/// Unbound replacement for the missing worker.
 fn read(text: &str) { core::hint::black_box(text); }
 
 impl<R> BenchmarkService<R>
@@ -1118,33 +1139,36 @@ fn link_provider(workload: Workload<'_, '_>) {
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
-    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+    let cells = wiring::cells(kit);
+    let worker_cells = cells.clone();
+    let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: wiring::cells(observer),
+            cells: worker_cells.clone(),
             source: wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
-                wiring::cells(observer),
+                worker_cells.clone(),
             ),
             relations: wiring::terms(observer),
         }
     });
+    let catalog = wiring::catalog(kit);
+    let requests = planned(&catalog);
     let linked = ryo_demo::factory::new(
-        kit,
         selected,
         dictionaries,
-        wiring::cells(kit),
-        wiring::catalog(kit),
+        cells,
+        catalog,
         wiring::description(kit),
         registrar,
     )
     .expect("register provider benchmark");
     let walk = linked.as_ref().walk.as_ref();
     let consumer = BenchVisit {
-        demands: demands(&wiring::catalog(kit), walk),
+        demands: demands(requests, walk),
         sink: BenchSink::default(),
     };
     let mut worker = BenchmarkService::new(walk.open_typed(), Symbols::default(), consumer);

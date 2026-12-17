@@ -92,6 +92,13 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 - The [Ryo 0.2.4 release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-ryo-v0.2.4) published and the checksum-verified Linux ARM binary is installed. Both macOS archives are present in the release. [TM 0.1.10](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.10) published after [all eight target builds passed](https://github.com/idiomatic-sh/idiomatic/actions/runs/49968862777). Verified the release checksum and installed the Linux ARM binary at both executable paths. Updated all nine TM consumer manifests and the Ryo installer pin. Installation was verified only on Linux ARM.
 
+**Provider migration · 2026-12-17**
+
+- Full workspace scan at `7596c71bb` recorded 5,497 findings and 12 suppressions. Against the earlier 4,669, 44 test-import findings disappeared and the new provider checks added 872. Language interface, compiler and kernel had zero findings. The remaining work was 2,744 provider findings, 1,219 in Engine, 851 in workflows and 683 at the edges. This is an intermediate baseline before the latest rule corrections.
+- Local evidence at `c40616d6b` covers 328 shared and 403 Ryo definitions. The empty-enum rule correction removed four Go type-only findings and retained both concrete scratch selections. The contract role rejects local modules and aliases that shadow dependency names.
+- A Go integration run passed 806 replay checks after moving reader timing to the provider declaration. Recheck after the worker changes. The replay runner now loads expected rows independently of the selected port. Verify the final provider from the actual stack before counting it as migrated.
+- Both reviewers checked the implementation changes. Keep remote CI separate from package evidence. Recheck the full workspace and report the net changes after integrating the provider assets.
+
 **Compiler and provider boundaries · 2026-12-17**
 
 | Published on stack #1125 | Local package evidence | Full TM workspace evidence |

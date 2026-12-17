@@ -1,3 +1,7 @@
+## 0.1.7
+
+Identify the language table fill service by its public port path while keeping owned columns confined to registered test sinks.
+
 ## 0.1.6
 
 Resolve qualified fill calls and require the actual lent column at handoff.

@@ -22,8 +22,8 @@ where
     CatalogMembership: From<[R; 0]>,
     ProjectFileRows: Rows<R::Row>,
 {
-    /// Optional measured reader and its declaration point.
-    const ROUTE: Option<(&'static str, ManifestReader<R, D, I>)>;
+    /// A declared reader owns its measurement at the provider's declaration site.
+    const ROUTE: Option<ManifestReader<R, D, I>>;
 }
 
 /// Collection-member item implemented by `reads!` for a manifest relation.

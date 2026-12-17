@@ -21,7 +21,7 @@ let candidates = union(left=trait-paths, right=result-paths);
 let written = select p.file as file, r.target as target from candidates as p join "reference" as r on p.id = r.occurrence;
 let aliases = select w.file as file, i.target as target from written as w join "static-import" as i on w.file = i.file and w.target = i.binding;
 let names = union(left=written, right=aliases);
-let explicit = select file from names where glob_any(target, "{KeyedFillItem,*::KeyedFillItem}");
+let explicit = select file from names where glob_any(target, "{KeyedFillItemServicePort,*::KeyedFillItemServicePort}");
 let macros = select id, file from source where kind = "macro-call";
 let parts = select m.id as call, m.file as file, c.child as id from macros as m join "syntax-child" as c on m.id = c.parent;
 let fills = select p.call as call from parts as p join "reference" as r on p.id = r.occurrence where glob_any(r.target, "{fills,*::fills}");
@@ -342,7 +342,7 @@ given.files.'item_test.rs' = '''
 [[scenarios]]
 id = "keyed"
 scenario = "Keyed and whole calls use the same worker probe."
-given.files.'item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'item.rs' = 'impl KeyedFillItemServicePort for Thing {}'
 given.files.'item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);
@@ -357,7 +357,7 @@ given.files.'item_test.rs' = '''
 [[scenarios]]
 id = "keyed-direct"
 scenario = "An ordinary read cannot stand in for a keyed one."
-given.files.'item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'item.rs' = 'impl KeyedFillItemServicePort for Thing {}'
 given.files.'item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);
@@ -370,7 +370,7 @@ then.findings = [{ path = "item_test.rs" }]
 [[scenarios]]
 id = "keyed-factory"
 scenario = "An opaque return still exposes the keyed contract."
-given.files.'factory.rs' = 'pub fn new() -> impl ryo_language::KeyedFillItem { Thing }'
+given.files.'factory.rs' = 'pub fn new() -> impl ryo_language::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort { Thing }'
 given.files.'item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);
@@ -383,7 +383,7 @@ then.findings = [{ path = "item_test.rs" }]
 [[scenarios]]
 id = "keyed-alias"
 scenario = "An imported alias cannot hide the capability."
-given.files.'item.rs' = 'use ryo_language::KeyedFillItem as Fast; impl Fast for Thing {}'
+given.files.'item.rs' = 'use ryo_language::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort as Fast; impl Fast for Thing {}'
 given.files.'item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);
@@ -421,7 +421,7 @@ given.files.'item_test.rs' = '''
 [[scenarios]]
 id = "unchecked"
 scenario = "A discarded verification result proves nothing."
-given.files.'item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'item.rs' = 'impl KeyedFillItemServicePort for Thing {}'
 given.files.'item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);
@@ -437,7 +437,7 @@ then.findings = [{ path = "item_test.rs" }]
 [[scenarios]]
 id = "cached-key"
 scenario = "A cached answer is not an operation."
-given.files.'item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'item.rs' = 'impl KeyedFillItemServicePort for Thing {}'
 given.files.'item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);
@@ -453,7 +453,7 @@ then.findings = [{ path = "item_test.rs" }]
 [[scenarios]]
 id = "no-table"
 scenario = "The keyed call must run in the shared check."
-given.files.'item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'item.rs' = 'impl KeyedFillItemServicePort for Thing {}'
 given.files.'item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);
@@ -469,7 +469,7 @@ then.findings = [{ path = "item_test.rs" }]
 [[scenarios]]
 id = "sibling"
 scenario = "A keyed reader does not require a plain sibling to prove keyed calls."
-given.files.'names/item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'names/item.rs' = 'impl KeyedFillItemServicePort for Thing {}'
 given.files.'names/item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);
@@ -491,7 +491,7 @@ given.files.'other/item_test.rs' = '''
 [[scenarios]]
 id = "wrong-sibling"
 scenario = "A measured sibling cannot cover a missing keyed proof."
-given.files.'names/item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'names/item.rs' = 'impl KeyedFillItemServicePort for Thing {}'
 given.files.'other/item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);
@@ -514,7 +514,7 @@ then.findings = [{ path = "names/item_test.rs" }]
 [[scenarios]]
 id = "unrelated-bound"
 scenario = "A dependency with keyed reads does not make this item keyed."
-given.files.'item.rs' = 'use ryo_language::KeyedFillItem; impl<T> FillBindingServicePort for Thing<T> where T: KeyedFillItem {}'
+given.files.'item.rs' = 'use ryo_language::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort; impl<T> FillBindingServicePort for Thing<T> where T: KeyedFillItemServicePort {}'
 given.files.'item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);
@@ -526,7 +526,7 @@ given.files.'item_test.rs' = '''
 [[scenarios]]
 id = "eager"
 scenario = "An eager lookup outside the shared checker callback cannot cover the cases."
-given.files.'item.rs' = 'impl KeyedFillItem for Thing {}'
+given.files.'item.rs' = 'impl KeyedFillItemServicePort for Thing {}'
 given.files.'item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);
@@ -540,7 +540,7 @@ then.findings = [{ path = "item_test.rs" }]
 [[scenarios]]
 id = "helper"
 scenario = "A helper cannot declare the factory contract."
-given.files.'factory.rs' = 'fn helper() -> impl KeyedFillItem { Thing }'
+given.files.'factory.rs' = 'fn helper() -> impl KeyedFillItemServicePort { Thing }'
 given.files.'item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);
@@ -552,7 +552,7 @@ given.files.'item_test.rs' = '''
 [[scenarios]]
 id = "nested-factory"
 scenario = "A nested dependency is not the factory contract."
-given.files.'factory.rs' = 'pub(crate) fn new() -> impl FillBindingServicePort<File = Wrapper<KeyedFillItem>> { Thing }'
+given.files.'factory.rs' = 'pub(crate) fn new() -> impl FillBindingServicePort<File = Wrapper<KeyedFillItemServicePort>> { Thing }'
 given.files.'item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);
@@ -564,7 +564,7 @@ given.files.'item_test.rs' = '''
 [[scenarios]]
 id = "keyed-qualified"
 scenario = "Qualified implementations are also measured."
-given.files.'item.rs' = 'impl ryo_language::KeyedFillItem for Thing {}'
+given.files.'item.rs' = 'impl ryo_language::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort for Thing {}'
 given.files.'item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);
@@ -577,7 +577,7 @@ then.findings = [{ path = "item_test.rs" }]
 [[scenarios]]
 id = "bounded-factory"
 scenario = "The keyed trait may follow another bound on a nested factory."
-given.files.'names/factory.rs' = 'pub(crate) fn new() -> impl Send + KeyedFillItem { Thing }'
+given.files.'names/factory.rs' = 'pub(crate) fn new() -> impl Send + KeyedFillItemServicePort { Thing }'
 given.files.'names/item_test.rs' = '''
 #[test] fn succeeds() {
     let p = PointProbe::new(POINT);

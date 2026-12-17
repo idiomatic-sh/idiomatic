@@ -55,7 +55,7 @@ let lists = select c.owner as owner, e.id as id from invocations as c join edges
 let arguments = select l.owner as owner, e.id as id, e.kind as kind from lists as l join edges as e on l.id = e.parent;
 let lets = select owner, id from contents where kind = "let-stmt";
 let local-counts = group-count(from=lets, keys=["owner"], count="total", distinct="id");
-let locals = select l.owner as owner, l.id as id from lets as l join local-counts as c on l.owner = c.owner where c.total = 2;
+let locals = select l.owner as owner, l.id as id from lets as l join local-counts as c on l.owner = c.owner where c.total = 1;
 let labels = select l.owner as owner, l.id as stmt, e.id as id from locals as l join edges as e on l.id = e.parent where e.kind = "ident-pat";
 let targets = select l.owner as owner, l.stmt as stmt, e.id as id from labels as l join edges as e on l.id = e.parent where e.kind = "name";
 let target-tokens = select l.owner as owner, l.stmt as stmt, e.child as id from targets as l join "syntax-child" as e on l.id = e.parent;
@@ -66,17 +66,6 @@ let methods = select l.owner as owner, l.call as call, r.text as name from names
 let receivers = select m.owner as owner, m.call as call, m.name as name, e.id as id from methods as m join edges as e on m.call = e.parent where e.kind = "path-expr";
 let paths = select m.owner as owner, m.call as call, m.name as name, e.id as id from receivers as m join edges as e on m.id = e.parent where e.kind = "path";
 let supplied = select p.owner as owner, p.call as call, p.name as name, r.target as target from paths as p join "reference" as r on p.id = r.occurrence;
-let policies = select l.owner as owner, l.stmt as stmt from target-tokens as l join "syntax-tree" as t on l.id = t.id where t.text = "selection";
-let acquisitions = select p.owner as owner, e.id as call from policies as p join edges as e on p.stmt = e.parent where e.kind = "method-call-expr";
-let method-labels = select a.owner as owner, a.call as call, e.id as id from acquisitions as a join edges as e on a.call = e.parent where e.kind = "name-ref";
-let method-tokens = select a.owner as owner, a.call as call, e.child as id from method-labels as a join "syntax-child" as e on a.id = e.parent;
-let takes-worker = select a.owner as owner, a.call as call from method-tokens as a join "syntax-tree" as t on a.id = t.id where t.text = "into_worker";
-let parameter-lists = select a.owner as owner, e.id as id from takes-worker as a join edges as e on a.call = e.parent where e.kind = "arg-list";
-let overrides = select p.owner as owner from parameter-lists as p join edges as e on p.id = e.parent;
-let borrowers = select a.owner as owner, e.id as id from takes-worker as a join edges as e on a.call = e.parent where e.kind = "path-expr";
-let paths-used = select b.owner as owner, e.id as id from borrowers as b join edges as e on b.id = e.parent where e.kind = "path";
-let selected-inputs = select p.owner as owner from paths-used as p join "reference" as r on p.id = r.occurrence where r.target = "dependencies";
-let sources = antijoin(left=selected-inputs, right=overrides, left-on=["owner"], right-on=["owner"]);
 let selections = select l.owner as owner, e.id as id from chosen as l join edges as e on l.stmt = e.parent where e.kind = "call-expr";
 let builders-used = select c.owner as owner, c.id as call, e.id as id from selections as c join edges as e on c.id = e.parent where e.kind = "path-expr";
 let constructors-used = select c.owner as owner, c.call as call, e.id as id from builders-used as c join edges as e on c.id = e.parent where e.kind = "path";
@@ -85,13 +74,15 @@ let parameters = select f.owner as owner, e.id as id from factories as f join ed
 let parts-by-position = select p.owner as owner, e.ordinal as pos, e.child as id from parameters as p join "syntax-child" as e on p.id = e.parent;
 let pairs = select p.owner as owner, p.pos as pos, p.id as id, n.kind as kind from parts-by-position as p join nodes as n on p.id = n.id;
 let tuple-sizes = group-count(from=pairs, keys=["owner"], count="total", distinct="id");
-let accesses = select p.owner as owner, p.pos as pos, p.id as field, e.id as id from pairs as p join edges as e on p.id = e.parent where p.kind = "field-expr" and e.kind = "path-expr";
-let origins = select a.owner as owner, a.pos as pos, a.field as field, e.id as id from accesses as a join edges as e on a.id = e.parent where e.kind = "path";
-let original = select o.owner as owner, o.pos as pos, o.field as field from origins as o join "reference" as r on o.id = r.occurrence where r.target = "selection";
-let properties = select o.owner as owner, o.pos as pos, e.id as id from original as o join edges as e on o.field = e.parent where e.kind = "name-ref";
-let property-tokens = select p.owner as owner, p.pos as pos, e.child as id from properties as p join "syntax-child" as e on p.id = e.parent;
-let property-names = select p.owner as owner, p.pos as pos, n.text as name from property-tokens as p join "syntax-tree" as n on p.id = n.id;
-let offered = select a.owner as owner, b.pos as pos from property-names as a join property-names as b on a.owner = b.owner where a.name = "instruments" and b.name = "worker" and a.pos < b.pos;
+let kit-receivers = select p.owner as owner, p.id as call, p.pos as pos, e.id as id from pairs as p join edges as e on p.id = e.parent where p.kind = "method-call-expr" and e.kind = "path-expr";
+let kit-paths = select k.owner as owner,k.call as call,k.pos as pos,e.id as id from kit-receivers as k join edges as e on k.id=e.parent where e.kind="path";
+let kit-methods = select k.owner as owner,k.call as call,k.pos as pos from kit-paths as k join "reference" as r on k.id=r.occurrence where r.target="instruments";
+let clone-names = select k.owner as owner,k.pos as pos,e.id as id from kit-methods as k join edges as e on k.call=e.parent where e.kind="name-ref";
+let clone-words = select k.owner as owner,k.pos as pos,e.child as id from clone-names as k join "syntax-child" as e on k.id=e.parent;
+let clones = select k.owner as owner,k.pos as pos from clone-words as k join "syntax-tree" as t on k.id=t.id where t.text="clone";
+let direct-workers = select p.owner as owner,p.pos as pos,e.id as id from pairs as p join edges as e on p.id=e.parent where p.kind="path-expr" and e.kind="path";
+let sources = select k.owner as owner,k.pos as pos from direct-workers as k join "reference" as r on k.id=r.occurrence where r.target="dependencies";
+let offered = select a.owner as owner, b.pos as pos from clones as a join sources as b on a.owner = b.owner where a.pos < b.pos;
 let triples = select p.owner as owner, p.id as id from pairs as p join offered as o on p.owner = o.owner where p.kind = "tuple-expr" and p.pos > o.pos;
 let accepted = select t.owner as owner, t.id as id from triples as t join tuple-sizes as s on t.owner = s.owner where s.total = 3;
 let elements = select p.owner as owner, e.id as id, e.kind as kind from accepted as p join edges as e on p.id = e.parent;
@@ -144,7 +135,7 @@ emit failures subject "file" key("span");
 [diagnostic]
 primary = "span"
 message = "Bind the walk constructor directly to the caller's instruments and worker dependencies."
-help = "Call dependencies.into_worker() once. Pass its instruments and worker to the bound_walk factory the four required factories and build_readers. Return the local Readers record directly. Additional inputs must be distinct local domain or outbound adapter factory paths. Use one slot per outbound port. Group multiple distinct implementations of the same port in a tuple. Require exactly one syntax parser. Use selected.parts() and instruments.clone() in the worker closure."
+help = "Bind the supplied instruments and worker selection directly to the four private factories and build_readers. Return the local Readers record directly. Additional inputs must be distinct local domain or outbound adapter factory paths. Use one slot per outbound port. Group multiple distinct implementations of the same port in a tuple. Require exactly one syntax parser. Use selected.parts() and instruments.clone() in the worker closure."
 
 [given]
 include = ["src/factory.rs"]
@@ -154,10 +145,9 @@ id = "direct"
 scenario = "The worker factory binds the constructor without selecting any collaborators."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -176,10 +166,9 @@ id = "replace"
 scenario = "A closure cannot substitute a local reader for the caller's choice."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -203,10 +192,9 @@ id = "other-factory"
 scenario = "Delegating to another builder can hide selection of concrete implementations."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -226,10 +214,9 @@ id = "other-parts"
 scenario = "An alternative source cannot supply the worker even with the expected argument types."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -255,10 +242,9 @@ id = "ignored"
 scenario = "A global named dependencies cannot stand in for a discarded parameter."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, ignored: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -278,10 +264,9 @@ id = "constructor-as-argument"
 scenario = "Handing the constructor to an alternative factory cannot prove it builds this worker."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -301,10 +286,9 @@ id = "lost-syntax"
 scenario = "The caller must be able to select the private syntax service independently."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -324,10 +308,9 @@ id = "replaced-selector"
 scenario = "A fixed selector cannot stand in for the caller."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = local.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        local,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -347,10 +330,9 @@ id = "alternate-binding"
 scenario = "The edge chooses which bound worker source to construct."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = Fixed::from(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -370,10 +352,9 @@ id = "reader-missing"
 scenario = "The fills dispatcher alone cannot supply the selected readers."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -392,10 +373,9 @@ id = "domain-factories"
 scenario = "A provider can require multiple distinct private domain services."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -416,10 +396,9 @@ id = "duplicate-domain"
 scenario = "Reject repeated domain factory paths."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -441,10 +420,9 @@ id = "duplicate-required"
 scenario = "A required constructor cannot be supplied again."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -465,10 +443,9 @@ id = "second-parser"
 scenario = "Each worker binds exactly one parser."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -489,10 +466,9 @@ id = "other-hook"
 scenario = "Arbitrary root callbacks are not private domain factories."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -513,10 +489,9 @@ id = "constructor-call"
 scenario = "A private service must not be instantiated before selection."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -537,10 +512,9 @@ id = "foreign-factory"
 scenario = "Additional constructors belong to this provider."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -561,10 +535,9 @@ id = "missing-local-reader"
 scenario = "An imported reader builder cannot stand in for local reader assembly."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -584,10 +557,9 @@ id = "reader-substitution"
 scenario = "The reader builder must assemble the local reader set directly."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -607,10 +579,9 @@ id = "reader-rebuild"
 scenario = "Do not reconstruct the selected syntax service in the reader builder."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -630,10 +601,9 @@ id = "early-return"
 scenario = "An unreachable reader set cannot certify a substituted return."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -653,10 +623,10 @@ id = "shadow"
 scenario = "A local use cannot shadow the reader builder."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    use alternate::build_readers; let selection = dependencies.into_worker();
+    use alternate::build_readers;
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -676,10 +646,9 @@ id = "third-input"
 scenario = "Only the selected dependencies and instruments enter the worker builder."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D, build_readers: Hook) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -699,10 +668,9 @@ id = "third-slot"
 scenario = "Do not append another selector to the outer tuple."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker, replace,
+        instruments.clone(),
+        dependencies, replace,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -722,10 +690,9 @@ id = "outbound-dependency"
 scenario = "An additional adapter can supply another outbound role."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::outbound::encoding::adapters::compact::factory::new,
@@ -745,10 +712,9 @@ id = "duplicate-adapter"
 scenario = "Reject repeated adapter construction paths."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::outbound::encoding::adapters::compact::factory::new,
@@ -770,10 +736,9 @@ id = "no-parser"
 scenario = "An adapter for another role cannot replace the parser."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::encoding::adapters::compact::factory::new,
             crate::domain::language::factory::new,
@@ -793,10 +758,9 @@ id = "foreign-adapter"
 scenario = "An external adapter cannot be chosen inside this provider."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             external::outbound::encoding::adapters::compact::factory::new,
@@ -817,10 +781,9 @@ id = "adapter-call"
 scenario = "Pass the constructor itself, never a prebuilt adapter."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::outbound::encoding::adapters::compact::factory::new(instruments.clone()),
@@ -841,10 +804,9 @@ id = "reader-adapter"
 scenario = "The reader builder cannot reselect an outbound adapter."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::outbound::encoding::adapters::compact::factory::new,
@@ -864,10 +826,9 @@ id = "two-candidates"
 scenario = "Two adapters cannot compete for the same outbound port."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::outbound::encoding::adapters::compact::factory::new,
@@ -889,10 +850,9 @@ id = "separate-roles"
 scenario = "Distinct outbound ports may use separate adapters."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::outbound::encoding::adapters::compact::factory::new,
@@ -913,10 +873,9 @@ id = "adapter-set"
 scenario = "Allow several distinct adapters behind one port in one slot."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -936,10 +895,9 @@ id = "mixed-set"
 scenario = "Two ports cannot share one slot."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -960,10 +918,9 @@ id = "repeated-member"
 scenario = "Repeated adapter paths do not form a collection."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -984,10 +941,9 @@ id = "split-set"
 scenario = "A collection occupies its entire role."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -1008,10 +964,9 @@ id = "parser-set"
 scenario = "Exactly one syntax parser is required."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -1032,10 +987,9 @@ id = "computed-member"
 scenario = "Do not build members in the constructor list."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -1056,10 +1010,9 @@ id = "single-member"
 scenario = "A single constructor goes directly in its own slot."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -1080,10 +1033,9 @@ id = "nested-member"
 scenario = "A group occupies one direct slot and cannot be nested."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -1104,10 +1056,10 @@ id = "stray-group"
 scenario = "An unrelated tuple cannot satisfy a malformed slot."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let unrelated = (crate::outbound::encoding::adapters::compact::factory::new, crate::outbound::encoding::adapters::wide::factory::new); let selection = dependencies.into_worker();
+    let unrelated = (crate::outbound::encoding::adapters::compact::factory::new, crate::outbound::encoding::adapters::wide::factory::new);
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -1128,10 +1080,9 @@ id = "same-role-twice"
 scenario = "A port cannot claim two disjoint groups."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -1152,10 +1103,9 @@ id = "only-parser-group"
 scenario = "Grouped parsers cannot replace the one required parser."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
 
             crate::domain::language::factory::new,
@@ -1177,10 +1127,9 @@ scenario = "Only a direct unconditional import from the selected module can name
 given.files.'src/factory.rs' = '''
 use crate::inbound::use_cases::walk::readers::fills::interface::Readers;
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -1200,10 +1149,9 @@ scenario = "A foreign Readers type cannot replace the selected relation readers.
 given.files.'src/factory.rs' = '''
 use fake::Readers;
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -1224,10 +1172,9 @@ scenario = "A gated import cannot guarantee the worker uses the selected readers
 given.files.'src/factory.rs' = '''
 #[cfg(test)] use crate::inbound::use_cases::walk::readers::fills::interface::Readers;
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -1248,10 +1195,9 @@ scenario = "A local use cannot redirect the reader record to a different provide
 given.files.'src/factory.rs' = '''
 use crate::inbound::use_cases::walk::readers::fills::interface::Readers;
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -1272,10 +1218,9 @@ scenario = "An import in another module does not bind the worker’s Readers typ
 given.files.'src/factory.rs' = '''
 mod unrelated { use crate::inbound::use_cases::walk::readers::fills::interface::Readers; }
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -1295,10 +1240,9 @@ id = "wrong-kit"
 scenario = "The recorder must belong to the selected worker."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
         alternative.instruments,
-        selection.worker,
+        dependencies,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -1318,9 +1262,8 @@ id = "wrong-worker"
 scenario = "The worker must come from the selected pair."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
+        instruments.clone(),
         selected.worker,
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
@@ -1341,10 +1284,9 @@ id = "foreign-extraction"
 scenario = "A different accessor cannot select the worker."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.other();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
+        instruments.clone(),
+        dependencies.other(),
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,
@@ -1364,10 +1306,9 @@ id = "reordered"
 scenario = "The factory takes the recorder before the worker."
 given.files.'src/factory.rs' = '''
 fn build_walk(instruments: I, dependencies: D) -> Worker {
-    let selection = dependencies.into_worker();
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.worker,
-        selection.instruments,
+        dependencies,
+        instruments.clone(),
         (
             crate::outbound::syntax::adapters::orchard::factory::new,
             crate::domain::language::factory::new,

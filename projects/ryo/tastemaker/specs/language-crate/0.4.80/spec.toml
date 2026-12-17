@@ -16,7 +16,7 @@ rules = [
   { rule = "service-factory", include = ["src/domain/*/service.rs", "src/domain/*/factory.rs", "src/inbound/use_cases/*/readers/*/service.rs", "src/inbound/use_cases/*/readers/*/factory.rs"], description = "Each domain or reader service owns its constructor. Passive vocabulary and reader declarations need none." },
   { rule = "idiomatic.ryo/provider-composition@0.1.3", include = ["src/factory.rs"], description = "Build the walk and project together in factory::new for the supplied registrar." },
   { rule = "idiomatic.arch/port-layout@0.1.2", params = { external = [{ port = "syntax", trait = "ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort" }] }, include = ["src/outbound/**/*.rs"], description = "Require complete outbound ports and adapter members from their modules and sources." },
-  { rule = "idiomatic.ryo/provider-fill-replays@0.1.1", include = ["src/**/*.rs", "tests/fixtures/**/case.toml"], exclude = ["src/**/fixtures/**"], description = "Ordinary and specialized keyed fills in one item each have a separately selected replay." },
+  { rule = "idiomatic.ryo/provider-fill-replays@0.1.2", include = ["src/**/*.rs", "tests/fixtures/**/case.toml"], exclude = ["src/**/fixtures/**"], description = "Ordinary and specialized keyed fills in one item each have a separately selected replay." },
   { rule = "idiomatic.arch/collection-members@0.3.0", include = ["src/**/collections.rs", "src/**/collections/**"], params = { item-trait = [{ collection = "relations", trait = "ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort" }, { collection = "manifests", trait = "ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort" }, { collection = "links", trait = "ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort" }], generators = [{ trait = "ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort", path = "ryo_language::fills" }, { trait = "ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort", path = "ryo_language::reads" }] }, description = "Language provider collections satisfy collection-members." },
   { rule = "idiomatic.arch/item-contract@0.1.0", include = ["src/**/collections/**"], description = "Language provider collection items run their shared contract." },
   { rule = "idiomatic.ryo/absence-cites-the-standard@0.1.0", include = ["src/inbound/use_cases/*/use_case.rs"], description = "Absent relations in language providers cite the pinned standard." },
@@ -324,13 +324,13 @@ given.files."adapters/first/src/factory.rs" = '''
 fn build_walk() { crate::outbound::syntax::adapters::local::factory::new(kit, writer); }
 pub fn new() { build_walk(); }
 '''
-given.files."adapters/first/src/outbound/syntax/adapters/local/adapter.rs" = 'pub(super) struct SyntaxLocalAdapter(Kit, Writer); impl SyntaxOutboundPort for SyntaxLocalAdapter {} impl SyntaxLocalAdapter { pub(super) fn new(kit: Kit, writer: Writer) -> Self { Self(kit, writer) } }'
+given.files."adapters/first/src/outbound/syntax/adapters/local/adapter.rs" = 'pub(super) struct SyntaxLocalAdapter(Kit, Writer); impl SyntaxReadServicePort for SyntaxLocalAdapter {} impl SyntaxLocalAdapter { pub(super) fn new(kit: Kit, writer: Writer) -> Self { Self(kit, writer) } }'
 given.files."adapters/first/src/inbound/use_cases/walk/use_case.rs" = 'pub(super) struct WalkUseCaseImpl(Ports); impl WalkServicePort for WalkUseCaseImpl {} impl WalkUseCaseImpl { pub(super) fn new(parts: Ports) -> Self { Self(parts) } }'
 given.files."adapters/first/src/domain/language/service.rs" = 'pub(super) struct LanguageService(Kit); impl LanguageServicePort for LanguageService {} impl LanguageService { pub(super) fn new(kit: Kit) -> Self { Self(kit) } }'
 given.files."adapters/first/src/domain/syntax/service.rs" = 'pub(super) struct SyntaxService(Kit); impl SyntaxServicePort for SyntaxService {} impl SyntaxService { pub(super) fn new(kit: Kit) -> Self { Self(kit) } }'
 given.files."adapters/first/src/domain/nodes/service.rs" = 'pub(super) struct NodesService(Kit); impl NodesServicePort for NodesService {} impl NodesService { pub(super) fn new(kit: Kit) -> Self { Self(kit) } }'
 given.files."adapters/first/src/outbound/syntax/adapters/local/factory.rs" = '''
-pub(crate) fn new(kit: Kit, writer: Writer) -> impl SyntaxOutboundPort {
+pub(crate) fn new(kit: Kit, writer: Writer) -> impl SyntaxReadServicePort {
     super::adapter::SyntaxLocalAdapter::new(kit, writer)
 }
 '''
@@ -521,13 +521,16 @@ then.only = ["idiomatic.arch/service-contract-test", "idiomatic.arch/component-u
 then.findings = [{ rule = "idiomatic.arch/service-contract-test", path = "adapters/demo/src/domain/nodes/service.rs" }]
 
 [[scenarios]]
-id = "direct-relation-needs-keyed-replay"
+id = "bound-relation-needs-keyed-replay"
 scenario = "A captured ordinary fill covers the component file, but its keyed implementation still needs a separate selector."
 given.files.'adapters/demo/src/domain/relations/collections/relations/paths/item.rs' = '''
-use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
 pub(super) struct PathsItem<I, D> { instruments: I, dependencies: D }
-impl<I: Instruments, D> FillBindingServicePort for PathsItem<I, D> { fn fill(&mut self) {} }
-impl<I: Instruments, D> KeyedFillItem for PathsItem<I, D> { fn fill_key(&mut self) {} }
+ryo_language::fills! {
+    PathsItem<I, D: Lookup> => Paths, file<'f>(PathsFile<'f>) |file, words, rows, _kit, owner| {
+        owner.dependencies.stream(file, words, rows);
+    }
+    key (0) |file, words, key, rows| { file.lookup(words, key, rows); }
+}
 '''
 given.files.'adapters/demo/tests/fixtures/paths/case.toml' = '''
 [components]

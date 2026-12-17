@@ -126,25 +126,28 @@ macro_rules! reads {
             const READER: $crate::connection::concepts::manifest::types::ManifestReader<$relation, $derived, Worker, Out> =
                 $crate::connection::concepts::manifest::types::ManifestReader {
                     read: |receiver, $input, $symbols, mut out| {
-                        let $kit: &<Worker as $crate::connection::concepts::manifest::interface::ManifestServicePort>::Kit = $crate::connection::concepts::manifest::interface::ManifestServicePort::instruments(receiver);
+                        let instruments = $crate::connection::concepts::manifest::interface::ManifestServicePort::instruments(receiver);
+                        let $kit: &<Worker as $crate::connection::concepts::manifest::interface::ManifestServicePort>::Kit = instruments;
                         let $worker: &Worker = receiver;
-                        if let ::core::option::Option::Some(model) = $source {
-                            let $model: &$model_type = &model;
-                            let mut scope = || -> ::core::option::Option<()> {
-                                $crate::__reads_statements!([$model $symbols out $relation] $($body)*);
-                                ::core::option::Option::Some(())
-                            };
-                            let _done: ::core::option::Option<()> = scope();
-                        }
+                        let point = $crate::PointName::from(concat!(module_path!(), stringify!(::), stringify!($item.read)));
+                        $crate::Instruments::measure(instruments, point, || {
+                            if let ::core::option::Option::Some(model) = $source {
+                                let $model: &$model_type = &model;
+                                let mut scope = || -> ::core::option::Option<()> {
+                                    $crate::__reads_statements!([$model $symbols out $relation] $($body)*);
+                                    ::core::option::Option::Some(())
+                                };
+                                let _done: ::core::option::Option<()> = scope();
+                            }
+                        });
                     },
                     relation: ::core::marker::PhantomData,
                 };
         }
 
         impl<Kit: $crate::connection::concepts::manifest::interface::ManifestServicePort> $crate::connection::concepts::manifest_item::interface::ManifestRoute<$relation, $derived, Kit> for $item {
-            const ROUTE: ::core::option::Option<(&'static str,$crate::connection::concepts::manifest::types::ManifestReader<$relation,$derived,Kit>)> =
-                ::core::option::Option::Some((concat!(module_path!(), stringify!(::), stringify!($item.read)),
-                <$item as $crate::connection::concepts::manifest_item::interface::ManifestItemServicePort<Kit>>::READER));
+            const ROUTE: ::core::option::Option<$crate::connection::concepts::manifest::types::ManifestReader<$relation,$derived,Kit>> =
+                ::core::option::Option::Some(<$item as $crate::connection::concepts::manifest_item::interface::ManifestItemServicePort<Kit>>::READER);
         }
     };
 }

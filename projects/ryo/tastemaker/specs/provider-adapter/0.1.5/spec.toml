@@ -1,12 +1,17 @@
 description = "One provider adapter instance, discovered by its directory."
 why = "A private adapter exposes its port through its own crate-visible constructor. Each implementation must exercise that port's shared contract independently."
 rules = [
-  { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = ["factory.rs"], params = { contracts = ["*OutboundPort"] }, description = "Expose one crate-visible constructor returning the port." },
+  { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = ["factory.rs"], params = { contracts = { param = "contracts" } }, description = "Expose one crate-visible constructor returning the port." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.1", include = ["factory.rs", "adapter.rs", "adapter_test.rs"], description = "Supply the adapter's inputs and implementation." },
   { rule = "idiomatic.arch/port-contract-test@0.2.0", include = ["adapter.rs", "adapter_test.rs"], description = "An active test on this adapter calls its own port's shared checker." },
 ]
 
+[params.contracts]
+type = "set<string>"
+description = "The outbound contract selected for this adapter directory."
+
 [given]
+params.contracts = ["*OutboundPort"]
 at = "demo/src/outbound/{port}/adapters/{implementation}"
 files.'demo/src/outbound/cache/adapters/memory.rs' = 'mod adapter; pub(crate) mod factory; #[cfg(test)] mod adapter_test;'
 files.'demo/src/outbound/cache/adapters/memory/adapter.rs' = 'pub(super) struct CacheMemoryAdapter; impl CacheMemoryAdapter { pub(super) fn new(kit: Kit) -> Self { Self } }'

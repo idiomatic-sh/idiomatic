@@ -9,8 +9,8 @@ use crate::outbound::syntax::fixtures::contract::{check, parse};
 use crate::fixtures::contract::QuietKit;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::FileTrees as _;
-use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkRequest};
+use ryo_language::TreesServicePort as _;
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::types::{FieldRequest, WalkRequest}};
 
 enum Input {
     Text(&'static str, &'static str),
@@ -19,7 +19,7 @@ enum Input {
 
 const STANDARD: &str = "tests/fixtures/standard";
 type Value = bool;
-type Failure = ryo_language::WalkError;
+type Failure = ryo_language::connection::errors::WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
@@ -48,8 +48,8 @@ fn subject(input: Input) -> Result<Value, Failure> {
         Input::Text(text, dump) => vec![(text.to_owned(), dump.to_owned())],
     };
     assert!(!cases.is_empty(), "the standard must supply cases");
-    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
-    let mut scratch = ParserScratch::default();
+    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut scratch = adapter.scratch();
     let adapter = super::factory::new(QuietKit);
     let mut matches = true;
     for (text, expected) in cases {

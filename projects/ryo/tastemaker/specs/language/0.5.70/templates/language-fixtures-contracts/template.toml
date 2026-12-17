@@ -28,25 +28,26 @@ pub(crate) fn linked() -> Result<
     let trees = wiring::trees(QuietKit);
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+    let cells = wiring::cells(kit);
+    let worker_cells = cells.clone();
+    let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: wiring::cells(observer),
+            cells: worker_cells.clone(),
             source: wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
-                wiring::cells(observer),
+                worker_cells.clone(),
             ),
             relations: wiring::terms(observer),
         }
     });
     crate::factory::new(
-        kit,
         selected,
         dictionaries,
-        wiring::cells(kit),
+        cells,
         wiring::catalog(kit),
         wiring::description(kit),
         ryo_language::walk::concepts::registrar::factory::new(
@@ -95,25 +96,26 @@ pub(crate) fn linked() -> Result<
     let trees = wiring::trees(QuietKit);
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+    let cells = wiring::cells(kit);
+    let worker_cells = cells.clone();
+    let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: wiring::cells(observer),
+            cells: worker_cells.clone(),
             source: wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
-                wiring::cells(observer),
+                worker_cells.clone(),
             ),
             relations: wiring::terms(observer),
         }
     });
     crate::factory::new(
-        kit,
         selected,
         dictionaries,
-        wiring::cells(kit),
+        cells,
         wiring::catalog(kit),
         wiring::description(kit),
         ryo_language::walk::concepts::registrar::factory::new(
@@ -159,25 +161,26 @@ pub(crate) fn linked() -> Result<
     let trees = wiring::trees(QuietKit);
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+    let cells = wiring::cells(kit);
+    let worker_cells = cells.clone();
+    let selected = ryo_language::factory::new(kit, dependencies, move |observer: QuietKit| {
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: wiring::cells(observer),
+            cells: worker_cells.clone(),
             source: wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
-                wiring::cells(observer),
+                worker_cells.clone(),
             ),
             relations: wiring::terms(observer),
         }
     });
     crate::factory::new(
-        kit,
         selected,
         dictionaries,
-        wiring::cells(kit),
+        cells,
         wiring::catalog(kit),
         wiring::description(kit),
         ryo_language::walk::concepts::registrar::factory::new(

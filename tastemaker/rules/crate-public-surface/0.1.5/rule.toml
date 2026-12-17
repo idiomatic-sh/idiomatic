@@ -58,7 +58,15 @@ let unlisted = antijoin(left=all-bindings,right=named-bindings,left-on=["id","ta
 let forbidden-tokens = select id from "syntax-tree" where text="*" or text="as";
 let renames = axis(from=contract-uses,relation="syntax-child",direction=descendant,domain=forbidden-tokens);
 let direct-names = antijoin(left=named-bindings,right=renames,left-on=["id"],right-on=["id"]);
-let allowed-uses = antijoin(left=direct-names,right=unlisted,left-on=["id"],right-on=["id"]);
+let root-modules = select n.file as file, n.id as id from nodes as n join roots as r on n.id=r.id where n.kind="module";
+let modules = select m.file as file, n.name as name from root-modules as m join named as n on m.id=n.id;
+let aliases = select file, binding as name from "static-import";
+let local = union(left=modules,right=aliases);
+let prefixes = replace(from=direct-names,text="target",pattern="::.*$",replacement="",output="prefix");
+let origins = select p.id as id, i.file as file, p.prefix as prefix from prefixes as p join placed as i on p.id=i.id;
+let shadowed = select o.id as id from origins as o join local as l on o.file=l.file and o.prefix=l.name;
+let imported-names = antijoin(left=direct-names,right=shadowed,left-on=["id"],right-on=["id"]);
+let allowed-uses = antijoin(left=imported-names,right=unlisted,left-on=["id"],right-on=["id"]);
 let checked = antijoin(left=blocked,right=allowed-uses,left-on=["id"],right-on=["id"]);
 let wrong = antijoin(left=checked, right=permitted, left-on=["id"], right-on=["id"]);
 let forwards = select id from placed where glob_any(kind,"{use,extern-crate,module}") and (
@@ -237,3 +245,18 @@ then.findings = [
   { path = "src/resources.rs", line = 3 },
   { path = "src/resources/report.rs", line = 1 },
 ]
+
+
+[[scenarios]]
+id = "contract-local-shadow"
+scenario = "Neither a local module nor an import alias is an external contract."
+given.params = { role = "contract" }
+given.files.'src/lib.rs' = """
+mod local;
+use crate::local as renamed;
+pub use local::Secret;
+pub use renamed::Secret;
+pub use external::Value;
+pub use other::catalog::types::Id;
+"""
+then.findings = [{ path = "src/lib.rs", line = 3 }, { path = "src/lib.rs", line = 4 }]

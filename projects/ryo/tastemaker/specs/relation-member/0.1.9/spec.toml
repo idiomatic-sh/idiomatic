@@ -66,5 +66,5 @@ then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "names/fact
 [[scenarios]]
 id = "keyed-item"
 scenario = "A keyed reader preserves the extended contract at its single constructor."
-given.files.'names/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl FillBindingServicePort + KeyedFillItem { super::item::NamesItem::new(kit) }'
+given.files.'names/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl FillBindingServicePort + KeyedFillItemServicePort { super::item::NamesItem::new(kit) }'
 then.only = ["idiomatic.arch/component-factory-shape"]

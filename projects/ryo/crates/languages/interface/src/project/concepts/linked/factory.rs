@@ -6,21 +6,24 @@ use crate::connection::concepts::manifest::interface::ManifestServicePort;
 use crate::project::concepts::project_entry::interface::ProjectEntryServicePort;
 use crate::project::concepts::provider::interface::ProviderServicePort;
 use core::fmt::Debug;
-use instrumentation::Instruments;
 
 /// Bind one language's project engine.
-pub fn new<P, I, D, M>(
+pub fn new<P, D, M>(
     project: P,
     plan: D,
-    instruments: I,
     manifests: M,
     entries: impl ProjectEntryServicePort,
 ) -> impl LinkedServicePort + Debug
 where
     P: ProviderServicePort,
-    I: Instruments,
-    M: ManifestServicePort<Kit = I>,
+    M: ManifestServicePort,
     D: ManifestPlan<P, M> + Debug,
 {
-    LinkedService::new(project, plan, instruments, manifests, entries)
+    LinkedService::new(
+        project,
+        plan,
+        manifests.instruments().clone(),
+        manifests,
+        entries,
+    )
 }
