@@ -6,6 +6,12 @@ use instrumentation::{Instruments, PointName};
 use ryo_relations::catalog::types::Column;
 use ryo_table::table::types::Count;
 
+impl<S: WalkServicePort + ?Sized> WalkServicePort for &S {
+    fn key_ordinal(&self, declared: &[Column], requested: Column) -> Count {
+        (**self).key_ordinal(declared, requested)
+    }
+}
+
 impl WalkScratchServicePort for EmptyScratchReader {
     #[inline]
     fn reset_after_file(&mut self) {}
@@ -154,6 +160,7 @@ macro_rules! fills {
         $( ($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident $(, $key_owner:ident)?| { $($body:tt)* } )+
     ) => {
         impl<$($borrow,)? $kit: $crate::Instruments $(, $port: $bound)*> $crate::connection::concepts::keyed_fill_binding::interface::KeyedFillBindingServicePort for $item<$($borrow,)? $kit $(, $port)*> {
+            fn key_columns(&self) -> &'static [$crate::Column] { &[ $( $column ),+ ] }
             type KeyedReader<'a,Out,Selector> = BoundReader<'a,Self,Out,&'a Selector>
             where Self:'a, Out:$crate::RowsServicePort<<$relation as $crate::RelationsItem>::Row>+'a,
                   Selector:$crate::walk::interface::WalkServicePort+'a;

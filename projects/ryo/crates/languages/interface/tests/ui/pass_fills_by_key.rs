@@ -151,6 +151,7 @@ fn selected() -> impl for<'f> KeyedFillBindingServicePort<Instruments = Off, Rel
 
 fn main() {
     let reader = selected();
+    assert_eq!(reader.key_columns(), &[Column::TokenLink(TokenLinkColumn::Source), Column::TokenLink(TokenLinkColumn::Target)]);
     let selector = ryo_language::walk::factory::new(&Off);
     let mut file = KeyedFile {
         file: FileId::from(1_u32),
