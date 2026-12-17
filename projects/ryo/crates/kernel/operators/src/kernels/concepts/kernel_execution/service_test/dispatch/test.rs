@@ -15,7 +15,9 @@ fn resolve_owner_before_publishing() {
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::evaluation(&mut work, &slots);
     let owner = service_test::worker(ryo_symbols::factory::new(Off), Off);
-    check(&mut super::super::super::factory::new(&owner, &mut frame));
+    check(&mut super::super::super::interface_test::open(
+        &owner, &mut frame,
+    ));
 }
 
 fn check<'scope, 'r>(

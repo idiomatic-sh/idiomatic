@@ -15,22 +15,15 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 
-/// Whether a requested input pull may reuse the pre-opened frame gate reader.
+/// The next transition of the standard pull loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PullKind {
-    /// Reuse `run.primary_reader` when available.
-    Primary,
-    /// Pull directly into a fresh handle slot.
-    Standard,
-}
-
-/// One input pull demanded by a standard operator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PullRequest {
-    /// Input ordinal on the current node.
-    pub ordinal: SourceOrdinal,
-    /// Whether the pre-opened frame gate reader can satisfy this pull.
-    pub kind: PullKind,
+pub enum PullRequest {
+    /// Request the input that may reuse a frame gate reader.
+    Primary(SourceOrdinal),
+    /// Open the indicated source in the next stack slot.
+    Standard(SourceOrdinal),
+    /// All required inputs have been read.
+    Ready,
 }
 
 /// High-level execution route chosen for one bound operator call.
@@ -112,7 +105,7 @@ pub(crate) enum PrimaryCount {
 }
 
 /// Current stage of an antijoin's iterative keyed right-producer probe.
-pub(crate) enum AntiPhase<'a, S>
+pub enum AntiPhase<'a, S>
 where
     S: Tables,
 {
@@ -270,5 +263,21 @@ impl<D, S: Tables, P, R> Debug for Evaluation<'_, D, S, P, R> {
         f.debug_struct(stringify!(Evaluation))
             .field(stringify!(node), &self.node)
             .finish_non_exhaustive()
+    }
+}
+
+impl<S: Tables> Debug for AntiPhase<'_, S>
+where
+    S::Table: Debug,
+{
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        match self {
+            Self::Probe { owner, args } => f
+                .debug_struct("Probe")
+                .field("owner", owner)
+                .field("args", &std::ptr::from_ref(*args))
+                .finish(),
+            Self::Unwind { current } => f.debug_tuple("Unwind").field(current).finish(),
+        }
     }
 }

@@ -4,7 +4,7 @@ use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::observation::interface::ObservationServicePort;
 /// Bind the file-owned evaluator, reader set and projection state.
-pub(crate) trait SelectionWorkerServicePort:
+pub trait SelectionWorkerServicePort:
     ObservationServicePort + GroupWorkerServicePort + EvaluationBindingServicePort
 {
     /// Retained selection policy chosen at the edge.

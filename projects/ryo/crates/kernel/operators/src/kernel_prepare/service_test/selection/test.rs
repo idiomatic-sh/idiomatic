@@ -143,15 +143,21 @@ impl ScalarSelectionServicePort for PrefixChoice {
 fn kernel(choice: Function) -> impl KernelsServicePort<Store, Selection = PrefixChoice> {
     let words = ryo_symbols::factory::new(Off);
     crate::kernels::factory::new(
-        &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
-        crate::compare::factory::new(crate::builder::evaluation(PrefixChoice(choice), &Off), Off),
-        crate::compare::concepts::binding::factory::new(Off, words.clone()),
         Off,
-        SelectionPolicies {
-            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: crate::kernels::concepts::selection_access::factory::new(Off),
-        },
-        crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        crate::kernels::concepts::recipe_binding::factory::new(
+            &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
+            crate::compare::factory::new(
+                crate::builder::evaluation(PrefixChoice(choice), &Off),
+                Off,
+            ),
+            crate::compare::concepts::binding::factory::new(Off, words.clone()),
+            Off,
+            SelectionPolicies {
+                planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: crate::kernels::concepts::selection_access::factory::new(Off),
+            },
+            crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        ),
         crate::builder::execution(Off, words),
     )
 }

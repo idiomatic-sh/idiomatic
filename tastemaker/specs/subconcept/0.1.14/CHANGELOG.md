@@ -1,5 +1,7 @@
 ## 0.1.14
 
+Group private operations in modules directly under service. Require a matching private declaration, parent ownership of trait implementations and one constructor.
+
 Check for temporary scaffold guidance as well as unfilled Rust slots.
 
 ## 0.1.13

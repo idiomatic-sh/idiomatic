@@ -475,15 +475,7 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
     let program = &work.plan.as_ref().prefix;
     let buffers = work.worker.frame_mut();
     let file = buffers.scratch.prefix.get_or_insert_default().as_mut();
-    file.evaluated_fingerprint = program.fingerprint;
-    file.states = vec![
-        MatcherFileState {
-            epoch: file.file_epoch,
-            status: MatcherEvalStatus::PendingOwn,
-            ..Default::default()
-        };
-        3
-    ];
+    initialize_pending_matchers(file, program);
     let input = PrefixPassInput {
         tree: work.input.tree.as_ref(),
         source: OpenFileBytes::from([].as_slice()),
@@ -554,6 +546,18 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
     let recording = kit.snapshot().unwrap();
     let entry = &recording.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_pattern_eval::service::eval_pending_matcher"];
     assert_eq!(entry.outcomes["Failed"], 2);
+}
+
+fn initialize_pending_matchers(file: &mut PrefixScratch, program: &SyntaxPrefixProgram) {
+    file.evaluated_fingerprint = program.fingerprint;
+    file.states = vec![
+        MatcherFileState {
+            epoch: file.file_epoch,
+            status: MatcherEvalStatus::PendingOwn,
+            ..Default::default()
+        };
+        program.matchers.len()
+    ];
 }
 
 fn probe_first<W>(

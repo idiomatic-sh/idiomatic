@@ -1,4 +1,5 @@
 //! Evaluate pair and general SELECT plans over the same opened writer and projection state.
+use super::interface::SelectionPathsServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::types::Scalar;
@@ -15,7 +16,7 @@ use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
-use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
+use crate::kernels::concepts::selection_paths_binding::interface::SelectionPathsBindingServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
 use crate::kernels::types::SelectScratch;
 use crate::operands::types::FileDomain;
@@ -119,49 +120,88 @@ impl ActiveDedupCols {
     }
 }
 
-/// A single scan borrows all tables and the file's reusable projection buffers.
-pub(super) struct SelectionPathsService<'scan, I, O, B, S, W, R>
-where
-    O: EvaluationBindingServicePort + GroupWorkerServicePort,
-    B: SelectionBindingServicePort,
-    W: ProjectionWriterServicePort,
-{
+/// The worker retains its recorder and borrows the scan inputs for each projection.
+#[derive(Clone)]
+pub(super) struct SelectionPathsService<I, O = (), B = (), S = (), W = (), R = (), A = ()> {
     /// Worker recorder used for individual path attempts.
-    kit: &'scan I,
+    kit: I,
     /// Selected projection compiler and scalar evaluator.
-    owner: &'scan O,
+    owner: O,
     /// The same selection used to open this scan.
-    policies: &'scan B,
+    policies: B,
     /// Readers in authored order.
-    inputs: &'scan [S],
+    inputs: S,
     /// Active file and dictionary state.
-    resources: &'scan mut R,
+    resources: R,
     /// Lazy sink opened only after the first accepted row.
-    writer: &'scan mut W,
+    writer: W,
     /// Unique-row set and evaluation answer pages.
-    scratch: SelectScratch<'scan>,
+    scratch: A,
 }
 
-impl<'scan, I: Instruments, O, B, S, W, R> SelectionPathsService<'scan, I, O, B, S, W, R>
-where
-    O: EvaluationBindingServicePort + GroupWorkerServicePort,
-    B: SelectionBindingServicePort,
-    S: TableRead,
-    W: ProjectionWriterServicePort,
-    R: FileResourcesServicePort,
-{
-    /// Borrow the selected worker for the lifetime of its active projection.
-    pub(super) const fn new(
-        kit: &'scan I,
-        owner: &'scan O,
-        policies: &'scan B,
-        inputs: &'scan [S],
-        resources: &'scan mut R,
-        writer: &'scan mut W,
-        scratch: SelectScratch<'scan>,
-    ) -> Self {
+impl<I: Instruments> SelectionPathsService<I> {
+    /// Retain the selected instrumentation for subsequent loans.
+    pub(super) const fn new(kit: I) -> Self {
         Self {
             kit,
+            owner: (),
+            policies: (),
+            inputs: (),
+            resources: (),
+            writer: (),
+            scratch: (),
+        }
+    }
+}
+
+impl<I: Instruments> SelectionPathsBindingServicePort for SelectionPathsService<I> {
+    type Kit = I;
+    fn observer(&self) -> &I {
+        &self.kit
+    }
+    type Session<'a, O, B, S, W, R>
+        =
+        SelectionPathsService<&'a I, &'a O, &'a B, &'a [S], &'a mut W, &'a mut R, SelectScratch<'a>>
+    where
+        Self: 'a,
+        O: EvaluationBindingServicePort + GroupWorkerServicePort + 'a,
+        B: SelectionBindingServicePort + 'a,
+        S: TableRead + 'a,
+        W: ProjectionWriterServicePort + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+
+impl<'a, I: Instruments, T: SelectionPathsBindingServicePort<Kit = I>, O, B, S, W, R>
+    From<(
+        &'a T,
+        &'a O,
+        &'a B,
+        &'a [S],
+        &'a mut R,
+        &'a mut W,
+        SelectScratch<'a>,
+    )>
+    for SelectionPathsService<&'a I, &'a O, &'a B, &'a [S], &'a mut W, &'a mut R, SelectScratch<'a>>
+where
+    O: EvaluationBindingServicePort + GroupWorkerServicePort + 'a,
+    B: SelectionBindingServicePort + 'a,
+    S: TableRead + 'a,
+    W: ProjectionWriterServicePort + 'a,
+    R: FileResourcesServicePort + 'a,
+{
+    fn from(
+        (binding, owner, policies, inputs, resources, writer, scratch): (
+            &'a T,
+            &'a O,
+            &'a B,
+            &'a [S],
+            &'a mut R,
+            &'a mut W,
+            SelectScratch<'a>,
+        ),
+    ) -> Self {
+        Self {
+            kit: binding.observer(),
             owner,
             policies,
             inputs,
@@ -170,6 +210,25 @@ where
             scratch,
         }
     }
+}
+
+impl<'scan, I: Instruments, O, B, S, W, R>
+    SelectionPathsService<
+        &'scan I,
+        &'scan O,
+        &'scan B,
+        &'scan [S],
+        &'scan mut W,
+        &'scan mut R,
+        SelectScratch<'scan>,
+    >
+where
+    O: EvaluationBindingServicePort + GroupWorkerServicePort,
+    B: SelectionBindingServicePort,
+    S: TableRead,
+    W: ProjectionWriterServicePort,
+    R: FileResourcesServicePort,
+{
     /// Pair pushdown requires exactly two readers and a reorderable predicate.
     fn pair_inputs(&self, condition: &Scalar) -> Option<[&'scan S; 2]> {
         let [left, right] = self.inputs else {
@@ -225,8 +284,16 @@ where
     }
 }
 
-impl<I: Instruments, O, B, S, W, R> SelectionPathsServicePort
-    for SelectionPathsService<'_, I, O, B, S, W, R>
+impl<'scan, I: Instruments, O, B, S, W, R> SelectionPathsServicePort
+    for SelectionPathsService<
+        &'scan I,
+        &'scan O,
+        &'scan B,
+        &'scan [S],
+        &'scan mut W,
+        &'scan mut R,
+        SelectScratch<'scan>,
+    >
 where
     O: EvaluationBindingServicePort + GroupWorkerServicePort,
     B: SelectionBindingServicePort,

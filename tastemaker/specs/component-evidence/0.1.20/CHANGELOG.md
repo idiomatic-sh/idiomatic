@@ -1,6 +1,6 @@
 ## 0.1.20
 
-Use production method coverage checks that distinguish unit-only declarations from shipping behavior.
+Separate unit test ownership, shared checker wiring and executable behavior. Leave expected answers and session behavior to the Rust suite.
 
 ## 0.1.19
 

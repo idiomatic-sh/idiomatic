@@ -15,15 +15,17 @@ use crate::run::constants::{
     SOFT_CAP_TEMPORARIES,
 };
 use crate::run::schema::SlotReplacement;
-use crate::run::types::{FileBuffers, OperatorsPoint};
+use crate::run::types::{FileBuffers, OperatorsPoint, SourceSpelling, WorkerStorage};
 use crate::run::types::{FrameSlot, FrameSlotEntry, KnownStop, SlotDirty, StopEpoch};
 use crate::run::types::{NodeTable, TableHandle};
 use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::WordMap;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::collections::BTreeMap;
 
 use crate::compare::types::AnswerBank;
 use crate::kernels::schema::GraphScratch;
@@ -94,15 +96,55 @@ pub(super) struct FrameOwnerService<
 impl<S: Tables, I: Instruments> FrameOwnerService<S, I> {
     /// Retain the selected store for this worker's lifetime.
     pub(super) fn new(store: S, instruments: I) -> Self {
+        let scratch = WorkerStorage {
+            frame: Vec::new(),
+            frame_dirty: Vec::new(),
+            coloring: FrameColoring::Identity,
+            #[cfg(debug_assertions)]
+            released_nodes: FxHashSet::default(),
+            fills: FxHashSet::default(),
+            pending_loans: Vec::new(),
+            known: Vec::new(),
+            known_epoch: StopEpoch(1),
+            empty_fills_mask: EmptyRelationMask(0),
+            empty_fills_overflow: OverflowEpoch(0),
+            constants: BTreeMap::new(),
+            protected: FxHashSet::default(),
+            frame_protection: FrameProtection::Root,
+            made: Vec::new(),
+            prepared_shapes: Vec::new(),
+            shape_index: FxHashMap::default(),
+            prepared: FxHashMap::default(),
+            temporaries: Vec::new(),
+            prefix: None,
+            worklist: WorkQueue::default(),
+            ordered_walk: Walk::default(),
+            graph: GraphScratch::default(),
+            steps: Vec::new(),
+            answers: AnswerBank::default(),
+            lines: Vec::new(),
+            spelling: SourceSpelling::default(),
+            projected: DistinctRows::default(),
+            numbers: Vec::new(),
+            counts: RunCounts {
+                nodes_made: 0.into(),
+                step_runs: 0.into(),
+            },
+        };
         Self {
             storage: FrameState {
-                frame: FileBuffers::from(store),
+                frame: FileBuffers {
+                    store,
+                    scratch,
+                    suspended: Vec::new(),
+                },
                 instruments,
             },
             binding: PhantomData,
         }
     }
 }
+
 impl<S: Tables, I: Instruments, Storage: BorrowMut<FrameState<S, I>>, const ROOT: bool>
     ObservationServicePort for FrameOwnerService<S, I, Storage, ROOT>
 {
@@ -690,5 +732,13 @@ impl GraphScratch {
         shrink_vec(&mut comp.walk, graph_cap);
         shrink_vec(&mut comp.pending, graph_cap);
         shrink_vec(&mut comp.members, graph_cap);
+    }
+}
+
+// Only the frame owner's tests can take initialized storage out of its worker.
+#[cfg(test)]
+impl<S: Tables, I: Instruments> From<FrameOwnerService<S, I>> for FileBuffers<S> {
+    fn from(owner: FrameOwnerService<S, I>) -> Self {
+        owner.storage.frame
     }
 }

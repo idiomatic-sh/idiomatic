@@ -140,7 +140,7 @@ where
             0.into(),
         );
         assert_eq!(actual, Err(fault));
-        assert_eq!(work.worker.frame().scratch.temporaries, []);
+        assert_eq!(work.worker.frame().scratch.temporaries.len(), 0);
     }
     assert_eq!(tables.observer(), expected);
 }

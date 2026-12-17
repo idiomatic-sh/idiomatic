@@ -255,15 +255,18 @@ fn scan_rows(
         groups,
     );
     let worker = KernelsService::new(
-        &builder::operator_catalog(Off),
-        crate::compare::factory::new(builder::native_evaluation(&Off), Off),
-        crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
         Off,
-        SelectionPolicies {
-            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: selection_access::factory::new(Off),
-        },
-        select_uniqueness::factory::new(Off),
+        crate::kernels::concepts::recipe_binding::factory::new(
+            &builder::operator_catalog(Off),
+            crate::compare::factory::new(builder::native_evaluation(&Off), Off),
+            crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
+            Off,
+            SelectionPolicies {
+                planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: selection_access::factory::new(Off),
+            },
+            select_uniqueness::factory::new(Off),
+        ),
         policies,
     );
     let mut work = test_operations::workload(OperatorName::Select, 2, Off)?;
@@ -323,7 +326,8 @@ fn scan_rows(
     let policy = worker.selection();
     crate::test_kernels::selection(
         policy,
-        crate::kernels::concepts::selection_paths::factory::new(
+        crate::kernels::concepts::selection_paths::service_test::open(
+            &crate::kernels::concepts::selection_paths::factory::new(Off),
             &worker,
             policy,
             selected_readers,

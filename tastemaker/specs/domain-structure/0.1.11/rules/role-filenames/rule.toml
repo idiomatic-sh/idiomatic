@@ -1,5 +1,5 @@
 description = "Every file under a domain crate's `src/` uses a domain role filename; concept names belong on directories (`src/<concept>/`, `src/<concept>/concepts/<subconcept>/`, or `src/<concept>/collections/<collection>/<entry>/`), never on files."
-why = "Directories name concepts, sub-concepts (under `concepts/`), collection entries (under `collections/`), and test groups (under `<role>_test/`). The crate factory wires services through their component factories. Filenames identify roles (`interface.rs`, `service.rs`, `types.rs`, `schema.rs`, `errors.rs`, `constants.rs`, `item.rs`, colocated `<role>_test.rs`, `types/conversions.rs`, and canonical `<role>_test/<group>/{test,fixtures}.rs`). Collections are recognized structurally under `src/<concept>/collections/<collection>/` without listing collection names in `tastemaker.toml`."
+why = "Directories name concepts, sub-concepts (under `concepts/`), collection entries (under `collections/`), operation groups (directly under a sub-concept’s `service/`), and test groups (under `<role>_test/`). The crate factory wires services through their component factories. Filenames identify roles (`interface.rs`, `service.rs`, `types.rs`, `schema.rs`, `errors.rs`, `constants.rs`, `item.rs`, colocated `<role>_test.rs`, `types/conversions.rs`, and canonical `<role>_test/<group>/{test,fixtures}.rs`). Collections are recognized structurally under `src/<concept>/collections/<collection>/` without listing collection names in `tastemaker.toml`."
 
 query = '''
 let files = project(from="filesystem.file", columns=["path"]);
@@ -24,6 +24,8 @@ let valid-conv = project(from=conv-files, columns=["path"]);
 let sub-files = capture(from=all-src, path="rel", pattern="{concept}/concepts/{sub}/{file}", captures=["concept", "sub", "file"]);
 let valid-sub-roles = select path from sub-files where glob_any(file, "{factory.rs,interface.rs,interface_test.rs,service.rs,service_test.rs,types.rs,types_test.rs,schema.rs,schema_test.rs,errors.rs,errors_test.rs,constants.rs,constants_test.rs}");
 let sub-conv-files = capture(from=all-src, path="rel", pattern="{concept}/concepts/{sub}/types/conversions.rs", captures=["concept", "sub"]);
+let groups = capture(from=all-src, path="rel", pattern="{concept}/concepts/{sub}/service/{group}.rs", captures=["concept", "sub", "group"]);
+let valid-groups = project(from=groups, columns=["path"]);
 let valid-sub-conv = project(from=sub-conv-files, columns=["path"]);
 let sub-beneath = capture(from=all-src, path="rel", pattern="{concept}/concepts/{sub}/{*rest}", captures=["concept", "sub", "rest"]);
 let sub-dirs = project(from=sub-beneath, columns=["prefix", "concept", "sub"]);
@@ -76,7 +78,8 @@ let u10 = union(left=u9, right=valid-coll-ifaces);
 let u11 = union(left=u10, right=valid-coll-shells);
 let u12 = union(left=u11, right=valid-collections-shells);
 let u13 = union(left=u12, right=valid-tg-leaves);
-let allowed = union(left=u13, right=valid-tg-shells);
+let u14 = union(left=u13, right=valid-tg-shells);
+let allowed = union(left=u14, right=valid-groups);
 
 let all-paths = project(from=all-src, columns=["path"]);
 let forbidden = antijoin(left=all-paths, right=allowed, left-on=["path"], right-on=["path"]);
@@ -191,4 +194,15 @@ then.findings = [
   { path = "src/helper_test.rs" },
   { path = "src/bind/cases_test.rs" },
   { path = "src/bind/concepts/order/cases_test.rs" },
+]
+
+[[scenarios]]
+id = "private-operations"
+scenario = "Private sub-concept operation groups stay directly under service."
+given.files.'src/order/concepts/limit/service/compare.rs' = ''
+given.files.'src/order/concepts/limit/service/compare/deeper.rs' = ''
+given.files.'src/order/concepts/limit/service/data.csv' = ''
+then.findings = [
+  { path = 'src/order/concepts/limit/service/compare/deeper.rs' },
+  { path = 'src/order/concepts/limit/service/data.csv' },
 ]

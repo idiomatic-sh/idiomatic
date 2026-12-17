@@ -1,13 +1,13 @@
 //! Execute ordered depth-first, subtree and worklist traversals.
-use super::interface::TraversalServicePort;
+use super::interface::{TraversalServicePort, TraversalSessionServicePort};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::frame_owner::types::FrameLoan;
-use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort as _;
 use crate::kernels::concepts::traversal_binding::types::OrderedLoan;
 use crate::kernels::concepts::traversal_binding::types::QueueLoan;
-use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
@@ -37,49 +37,121 @@ type Ordered<S> = <S as ScanBindingsServicePort>::Ordered;
 /// Propagation implementation selected by the same bindings.
 type Worklist<S> = <S as ScanBindingsServicePort>::Worklist;
 
-/// Physical readers and worker state borrowed for one traversal.
-pub(super) struct TraversalService<'a, 'p, 'r, 'frame, I, T, D, S: Tables + 'p + 'r, P, R> {
-    /// Record the whole traversal, including opening and publishing its output.
-    kit: &'a I,
-    /// Input table, when requested by this operation.
-    primary: Option<&'a S::Reader<'p>>,
-    /// Further tables opened in the pull plan's physical order.
-    extras: [Option<S::Reader<'r>>; 3],
-    /// Retain the active worker's selected bindings for the lifetime of the frame.
-    worker: &'a T,
-    /// Frame associated with this execution.
-    frame: &'a mut Evaluation<'frame, D, S, P, R>,
+/// Paired reader binding installed for the physical scans.
+type Paired<T> = <<T as PhysicalBindingsServicePort>::Scans as ScanBindingsServicePort>::Paired;
+
+/// A worker holds its policies between steps. Each session borrows those policies and a single frame.
+#[derive(Clone)]
+pub(super) struct TraversalService<I, T = (), F = (), Primary = (), Extras = ()> {
+    /// Supplied instrument kit.
+    kit: I,
+    /// Physical scans and writers selected by this worker.
+    worker: T,
+    /// Exclusive evaluation state for one invocation.
+    frame: F,
+    /// Primary reader opened by the pull loop.
+    primary: Primary,
+    /// Further physical readers in pull order.
+    extras: Extras,
 }
-impl<'a, 'p, 'r, 'frame, I: Instruments, T, D, S: Tables + 'p + 'r, P, R>
-    TraversalService<'a, 'p, 'r, 'frame, I, T, D, S, P, R>
-where
-    T: WorkerPoliciesServicePort,
-    P: PlanInputsServicePort<S>,
-    R: FileResourcesServicePort,
-{
-    /// Retain the readers and selected worker until this invocation ends.
-    pub(super) fn new(
-        kit: &'a I,
-        worker: &'a T,
-        frame: &'a mut Evaluation<'frame, D, S, P, R>,
-        primary: Option<&'a S::Reader<'p>>,
-        extras: [Option<S::Reader<'r>>; 3],
-    ) -> Self {
+impl<I: Instruments> TraversalService<I> {
+    /// Retain the recorder across operations.
+    pub(super) const fn new(kit: I) -> Self {
         Self {
             kit,
-            primary,
-            extras,
-            worker,
-            frame,
+            worker: (),
+            frame: (),
+            primary: (),
+            extras: (),
         }
     }
 }
-impl<'p, 'r, 'frame, I: Instruments, T, D, S: Tables + 'frame + 'p + 'r, P, R> TraversalServicePort
-    for TraversalService<'_, 'p, 'r, 'frame, I, T, D, S, P, R>
+impl<I: Instruments> TraversalServicePort for TraversalService<I> {
+    type Policy = I;
+    fn walk_policy(&self) -> &Self::Policy {
+        &self.kit
+    }
+    type Session<'a, 'p, 'r, 'frame, T, D, S, P, R>
+        = TraversalService<
+        &'a I,
+        &'a T,
+        &'a mut Evaluation<'frame, D, S, P, R>,
+        Option<&'a S::Reader<'p>>,
+        [Option<S::Reader<'r>>; 3],
+    >
+    where
+        Self: 'a,
+        'p: 'a,
+        'r: 'a,
+        'frame: 'a,
+        T: PhysicalBindingsServicePort + 'a,
+        D: 'frame,
+        S: Tables + 'frame + 'p + 'r,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+}
+
+impl<'a, 'p, 'r, 'frame, I: Instruments, T, D, S, P, R>
+    From<(
+        &'a I,
+        &'a T,
+        &'a mut Evaluation<'frame, D, S, P, R>,
+        Option<&'a S::Reader<'p>>,
+        [Option<S::Reader<'r>>; 3],
+    )>
+    for TraversalService<
+        &'a I,
+        &'a T,
+        &'a mut Evaluation<'frame, D, S, P, R>,
+        Option<&'a S::Reader<'p>>,
+        [Option<S::Reader<'r>>; 3],
+    >
 where
-    T: WorkerPoliciesServicePort,
-    P: PlanInputsServicePort<S>,
-    R: FileResourcesServicePort,
+    'p: 'a,
+    'r: 'a,
+    'frame: 'a,
+    T: PhysicalBindingsServicePort + 'a,
+    D: 'frame,
+    S: Tables + 'frame + 'p + 'r,
+    P: PlanInputsServicePort<S> + 'frame,
+    R: FileResourcesServicePort + 'frame,
+{
+    fn from(
+        (policy, worker, frame, primary, extras): (
+            &'a I,
+            &'a T,
+            &'a mut Evaluation<'frame, D, S, P, R>,
+            Option<&'a S::Reader<'p>>,
+            [Option<S::Reader<'r>>; 3],
+        ),
+    ) -> Self {
+        Self {
+            kit: policy,
+            worker,
+            frame,
+            primary,
+            extras,
+        }
+    }
+}
+
+impl<'a, 'p, 'r, 'frame, I: Instruments, T, D, S, P, R> TraversalSessionServicePort
+    for TraversalService<
+        &'a I,
+        &'a T,
+        &'a mut Evaluation<'frame, D, S, P, R>,
+        Option<&'a S::Reader<'p>>,
+        [Option<S::Reader<'r>>; 3],
+    >
+where
+    'p: 'a,
+    'r: 'a,
+    'frame: 'a,
+    T: PhysicalBindingsServicePort + 'a,
+    D: 'frame,
+    S: Tables + 'frame + 'p + 'r,
+    P: PlanInputsServicePort<S> + 'frame,
+    R: FileResourcesServicePort + 'frame,
 {
     fn traverse(self, node: &BoundNode) -> Result<(), OperatorFault> {
         if let OperatorCall::OrderedDfs(args) = &node.call {
@@ -93,12 +165,23 @@ where
         }
     }
 }
-impl<'p, 'r, 'frame, I: Instruments, T, D, S: Tables + 'frame + 'p + 'r, P, R>
-    TraversalService<'_, 'p, 'r, 'frame, I, T, D, S, P, R>
+impl<'a, 'p, 'r, 'frame, I: Instruments, T, D, S, P, R>
+    TraversalService<
+        &'a I,
+        &'a T,
+        &'a mut Evaluation<'frame, D, S, P, R>,
+        Option<&'a S::Reader<'p>>,
+        [Option<S::Reader<'r>>; 3],
+    >
 where
-    T: WorkerPoliciesServicePort,
-    P: PlanInputsServicePort<S>,
-    R: FileResourcesServicePort,
+    'p: 'a,
+    'r: 'a,
+    'frame: 'a,
+    T: PhysicalBindingsServicePort + 'a,
+    D: 'frame,
+    S: Tables + 'frame + 'p + 'r,
+    P: PlanInputsServicePort<S> + 'frame,
+    R: FileResourcesServicePort + 'frame,
 {
     /// Enumerate the live subtrees and their equivalence classes over already-opened readers.
     fn subtree_class(
@@ -119,13 +202,13 @@ where
         let shapes = &node.source_shapes;
         let result = {
             let mut out = <T::Writers as WritersServicePort>::Session::from((
-                worker.policies().writers(),
+                worker.writers(),
                 FrameLoan(&mut *run.buffers),
             ))
             .writer(run.node, input.rows())?;
             if let Some([edges, nodes, leaves]) = rest {
-                T::Pair::from((
-                    worker.pair_policy(),
+                <Paired<T> as PairedBindingServicePort>::Pair::from((
+                    worker.scans().paired_columns().pair_policy(),
                     input,
                     edges,
                     [nodes, leaves],
@@ -156,16 +239,21 @@ where
                 let shapes = &node.source_shapes;
                 let result = {
                     let mut out = <T::Writers as WritersServicePort>::Session::from((
-                        worker.policies().writers(),
+                        worker.writers(),
                         FrameLoan(&mut *run.buffers),
                     ))
                     .writer(run.node, roots.rows())?;
                     {
-                        let columns =
-                            T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out));
+                        let columns = <Paired<T> as PairedBindingServicePort>::Pair::from((
+                            worker.scans().paired_columns().pair_policy(),
+                            roots,
+                            edges,
+                            [],
+                            &mut out,
+                        ));
                         let loan =
                             OrderedLoan::from((columns, &mut run.buffers.scratch.ordered_walk));
-                        let policy = worker.policies().scans().ordered();
+                        let policy = worker.scans().ordered();
                         let mut traversal =
                             <Ordered<T::Scans> as OrderedDfsKernelServicePort>::Session::from((
                                 policy, loan,
@@ -203,15 +291,21 @@ where
         };
         let result = {
             let mut out = <T::Writers as WritersServicePort>::Session::from((
-                worker.policies().writers(),
+                worker.writers(),
                 FrameLoan(&mut *run.buffers),
             ))
             .writer(run.node, roots.rows())?;
             {
                 let queue = &mut run.buffers.scratch.worklist;
-                let columns = T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out));
+                let columns = <Paired<T> as PairedBindingServicePort>::Pair::from((
+                    worker.scans().paired_columns().pair_policy(),
+                    roots,
+                    edges,
+                    [],
+                    &mut out,
+                ));
                 let loan = QueueLoan::from((columns, lattice, queue));
-                let policy = worker.policies().scans().worklist().propagation_policy();
+                let policy = worker.scans().worklist().propagation_policy();
                 let mut propagation =
                     <Worklist<T::Scans> as WorklistKernelServicePort>::Session::from((
                         policy, loan,

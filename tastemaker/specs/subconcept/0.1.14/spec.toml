@@ -7,6 +7,7 @@ templates = [
   { alias = "interface", template = "idiomatic.arch/service-interface@0.1.1", file = "interface.rs", params = { concept = { param = "subconcept" } }, count = { min = 0 }, description = "Trait contracts and the handles they expose." },
   { alias = "interface-test", template = "role", file = "interface_test.rs", count = { min = 0 }, params = { purpose = "Proof of the sub-concept's interface role." }, description = "Proof of the sub-concept's interface role." },
   { alias = "service", template = "idiomatic.arch/service@0.1.4", file = "service.rs", params = { concept = { param = "subconcept" } }, count = { min = 0 }, description = "A service implementing the consumer’s contract over injected ports." },
+  { alias = "service-operations", template = "role", file = "service/{group}.rs", count = { min = 0 }, params = { purpose = "Private operations of the parent service." }, description = "Small services keep all operations together. Larger services group related operations under the same constructor, contract and proof." },
   { alias = "service-test", template = "idiomatic.arch/service-test@0.1.4", file = "service_test.rs", count = { when = { condition = "has-service" }, then = 1, else = 0 }, params = { kind = "domain" }, description = "Proof of the sub-concept's service role." },
   { template = "types", file = "types.rs", count = { min = 0 }, description = "Named domain data, scalar wrappers and their conversions." },
   { alias = "conversions", template = "role", file = "types/conversions.rs", count = { min = 0 }, params = { purpose = "Representation conversions of the types in the parent module." }, description = "Large sets of transparent trait implementations can live in a private child of types.rs." },
@@ -24,13 +25,14 @@ templates = [
 ]
 
 rules = [
+  { rule = "service-operations", include = ["service.rs", { placed-by = "service-operations" }], description = "Each group implements operations of its enclosing service." },
   { rule = "idiomatic.arch/service-contract@0.1.0", include = ["interface.rs", "service.rs"], description = "Each service needs a visible contract named for its directory and a production operation." },
   { rule = "idiomatic.arch/kind-suffix@0.2.1", include = ["interface.rs"], params = { kind = "concept", exposed = [] }, description = "Name the contract after its concept. Only associated data or marker traits may omit the ServicePort suffix." },
   { rule = "idiomatic.arch/hollow-types@0.1.0", include = ["types.rs"], description = "A types module owns at least one nominal type. Conversions belong to the child module." },
   { alias = "proof-modules", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "service-group-module" }, { placed-by = "service-nested-group-module" }], params = { case-table = "refused" }, description = "Each proof group module declares its roles and subgroups only." },
   { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = [{ placed-by = "service-group-test" }], description = "Exercise real cases in every grouped proof." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = ["factory.rs"], params = { contracts = ["*ServicePort"] }, description = "Return the service interface from factory::new." },
-  { rule = "idiomatic.arch/unfilled-scaffold@0.1.1", include = ["*.rs", "types/conversions.rs", { placed-by = "service-group-test" }], description = "Fill each required Rust slot in this role." },
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.1", include = ["*.rs", "types/conversions.rs", { placed-by = "service-operations" }, { placed-by = "service-group-test" }], description = "Fill each required Rust slot in this role." },
 ]
 
 [[scenarios]]
@@ -157,3 +159,44 @@ impl ScaleServicePort for ScaleService { fn scale(&self, input: u8) -> u8 { inpu
 '''
 given.files.'src/scale/service_test.rs' = 'use super::interface::ScaleServicePort; #[test] fn doubles() { assert_eq!(super::factory::new(2).scale(3), 6); }'
 then.findings = [{ rule = "idiomatic.arch/service-contract", path = "src/scale/interface.rs", line = 1 }]
+
+[[scenarios]]
+id = "private-operations"
+scenario = "Split a private implementation without a second constructor or proof."
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [{ spec = "idiomatic.arch/subconcept", include = ["check"] }]
+'''
+given.files.'check/interface.rs' = 'pub trait CheckServicePort { fn check(&self, value: u8) -> bool; }'
+given.files.'check/factory.rs' = 'use super::interface::CheckServicePort; pub fn new(limit: u8) -> impl CheckServicePort { super::service::CheckService::new(limit) }'
+given.files.'check/service.rs' = '''
+use super::interface::CheckServicePort;
+mod threshold;
+pub(super) struct CheckService(u8);
+impl CheckService { pub(super) fn new(limit: u8) -> Self { Self(limit) } }
+impl CheckServicePort for CheckService { fn check(&self, value: u8) -> bool { self.exceeds(value) } }
+'''
+given.files.'check/service/threshold.rs' = '''
+use super::CheckService;
+impl CheckService { pub(super) fn exceeds(&self, value: u8) -> bool { value > self.0 } }
+'''
+given.files.'check/service_test.rs' = 'use super::{factory, interface::CheckServicePort}; #[test] fn checks() { assert!(factory::new(0).check(1)); }'
+
+[[scenarios]]
+id = "operation-depth"
+scenario = "An operation group owns one Rust module with no additional files."
+given.files.'service/threshold/extra.rs' = 'fn extra() {}'
+given.files.'service/threshold.txt' = 'unknown'
+then.only = ["idiomatic.arch/subconcept#closed"]
+then.findings = [
+  { rule = "#closed", path = "service/threshold/extra.rs" },
+  { rule = "#closed", path = "service/threshold.txt" },
+]
+
+[[scenarios]]
+id = "operation-without-service"
+scenario = "A group requires an owning service even if its functions are all private."
+given.files.'service/threshold.rs' = 'fn exceeds() {}'
+then.only = ["idiomatic.arch/subconcept/service-operations"]
+then.findings = [{ rule = "service-operations", path = "service/threshold.rs", line = 1 }]

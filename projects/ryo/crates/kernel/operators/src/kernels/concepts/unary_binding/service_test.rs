@@ -34,8 +34,9 @@ use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::SourceMatchesArguments;
 use crate::operator_catalog::types::{OperatorCall, OperatorName, RenderSyntaxArguments};
+use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
-use crate::run::concepts::row_groups::schema::DistinctRows;
+use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::service_test::{Calls, ScanRecorder};
 use crate::run::types::NodeTable;
@@ -46,10 +47,11 @@ use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use regex::bytes::Regex;
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellWord, Count};
+use ryo_table::table::types::{CellWord, Count, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
@@ -357,10 +359,52 @@ fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
     }
 }
 
+fn check_row_groups(
+    service: &impl GroupWorkerServicePort<Groups: RowGroupsServicePort<Kit = ScanRecorder>>,
+) {
+    assert_eq!(
+        service.row_groups().operation_observer().scope,
+        "group keys"
+    );
+    let mut keys = DistinctRows::default();
+    let columns = [[8_u64.into(), 8_u64.into()]];
+    assert_eq!(
+        service
+            .row_groups()
+            .first_output_fields(&mut keys, &columns, &[0.into()], 0.into()),
+        Occurrence::First
+    );
+    assert_eq!(
+        service
+            .row_groups()
+            .first_output_fields(&mut keys, &columns, &[0.into()], 1.into()),
+        Occurrence::Repeated
+    );
+    let shape = crate::test_dispatch::numeric_shape(1);
+    let table = TestTable::from_rows(&shape, &[&[8], &[8], &[9]]);
+    let source = table.reader();
+    let projected = [source.column(0.into())];
+    let mut retained = Vec::new();
+    let first_rows = "ryo_operators::run::concepts::row_groups::service::first_rows";
+    let events = &service.row_groups().operation_observer().events;
+    assert_eq!(events, &Calls(first_rows, 0));
+    assert_eq!(
+        grouping::project_keys(service.row_groups(), &projected).first_rows(
+            &mut keys,
+            [1_u32, 0, 2].into_iter().map(RowNumber::from),
+            &mut retained,
+        ),
+        [RowNumber::from(1), RowNumber::from(2)]
+    );
+    assert_eq!(events, &Calls(first_rows, 1));
+}
+
 fn check(
     service: &(
          impl UnaryBindingServicePort<
         Kit = Recorder,
+        Graph: GraphIndexBindingServicePort<Kit = Recorder>,
+        Groups: RowGroupsServicePort<Kit = ScanRecorder>,
         Dictionary: CaptureDictionary<Traversal = Skip>,
         Occurrences = Reject,
     > + Clone
@@ -372,6 +416,9 @@ fn check(
 ) {
     const CLOSURE: &str =
         "ryo_operators::operator_catalog::collections::operators::closure::item::run";
+    const INDEX: &str = "operators.kernel.closure.adjacency";
+    assert_eq!(service.graph_reads().observer(), &Calls(INDEX, 0));
+    check_row_groups(service);
     assert_eq!(service.operation_observer(), &Calls(CLOSURE, 0));
     let NodeTable::Materialized(output) = run(OperatorName::Closure, service.clone()).unwrap()
     else {
@@ -379,6 +426,7 @@ fn check(
     };
     assert_eq!(output.rows_as_words(), [[0, 1], [2, 3]]);
     assert_eq!(service.operation_observer(), &Calls(CLOSURE, 1));
+    assert_eq!(service.graph_reads().observer(), &Calls(INDEX, 1));
     assert_eq!(service.capture_dictionary().traversal(), &Visits(0));
     assert_eq!(service.occurrence_sink(), &Visits(0));
     assert!(Arc::ptr_eq(
@@ -409,11 +457,18 @@ fn graph_observer_capture_traversal_and_occurrence_sink_are_independent() {
     let matches = Arc::new(AtomicUsize::new(0));
     let graph = Recorder::default();
     let scan = Recorder::default();
+    let groups = Recorder::default();
     check(
         &super::factory::new(
             scan.clone(),
             ryo_symbols::factory::new(Off),
-            crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
+            crate::run::concepts::row_groups::factory::new(
+                ScanRecorder {
+                    scope: "group keys",
+                    events: groups.clone(),
+                },
+                ProjectWriter::default(),
+            ),
             crate::kernels::concepts::graph_index_binding::factory::new(
                 graph.clone(),
                 crate::kernels::concepts::graph_read_binding::factory::new(graph.clone()),
@@ -424,6 +479,10 @@ fn graph_observer_capture_traversal_and_occurrence_sink_are_independent() {
         &walks,
         &matches,
     );
+    let first_rows = "ryo_operators::run::concepts::row_groups::service::first_rows";
+    assert_eq!(groups, Calls(first_rows, 1));
+    assert_eq!(graph, Calls(first_rows, 0));
+    assert_eq!(scan, Calls(first_rows, 0));
     let current = std::thread::current().id();
     let scan = scan.snapshot().unwrap();
     let graph = graph.snapshot().unwrap();
@@ -528,6 +587,23 @@ where
         capture_dictionary::factory::new(kit.clone(), capture_walk::factory::new(kit.clone())),
         occurrence_sink::factory::new(kit),
     )
+}
+
+#[test]
+fn unary_literals_use_the_selected_interner_across_dictionary_layers() {
+    let words = Recorder::default();
+    let scan = Recorder::default();
+    let selected = worker(ryo_symbols::factory::new(words.clone()), scan.clone());
+    let seed = ryo_symbols::factory::new(Off);
+    let mut base = seed.layer(&FrozenDictionary::default());
+    let inherited = b"base".as_slice().into();
+    assert_eq!(seed.intern(&mut base, inherited), 0.into());
+    let mut layer = selected.literals().layer(&seed.freeze(base));
+    let added = b"local".as_slice().into();
+    assert_eq!(selected.literals().intern(&mut layer, added), 1.into());
+    assert_eq!(selected.literals().intern(&mut layer, inherited), 0.into());
+    assert_eq!(words, Calls("symbols.intern", 2));
+    assert_eq!(scan, Calls("symbols.intern", 0));
 }
 
 #[test]

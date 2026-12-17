@@ -1,7 +1,7 @@
 //! Historical queued-walk and finite lattice checks through the real column-based execution.
 use super::types::WorkQueue;
 use crate::cases::Recipe;
-use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
+use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
 use crate::kernels::concepts::traversal_binding::types::QueueLoan;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort as _;

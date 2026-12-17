@@ -1,5 +1,5 @@
 description = "Keep collaborators and callbacks out of operation inputs and exported data records."
-why = "Construct the owner with its collaborators. Inspect the records passed to operations, following written fields, enum payloads, aliases and containers. Inspect generic arguments and associated type equalities and bounds even on passive traits. Use declared storage positions for resolved records. Treat unknown wrappers as carriers of behavior while allowing opaque instrumentation slots. Follow concrete field types across Rust source roots regardless of field visibility. Follow stored generic arguments across packages, including named and anonymous bounds. A private foreign slot can retain an opaque instrumentation kit. Treat a resolved field-bearing Item record outside item.rs with no implementation as data, still checking every field. Report private behavior fields of exported records at declaration when no affected input is visible, excluding composition and implementation owners. A Reader or Writer with a production service port implementation owns its collaborators. Continue to check it when passed in an operation input. Check receiver methods even at wiring paths. Count const slots alongside types when matching arguments. Apply omitted defaults to stored slots. Recognize trait objects, shared and mutable generic borrows and behavioral supertraits while preserving passive bounds. Resolve Cargo library names, renamed dependencies and direct public reexports from lib.rs. Without manifests, use a unique source directory name. Track generic positions that carry values, leaving markers and opaque containers alone. Infer trait roles at bounds and implementation sites. Use file module paths, direct imports and module aliases to select among namesakes. Keep all matching declarations if a path remains ambiguous. This syntax check does not expand macros or perform compiler name resolution. Test guards are structural. A test atom is mandatory unless negated or inside a multi-branch choice. Feature combinations are not evaluated."
+why = "Construct the owner with its collaborators. Inspect the records passed to operations, following written fields, enum payloads, aliases and containers. Inspect generic arguments and associated type equalities and bounds even on passive traits. Use declared storage positions for resolved records. Treat unknown wrappers as carriers of behavior while allowing opaque instrumentation slots. Follow concrete field types across Rust source roots regardless of field visibility. Follow stored generic arguments across packages, including named and anonymous bounds. A private foreign slot can retain an opaque instrumentation kit. Treat a resolved field-bearing Item record outside item.rs with no implementation as data, still checking every field. Report private behavior fields of exported records at declaration when no affected input is visible, excluding composition and implementation owners. A Reader or Writer with a production service port implementation owns its collaborators. Also recognize opaque state borrowed exclusively by a service session constructor. A public conversion into that state defeats encapsulation. Check all such records when passed as operation inputs. Check receiver methods even at wiring paths. Count const slots alongside types when matching arguments. Apply omitted defaults to stored slots. Recognize trait objects, shared and mutable generic borrows and behavioral supertraits while preserving passive bounds. Resolve Cargo library names, renamed dependencies and direct public reexports from lib.rs. Without manifests, use a unique source directory name. Track generic positions that carry values, leaving markers and opaque containers alone. Infer trait roles at bounds and implementation sites. Use file module paths, direct imports and module aliases to select among namesakes. Keep all matching declarations if a path remains ambiguous. This syntax check does not expand macros or perform compiler name resolution. Test guards are structural. A test atom is mandatory unless negated or inside a multi-branch choice. Feature combinations are not evaluated."
 
 query = '''
 param dependencies: set<string>;
@@ -443,7 +443,32 @@ let ambiguous-targets = select l.ty as ty from service-candidates as l join serv
 let service-records = antijoin(left=service-candidates, right=ambiguous-targets, left-on=["ty"], right-on=["ty"]);
 let io-owners = select l.owner as owner from catalog as l join service-records as r on l.owner = r.owner where glob_any(l.name, "{?*Reader,?*Writer}");
 let data-candidates = select l.owner as owner, l.file as file from catalog as l join public as r on l.owner = r.item where not glob_any(l.name, "{*Service,*Adapter,*UseCase,*UseCaseImpl,*Factory,*Item}") and not glob_any(l.file, "**/{service,adapter,use_case}.rs");
-let ordinary-data = antijoin(left=data-candidates, right=io-owners, left-on=["owner"], right-on=["owner"]);
+let port-sessions = select m.owner as owner,m.name as name from member-bounds as m join trait-refs as r on m.ty=r.ty where glob_any(r.leaf,"?*ServicePort");
+let session-types = select m.owner as owner,m.name as name from port-sessions as m join traits as t on m.owner=t.owner where glob_any(t.name,"?*ServicePort");
+let conversions = select m.owner as owner,m.name as name,m.ty as ty from member-bounds as m join trait-refs as r on m.ty=r.ty where r.leaf="From";
+let binding-sites = select c.ty as id from conversions as c join session-types as m on c.owner=m.owner and c.name=m.name;
+let exclusive = select e.parent as id from "syntax-child" as e join "syntax-tree" as t on e.child=t.id where t.kind="mut-kw";
+let functions-as-data = select ty as id from callbacks;
+let boundaries = union(left=binding-sites,right=functions-as-data);
+let enclosing = axis(from=exclusive,relation="syntax-child",direction=nearest-ancestor,domain=boundaries);
+let loans = select e.id as id from enclosing as e join binding-sites as b on e.related=b.id;
+let session-borrows = select r.dst as ty from loans as l join references-to-types as r on l.id=r.src;
+let state = select t.owner as owner from session-borrows as b join local-holders as t on b.ty=t.ty;
+let hidden-state = antijoin(left=state,right=visible-fields,left-on=["owner"],right-on=["owner"]);
+let builders = select i.impl as impl from implements as i join trait-refs as r on i.ty=r.ty where glob_any(r.leaf,"{From,TryFrom,Default,FromStr,FromIterator}");
+let exported-inits = select c.id as id from constructors as c join public as p on c.id=p.item;
+let public-inits = select m.impl as impl from exported-inits as c join methods as m on c.id=m.id;
+let direct-inits = select r.ty as ty from public-inits as c join paths as r on c.impl=r.owner;
+let converted = select r.ty as ty from builders as b join right-sides as r on b.impl=r.impl;
+let factory-returns = select r.ty as ty from results as r join public as p on r.id=p.item;
+let initialized = union(left=direct-inits,right=converted);
+let built = union(left=initialized,right=factory-returns);
+let manual = select t.owner as owner from built as b join local-holders as t on b.ty=t.ty;
+let generated = select declaration as owner from "decorates" where target="derive" and glob_any(arguments,"{*Default*,*Deserialize*}");
+let constructible = union(left=manual,right=generated);
+let bound-state = antijoin(left=hidden-state,right=constructible,left-on=["owner"],right-on=["owner"]);
+let owner-roles = union(left=io-owners,right=bound-state);
+let ordinary-data = antijoin(left=data-candidates, right=owner-roles, left-on=["owner"], right-on=["owner"]);
 let published-items = select l.owner as owner, l.file as file from catalog as l join public as r on l.owner = r.item where glob_any(l.name,"?*Item") and not glob_any(l.file, "**/{service,adapter,use_case}.rs");
 let item-data = select l.owner as owner, l.file as file from published-items as l join passive-items as r on l.owner = r.owner;
 let exported-data = union(left=ordinary-data, right=item-data);
@@ -1552,3 +1577,67 @@ fn data(input: Envelope<Row>) {}
 fn behavior(input: Envelope<ProduceService>) {}
 '''
 then.findings = [{ path = "src/service.rs", line = 4 }]
+
+[[scenarios]]
+id = "exclusive-session-state"
+scenario = "A service constructor can borrow opaque state. Public conversions, exposed fields, shared references and operation arguments do not get that privilege."
+given.files.'src/types.rs' = '''
+pub struct Slot<S: StorageServicePort>(S);
+pub struct Shared<S: StorageServicePort>(S);
+pub struct Exposed<S: StorageServicePort>(S, pub usize);
+pub struct Open<S: StorageServicePort>(S);
+impl<S: StorageServicePort> From<S> for Open<S> { fn from(store: S) -> Self { Self(store) } }
+pub struct Misused<S: StorageServicePort>(S);
+pub trait RunnerServicePort {
+    type Active<'a, S: StorageServicePort>: RunServicePort + From<(&'a Self, &'a mut Slot<S>, &'a Shared<S>, &'a mut Exposed<S>, &'a mut Open<S>, &'a mut Misused<S>)>;
+    fn execute(&self, request: &mut Misused<Backend>);
+}
+'''
+then.findings = [
+  { path = "src/types.rs", line = 2 },
+  { path = "src/types.rs", line = 3 },
+  { path = "src/types.rs", line = 4 },
+  { path = "src/types.rs", line = 9 },
+]
+
+[[scenarios]]
+id = "loan-construction"
+scenario = "Production borrowers may nest an exclusive loan. A caller cannot also construct the state via a public initializer or conversion."
+given.files.'src/types.rs' = '''
+pub struct Held<S: StorageServicePort> { pub(crate) store: S }
+#[cfg(test)] impl<S: StorageServicePort> From<S> for Held<S> { fn from(store: S) -> Self { Self { store } } }
+pub struct New<S: StorageServicePort>(S);
+impl<S: StorageServicePort> New<S> { pub fn open(store: S) -> Self { Self(store) } }
+pub struct Fresh<S: StorageServicePort>(S);
+impl<S: StorageServicePort + Default> Default for Fresh<S> { fn default() -> Self { Self(S::default()) } }
+pub struct Converted<S: StorageServicePort>(S);
+impl<S: StorageServicePort> TryFrom<S> for Converted<S> {}
+pub trait RunnerServicePort {
+    type Active<'a, S: StorageServicePort>: RunServicePort + From<(&'a Self, Loan<&'a mut Held<S>>, &'a mut New<S>, &'a mut Fresh<S>, &'a mut Converted<S>)>;
+}
+'''
+then.findings = [
+  { path = "src/types.rs", line = 3 },
+  { path = "src/types.rs", line = 5 },
+  { path = "src/types.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "indirect-session-input"
+scenario = "A callback or pointer never establishes a loan. Public builders still expose the state."
+given.files.'src/types.rs' = '''
+pub struct Callback<S: StorageServicePort>(S);
+pub struct Pointer<S: StorageServicePort>(S);
+#[derive(Default)] pub struct Derived<S: StorageServicePort>(S);
+pub struct Returned<S: StorageServicePort>(S);
+pub fn build<S: StorageServicePort>(store: S) -> Returned<S> { Returned(store) }
+pub trait RunnerServicePort {
+    type Active<'a, S: StorageServicePort>: RunServicePort + From<(&'a Self, fn(&mut Callback<S>), *mut Pointer<S>, &'a mut Derived<S>, &'a mut Returned<S>)>;
+}
+'''
+then.findings = [
+  { path = "src/types.rs", line = 1 },
+  { path = "src/types.rs", line = 2 },
+  { path = "src/types.rs", line = 3 },
+  { path = "src/types.rs", line = 4 },
+]

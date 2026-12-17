@@ -1,28 +1,25 @@
 //! Evaluate worker cells with a borrowed file dictionary and the selected scalar dispatch.
 use super::interface::{RowConstructorServicePort, ScalarEvaluationServicePort};
-use super::schema::EvaluationScope;
+use super::schema::{EvaluationScope, OrderedComparison, RowScan};
 use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
+use crate::compare::concepts::row_evaluation::interface::RowEvaluationServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
-use crate::compare::constants::DYNAMIC_PATTERN_CACHE_CAP;
-use crate::compare::constants::{FALSE, TRUE};
 use crate::compare::constants::{
-    SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS, SOFT_CAP_TESTED_PAGES,
+    DYNAMIC_PATTERN_CACHE_CAP, FALSE, SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS,
+    SOFT_CAP_TESTED_PAGES, TRUE,
 };
-use crate::compare::schema::FileDecision;
-use crate::compare::schema::MembershipHit;
-use crate::compare::schema::{CachedVerdict, SymbolAddress};
 use crate::compare::schema::{
-    DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell, WordSpelling,
+    CachedVerdict, DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, FileDecision,
+    MembershipHit, ScalarCell, SymbolAddress, WordSpelling,
 };
-use crate::compare::types::CachedDynamicPattern;
 use crate::compare::types::{
-    AnswerBank, AnswerScope, BaseSymbolCount, BoundComparison, BoundPredicate, Comparator,
-    DynamicPatternKey, FileVerdict, Function, Membership, PageBits, PageSlab, PageSlot,
-    PredicateOutcome, Scalar, SymbolSet, TestedPage,
+    AnswerBank, AnswerScope, BaseSymbolCount, BoundComparison, BoundPredicate,
+    CachedDynamicPattern, Comparator, DynamicPatternKey, FileVerdict, Function, Membership,
+    PageBits, PageSlab, PageSlot, PredicateOutcome, Scalar, SymbolSet, TestedPage,
 };
 use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::FileDomain;
@@ -50,8 +47,8 @@ pub(super) struct ScalarEvaluationService<I, F, B = (), W = ()> {
     items: F,
     /// Predicate binding strategy selected at the scan boundary.
     binder: B,
-    /// Active dictionary and file path.
-    words: W,
+    /// File dictionary during file evaluation or its borrowed row scan.
+    state: W,
 }
 impl<I: Instruments, F: ScalarSelectionServicePort> ScalarEvaluationService<I, F> {
     /// Bind the policy and recording implementation before opening the first file.
@@ -60,7 +57,7 @@ impl<I: Instruments, F: ScalarSelectionServicePort> ScalarEvaluationService<I, F
             kit,
             items,
             binder: (),
-            words: (),
+            state: (),
         }
     }
 }
@@ -115,7 +112,7 @@ impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)>
             kit,
             items,
             binder,
-            words,
+            state: words,
         }
     }
 }
@@ -131,8 +128,23 @@ impl<
     where
         C: ColumnRead + 'a,
     {
-        move |columns, answers| {
-            let mut scan = RowScan::new(self.kit, self.binder, self, columns, answers);
+        let kit = self.kit;
+        let items = self.items;
+        let binder = self.binder;
+        move |columns: &'a [Vec<C>], answers: &'a mut AnswerBank| {
+            let mut scan = kit.measure_leaf(
+                concat!(module_path!(), stringify!(::), stringify!(row_evaluator)).into(),
+                || ScalarEvaluationService {
+                    kit,
+                    items,
+                    binder,
+                    state: RowScan {
+                        scan: self,
+                        columns,
+                        answers,
+                    },
+                },
+            );
             move |term: &Scalar, rows: &[RowNumber]| scan.evaluate_row(term, rows)
         }
     }
@@ -285,7 +297,7 @@ impl<
     }
 
     fn symbol(&self, id: TextId) -> TextBytes<'_> {
-        TextBytes::from(&self.words.symbols()[id])
+        TextBytes::from(&self.state.symbols()[id])
     }
     /// Apply a text-producing scalar function after all operands have been evaluated.
     fn make_text(
@@ -308,7 +320,7 @@ impl<
         };
         Ok(ScalarCell(
             CellKind::Symbol,
-            u64::from(u32::from(self.words.intern_word(text.0.as_slice().into()))).into(),
+            u64::from(u32::from(self.state.intern_word(text.0.as_slice().into()))).into(),
         ))
     }
     fn compare_cells(
@@ -331,17 +343,8 @@ impl<
                 return ScalarCell::from(present && (equal == (op == Comparator::Equal)));
             }
         }
-        ScalarCell::from(
-            self.order_cells(left_value, right_value)
-                .is_some_and(|order| match op {
-                    Comparator::Equal => order.is_eq(),
-                    Comparator::NotEqual => order.is_ne(),
-                    Comparator::Less => order.is_lt(),
-                    Comparator::LessOrEqual => order.is_le(),
-                    Comparator::Greater => order.is_gt(),
-                    Comparator::GreaterOrEqual => order.is_ge(),
-                }),
-        )
+        let order = self.order_cells(left_value, right_value);
+        ScalarCell::from(OrderedComparison(op, order))
     }
     fn evaluate_member_set(
         &mut self,
@@ -375,7 +378,7 @@ impl<
     ) -> ScalarCell {
         if let (AnswerScope::Worker(slot), Some(bank)) = (scope, answers) {
             if let Some(id) = Option::<TextId>::from(value) {
-                let dictionary = self.words.symbols();
+                let dictionary = self.state.symbols();
                 sync_base(bank, dictionary);
                 let raw_id = u32::from(id);
                 let base_count = bank.base_count.0;
@@ -412,7 +415,7 @@ impl<
                     return ScalarCell::from(prev.outcome);
                 }
                 let was_clean = pages.local.slots.is_empty() && pages.last_file.is_none();
-                let outcome = self.binder.evaluate_bound(test, self.words.path(value.1));
+                let outcome = self.binder.evaluate_bound(test, self.state.path(value.1));
                 pages.last_file = Some(FileVerdict {
                     file: value.1,
                     outcome,
@@ -436,23 +439,9 @@ impl<
         answers: &mut AnswerBank,
     ) -> Option<DynamicPatternSlot> {
         let symbol = Option::<TextId>::from(right)?;
-        sync_base(answers, self.words.symbols());
-        let scope = if u32::from(symbol) < answers.base_count.0 {
-            DynamicPatternScope::Base
-        } else {
-            DynamicPatternScope::Local
-        };
+        sync_base(answers, self.state.symbols());
         let key = DynamicPatternKey { function, symbol };
-        let present = match scope {
-            DynamicPatternScope::Base => answers.dynamic_base.contains_key(&key),
-            DynamicPatternScope::Local => answers.dynamic_local.contains_key(&key),
-        };
-        let state = if present {
-            DynamicPatternState::Cached
-        } else {
-            DynamicPatternState::Missing
-        };
-        Some(DynamicPatternSlot { key, scope, state })
+        Some(DynamicPatternSlot::from((&*answers, key)))
     }
     fn eval_cached_dynamic_pattern(
         &mut self,
@@ -474,7 +463,7 @@ impl<
             let was_clean = cached.last_file.is_none();
             let outcome = self
                 .binder
-                .evaluate_bound(&cached.compiled, self.words.path(left.1));
+                .evaluate_bound(&cached.compiled, self.state.path(left.1));
             cached.last_file = Some(FileVerdict {
                 file: left.1,
                 outcome,
@@ -494,12 +483,12 @@ impl<
         WordSpelling(match value.0 {
             CellKind::Symbol => Option::<TextId>::from(value)
                 .map_or(Cow::Borrowed(&[][..]), |id| {
-                    Cow::Borrowed(TextBytes::from(&self.words.symbols()[id]).into())
+                    Cow::Borrowed(TextBytes::from(&self.state.symbols()[id]).into())
                 }),
             CellKind::Number => {
                 Cow::Owned(u64::from(value.1).cast_signed().to_string().into_bytes())
             }
-            CellKind::File => Cow::Borrowed(self.words.path(value.1).into()),
+            CellKind::File => Cow::Borrowed(self.state.path(value.1).into()),
             CellKind::Flag => Cow::Borrowed(if u64::from(value.1) == 1 {
                 TRUE.0.as_bytes()
             } else {
@@ -520,7 +509,7 @@ impl<
                 if left.1 == right.1 {
                     return Some(Ordering::Equal);
                 }
-                let dictionary = self.words.symbols();
+                let dictionary = self.state.symbols();
                 let left_text: &[u8] =
                     TextBytes::from(&dictionary[Option::<TextId>::from(left)?]).into();
                 let right_text: &[u8] =
@@ -612,46 +601,7 @@ impl<
     }
 }
 
-/// Retain the open readers and cache for all expressions on a scan.
-struct RowScan<'a, B, S, C> {
-    /// Use the same binder for row and file expressions.
-    binder: &'a B,
-    /// Worker holding the file dictionary and scalar choices.
-    scan: &'a mut S,
-    /// Source cursors in plan order.
-    columns: &'a [Vec<C>],
-    /// Shared predicate results for this worker.
-    answers: &'a mut AnswerBank,
-}
-impl<'a, B, S, C> RowScan<'a, B, S, C> {
-    /// Borrow the resources together before visiting a row.
-    pub(super) fn new<I>(
-        kit: &I,
-        binder: &'a B,
-        scan: &'a mut S,
-        columns: &'a [Vec<C>],
-        answers: &'a mut AnswerBank,
-    ) -> Self
-    where
-        I: Instruments,
-    {
-        kit.measure_leaf(
-            concat!(module_path!(), stringify!(::), stringify!(row_evaluator)).into(),
-            || Self {
-                binder,
-                scan,
-                columns,
-                answers,
-            },
-        )
-    }
-}
-impl<
-    B: ExpressionBindingServicePort,
-    S: ScalarValuesServicePort + ScalarDispatchServicePort,
-    C: ColumnRead,
-> RowScan<'_, B, S, C>
-{
+impl<I, F, B, S, C: ColumnRead> ScalarEvaluationService<I, F, B, RowScan<'_, S, C>> {
     /// Resolve the selected source and column before reading the supplied position.
     fn column(
         &self,
@@ -664,6 +614,7 @@ impl<
         let index =
             usize::try_from(u32::from(col)).map_err(|_overflow| OperatorFault::MissingInput)?;
         let cursor = self
+            .state
             .columns
             .get(table)
             .and_then(|source_columns| source_columns.get(index))
@@ -671,6 +622,16 @@ impl<
         let row = *rows.get(table).ok_or(OperatorFault::MissingInput)?;
         Ok(ScalarCell(kind, cursor.at(row)))
     }
+}
+
+impl<
+    I,
+    F,
+    B: ExpressionBindingServicePort,
+    S: ScalarValuesServicePort + ScalarDispatchServicePort,
+    C: ColumnRead,
+> RowEvaluationServicePort for ScalarEvaluationService<I, F, &B, RowScan<'_, S, C>>
+{
     /// Evaluate one bound expression, preserving left-to-right short circuiting.
     fn evaluate_row(
         &mut self,
@@ -696,14 +657,14 @@ impl<
             Scalar::Compare(op, left, right) => {
                 let lv = self.evaluate_row(left, rows)?;
                 let rv = self.evaluate_row(right, rows)?;
-                self.scan.compare_cells(*op, left, right, lv, rv)
+                self.state.scan.compare_cells(*op, left, right, lv, rv)
             }
             Scalar::Member(left, items, neg) => {
                 let subject = self.evaluate_row(left, rows)?;
                 let mut hit = false;
                 for entry in items {
                     let alt = self.evaluate_row(entry, rows)?;
-                    if self.scan.order_cells(subject, alt) == Some(Ordering::Equal) {
+                    if self.state.scan.order_cells(subject, alt) == Some(Ordering::Equal) {
                         hit = true;
                         break;
                     }
@@ -712,12 +673,15 @@ impl<
             }
             Scalar::MemberSet(left, kind, set, neg) => {
                 let subject = self.evaluate_row(left, rows)?;
-                self.scan.evaluate_member_set(subject, *kind, set, *neg)
+                self.state
+                    .scan
+                    .evaluate_member_set(subject, *kind, set, *neg)
             }
             Scalar::Test(test, left, scope) => {
                 let value = self.evaluate_row(left, rows)?;
-                self.scan
-                    .test_scalar(test, value, *scope, Some(self.answers))
+                self.state
+                    .scan
+                    .test_scalar(test, value, *scope, Some(self.state.answers))
             }
             Scalar::RejectedPattern(pattern, reason, arguments) => {
                 for argument in arguments {
@@ -731,14 +695,14 @@ impl<
                 )));
             }
             Scalar::Call(function, arguments) => {
-                let item = self.scan.scalar_function(*function)?;
+                let item = self.state.scan.scalar_function(*function)?;
                 match FunctionKind::from(item) {
                     FunctionKind::MakeText => {
                         let mut values = Vec::with_capacity(arguments.len());
                         for argument in arguments {
                             values.push(self.evaluate_row(argument, rows)?);
                         }
-                        self.scan.make_text(item, &values)?
+                        self.state.scan.make_text(item, &values)?
                     }
                     FunctionKind::Predicate => {
                         let [left_arg, right_arg] = arguments.as_slice() else {
@@ -755,18 +719,18 @@ impl<
                         // The selected capability determines cache eligibility. Key and bind
                         // by the requested name so the binder applies the mapping only once.
                         if matches!(mode, PredicateMode::Pattern | PredicateMode::Patterns) {
-                            return self.scan.evaluate_dynamic_pattern(
+                            return self.state.scan.evaluate_dynamic_pattern(
                                 *function,
                                 left,
                                 right,
-                                self.answers,
+                                self.state.answers,
                             );
                         }
                         let test = self.binder.bind_expression(
                             *function,
-                            self.scan.spelling(right).0.as_ref().into(),
+                            self.state.scan.spelling(right).0.as_ref().into(),
                         )?;
-                        ScalarCell::from(self.scan.matched(left.0, left.1, &test))
+                        ScalarCell::from(self.state.scan.matched(left.0, left.1, &test))
                     }
                 }
             }

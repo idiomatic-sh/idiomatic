@@ -87,7 +87,6 @@ impl ScanServicePort for ScanService { fn run(&self) {} }
 '''
 then.findings = [
   { rule = "idiomatic.arch/component-unit", path = "src/domain/scan/concepts/worker/service.rs" },
-  { rule = "idiomatic.arch/service-contract-test", path = "src/domain/scan/concepts/worker/service.rs" },
   { rule = "idiomatic.arch/component-replay", path = "src/domain/scan/concepts/worker/service.rs" },
   { rule = "idiomatic.ryo/service-constructor-kit", path = "src/domain/scan/concepts/worker/service.rs", line = 1 },
 ]
@@ -108,7 +107,6 @@ given.files.'benchmarks/provider/bench.rs' = 'fn bench() { ScanService::new(kit)
 given.files.'src/resources/query/run/composition.rs' = 'fn build() { ScanService::new(kit); }'
 then.findings = [
   { rule = "idiomatic.arch/component-unit", path = "src/domain/scan/service.rs" },
-  { rule = "idiomatic.arch/service-contract-test", path = "src/domain/scan/service.rs" },
   { rule = "idiomatic.arch/component-replay", path = "src/domain/scan/service.rs" },
   { rule = "idiomatic.arch/component-construction-at-root", path = "src/domain/scan/service.rs", line = 6 },
   { rule = "idiomatic.arch/component-construction-at-root", path = "src/resources/query/run/composition.rs", line = 1 },
@@ -124,7 +122,6 @@ impl ScanServicePort for ScanService { fn run(&self) {} }
 '''
 then.findings = [
   { rule = "idiomatic.arch/component-unit", path = "src/domain/scan/service.rs" },
-  { rule = "idiomatic.arch/service-contract-test", path = "src/domain/scan/service.rs" },
   { rule = "idiomatic.arch/component-replay", path = "src/domain/scan/service.rs" },
   { rule = "idiomatic.arch/constructor-uses-inputs", path = "src/domain/scan/service.rs", line = 2 },
 ]

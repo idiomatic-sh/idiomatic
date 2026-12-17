@@ -38,6 +38,13 @@ counts = {}
 
 [[points]]
 operation = "policy.render"
+point = "operators.policy.writers"
+# The render operation opens its output through the worker's writer policy.
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.render"
 point = "operators.admission.decision"
 calls = 1
 counts = {}

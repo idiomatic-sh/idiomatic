@@ -1,5 +1,7 @@
 ## 0.1.11
 
+Check private sub-concept operation files for domain role placement and dependency injection.
+
 Require removal of temporary guidance about factory visibility from service owner modules.
 
 ## 0.1.10

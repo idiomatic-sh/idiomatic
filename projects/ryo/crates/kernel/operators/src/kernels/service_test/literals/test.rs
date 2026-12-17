@@ -17,10 +17,12 @@ use ryo_symbols::lookup::types::{FrozenDictionary, TextLookup};
 #[test]
 fn literal_ids_follow_each_dictionary_through_both_binding_paths() {
     let events = Recorder::default();
-    check(&super::super::worker(
-        ryo_symbols::factory::new(events.clone()),
-        Off,
-    ));
+    check(
+        &crate::kernels::concepts::recipe_binding::service_test::worker(
+            ryo_symbols::factory::new(events.clone()),
+            Off,
+        ),
+    );
     // Two accepted rows of two cells each. Neither rejection may intern a cell.
     assert_eq!(events, Calls("symbols.intern", 4));
 }
