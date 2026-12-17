@@ -6,7 +6,9 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::outbound::check_store::types::{Checked, CheckedFile, CheckedPath, SourcedFile};
+use crate::outbound::check_store::types::{
+    Checked, CheckedFile, CheckedLocation, CheckedPackage, CheckedPath, SourcedFile,
+};
 use tastemaker_values::domain::digests::types::Digest;
 use tastemaker_values::domain::files::types::Stamp;
 use tastemaker_values::domain::findings::types::{
@@ -18,11 +20,25 @@ use tastemaker_values::domain::paths::types::RepoPath;
 /// The number a text is kept under in `strings`.
 type Text = u32;
 
+/// Where a file row lives: in the repository, or in a named package.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+enum LocationSchema {
+    /// A file in the repository, by its repository-relative path.
+    Repository(Text),
+    /// A file in a named package, by the package's name and the file's path within it.
+    Package {
+        /// The package's name.
+        package: Text,
+        /// The file's path relative to the package's directory.
+        path: Text,
+    },
+}
+
 /// A row of `files`: a file a check's answer rests on, its digest, size and modification time.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct FileSchema {
-    /// Its path.
-    path: Text,
+    /// Where the file is.
+    location: LocationSchema,
     /// Its digest.
     digest: Text,
     /// Its size.
@@ -197,8 +213,17 @@ impl StoreSchema {
             }
         }
         let file = |row: &FileSchema| {
+            let location = match row.location {
+                LocationSchema::Repository(path) => {
+                    CheckedLocation::Repository(CheckedPath(self.text(path)?.into()))
+                }
+                LocationSchema::Package { package, path } => CheckedLocation::Package {
+                    package: CheckedPackage(self.text(package)?.into()),
+                    path: CheckedPath(self.text(path)?.into()),
+                },
+            };
             Some(CheckedFile {
-                path: CheckedPath(self.text(row.path)?.into()),
+                location,
                 digest: Digest(self.text(row.digest)?.into()),
                 stamp: Stamp {
                     size: tastemaker_values::domain::files::types::FileSize(row.size),
@@ -235,11 +260,22 @@ impl StoreSchema {
             strings: Vec::new(),
             numbers: HashMap::new(),
         };
-        let mut file = |file: &CheckedFile| FileSchema {
-            path: numbers.number(&file.path.0),
-            digest: numbers.number(&file.digest.0),
-            size: (file.stamp.size).0,
-            modified: (file.stamp.modified).0,
+        let mut file = |file: &CheckedFile| {
+            let location = match &file.location {
+                CheckedLocation::Repository(path) => {
+                    LocationSchema::Repository(numbers.number(&path.0))
+                }
+                CheckedLocation::Package { package, path } => LocationSchema::Package {
+                    package: numbers.number(&package.0),
+                    path: numbers.number(&path.0),
+                },
+            };
+            FileSchema {
+                location,
+                digest: numbers.number(&file.digest.0),
+                size: (file.stamp.size).0,
+                modified: (file.stamp.modified).0,
+            }
         };
         let files = checked.files.iter().map(&mut file).collect();
         let sourced = checked
