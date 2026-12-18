@@ -197,7 +197,7 @@ def base_scope(root, revision):
 def contract_specs(specs):
     """Select both pinned and unversioned collection specifications."""
     for spec in specs:
-        if spec["spec"].split("@")[0] == "idiomatic.ryo/collection-contracts":
+        if spec["spec"].split("@")[0] == "idiomatic.arch/collection-contracts":
             yield spec
 
 

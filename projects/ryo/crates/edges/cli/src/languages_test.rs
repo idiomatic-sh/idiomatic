@@ -365,7 +365,7 @@ fn source_locations_report_the_html_fragment_file() {
 
 /// Compare selected walk and project metadata with recording disabled. Both paths share the
 /// generated provider list. This checks whether their order agrees.
-/// Tastemaker's `idiomatic.ryo/provider-composition` separately checks both builders and
+/// Tastemaker's `idiomatic.ryo.language/provider-composition` separately checks both builders and
 /// the bindings passed to `link!`. Matching metadata alone cannot establish that wiring.
 #[test]
 fn standalone_and_cli_agree_on_provider_order_and_selected_metadata_with_recording_off() {

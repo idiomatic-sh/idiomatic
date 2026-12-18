@@ -27,18 +27,39 @@ def directory_patterns(selectors, variables):
             yield pattern
 
 
+def _is_known_package(package):
+    return package == "idiomatic.arch" or package == "idiomatic.ryo" or package.startswith("idiomatic.ryo.")
+
+
 def child_specs(reference, read):
     """Follow the reference's own version before consulting the product lock."""
-    name, _, version = reference.removeprefix("idiomatic.ryo/").partition("@")
-    if not version:
-        lock = tomllib.loads(read(Path("tastemaker.lock")))
-        pins = lock.get("packages", {}).get("idiomatic.ryo", {}).get("specs", {})
-        version = pins.get(name)
+    spec_id, _, version = reference.partition("@")
+    package, sep, name = spec_id.partition("/")
+    if not sep or not package or not name:
+        raise ValueError(f"invalid spec reference {reference}")
+    package_path = Path("tastemaker") if package == "idiomatic.ryo" else None
+    lock = None
+    if not version or package_path is None:
+        try:
+            lock = tomllib.loads(read(Path("tastemaker.lock")))
+        except FileNotFoundError:
+            if not version:
+                raise
+            lock = {}
+    if lock is not None:
+        pkg_table = lock.get("packages", {}).get(package, {})
+        if isinstance(pkg_table, dict) and isinstance(pkg_table.get("path"), str):
+            package_path = Path(pkg_table["path"])
+        if not version:
+            pins = pkg_table.get("specs", {}) if isinstance(pkg_table, dict) else {}
+            version = pins.get(name)
     if not version:
         raise ValueError(f"unpinned crate spec {name}")
     if not isinstance(version, str):
         raise TypeError(f"ambiguous crate spec version for {name}")
-    path = Path("tastemaker/specs") / name / version / "spec.toml"
+    if package_path is None:
+        raise ValueError(f"unknown package path for {package}")
+    path = package_path / "specs" / name / version / "spec.toml"
     return placement_specs(read(path))
 
 
@@ -57,8 +78,8 @@ def placement_specs(source, *, manifest=False):
         reference = entry.get("spec")
         if not isinstance(reference, str) or not reference.strip():
             raise TypeError("expected a nonempty spec reference")
-        # Only Ryo crate groups and collection contracts participate in discovery.
-        if not reference.startswith("idiomatic.ryo/"):
+        package, sep, _ = reference.partition("@")[0].partition("/")
+        if not sep or not _is_known_package(package):
             continue
         for key in ("include", "exclude"):
             if key in entry:
@@ -72,11 +93,9 @@ def crate_roles(specs, read):
     def walk(entries, parent, inherited, ancestors):
         for entry in entries:
             reference = entry["spec"]
-            name = reference.partition("@")[0]
-            if (
-                not name.startswith("idiomatic.ryo/")
-                or name == "idiomatic.ryo/collection-contracts"
-            ):
+            spec_id = reference.partition("@")[0]
+            package, sep, spec_name = spec_id.partition("/")
+            if not sep or not _is_known_package(package) or spec_name == "collection-contracts":
                 continue
             if reference in ancestors:
                 raise ValueError(f"cyclic crate group {reference}")
@@ -87,7 +106,7 @@ def crate_roles(specs, read):
                 exclusions.append((parent / pattern).as_posix())
             for pattern in entry["include"]:
                 path = parent / pattern
-                if name.endswith("-crate"):
+                if spec_name.endswith("-crate"):
                     yield dict(entry, include=[path.as_posix()], exclude=exclusions)
                 else:
                     yield from walk(

@@ -17,6 +17,9 @@ members = [
 dependencies = [
   { package = "idiomatic.arch", path = "../../tastemaker" },
   { package = "idiomatic.ryo", path = "tastemaker" },
+  { package = "idiomatic.ryo.kernel", path = "crates/kernel/tastemaker" },
+  { package = "idiomatic.ryo.engine", path = "crates/engine/tastemaker" },
+  { package = "idiomatic.ryo.language", path = "crates/languages/interface/tastemaker" },
 ]
 # Parser fixtures include deliberately malformed source and manifests.
 rules-exclude = [
@@ -35,34 +38,39 @@ spec = "idiomatic.ryo/workspace"
 include = ["."]
 
 [[specs]]
-spec = "idiomatic.ryo/kernel"
+spec = "idiomatic.ryo.kernel/kernel"
 include = ["crates/kernel"]
 
 [[specs]]
-spec = "idiomatic.ryo/domain-crate"
+spec = "idiomatic.arch/domain-crate"
 params = { surface = "domain" }
 include = ["crates/engine"]
 
 [[specs]]
-spec = "idiomatic.ryo/language-contract"
+spec = "idiomatic.ryo.language/language-contract"
 include = ["crates/languages/interface"]
 
 [[specs]]
-spec = "idiomatic.ryo/workflow-crate"
+spec = "idiomatic.arch/workflow-crate"
 include = ["crates/workflows/{workflow}"]
 
 [[specs]]
-spec = "idiomatic.ryo/language-crate"
+spec = "idiomatic.ryo.language/language-crate"
 include = ["crates/languages/adapters/{lang}"]
 
 [[specs]]
-spec = "idiomatic.ryo/cli-crate"
+spec = "idiomatic.arch/cli-crate"
+params = { product = "ryo", library = "ryo_cli", probe = "`query run` of a comment query over one `smoke.rs`", languages = "linked", writes = [], markdown = "offered" }
 include = ["crates/edges/cli"]
 
 [[specs]]
-spec = "idiomatic.ryo/sdk-crate"
+spec = "idiomatic.ryo.language/linked-providers"
+include = ["crates/edges/cli"]
+
+[[specs]]
+spec = "idiomatic.arch/sdk-crate"
 include = ["crates/edges/sdk"]
 
 [[specs]]
-spec = "idiomatic.ryo/provider-fixtures"
+spec = "idiomatic.ryo.language/provider-fixtures"
 include = ["tools/provider-fixtures"]

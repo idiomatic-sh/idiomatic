@@ -1,0 +1,344 @@
+description = "A domain crate publishes the contracts, types and errors each consumer needs."
+why = "Composition returns an implementation of a public port. Keeping services and nested concepts private lets callers choose a constructor without naming the implementation."
+params.surface = { type = "string", description = "Set by the enclosing workspace or contract spec." }
+specs = [
+  { spec = "idiomatic.arch/domain-collection@0.1.9", include = ["src/{concept}/collections/{collection}"], count = { min = 0 }, description = "Place ordinary domain collections and their member proofs." },
+  { spec = "idiomatic.arch/collection-contracts@0.3.2", include = ["src/*/collections/{collection}"], count = { min = 0 }, params = { shape = "function", checker = "crate::cases::check_{stem}", entry = "{stem}_contract" }, description = "Require a named operation checker on every domain collection." },
+  { spec = "idiomatic.arch/injected-components@0.2.29", include = ["."], params = { declarations = [], proofs = [] }, description = "Apply dependency inversion (DIP) through service traits and dependency injection (DI) through constructors. The composition root chooses implementations." },
+  { spec = "idiomatic.arch/rust-crate@0.2.9", include = ["."], params = { case-layout = "flat_domain_unit" }, description = "Zero-mirror Cargo manifest, README, lib root, UI tests, and flat domain unit layout." },
+  { spec = "idiomatic.arch/domain-structure@0.1.13", include = ["."], params = { surface = { param = "surface" }, adapter-packages = [] }, description = "Domain concepts, public contract boundaries, service injection and adapter exclusion." },
+  { spec = "idiomatic.arch/domain-benchmarks@0.3.9", include = ["."], description = "Domain contract tests, allocation suites, and service replay coverage." },
+]
+templates = [
+  { alias = "license", template = "idiomatic.arch/unchecked@0.1.0", file = "LICENSE", count = { min = 0, max = 1 }, description = "The crate license or its link to the repository license." },
+]
+rules = [
+  { rule = "idiomatic.arch/native-module-declarations@0.1.0", include = ["benches/suites.rs", "tests/suites/contracts.rs", "tests/suites/allocations.rs", "tests/suites/*/contracts_suite.rs", "tests/suites/*/allocations_suite.rs", "tests/support.rs", "tests/support/*.rs", "src/*/collections/*.rs"], description = "Native suite, support, and collection index files contain only external module declarations." },
+]
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [
+  { spec = "idiomatic.arch/domain-crate", params = { surface = "domain" }, include = ["alpha"] },
+]
+'''
+files.'Cargo.toml' = '''
+[workspace]
+members = ["alpha"]
+resolver = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+'''
+files.'alpha/Cargo.toml' = '''
+[package]
+name = "demo-alpha"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[lints]
+workspace = true
+'''
+files.'alpha/benches/performance.rs' = '''
+mod suites;
+fn main() {}
+'''
+files.'alpha/benches/suites.rs' = '''
+pub mod widget;
+'''
+files.'alpha/README.md' = '''
+# demo-alpha
+
+Counts widgets so callers can check a shipment.
+
+## Usage example
+
+```rust
+use demo_alpha::widget::{interface::WidgetServicePort, types::Widget};
+
+let service = demo_alpha::factory::new(instrumentation::Off);
+assert_eq!(service.count(&Widget { count: 3 }), 3);
+```
+'''
+files.'alpha/src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+pub mod factory;
+pub mod widget;
+'''
+files.'alpha/src/factory.rs' = '''
+pub fn new(kit: impl instrumentation::Instruments) -> impl crate::widget::interface::WidgetServicePort {
+    crate::widget::factory::new(kit)
+}
+'''
+files.'alpha/src/widget/factory.rs' = '''
+pub(crate) fn new(kit: impl instrumentation::Instruments) -> impl super::interface::WidgetServicePort {
+    super::service::WidgetService::new(kit)
+}
+'''
+files.'alpha/src/widget.rs' = '''
+pub mod types;
+pub mod interface;
+pub(crate) mod factory;
+mod service;
+#[cfg(test)]
+mod service_test;
+'''
+files.'alpha/src/widget/types.rs' = '''
+//! Widget types.
+pub struct Widget {
+    pub count: usize,
+}
+'''
+files.'alpha/src/widget/interface.rs' = '''
+use super::types::Widget;
+pub trait WidgetServicePort {
+    fn count(&self, widget: &Widget) -> usize;
+}
+'''
+files.'alpha/src/widget/service.rs' = '''
+//! Widget service.
+use super::{interface::WidgetServicePort, types::Widget};
+use instrumentation::Instruments;
+pub(super) struct WidgetService<I>(I);
+impl<I: Instruments> WidgetService<I> {
+    pub(super) fn new(kit: I) -> Self { Self(kit) }
+}
+impl<I: Instruments> WidgetServicePort for WidgetService<I> {
+    fn count(&self, widget: &Widget) -> usize {
+        self.0.measure("widget.count".into(), || widget.count)
+    }
+}
+'''
+files.'alpha/src/widget/service_test.rs' = '''
+//! Widget test.
+use super::{interface::WidgetServicePort, types::Widget};
+#[test]
+fn counts() {
+    check(&super::factory::new(instrumentation::Off));
+}
+fn check(service: &impl WidgetServicePort) {
+    assert_eq!(service.count(&Widget { count: 3 }), 3);
+}
+'''
+files.'alpha/benches/suites/widget.rs' = '''
+struct WidgetReplay<S> { service: S, input: Widget }
+impl<S: WidgetServicePort> ReplayCase for WidgetReplay<S> {
+    fn measure(&self) -> usize { self.service.count(&self.input) }
+}
+'''
+
+files.'alpha/tests/fixtures/widget/small/case.toml' = '''
+[components]
+widget = "src/widget/service.rs"
+[operations]
+widget = 1
+[expected_outputs]
+widget = ["result"]
+[[files]]
+path = "answer.capture"
+roles = ["input", "expected"]
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+'''
+files.'alpha/tests/fixtures/widget/small/answer.capture' = ''
+
+files.'alpha/tests/contracts.rs' = '''
+//! External contracts.
+#[path = "suites/contracts.rs"]
+mod suites;
+'''
+files.'alpha/tests/suites/contracts.rs' = '''
+#[path = "widget/contracts_suite.rs"]
+mod widget;
+'''
+files.'alpha/tests/suites/widget/contracts_suite.rs' = '''
+//! Suite.
+mod contract;
+'''
+files.'alpha/tests/suites/widget/contract.rs' = '''
+//! widget contracts.
+#[test] fn checks_widget() { assert_eq!(observed(), expected()); }
+'''
+files.'alpha/tests/allocations.rs' = '''
+//! External allocations.
+#[path = "suites/allocations.rs"]
+mod suites;
+'''
+files.'alpha/tests/suites/allocations.rs' = '''
+#[path = "widget/allocations_suite.rs"]
+mod widget;
+'''
+files.'alpha/tests/suites/widget/allocations_suite.rs' = '''
+//! Suite.
+mod allocations;
+'''
+files.'alpha/tests/suites/widget/allocations.rs' = '''
+//! widget allocations.
+#[test] fn checks_widget() { assert!(measured_blocks() <= budget()); }
+'''
+
+[[scenarios]]
+id = 'clean-domain-crate-passes'
+scenario = 'A clean domain crate with matching Cargo.toml, README, concept, and replay passes.'
+
+[[scenarios]]
+id = 'inline-module-in-suite-index-fails'
+scenario = 'An inline function inside tests/suites/contracts.rs fails native-module-declarations.'
+given.files.'alpha/tests/suites/contracts.rs' = '''
+//! Suite index.
+pub fn helper() {}
+'''
+then.only = ['idiomatic.arch/native-module-declarations']
+then.findings = [
+  { rule = 'idiomatic.arch/native-module-declarations', path = 'alpha/tests/suites/contracts.rs', line = 2 },
+]
+
+[[scenarios]]
+id = 'adapter-dependency-in-domain-crate-fails'
+scenario = 'A domain crate depending on an adapter package fails no-adapter-dependencies.'
+given.files.'alpha/Cargo.toml' = '''
+[package]
+name = "demo-alpha"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[dependencies]
+backend = { package = "demo-store", path = "../adapters/persist" }
+
+[lints]
+workspace = true
+'''
+given.files.'adapters/persist/Cargo.toml' = '''
+[package]
+name = "demo-store"
+version = "0.1.0"
+'''
+then.only = ['idiomatic.arch/no-adapter-dependencies']
+then.findings = [
+  { rule = 'idiomatic.arch/no-adapter-dependencies', path = 'alpha/Cargo.toml', line = 1 },
+]
+
+[[scenarios]]
+id = "nested-service-ownership"
+scenario = "Adding a nested service immediately requires a concrete implementation and trait operations."
+given.files.'alpha/src/example/concepts/child/service.rs' = 'pub fn run() {}'
+then.only = ["idiomatic.arch/concrete-service-implementation", "idiomatic.arch/service-operations-on-traits"]
+then.findings = [
+  { rule = "idiomatic.arch/concrete-service-implementation", path = "alpha/src/example/concepts/child/service.rs", line = 1 },
+  { rule = "idiomatic.arch/service-operations-on-traits", path = "alpha/src/example/concepts/child/service.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "named-collection-contract"
+scenario = "A new named collection inherits its production checker through the domain crate."
+given.files.'alpha/src/measures/collections/indices/interface.rs' = 'pub trait IndicesItem { const NAME: RowIndexName; }'
+given.files.'alpha/src/measures/collections/indices/scheduled/item.rs' = 'pub struct Scheduled;'
+given.files.'alpha/src/measures/collections/indices/scheduled/item_test.rs' = '#[test] fn row_index_contract() { crate::cases::check_row_index(&Scheduled); }'
+given.files.'alpha/src/measures/collections/indices/late/item.rs' = 'pub struct Late;'
+given.files.'alpha/src/measures/collections/indices/late/item_test.rs' = '#[test] fn row_index_contract() { crate::cases::check_unused(&Late); }'
+then.only = ["idiomatic.arch/collection-contract-test"]
+then.findings = [{ rule = "idiomatic.arch/collection-contract-test", path = "alpha/src/measures/collections/indices/late/item.rs" }]
+
+[[scenarios]]
+id = "missing-operation-name"
+scenario = "A new collection operation cannot opt out by dropping its identity or interface."
+given.files.'alpha/src/tasks/collections/operations/interface.rs' = 'pub trait OperationsItem { fn apply(&self); }'
+given.files.'alpha/src/tasks/collections/operations/update/item.rs' = 'struct Update;'
+given.files.'alpha/src/other/collections/relations/run/item.rs' = 'struct Run;'
+then.only = ["idiomatic.arch/collection-contract-test"]
+then.findings = [
+  { rule = "idiomatic.arch/collection-contract-test", path = "alpha/src/tasks/collections/operations/update/item.rs" },
+  { rule = "idiomatic.arch/collection-contract-test", path = "alpha/src/other/collections/relations/run/item.rs" },
+]
+
+[[scenarios]]
+id = "discovered-role-needs-replay"
+scenario = "A new executable needs its own unit test and replay selector, even beside tested siblings."
+given.files."alpha/src/adjust/service.rs" = 'struct Adjust;'
+then.only = ["idiomatic.arch/component-replay", "idiomatic.arch/component-unit"]
+then.findings = [{ rule = "idiomatic.arch/component-replay", path = "alpha/src/adjust/service.rs" }, { rule = "idiomatic.arch/component-unit", path = "alpha/src/adjust/service.rs" }]
+
+[[scenarios]]
+id = "replay-needs-own-answer"
+scenario = "A selector with a pinned file still needs a named comparison in this crate."
+given.files."alpha/src/adjust/service.rs" = 'struct Adjust;'
+given.files."alpha/tests/fixtures/adjust/small/case.toml" = '''
+[components]
+adjust = "src/adjust/service.rs"
+[operations]
+adjust = 1
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049"
+'''
+given.files."alpha/tests/fixtures/adjust/small/answer.txt" = '42'
+then.only = ["idiomatic.arch/component-replay", "idiomatic.arch/replay-expected-outputs"]
+then.findings = [{ rule = "idiomatic.arch/replay-expected-outputs", path = "alpha/tests/fixtures/adjust/small/case.toml" }]
+
+[[scenarios]]
+id = "unusual-role-still-owes-evidence"
+scenario = "Even a misplaced adapter cannot evade the inherited unit and replay obligations."
+given.files.'alpha/src/adjust/adapter.rs' = 'struct Handoff;'
+then.only = ["idiomatic.arch/component-unit", "idiomatic.arch/component-replay"]
+then.findings = [
+  { rule = "idiomatic.arch/component-unit", path = "alpha/src/adjust/adapter.rs" },
+  { rule = "idiomatic.arch/component-replay", path = "alpha/src/adjust/adapter.rs" },
+]
+
+[[scenarios]]
+id = "benchmark-index-owns-no-behavior"
+scenario = "Every domain replay index declares modules. A helper or inline module would bypass the suite layout."
+given.files."alpha/benches/suites.rs" = '''
+pub mod widget;
+fn hidden() {}
+mod local {}
+'''
+then.only = ["idiomatic.arch/native-module-declarations"]
+then.findings = [
+  { rule = "idiomatic.arch/native-module-declarations", path = "alpha/benches/suites.rs", line = 2 },
+  { rule = "idiomatic.arch/native-module-declarations", path = "alpha/benches/suites.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "flat-helper-proof"
+scenario = "A flat crate can exercise its shared helper directly without declaring a layered case table."
+given.files.'alpha/src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+pub mod factory;
+pub mod widget;
+#[cfg(test)]
+mod cases;
+#[cfg(test)]
+mod cases_test;
+'''
+given.files.'alpha/src/cases.rs' = '''
+pub(crate) fn checked_width(actual: &[u8], expected: &[u8]) -> usize {
+    assert_eq!(actual, expected);
+    actual.len()
+}
+'''
+given.files.'alpha/src/cases_test.rs' = '''
+#[test]
+fn succeeds() {
+    assert_eq!(crate::cases::checked_width(&[1, 2], &[1, 2]), 2);
+}
+'''

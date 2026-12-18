@@ -25,7 +25,7 @@ SUBJECTS = {SUBJECT.rpartition("::")[0]: "GroupMin"}
 EXPECTED = {TEST: Contract("cases::exercise", f"{BASE}::group_min::item", "function")}
 PASSED = f"test {TEST} ... ok"
 SPEC = {
-    "spec": "idiomatic.ryo/collection-contracts",
+    "spec": "idiomatic.arch/collection-contracts",
     "include": ["crates/demo/src/catalog/collections/operators"],
     "params": {
         "shape": "function",
@@ -296,7 +296,7 @@ NESTED = {
 }
 BINDING = """
 [[specs]]
-spec = "idiomatic.ryo/collection-contracts@0.3.0"
+spec = "idiomatic.arch/collection-contracts@0.3.2"
 include = ["src/*/collections/{collection}"]
 params = { shape = "function", checker = "crate::cases::check_{stem}", entry = "{stem}_contract" }
 """
@@ -425,7 +425,7 @@ def test_output_contract_follows_owning_module(tmp_path):
         tmp_path,
         """
 [[specs]]
-spec = "idiomatic.ryo/collection-contracts"
+spec = "idiomatic.arch/collection-contracts"
 include = ["src/output/{output}/adapters"]
 params = { shape = "method", checker = "crate::output::{output}::contract::{Output}ContractCase::check", entry = "{output}_contract" }
 """,
@@ -715,3 +715,37 @@ def test_wrong_rustdoc_input_fails_closed(version, private, name):
     }
     with pytest.raises(ValueError, match="rustdoc"):
         production_subjects(doc, "example", {})
+
+
+def test_multi_package_crate_roles_resolve_from_lock_paths(tmp_path):
+    arch_spec = tmp_path / "shared/specs/domain-crate/1.0.0/spec.toml"
+    arch_spec.parent.mkdir(parents=True)
+    arch_spec.write_text(BINDING)
+    kernel_spec = tmp_path / "crates/kernel/tastemaker/specs/kernel/0.2.0/spec.toml"
+    kernel_spec.parent.mkdir(parents=True)
+    kernel_spec.write_text(
+        'specs = [{ spec = "idiomatic.arch/domain-crate@1.0.0", include = ["{package}"] }]\n'
+    )
+    (tmp_path / "tastemaker.toml").write_text(
+        '[[specs]]\nspec = "idiomatic.ryo.kernel/kernel"\ninclude = ["crates/kernel"]\n'
+    )
+    (tmp_path / "tastemaker.lock").write_text(
+        '[packages."idiomatic.arch"]\npath = "shared"\n'
+        '[packages."idiomatic.arch".specs]\ndomain-crate = "1.0.0"\n'
+        '[packages."idiomatic.ryo.kernel"]\npath = "crates/kernel/tastemaker"\n'
+        '[packages."idiomatic.ryo.kernel".specs]\nkernel = "0.2.0"\n'
+    )
+    crate = tmp_path / "crates/kernel/ops"
+    collection = crate / "src/eval/collections/ops"
+    (collection / "add").mkdir(parents=True)
+    (collection / "add/item.rs").touch()
+    (collection / "interface.rs").write_text("trait OpsItem { const NAME: OpName; }")
+    specs = placement_specs((tmp_path / "tastemaker.toml").read_text(), manifest=True)
+    assert placements(tmp_path, [crate], specs) == {
+        crate: {
+            "eval::collections::ops::add::item_test::op_contract": Contract(
+                "cases::check_op", "eval::collections::ops::add::item", "function"
+            )
+        }
+    }
+
