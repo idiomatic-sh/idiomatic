@@ -208,12 +208,12 @@ fn ignoring_comment(
                     tastemaker_values::domain::applications::types::CellValue::Span(
                         tastemaker_values::domain::comments::types::ByteSpan {
                             start: tastemaker_values::domain::findings::types::ByteOffset(10),
-                            end: tastemaker_values::domain::findings::types::ByteOffset(37),
+                            end: tastemaker_values::domain::findings::types::ByteOffset(47),
                         },
                     ),
                 ),
                 cell("doc", text_cell("false")),
-                cell("text", text_cell(" ignore: p/r - valid value")),
+                cell("text", text_cell(" tastemaker-ignore[p/r]: valid value")),
             ],
         }],
         ..Answers::default()
@@ -273,11 +273,11 @@ fn source_lines_survive_settlement() {
                 [
                     (
                         unplanned.clone(),
-                        "outside = 4 # ignore: p/r - not in plan\n",
+                        "outside = 4 # tastemaker-ignore[p/r]: not in plan\n",
                     ),
                     (
                         path.clone(),
-                        "first = 1 # ignore: p/r - valid value\nsecond = 2\n",
+                        "first = 1 # tastemaker-ignore[p/r]: valid value\nsecond = 2\n",
                     ),
                     (other.clone(), "last = 3\n"),
                 ]
@@ -288,10 +288,10 @@ fn source_lines_survive_settlement() {
         },
         &sets,
         &|identity| match &*identity.parts.0[2] {
-            "first = 1 # ignore: p/r - valid value" => Fingerprint(11),
+            "first = 1 # tastemaker-ignore[p/r]: valid value" => Fingerprint(11),
             "second = 2" => Fingerprint(22),
             "last = 3" => Fingerprint(33),
-            "outside = 4 # ignore: p/r - not in plan" => Fingerprint(44),
+            "outside = 4 # tastemaker-ignore[p/r]: not in plan" => Fingerprint(44),
             text => panic!("unexpected source identity: {text}"),
         },
     )
@@ -386,7 +386,7 @@ fn a_file_that_has_what_it_had_is_not_read_again() {
                                 (
                                     at.clone(),
                                     super::service::source(FileText(
-                                        "first = 1 # ignore: p/r - valid value\nsecond = 2\n"
+                                        "first = 1 # tastemaker-ignore[p/r]: valid value\nsecond = 2\n"
                                             .into(),
                                     )),
                                 )

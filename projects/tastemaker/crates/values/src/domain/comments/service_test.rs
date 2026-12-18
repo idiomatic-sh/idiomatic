@@ -36,13 +36,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_comment_of_one_line_may_hold_an_ignore"),
         word: Word::Succeeds,
-        input: || (" ignore: p/rule - why", Documentation::Plain),
+        input: || (" tastemaker-ignore[p/rule]: why", Documentation::Plain),
         expect: Expect::Value(DIRECTIVE),
     },
     Case {
         name: CaseName("a_comment_of_several_lines_holds_none"),
         word: Word::Succeeds,
-        input: || (" first\n ignore: p/rule - why\n", Documentation::Plain),
+        input: || {
+            (
+                " first\n tastemaker-ignore[p/rule]: why\n",
+                Documentation::Plain,
+            )
+        },
+        expect: Expect::Value(ORDINARY),
+    },
+    Case {
+        name: CaseName("a_legacy_ignore_prefix_is_an_ordinary_comment"),
+        word: Word::Succeeds,
+        input: || (" ignore: p/rule - why", Documentation::Plain),
         expect: Expect::Value(ORDINARY),
     },
     Case {

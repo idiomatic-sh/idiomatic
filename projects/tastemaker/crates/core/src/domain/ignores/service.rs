@@ -13,8 +13,7 @@ use tastemaker_values::domain::comments::service::{
     code_before, holds_code, ignore_marker, line_of, shown_line,
 };
 use tastemaker_values::domain::comments::types::{
-    ByteSpan, Comment, CommentBody, CommentKind, CommentText, IgnoreMarker, LineCode, LineIndex,
-    SourceLines,
+    ByteSpan, Comment, CommentBody, CommentKind, CommentText, LineCode, LineIndex, SourceLines,
 };
 use tastemaker_values::domain::findings::constants::{IGNORE, TASTEMAKER};
 use tastemaker_values::domain::findings::service::{check_id, error, spanning};
@@ -26,64 +25,25 @@ use tastemaker_values::domain::findings::types::{
 /// What `comment`, a line comment's text after its marker, says; none when it is not an ignore.
 #[must_use]
 pub fn read(comment: &CommentBody) -> Option<Written> {
-    let (rule, reason) = match ignore_marker(comment)? {
-        IgnoreMarker::Bracketed(CommentText(body)) => {
-            let Some((rule, suffix)) = body.strip_prefix('[').and_then(|rest| rest.split_once(']'))
-            else {
-                return Some(Written::Malformed);
-            };
-            let Some(reason) = suffix.strip_prefix(':') else {
-                return Some(Written::Malformed);
-            };
-            if rule.trim().is_empty() {
-                return Some(Written::NoRule);
-            }
-            if rule.contains('[')
-                || rule.contains(char::is_whitespace)
-                || !rule.contains('/')
-                || rule.split('/').any(str::is_empty)
-            {
-                return Some(Written::Malformed);
-            }
-            (rule, reason.trim())
-        }
-        IgnoreMarker::Legacy(CommentText(text)) => {
-            let body = text.trim();
-            if body.is_empty() {
-                return Some(Written::NoRule);
-            }
-            // The separator is a `-` standing alone: rule ids hold `-` only inside words.
-            let separator = body.char_indices().find(|(index, character)| {
-                *character == '-'
-                    && body
-                        .get(..*index)
-                        .unwrap_or_default()
-                        .chars()
-                        .next_back()
-                        .is_none_or(char::is_whitespace)
-                    && body
-                        .get(index + 1..)
-                        .unwrap_or_default()
-                        .chars()
-                        .next()
-                        .is_none_or(char::is_whitespace)
-            });
-            match separator {
-                Some((index, _)) => (
-                    body.get(..index).unwrap_or_default().trim(),
-                    body.get(index + 1..).unwrap_or_default().trim(),
-                ),
-                None => {
-                    return Some(Written::NoReason {
-                        rule: RuleId(body.into()),
-                    });
-                }
-            }
-        }
+    let CommentText(body) = ignore_marker(comment)?;
+    let Some((rule, suffix)) = body.strip_prefix('[').and_then(|rest| rest.split_once(']')) else {
+        return Some(Written::Malformed);
     };
-    Some(if rule.is_empty() {
-        Written::NoRule
-    } else if reason.is_empty() {
+    let Some(reason) = suffix.strip_prefix(':') else {
+        return Some(Written::Malformed);
+    };
+    if rule.trim().is_empty() {
+        return Some(Written::NoRule);
+    }
+    if rule.contains('[')
+        || rule.contains(char::is_whitespace)
+        || !rule.contains('/')
+        || rule.split('/').any(str::is_empty)
+    {
+        return Some(Written::Malformed);
+    }
+    let reason = reason.trim();
+    Some(if reason.is_empty() {
         Written::NoReason {
             rule: RuleId(rule.into()),
         }

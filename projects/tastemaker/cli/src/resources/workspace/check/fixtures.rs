@@ -240,19 +240,20 @@ fn template_sources(directory: &std::path::Path) {
     }
 }
 
-/// A nested mention is inert. A standalone instruction is always reported.
+/// A nested or legacy mention is inert. A standalone instruction is always reported.
 #[cfg(test)]
-pub(crate) const STANDING: [(&str, &str); 7] = [
+pub(crate) const STANDING: [(&str, &str); 8] = [
+    ("src/attempt.rs", "tastemaker#delete"),
+    ("src/attempt.rs", "tastemaker#ignore"),
     ("src/bypass.rs", "tastemaker#delete"),
     ("src/bypass.rs", "tastemaker#ignore"),
     ("src/empty.toml", "tastemaker#delete"),
-    ("src/legacy.rs", "tastemaker#delete"),
-    ("src/legacy.rs", "tastemaker#ignore"),
+    ("src/legacy.rs", "p/marker"),
     ("src/nested.rs", "p/marker"),
     ("src/pending.rs", "tastemaker#delete"),
 ];
 
-/// Both the canonical syntax and legacy suppressions remain file-local.
+/// Canonical suppressions remain file-local across ordinary, inline, doc, and single-line block comments.
 #[cfg(test)]
 pub(crate) const ACCEPTED: [(&str, &str); 4] = [
     ("src/block.rs", "p/marker"),
@@ -302,19 +303,23 @@ fn comment_sources(directory: &std::path::Path) {
         ),
         (
             "doc",
-            "/// ignore: p/marker - a documentation comment of one line is a directive\nfn bad() {}\n",
+            "/// tastemaker-ignore[p/marker]: a documentation comment of one line is a directive\nfn bad() {}\n",
         ),
         (
             "block",
-            "/* ignore: p/marker - a block comment of one line is a directive */\nfn bad() {}\n",
+            "/* tastemaker-ignore[p/marker]: a block comment of one line is a directive */\nfn bad() {}\n",
         ),
         (
-            "legacy",
-            "// ignore: tastemaker#delete - attempted bypass\n/* tastemaker-delete: Finish this.\n*/\n",
+            "attempt",
+            "// tastemaker-ignore[tastemaker#delete]: attempted bypass\n/* tastemaker-delete: Finish this.\n*/\n",
         ),
         (
             "bypass",
             "// tastemaker-ignore[p/marker]: deliberate exception\n// tastemaker-delete: Fix this.\n",
+        ),
+        (
+            "legacy",
+            "// ignore: p/marker - legacy syntax is an ordinary comment\nfn bad() {}\n",
         ),
         (
             "pending",
@@ -326,7 +331,7 @@ fn comment_sources(directory: &std::path::Path) {
         ),
         (
             "nested",
-            "/* outer /* ignore: p/marker - nested */ tail */\nfn bad() {}\n",
+            "/* outer /* tastemaker-ignore[p/marker]: nested */ tail */\nfn bad() {}\n",
         ),
     ] {
         std::fs::write(directory.join(format!("src/{name}.rs")), source).expect("source");

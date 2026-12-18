@@ -44,9 +44,9 @@ let long-others = difference(left=long-paths, right=long-with-pattern);
 let others = extend(from=long-others, values={"landing": "no split is named for this kind of file, so examine it for one: sections, concepts or repeated items that could each be a file of their own, and split along that"});
 let landings = union(left=landed-7, right=others);
 let long-slashed = select * from long-paths where glob_any(path, "{**/*.rs,**/*.js,**/*.mjs,**/*.cjs,**/*.jsx,**/*.ts,**/*.mts,**/*.cts,**/*.tsx,**/*.go,**/*.java,**/*.kt,**/*.kts,**/*.swift,**/*.c,**/*.h,**/*.cc,**/*.cpp,**/*.hpp,**/*.cs,**/*.scala,**/*.dart,**/*.zig,**/*.proto}");
-let slashed = extend(from=long-slashed, values={"ignore": "If it is legitimately long, keep it whole and write `// ignore: idiomatic.arch/file-length - <why it is long and why splitting would not help>` at the top of the file, before any code."});
+let slashed = extend(from=long-slashed, values={"ignore": "If it is legitimately long, keep it whole and write `// tastemaker-ignore[idiomatic.arch/file-length]: <why it is long and why splitting would not help>` at the top of the file, before any code."});
 let long-hashed = select * from long-paths where glob_any(path, "{**/*.toml,**/*.sh,**/*.bash,**/*.zsh,**/*.yml,**/*.yaml,**/*.py,**/*.rb,**/*.pl,**/*.r,**/*.cfg,**/*.ini,**/*.conf,**/*.mk,**/Dockerfile,**/Makefile,**/Justfile,**/justfile,**/.gitignore,**/.gitattributes}");
-let hashed = extend(from=long-hashed, values={"ignore": "If it is legitimately long, keep it whole and write `# ignore: idiomatic.arch/file-length - <why it is long and why splitting would not help>` at the top of the file, before any code."});
+let hashed = extend(from=long-hashed, values={"ignore": "If it is legitimately long, keep it whole and write `# tastemaker-ignore[idiomatic.arch/file-length]: <why it is long and why splitting would not help>` at the top of the file, before any code."});
 let commented = union(left=slashed, right=hashed);
 let long-commented = union(left=long-slashed, right=long-hashed);
 let long-uncommented = difference(left=long-paths, right=long-commented);
@@ -98,7 +98,7 @@ scenario = 'A legitimately long file is kept whole by an ignore at its top, in i
 given.include = ['example.*']
 given.params = { max-lines = 3 }
 given.files.'example.rs' = '''
-// ignore: idiomatic.arch/file-length - acceptance fixture preserves a deliberately long source file
+// tastemaker-ignore[idiomatic.arch/file-length]: acceptance fixture preserves a deliberately long source file
 // a source line counts
 // a source line counts
 // a source line counts

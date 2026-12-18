@@ -15,7 +15,7 @@ use tastemaker_values::domain::files::types::{FileText, MachinePath};
 use tastemaker_values::domain::paths::types::RepoPath;
 
 /// A TOML file whose second line's finding is ignored, and whose third line's ignore covers nothing.
-const IGNORED: &str = "kept = 1\nother = 2 # ignore: p/marker - accepted here\nstale = 3 # ignore: p/marker - nothing here\n";
+const IGNORED: &str = "kept = 1\nother = 2 # tastemaker-ignore[p/marker]: accepted here\nstale = 3 # tastemaker-ignore[p/marker]: nothing here\n";
 
 /// The `ignored` input: three markers in a TOML file, one on a line no ignore covers, one under an ignore at the end of its
 /// line, and an ignore at the end of the last line that covers no finding.
@@ -42,11 +42,11 @@ fn ignored(
         vec![
             (
                 "notes.toml".into(),
-                "19..53,false, ignore: p/marker - accepted here".into(),
+                "19..63,false, tastemaker-ignore[p/marker]: accepted here".into(),
             ),
             (
                 "notes.toml".into(),
-                "64..97,false, ignore: p/marker - nothing here".into(),
+                "74..117,false, tastemaker-ignore[p/marker]: nothing here".into(),
             ),
         ],
     ));
