@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.12...idiomatic-sh-tastemaker-v0.2.0) - 2026-12-18
+
+### Features
+
+- *(tastemaker)* [**breaking**] make tastemaker-ignore[rule]: reason the sole ignore syntax ([#1191](https://github.com/idiomatic-sh/idiomatic/pull/1191))
+
 ## [0.1.12](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.11...idiomatic-sh-tastemaker-v0.1.12) - 2026-12-18
 
 ### Features
