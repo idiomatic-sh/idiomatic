@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.12](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.11...idiomatic-sh-tastemaker-v0.1.12) - 2026-12-18
+
+### Features
+
+- *(tastemaker)* add repeatable --rule filter to tm check ([#1189](https://github.com/idiomatic-sh/idiomatic/pull/1189))
+
 ## [0.1.11](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.10...idiomatic-sh-tastemaker-v0.1.11) - 2026-12-17
 
 ### Bug fixes
