@@ -39,6 +39,16 @@ fn a_stale_lock_refuses_with_check_fix() {
     assert_eq!(error.next(), Next::Run("tm check --fix".to_owned()));
 }
 
+/// An unknown `--rule` selector tells the user how to pick a configured rule.
+#[test]
+fn an_unknown_rule_refuses_with_list_guidance() {
+    let error = CheckError::UnknownRule {
+        rule: "no-such-rule".to_owned(),
+    };
+    let said = error.next().to_string();
+    assert!(said.contains("tm list"), "{said}");
+}
+
 /// A root that names another Tastemaker is fixed by installing that version: with the installer of the repository that declares it,
 /// else as the README says.
 #[test]

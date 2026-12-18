@@ -200,13 +200,21 @@ const SHARED: [Syntax; 8] = [
 
 /// The plan with `contracts` compared: one built-in rule for each shared relation the comparison reads, over every
 /// placed file and every rendered content, which every other rule leaves out; the runs of prose and the literals only
-/// over the exact contracts, which a document compares in order. No rule names a language: each file answers what its
-/// language reads.
+/// over the exact contracts, which a document compares in order. Replaces any earlier contract comparison rules so
+/// callers may narrow `contracts` cleanly. No rule names a language: each file answers what its language reads.
 pub fn compared(plan: &mut Plan, contracts: Vec<Contract>) {
-    if contracts.is_empty() {
+    let rendered = GlobText(format!("{RENDERED}/**").into());
+    plan.rules
+        .retain(|rule| !matches!(plan.purposes.get(&rule.id), Some(Purpose::Declarations(_))));
+    plan.purposes
+        .retain(|_, purpose| !matches!(purpose, Purpose::Declarations(_)));
+    for rule in &mut plan.rules {
+        rule.exclude.retain(|glob| glob != &rendered);
+    }
+    plan.contracts = contracts;
+    if plan.contracts.is_empty() {
         return;
     }
-    let rendered = GlobText(format!("{RENDERED}/**").into());
     for rule in &mut plan.rules {
         rule.exclude.push(rendered.clone());
     }
@@ -216,9 +224,10 @@ pub fn compared(plan: &mut Plan, contracts: Vec<Contract>) {
             .filter_map(|path| relative(path, &plan.base).map(literal))
             .collect::<Vec<_>>()
     };
-    let every = globs(&mut contracts.iter());
+    let every = globs(&mut plan.contracts.iter());
     let exact = globs(
-        &mut contracts
+        &mut plan
+            .contracts
             .iter()
             .filter(|contract| contract.exact != Exactness::Contains),
     );
@@ -257,5 +266,4 @@ pub fn compared(plan: &mut Plan, contracts: Vec<Contract>) {
                 .insert(id, Purpose::Declarations(comparison.syntax)),
         );
     }
-    plan.contracts = contracts;
 }

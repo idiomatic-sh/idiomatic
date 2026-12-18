@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::errors::CheckError;
-use super::types::{InventoryMatch, Listing};
+use super::types::{InventoryMatch, Listing, RuleFilter};
+use crate::domain::planning::service::{configured, matches_pattern, narrow, rule_selected};
+use crate::domain::planning::types::{RuleMatch, RulePattern};
 use crate::domain::reporting::types::Reuse;
 use crate::outbound::analysis::types::AnalysisReport;
 use crate::outbound::check_store::types::{
@@ -13,7 +15,8 @@ use crate::outbound::repository::interface::Repository;
 use tastemaker_values::domain::applications::types::{
     AnswerCell, CellValue, LintAnswer, LintUnknown, Plan,
 };
-use tastemaker_values::domain::findings::types::{Fingerprint, Report};
+use tastemaker_values::domain::findings::service::printed;
+use tastemaker_values::domain::findings::types::{Finding, Fingerprint, Report};
 use tastemaker_values::domain::governance::types::Answers;
 use tastemaker_values::domain::linting::service::repository_path;
 use tastemaker_values::domain::paths::service::containment;
@@ -214,4 +217,79 @@ pub(super) fn reusable(
             .collect(),
         incoming: as_they_were,
     }
+}
+
+/// Borrows `filters` as planning patterns.
+fn patterns(filters: &[RuleFilter]) -> Vec<RulePattern<'_>> {
+    filters
+        .iter()
+        .map(|filter| RulePattern(&filter.0))
+        .collect()
+}
+
+/// Ensures every `--rule` pattern matches at least one configured rule or check in `plan`.
+pub(super) fn validate_rules(
+    plan: &Plan,
+    findings: &[Finding],
+    filters: &[RuleFilter],
+) -> Result<(), CheckError> {
+    let all = configured(plan, findings);
+    for filter in filters {
+        let matched = all.iter().any(|rule| {
+            matches_pattern(&printed(rule), RulePattern(&filter.0)) == RuleMatch::Selected
+        });
+        if !matched {
+            return Err(CheckError::UnknownRule {
+                rule: filter.0.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Whether every `--rule` filter already matches a rule or check recorded in a warm `report`.
+pub(super) fn filters_known_in_report(report: &Report, filters: &[RuleFilter]) -> RuleMatch {
+    let all_matched = filters.iter().all(|filter| {
+        report
+            .evaluated
+            .iter()
+            .chain(report.findings.iter().map(|finding| &finding.rule))
+            .chain(
+                report
+                    .suppressed
+                    .iter()
+                    .map(|accepted| &accepted.finding.rule),
+            )
+            .any(|rule| {
+                matches_pattern(&printed(rule), RulePattern(&filter.0)) == RuleMatch::Selected
+            })
+    });
+    if all_matched {
+        RuleMatch::Selected
+    } else {
+        RuleMatch::Skipped
+    }
+}
+
+/// Narrows `plan` and `findings` before running ryo so only matched rules and checks execute.
+pub(super) fn prune_plan(plan: &mut Plan, findings: &mut Vec<Finding>, filters: &[RuleFilter]) {
+    narrow(plan, findings, &patterns(filters));
+}
+
+/// Restricts a report to the findings, suppressions, and evaluated rules matching `filters`.
+pub(super) fn filtered_rules(mut report: Report, filters: &[RuleFilter]) -> Report {
+    if !filters.is_empty() {
+        let selected = patterns(filters);
+        report
+            .findings
+            .retain(|finding| rule_selected(&finding.rule, &selected) == RuleMatch::Selected);
+        report.suppressed.retain(|accepted| {
+            rule_selected(&accepted.finding.rule, &selected) == RuleMatch::Selected
+        });
+        report
+            .evaluated
+            .retain(|rule| rule_selected(rule, &selected) == RuleMatch::Selected);
+        report.sourced.clear();
+    }
+    report
 }

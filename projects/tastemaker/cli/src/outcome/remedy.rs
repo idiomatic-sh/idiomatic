@@ -136,6 +136,10 @@ impl Remedy for check::errors::CheckError {
             CheckError::Within { .. } => {
                 Next::Fix("name a path that holds a file of the workspace, or none".to_owned())
             }
+            CheckError::UnknownRule { .. } => Next::Fix(
+                "pass a configured rule or check id (full id or trailing segment); run `tm list` to see available definitions"
+                    .to_owned(),
+            ),
             CheckError::Lock { .. } => Next::Run("tm check --fix".to_owned()),
             CheckError::Proof { .. } => Next::Run("tm validate".to_owned()),
         }

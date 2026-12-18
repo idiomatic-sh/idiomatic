@@ -11,8 +11,8 @@ use rayon::prelude::*;
 use super::errors::CheckError;
 use super::interface::CheckUseCase;
 use super::service::{
-    checked_of, inventory_match, lint_answers, listing, manifest_error, package_of, reusable,
-    scoped,
+    checked_of, filtered_rules, filters_known_in_report, inventory_match, lint_answers, listing,
+    manifest_error, package_of, prune_plan, reusable, scoped, validate_rules,
 };
 use super::types::{
     CheckReport, CheckRequest, Fixing, InventoryMatch, LintInputs, LockOutcome, PreparedPlan,
@@ -22,6 +22,7 @@ use crate::domain::contract_rendering::types::{Rendered, Requested};
 use crate::domain::loading::service::{begin, definition_read, finish, wanted};
 use crate::domain::loading::types::Parsed;
 use crate::domain::planning::service::plan;
+use crate::domain::planning::types::RuleMatch;
 use crate::domain::reporting::types::{Reported, Reuse};
 use crate::domain::scenario_proving::service::subject_of;
 use crate::outbound::analysis::errors::AnalysisError;
@@ -1201,8 +1202,14 @@ impl CheckUseCase for CheckUseCaseImpl {
         drop(reading);
         let mut kept = self.store.checked();
         if let Some(report) = self.answered(repository, &inputs, &mut kept)? {
+            if !request.rules.is_empty()
+                && filters_known_in_report(&report, &request.rules) == RuleMatch::Skipped
+            {
+                let prepared = self.prepare(&inputs)?;
+                validate_rules(&prepared.plan, &prepared.findings, &request.rules)?;
+            }
             return Ok(CheckReport {
-                report: scoped(report, &inputs.within),
+                report: scoped(filtered_rules(report, &request.rules), &inputs.within),
                 repository: inputs.repository,
                 lock: LockOutcome::Current,
             });
@@ -1220,8 +1227,12 @@ impl CheckUseCase for CheckUseCaseImpl {
             inputs = self.inputs(&request, found.as_ref())?;
             prepared = self.prepare(&inputs)?;
         }
-        let plan = &prepared.plan;
         self.consulted(&self.packages(&inputs)?, &prepared.lock)?;
+        if !request.rules.is_empty() {
+            validate_rules(&prepared.plan, &prepared.findings, &request.rules)?;
+            prune_plan(&mut prepared.plan, &mut prepared.findings, &request.rules);
+        }
+        let plan = &prepared.plan;
         drop(preparing);
         let mut findings = plan.findings.clone();
         findings.extend(prepared.findings.iter().cloned());
@@ -1240,31 +1251,45 @@ impl CheckUseCase for CheckUseCaseImpl {
             .collect::<Vec<_>>();
         // Fingerprint the files before lint reads them. An edit during analysis must never
         // associate the earlier findings with the edited file's digest and stamp.
-        let current = self.files(repository, &inputs, &prepared.read, &kept.files)?;
+        let current = if request.rules.is_empty() {
+            self.files(repository, &inputs, &prepared.read, &kept.files)?
+        } else {
+            Vec::new()
+        };
         let linting = tracing::info_span!("lint").entered();
-        let report = self.lint(
-            plan,
-            LintInputs {
-                root: &root,
-                files: &corpus,
-            },
-            &mut findings,
-            &mut refused,
-        )?;
+        let report = if plan.rules.is_empty() {
+            AnalysisReport::default()
+        } else {
+            self.lint(
+                plan,
+                LintInputs {
+                    root: &root,
+                    files: &corpus,
+                },
+                &mut findings,
+                &mut refused,
+            )?
+        };
         let counted = self.counted(plan, &root, &report, &refused)?;
         findings.extend(counted);
         drop(linting);
         let known = self.known_digest(plan);
-        let reuse = reusable(&kept, &current, &known);
+        let reuse = if request.rules.is_empty() {
+            reusable(&kept, &current, &known)
+        } else {
+            Reuse::default()
+        };
         let judging = tracing::info_span!("judge").entered();
         let judged = self.judge(repository, plan, report, findings, &reuse)?;
         drop(judging);
         // Judging also reads sources. Publish only if the inputs stayed stable through both
         // stages, retaining the pre-lint fingerprints even if an edit races the store write.
-        if self
-            .files(repository, &inputs, &prepared.read, &current)
-            .inspect_err(|error| tracing::warn!(message = %error))
-            .is_ok_and(|after| after == current)
+        // Never persist a `--rule`-filtered partial run into `check.store`.
+        if request.rules.is_empty()
+            && self
+                .files(repository, &inputs, &prepared.read, &current)
+                .inspect_err(|error| tracing::warn!(message = %error))
+                .is_ok_and(|after| after == current)
         {
             let checked = checked_of(&judged, current, known);
             // A store that cannot be written costs the next run its answer, never this run its answer: the failure is
@@ -1274,7 +1299,7 @@ impl CheckUseCase for CheckUseCaseImpl {
             }
         }
         Ok(CheckReport {
-            report: scoped(judged, &inputs.within),
+            report: scoped(filtered_rules(judged, &request.rules), &inputs.within),
             repository: inputs.repository,
             lock: lock_outcome,
         })
