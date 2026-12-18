@@ -3,8 +3,11 @@
 //! applications are apart are handed whole (`carrying`), the others matched here (`applying`); the built-in rules are
 //! `built_ins`', and the answer is read back by `answering`.
 
+use std::collections::BTreeSet;
+
+use super::types::{RuleMatch, RulePattern};
 use crate::domain::applying::service::{handed_reach, matched_rules};
-use crate::domain::built_ins::service::{comments, conditions, imports};
+use crate::domain::built_ins::service::{comments, compared, conditions, imports};
 use crate::domain::carrying::service::carried;
 use crate::domain::carrying::types::CarriedSplit;
 use crate::domain::globs::service::counted;
@@ -13,21 +16,24 @@ use tastemaker_values::domain::applications::service::{
     known, loaded, parameters, placed_rows, rule_params,
 };
 use tastemaker_values::domain::applications::types::{
-    Carried, Compilers, LintRuleId, Plan, PlannedRule, Purpose, Rendering,
+    Carried, Compilers, GlobText, LintRuleId, Plan, PlannedRule, Purpose, Rendering,
 };
 use tastemaker_values::domain::definitions::types::LoadedWorkspace;
 use tastemaker_values::domain::entries::service::{identity, rule_release};
-use tastemaker_values::domain::entries::types::RuleEntry;
-use tastemaker_values::domain::findings::constants::PARAMS;
-use tastemaker_values::domain::findings::service::check_id;
-use tastemaker_values::domain::findings::types::RuleId;
+use tastemaker_values::domain::entries::types::{Count, RuleEntry};
+use tastemaker_values::domain::findings::constants::{
+    DELETE, FORMAT, IGNORE, PARAMS, QUERY, TASTEMAKER, TEMPLATE, UNKNOWN,
+};
+use tastemaker_values::domain::findings::service::{check_id, of_rule, printed};
+use tastemaker_values::domain::findings::types::{Finding, FindingRule, RuleId, RuleText};
+use tastemaker_values::domain::imports::constants::IMPORTS;
 use tastemaker_values::domain::packages::service::release_id;
 use tastemaker_values::domain::packages::types::DefinitionKind;
 use tastemaker_values::domain::paths::types::RepoPath;
 use tastemaker_values::domain::placement::errors::PlacementError;
 use tastemaker_values::domain::placement::types::Placement;
 use tastemaker_values::domain::scopes::service::composition_of;
-use tastemaker_values::domain::scopes::types::ScopeIndex;
+use tastemaker_values::domain::scopes::types::{ConditionAt, ScopeIndex};
 
 /// Every rule entry of every scope as it applies there with its params; what each entry evaluates is noted in
 /// `plan` once, an entry of a spec being applied at every instance.
@@ -186,4 +192,191 @@ pub fn plan(
     imports(&mut plan, workspace, placement);
     plan.placed = placed_rows(workspace, placement, &plan.base);
     Ok(plan)
+}
+
+/// Whether `id` matches `pattern`: exact equality or trailing `/<pattern>`.
+pub(crate) fn matches_pattern(id: &RuleText, pattern: RulePattern<'_>) -> RuleMatch {
+    if !pattern.0.is_empty()
+        && (&*id.0 == pattern.0
+            || id
+                .0
+                .strip_suffix(pattern.0)
+                .is_some_and(|prefix| prefix.ends_with('/')))
+    {
+        RuleMatch::Selected
+    } else {
+        RuleMatch::Skipped
+    }
+}
+
+/// Whether `rule`'s printed id matches any pattern in `patterns` (or all when `patterns` is empty).
+pub(crate) fn rule_selected(rule: &FindingRule, patterns: &[RulePattern<'_>]) -> RuleMatch {
+    if patterns.is_empty() {
+        return RuleMatch::Selected;
+    }
+    let id = printed(rule);
+    if patterns
+        .iter()
+        .any(|pattern| matches_pattern(&id, *pattern) == RuleMatch::Selected)
+    {
+        RuleMatch::Selected
+    } else {
+        RuleMatch::Skipped
+    }
+}
+
+/// Every rule and built-in check configured in `plan`, plus loading findings and workspace checks.
+pub(crate) fn configured(plan: &Plan, findings: &[Finding]) -> BTreeSet<FindingRule> {
+    let mut all = plan.evaluated.clone();
+    let _: bool = all.insert(check_id(TASTEMAKER, IGNORE));
+    let _: bool = all.insert(check_id(TASTEMAKER, DELETE));
+    let _: bool = all.insert(check_id(TASTEMAKER, FORMAT));
+    for rule in &plan.known {
+        let _: bool = all.insert(of_rule(rule.clone()));
+        let _: bool = all.insert(check_id(&rule.0, QUERY));
+    }
+    for contract in &plan.contracts {
+        let _: bool = all.insert(check_id(&contract.identity.0, TEMPLATE));
+        let _: bool = all.insert(check_id(&contract.identity.0, UNKNOWN));
+    }
+    for check in plan.imports.iter().flat_map(|scope| &scope.checks) {
+        let _: bool = all.insert(check_id(&check.identity.0, IMPORTS));
+    }
+    all.extend(plan.counts.iter().map(|check| check.rule.clone()));
+    all.extend(
+        plan.pairs
+            .iter()
+            .flat_map(|pair| pair.findings.iter().map(|finding| finding.rule.clone())),
+    );
+    all.extend(
+        plan.findings
+            .iter()
+            .chain(findings)
+            .map(|finding| finding.rule.clone()),
+    );
+    all
+}
+
+/// Whether a placed rule in `rendering` must run under `patterns`.
+fn user_rule_selected(
+    rendering: &Rendering,
+    needs_ignores: RuleMatch,
+    patterns: &[RulePattern<'_>],
+) -> RuleMatch {
+    if needs_ignores == RuleMatch::Selected
+        || rule_selected(&of_rule(rendering.rule.clone()), patterns) == RuleMatch::Selected
+        || rule_selected(&check_id(&rendering.rule.0, UNKNOWN), patterns) == RuleMatch::Selected
+        || rule_selected(&check_id(&rendering.rule.0, QUERY), patterns) == RuleMatch::Selected
+    {
+        RuleMatch::Selected
+    } else {
+        RuleMatch::Skipped
+    }
+}
+
+/// Conditions referenced by retained counts or pairs in `plan`.
+fn needed_conditions(plan: &Plan) -> BTreeSet<ConditionAt> {
+    let from_counts = plan.counts.iter().filter_map(|check| match &check.count {
+        Count::When { condition, .. } => Some(ConditionAt {
+            scope: check.scope,
+            condition: condition.clone(),
+        }),
+        Count::Exactly(_) | Count::Range { .. } => None,
+    });
+    let from_pairs = plan.pairs.iter().filter_map(|pair| match &pair.count {
+        Count::When { condition, .. } => Some(ConditionAt {
+            scope: pair.scope,
+            condition: condition.clone(),
+        }),
+        Count::Exactly(_) | Count::Range { .. } => None,
+    });
+    from_counts.chain(from_pairs).collect()
+}
+
+/// Narrows `plan` before running ryo so only matched rules, contracts, imports, counts, pairs,
+/// closings, and needed conditions execute. Leaves `plan.known` and `plan.evaluated` intact.
+pub(crate) fn narrow(plan: &mut Plan, patterns: &[RulePattern<'_>]) {
+    if patterns.is_empty() {
+        return;
+    }
+    let needs_ignores = rule_selected(&check_id(TASTEMAKER, IGNORE), patterns);
+    let needs_deletes = rule_selected(&check_id(TASTEMAKER, DELETE), patterns);
+    plan.counts
+        .retain(|check| rule_selected(&check.rule, patterns) == RuleMatch::Selected);
+    for pair in &mut plan.pairs {
+        pair.findings
+            .retain(|finding| rule_selected(&finding.rule, patterns) == RuleMatch::Selected);
+    }
+    plan.pairs.retain(|pair| !pair.findings.is_empty());
+    let needs_closings = plan
+        .closings
+        .evaluated
+        .iter()
+        .any(|rule| rule_selected(rule, patterns) == RuleMatch::Selected);
+    if !needs_closings {
+        plan.closings = tastemaker_values::domain::closing::types::Closings::default();
+    }
+    let conditions = needed_conditions(plan);
+    for scope in &mut plan.imports {
+        scope.checks.retain(|check| {
+            rule_selected(&check_id(&check.identity.0, IMPORTS), patterns) == RuleMatch::Selected
+        });
+    }
+    plan.imports.retain(|scope| !scope.checks.is_empty());
+    let needs_imports = !plan.imports.is_empty();
+    let kept_contracts = std::mem::take(&mut plan.contracts)
+        .into_iter()
+        .filter(|contract| {
+            rule_selected(&check_id(&contract.identity.0, TEMPLATE), patterns)
+                == RuleMatch::Selected
+                || rule_selected(&check_id(&contract.identity.0, UNKNOWN), patterns)
+                    == RuleMatch::Selected
+        })
+        .collect::<Vec<_>>();
+    let has_user_rules = plan.rules.iter().any(|rule| {
+        matches!(
+            plan.purposes.get(&rule.id),
+            Some(Purpose::Rule(rendering))
+                if user_rule_selected(rendering, needs_ignores, patterns) == RuleMatch::Selected
+        )
+    });
+    let needs_comments = has_user_rules
+        || needs_ignores == RuleMatch::Selected
+        || needs_deletes == RuleMatch::Selected;
+    let rendered = GlobText(
+        format!(
+            "{}/**",
+            tastemaker_values::domain::contracts::constants::RENDERED
+        )
+        .into(),
+    );
+    plan.rules.retain(|rule| match plan.purposes.get(&rule.id) {
+        Some(Purpose::Rule(rendering)) => {
+            user_rule_selected(rendering, needs_ignores, patterns) == RuleMatch::Selected
+        }
+        Some(Purpose::Condition {
+            scope,
+            name,
+            identity,
+        }) => {
+            conditions.contains(&ConditionAt {
+                scope: *scope,
+                condition: name.clone(),
+            }) || rule_selected(&check_id(&identity.0, UNKNOWN), patterns) == RuleMatch::Selected
+                || rule_selected(&check_id(&identity.0, QUERY), patterns) == RuleMatch::Selected
+        }
+        Some(Purpose::Imports(_)) => needs_imports,
+        Some(Purpose::Comments) => needs_comments,
+        Some(Purpose::Declarations(_)) | None => false,
+    });
+    for rule in &mut plan.rules {
+        rule.exclude.retain(|glob| glob != &rendered);
+    }
+    let active: BTreeSet<LintRuleId> = plan.rules.iter().map(|rule| rule.id.clone()).collect();
+    plan.purposes.retain(|id, _| active.contains(id));
+    if !kept_contracts.is_empty() {
+        compared(plan, kept_contracts);
+    }
+    plan.findings
+        .retain(|finding| rule_selected(&finding.rule, patterns) == RuleMatch::Selected);
 }

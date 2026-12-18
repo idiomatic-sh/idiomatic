@@ -14,7 +14,9 @@ use serde_sarif::sarif::{
     SupressionKind, SupressionStatus, Tool, ToolComponent, Version,
 };
 use tastemaker_core::inbound::use_cases::check::errors::CheckError;
-use tastemaker_core::inbound::use_cases::check::types::{CheckReport, CheckRequest, Fixing};
+use tastemaker_core::inbound::use_cases::check::types::{
+    CheckReport, CheckRequest, Fixing, RuleFilter,
+};
 use tastemaker_values::domain::findings::types::{Finding, Help, Place, Report, Suppression};
 use tastemaker_values::domain::paths::types::RepoPath;
 
@@ -54,6 +56,8 @@ pub(crate) enum CheckSchemaError {
 struct CheckArgumentsSchema<'a> {
     /// Report only the findings at or beneath these paths, relative to the current directory.
     paths: Vec<std::path::PathBuf>,
+    /// Evaluate and report only rules or checks matching these ids or trailing segments.
+    rules: Vec<String>,
     /// Rewrite a stale or missing `tastemaker.lock`, then check.
     fix: bool,
     /// Where the command runs, and how.
@@ -72,9 +76,15 @@ impl TryFrom<CheckArgumentsSchema<'_>> for CheckRequest {
                 .ok_or_else(|| CheckSchemaError::PathNotText(path.clone()))?;
             within.push(RepoPath(text.trim_end_matches('/').into()));
         }
+        let rules = schema
+            .rules
+            .into_iter()
+            .map(|rule| RuleFilter(rule.into()))
+            .collect();
         Ok(Self {
             start: edge.start.clone(),
             within,
+            rules,
             fixing: if schema.fix {
                 Fixing::Fix
             } else {
@@ -93,10 +103,17 @@ impl TryFrom<CheckArgumentsSchema<'_>> for CheckRequest {
 /// `PathNotText` for a path that is not text.
 pub(super) fn request(
     paths: Vec<std::path::PathBuf>,
+    rules: Vec<String>,
     fix: bool,
     edge: &crate::edge::Edge,
 ) -> Result<CheckRequest, CheckSchemaError> {
-    CheckArgumentsSchema { paths, fix, edge }.try_into()
+    CheckArgumentsSchema {
+        paths,
+        rules,
+        fix,
+        edge,
+    }
+    .try_into()
 }
 
 /// The request that proves every definition before the check, as `tm validate` with no filter asks.

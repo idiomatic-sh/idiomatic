@@ -60,6 +60,12 @@ pub enum CheckError {
         /// The path, from the repository's root.
         path: String,
     },
+    /// A `--rule` filter matched no rule or check configured in the workspace.
+    #[error("`{rule}` matched no rule or check in this workspace")]
+    UnknownRule {
+        /// The unmatched `--rule` pattern.
+        rule: String,
+    },
     /// The lock is stale or missing.
     #[error("`{file}` is {state}: run `tm check --fix` to rewrite it")]
     Lock {

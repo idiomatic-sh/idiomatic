@@ -101,6 +101,7 @@ fn runs(world: &mut Behavior) -> Result<(), Failure> {
     world.answer = match check.check(CheckRequest {
         start: MachinePath("/fake".into()),
         within: Vec::new(),
+        rules: Vec::new(),
         fixing: Fixing::Fix,
         writing: if dry {
             tastemaker_values::domain::writing::types::Writing::DryRun
@@ -154,6 +155,7 @@ fn real_check(project: &std::path::Path) -> String {
     match check.check(CheckRequest {
         start: MachinePath(project.display().to_string().into()),
         within: Vec::new(),
+        rules: Vec::new(),
         fixing: Fixing::Fix,
         writing: tastemaker_values::domain::writing::types::Writing::Write,
     }) {
@@ -500,6 +502,7 @@ fn concurrent_builds(world: &mut Behavior) -> Result<(), Failure> {
         let report = check.check(CheckRequest {
             start: root.clone(),
             within: Vec::new(),
+            rules: Vec::new(),
             fixing: Fixing::Fix,
             writing: Writing::Write,
         })?;
@@ -532,6 +535,7 @@ fn persistent_lifecycle(world: &mut Behavior) -> Result<(), Failure> {
     let request = CheckRequest {
         start: MachinePath(project.display().to_string().into()),
         within: Vec::new(),
+        rules: Vec::new(),
         fixing: Fixing::Fix,
         writing: Writing::Write,
     };
@@ -624,6 +628,7 @@ fn portable_cache_lifecycle(world: &mut Behavior) -> Result<(), Failure> {
     let first_request = CheckRequest {
         start: MachinePath(first.display().to_string().into()),
         within: Vec::new(),
+        rules: Vec::new(),
         fixing: Fixing::Fix,
         writing: Writing::Write,
     };
@@ -643,6 +648,7 @@ fn portable_cache_lifecycle(world: &mut Behavior) -> Result<(), Failure> {
     let second_request = CheckRequest {
         start: MachinePath(second.display().to_string().into()),
         within: Vec::new(),
+        rules: Vec::new(),
         fixing: Fixing::Report,
         writing: Writing::Write,
     };
@@ -714,5 +720,91 @@ fn portable_cache_lifecycle(world: &mut Behavior) -> Result<(), Failure> {
     );
 
     world.answer = "portable cache lifecycle holds".into();
+    Ok(())
+}
+
+/// Exercises `--rule` filtering end-to-end against a real consumer and on-disk `check.store`:
+/// cold filtered miss leaves `check.store` unpolluted, unknown rule returns `UnknownRule`, and
+/// warm `check.store` serves filtered queries without invoking analysis.
+#[when("the real consumer checks with rule filters across cold and warm stores")]
+fn rule_filter_lifecycle(world: &mut Behavior) -> Result<(), Failure> {
+    use tastemaker_core::inbound::use_cases::check::types::RuleFilter;
+    use tastemaker_core::outbound::analysis::fixtures::fake::AnalysisFake;
+    use tastemaker_values::domain::writing::types::Writing;
+
+    let project = root(world)?;
+    write(project, "src/bad.txt", "bad\n")?;
+    let start = MachinePath(project.display().to_string().into());
+    let store_path = project.join(".tastemaker_cache/check.store");
+
+    // Cold filtered run by leaf name: reports `a/marker` and must not write `check.store`.
+    let cold_filtered = real_services(project, "proof-behavior")
+        .0
+        .check(CheckRequest {
+            start: start.clone(),
+            within: Vec::new(),
+            rules: vec![RuleFilter("marker".into())],
+            fixing: Fixing::Fix,
+            writing: Writing::Write,
+        })?;
+    assert_eq!(cold_filtered.report.findings.len(), 1);
+    assert_eq!(
+        &*tastemaker_core::inbound::use_cases::check::fixtures::printed_rule(
+            &cold_filtered.report.findings[0]
+        )
+        .0,
+        "a/marker"
+    );
+    assert!(
+        !store_path.exists(),
+        "a cold --rule check must never write check.store"
+    );
+
+    // Unknown rule is refused with `CheckError::UnknownRule`.
+    let unknown = real_services(project, "proof-behavior")
+        .0
+        .check(CheckRequest {
+            start: start.clone(),
+            within: Vec::new(),
+            rules: vec![RuleFilter("nonexistent-rule".into())],
+            fixing: Fixing::Report,
+            writing: Writing::Write,
+        });
+    assert!(
+        matches!(unknown, Err(CheckError::UnknownRule { ref rule }) if rule == "nonexistent-rule"),
+        "unknown --rule must return UnknownRule, got {unknown:?}"
+    );
+
+    // Full check warms `check.store`.
+    let full = real_services(project, "proof-behavior")
+        .0
+        .check(CheckRequest {
+            start: start.clone(),
+            within: Vec::new(),
+            rules: Vec::new(),
+            fixing: Fixing::Report,
+            writing: Writing::Write,
+        })?;
+    assert_eq!(full.report.findings.len(), 1);
+    assert!(store_path.exists(), "a full check persists check.store");
+
+    // Warm `--rule` check hits `check.store` without running analysis.
+    let failing: Arc<dyn tastemaker_core::outbound::analysis::interface::AnalysisPort> =
+        Arc::new(AnalysisFake {
+            fails: true,
+            ..AnalysisFake::default()
+        });
+    let warm_hit = real_services_with_analysis(project, "proof-behavior", failing)
+        .0
+        .check(CheckRequest {
+            start,
+            within: Vec::new(),
+            rules: vec![RuleFilter("a/marker".into())],
+            fixing: Fixing::Report,
+            writing: Writing::Write,
+        })?;
+    assert_eq!(warm_hit.report, cold_filtered.report);
+
+    world.answer = "rule filter lifecycle holds".into();
     Ok(())
 }

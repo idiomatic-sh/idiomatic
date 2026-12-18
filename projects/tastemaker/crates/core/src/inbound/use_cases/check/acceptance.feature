@@ -18,6 +18,14 @@ Feature: check
       And the real consumer copies its cache to a relocated worktree with fresh timestamps
       Then check answers "portable cache lifecycle holds"
 
+    @succeeds
+    Scenario: rule filter runs matched rules without polluting the store and hits warm cache
+      Given a real consumer whose referenced rule has an incorrect case
+      When the referenced rule case is corrected
+      And the real consumer validates
+      And the real consumer checks with rule filters across cold and warm stores
+      Then check answers "rule filter lifecycle holds"
+
   Rule: real package proofs hold the consumer check
 
     @refuses

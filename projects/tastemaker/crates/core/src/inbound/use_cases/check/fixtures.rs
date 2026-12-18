@@ -389,6 +389,7 @@ pub fn request(fixing: Fixing) -> CheckRequest {
     CheckRequest {
         start: MachinePath("/fake".into()),
         within: Vec::new(),
+        rules: Vec::new(),
         fixing,
         writing: tastemaker_values::domain::writing::types::Writing::Write,
     }

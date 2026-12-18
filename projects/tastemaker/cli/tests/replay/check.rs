@@ -316,3 +316,59 @@ fn check_proves_only_what_changed_since_its_last_run() {
         }
     });
 }
+
+#[test]
+fn check_rule_filter_selects_rules_and_rejects_unknown_names() {
+    over_samples("check rule filter", |sample| {
+        let scratch = initialized(sample)?;
+        let project = scratch.path();
+        created(&format!("rule/{RULE}"), sample, project)?;
+        let (path, _, text) = failing_case(&created_rule(project)?)
+            .ok_or("the created rule has no failing scenario")?;
+        ran(&["add", RULE, "--at", "."], project)?;
+        let written = project.join(&path);
+        written
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&written, text))
+            .map_err(|error| format!("{path} cannot be written: {error}"))?;
+        ran(&["validate"], project)?;
+        let full_id = format!("local/{RULE}");
+        for args in [
+            vec!["check", "--format", "json", "--rule", RULE],
+            vec!["check", "--format", "json", "--rule", &full_id],
+            vec![
+                "check", "--format", "json", "--rule", &full_id, "--rule", RULE,
+            ],
+        ] {
+            let (code, stdout, stderr) = ended(&args, project);
+            if code != Some(FOUND) {
+                return Err(format!(
+                    "tm {} exited {code:?}, not {FOUND}:\n{stderr}",
+                    args.join(" ")
+                ));
+            }
+            let report: serde_json::Value = serde_json::from_str(&stdout)
+                .map_err(|error| format!("json parse failed: {error}\n{stdout}"))?;
+            let rules = report["findings"]
+                .as_array()
+                .ok_or("missing findings array")?
+                .iter()
+                .filter_map(|row| row["rule"].as_str())
+                .collect::<Vec<_>>();
+            if rules != [full_id.as_str()] {
+                return Err(format!(
+                    "tm {} reported {rules:?}, not [{full_id}]",
+                    args.join(" ")
+                ));
+            }
+        }
+        let (code, stdout, stderr) = ended(&["check", "--rule", "no-such-rule"], project);
+        if code != Some(2_i32) || !stdout.is_empty() || !stderr.contains("no-such-rule") {
+            return Err(format!(
+                "tm check --rule no-such-rule exited {code:?}, stdout:\n{stdout}\nstderr:\n{stderr}"
+            ));
+        }
+        Ok(())
+    });
+}

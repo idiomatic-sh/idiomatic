@@ -19,7 +19,7 @@ use super::fixtures::{
     use_case, use_case_of,
 };
 use super::interface::CheckUseCase as _;
-use super::types::{CheckRequest, Fixing};
+use super::types::{CheckRequest, Fixing, RuleFilter};
 use super::use_case::CheckUseCaseImpl;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::analysis::fixtures::fake::AnalysisFake;
@@ -99,6 +99,14 @@ enum Scenario {
     PortableCache,
     /// Modifying a package file in a relocated worktree invalidates the copied cache.
     RelocatedPackageEdit,
+    /// `--rule` prunes Ryo rules before analysis and reports only matched rules (exact and leaf).
+    RuleFilterCold,
+    /// `--rule` with an unknown pattern fails with `CheckError::UnknownRule`.
+    UnknownRule,
+    /// A cold or edited `--rule` run never pollutes `check.store`.
+    RuleFilterDoesNotPolluteCache,
+    /// A `--rule` run on a warm `check.store` hits cache without running analysis.
+    RuleFilterWarmCache,
 }
 
 /// What a row changes about the fixture.
@@ -307,6 +315,32 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Scenario::RelocatedPackageEdit,
         expect: Expect::Value(String::new()),
     },
+    Case {
+        name: CaseName("rule_filter_runs_only_matched_rules_and_omits_others"),
+        word: Word::Succeeds,
+        input: || Scenario::RuleFilterCold,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("rule_filter_with_unknown_rule_is_refused"),
+        word: Word::Refuses,
+        input: || Scenario::UnknownRule,
+        expect: Expect::Refusal(|error| {
+            selection(matches!(error, CheckError::UnknownRule { rule } if rule == "no-such-rule"))
+        }),
+    },
+    Case {
+        name: CaseName("rule_filter_cache_miss_does_not_pollute_check_store"),
+        word: Word::Succeeds,
+        input: || Scenario::RuleFilterDoesNotPolluteCache,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("rule_filter_hits_warm_check_store_and_filters_findings"),
+        word: Word::Succeeds,
+        input: || Scenario::RuleFilterWarmCache,
+        expect: Expect::Value(String::new()),
+    },
 ];
 
 /// The lifecycle rows: what a row answers, or nothing for a row of the others.
@@ -316,6 +350,10 @@ fn lifecycle(scenario: Scenario) -> Option<Result<Value, Failure>> {
         Scenario::EditedDuringLint => return Some(edited_during_lint()),
         Scenario::PortableCache => return Some(portable_cache()),
         Scenario::RelocatedPackageEdit => return Some(relocated_package_edit()),
+        Scenario::RuleFilterCold => return Some(rule_filter_cold()),
+        Scenario::UnknownRule => return Some(unknown_rule()),
+        Scenario::RuleFilterDoesNotPolluteCache => return Some(rule_filter_does_not_pollute()),
+        Scenario::RuleFilterWarmCache => return Some(rule_filter_warm_cache()),
         Scenario::ReadsNothing | Scenario::OneEdit | Scenario::FailedKeeps => {}
         Scenario::Placed
         | Scenario::Twice
@@ -806,7 +844,11 @@ fn edited_workspace(scenario: Scenario, files: &RepositoryFake) -> Option<String
         | Scenario::TwoVersionsApart
         | Scenario::TwoVersionsTogether
         | Scenario::PortableCache
-        | Scenario::RelocatedPackageEdit => None,
+        | Scenario::RelocatedPackageEdit
+        | Scenario::RuleFilterCold
+        | Scenario::UnknownRule
+        | Scenario::RuleFilterDoesNotPolluteCache
+        | Scenario::RuleFilterWarmCache => None,
     }
 }
 
@@ -859,7 +901,11 @@ fn expected_rules(scenario: Scenario) -> String {
         | Scenario::TwoVersionsApart
         | Scenario::TwoVersionsTogether
         | Scenario::PortableCache
-        | Scenario::RelocatedPackageEdit => FOUND.to_owned(),
+        | Scenario::RelocatedPackageEdit
+        | Scenario::RuleFilterCold
+        | Scenario::UnknownRule
+        | Scenario::RuleFilterDoesNotPolluteCache
+        | Scenario::RuleFilterWarmCache => FOUND.to_owned(),
     }
 }
 
@@ -1149,6 +1195,334 @@ fn relocated_package_edit() -> Result<Value, Failure> {
     assert!(
         matches!(outcome, Err(CheckError::Analysis(_))),
         "editing a package file must miss check.store and invoke analysis, got {outcome:?}"
+    );
+    Ok(String::new())
+}
+
+/// Recording analysis wrapper that captures the rule ids passed to every non-hosted `lint` call.
+struct RecordingAnalysis {
+    engine: AnalysisFake,
+    seen: Arc<std::sync::Mutex<Vec<Vec<String>>>>,
+}
+
+impl AnalysisPort for RecordingAnalysis {
+    fn lint(&self, request: AnalysisRequest) -> Result<AnalysisReport, AnalysisError> {
+        if matches!(
+            request.hosted,
+            crate::outbound::analysis::types::Hosted::Nothing
+        ) {
+            let ids = request
+                .rules
+                .iter()
+                .map(|rule| rule.id.0.to_string())
+                .collect::<Vec<_>>();
+            self.seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(ids);
+        }
+        self.engine.lint(request)
+    }
+
+    fn validate(&self, query: &QueryText) -> Result<QueryVerdict, AnalysisError> {
+        self.engine.validate(query)
+    }
+
+    fn relations(&self) -> Result<CatalogEntries, AnalysisError> {
+        self.engine.relations()
+    }
+
+    fn relation(&self, name: &CatalogName) -> Result<RelationAnswer, AnalysisError> {
+        self.engine.relation(name)
+    }
+
+    fn operators(&self) -> Result<CatalogEntries, AnalysisError> {
+        self.engine.operators()
+    }
+
+    fn operator(&self, name: &CatalogName) -> Result<OperatorAnswer, AnalysisError> {
+        self.engine.operator(name)
+    }
+
+    fn grammar(&self) -> Result<Grammar, AnalysisError> {
+        self.engine.grammar()
+    }
+}
+
+/// A second rule alongside `p/marker` so `--rule` pruning can be observed directly in `AnalysisRequest`.
+const SECOND_RULE: &str = r#"description = "A second marker comment is reported."
+why = "A test needs a second rule to prove filtering drops unmatched rules."
+query = '''
+let found = select * from "comment" where text = " MARKER_TWO";
+emit found subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "a second marker"
+help = "Remove the second marker."
+
+[[scenarios]]
+id = "second-in-a-comment"
+scenario = "A second marker comment is reported."
+given.include = ["**"]
+given.files."src/a/errors.txt" = "MARKER_TWO\n"
+then.findings = [{ path = "src/a/errors.txt", line = 1 }]
+
+[[scenarios]]
+id = "second-outside-the-included-files"
+scenario = "A second marker outside included files is not reported."
+given.include = ["docs/**"]
+given.files."src/a/errors.txt" = "MARKER_TWO\n"
+given.files."docs/notes.txt" = "notes\n"
+"#;
+
+/// Workspace applying both `p/marker` and `p/second` plus the `p/part` spec.
+const TWO_RULES_WORKSPACE: &str = r#"workspace = { name = "w", dependencies = [{ package = "p", path = "p" }] }
+closed = false
+rules = [
+  { rule = "p/marker", include = ["**"] },
+  { rule = "p/second", include = ["**"] },
+]
+specs = [{ spec = "p/part", include = ["src/{domain}"] }]
+"#;
+
+/// Package holding both `p/marker` and `p/second`.
+fn two_rules_package() -> PackagesFake {
+    PackagesFake::of(
+        "p",
+        &[
+            ("package.toml", super::fixtures::PACKAGE),
+            ("rules/marker/0.1.0/rule.toml", super::fixtures::RULE),
+            ("rules/second/0.1.0/rule.toml", SECOND_RULE),
+            ("specs/part/0.1.0/spec.toml", super::fixtures::SPEC),
+            (
+                "specs/part/0.1.0/templates/errors/template.toml",
+                super::fixtures::TEMPLATE,
+            ),
+        ],
+    )
+}
+
+/// Repository for the two-rule workspace.
+fn two_rules_repository() -> RepositoryFake {
+    RepositoryFake::of(&[
+        ("tastemaker.toml", TWO_RULES_WORKSPACE),
+        ("src/a/errors.txt", "MARKER\nSECOND\nerrors\n"),
+        ("src/a/stray.txt", "stray\n"),
+        ("src/b/notes.txt", "b\n"),
+    ])
+}
+
+/// Sorted printed rule ids from `report.findings`.
+fn finding_rules(report: &tastemaker_values::domain::findings::types::Report) -> Vec<String> {
+    let mut rules = report
+        .findings
+        .iter()
+        .map(|finding| {
+            tastemaker_values::domain::findings::service::printed(&finding.rule)
+                .0
+                .to_string()
+        })
+        .collect::<Vec<_>>();
+    rules.sort();
+    rules
+}
+
+/// Builds a `CheckRequest` narrowed to `rules`.
+fn request_for_rules(fixing: Fixing, rules: &[&str]) -> CheckRequest {
+    CheckRequest {
+        rules: rules
+            .iter()
+            .map(|rule| RuleFilter((*rule).into()))
+            .collect(),
+        ..request(fixing)
+    }
+}
+
+/// `--rule` prunes Ryo rules before analysis, supports exact full IDs, leaf names, repeatable flags,
+/// non-Ryo structural checks, and rejects partial non-segment suffixes.
+fn rule_filter_cold() -> Result<Value, Failure> {
+    let store = StoreFake::default();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut fake = AnalysisFake::default();
+    fake.invalid.push("MARKER".into());
+    drop(fake.rows.insert(
+        "\" MARKER\"".into(),
+        vec![("src/a/errors.txt".into(), "0..6".into())],
+    ));
+    drop(fake.rows.insert(
+        "\" MARKER_TWO\"".into(),
+        vec![("src/a/errors.txt".into(), "7..17".into())],
+    ));
+    let recording = RecordingAnalysis {
+        engine: fake,
+        seen: Arc::clone(&seen),
+    };
+    let check = use_case_of(
+        two_rules_package,
+        two_rules_repository,
+        two_rules_repository(),
+        recording,
+        &store,
+    )?;
+
+    // Exact full ID: passes only `p/marker` (+ comments), never `p/second`.
+    let by_full = check.check(request_for_rules(Fixing::Fix, &["p/marker"]))?;
+    assert_eq!(finding_rules(&by_full.report), vec!["p/marker"]);
+    let passed = seen
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(passed.len(), 1);
+    assert!(passed[0].iter().any(|id| id == "p/marker"));
+    assert!(!passed[0].iter().any(|id| id == "p/second"));
+
+    // Leaf name: `second` matches `p/second` and omits `p/marker` and structural checks.
+    seen.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+    let by_leaf = check.check(request_for_rules(Fixing::Report, &["second"]))?;
+    assert_eq!(finding_rules(&by_leaf.report), vec!["p/second"]);
+    let passed = seen
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(passed.len(), 1);
+    assert!(passed[0].iter().any(|id| id == "p/second"));
+    assert!(!passed[0].iter().any(|id| id == "p/marker"));
+
+    // Repeatable `--rule` combining a Ryo rule and a structural count check.
+    let combined = check.check(request_for_rules(
+        Fixing::Report,
+        &["marker", "errors#count"],
+    ))?;
+    assert_eq!(
+        finding_rules(&combined.report),
+        vec!["p/marker", "p/part/errors#count"]
+    );
+
+    // Non-Ryo `#closed` check skips primary `lint()` altogether.
+    seen.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+    let closed = check.check(request_for_rules(Fixing::Report, &["part#closed"]))?;
+    assert_eq!(
+        finding_rules(&closed.report),
+        vec!["p/part#closed", "p/part#closed"]
+    );
+    assert!(
+        seen.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty(),
+        "filtering to `#closed` must skip primary Ryo lint"
+    );
+
+    // Partial non-segment suffix must not match (`arker` != `p/marker`).
+    let partial = check.check(request_for_rules(Fixing::Report, &["arker"]));
+    assert!(
+        matches!(partial, Err(CheckError::UnknownRule { ref rule }) if rule == "arker"),
+        "partial non-segment suffix must fail with UnknownRule, got {partial:?}"
+    );
+    // One valid rule plus one typo must fail naming the typo.
+    let mixed = check.check(request_for_rules(Fixing::Report, &["marker", "typo-rule"]));
+    assert!(
+        matches!(mixed, Err(CheckError::UnknownRule { ref rule }) if rule == "typo-rule"),
+        "mixed valid+typo must fail naming the typo, got {mixed:?}"
+    );
+    Ok(String::new())
+}
+
+/// `--rule` naming a rule not configured in the workspace returns `CheckError::UnknownRule`.
+fn unknown_rule() -> Result<Value, Failure> {
+    let store = StoreFake::default();
+    let check = use_case(repository(), analysis(), &store)?;
+    let _refused = check.check(request_for_rules(Fixing::Fix, &["no-such-rule"]))?;
+    Ok("an unknown rule unexpectedly succeeded".to_owned())
+}
+
+/// Cold or edited `--rule` checks must never write partial findings to `check.store`.
+fn rule_filter_does_not_pollute() -> Result<Value, Failure> {
+    let store = StoreFake::default();
+    let files = repository();
+    let check = use_case(files.clone(), analysis(), &store)?;
+
+    // Cold filtered run: must not save into `check.store`.
+    let filtered = check.check(request_for_rules(Fixing::Fix, &["marker"]))?;
+    assert_eq!(finding_rules(&filtered.report), vec!["p/marker"]);
+    assert_eq!(
+        kept(&store),
+        0,
+        "a filtered cold run must never persist partial findings into check.store"
+    );
+
+    // Subsequent full check still reports all findings and persists the complete snapshot.
+    let full = check.check(request(Fixing::Report))?;
+    assert_eq!(finding_rules(&full.report).join(" "), FOUND);
+    assert_eq!(kept(&store), 1);
+
+    // Editing a file and running a filtered check must still not overwrite `check.store`.
+    if let Ok(mut texts) = files.files.lock() {
+        drop(texts.insert(
+            tastemaker_values::domain::paths::types::RepoPath("src/a/errors.txt".into()),
+            tastemaker_values::domain::files::types::FileText("MARKER\nerrors\n// edit\n".into()),
+        ));
+    }
+    let edited_filtered = check.check(request_for_rules(Fixing::Report, &["marker"]))?;
+    assert_eq!(finding_rules(&edited_filtered.report), vec!["p/marker"]);
+    assert_eq!(
+        kept(&store),
+        1,
+        "a filtered cache-miss after edit must not overwrite check.store"
+    );
+
+    // Full check after the filtered miss still sees all findings for the edited tree.
+    let after_full = check.check(request(Fixing::Report))?;
+    assert_eq!(finding_rules(&after_full.report).join(" "), FOUND);
+    assert_eq!(kept(&store), 2);
+    Ok(String::new())
+}
+
+/// Warm `check.store` answers `--rule` queries directly from cache without running analysis,
+/// filters both findings and suppressions, and still rejects unknown rules.
+fn rule_filter_warm_cache() -> Result<Value, Failure> {
+    let store = StoreFake::default();
+    let files = repository();
+    let warm = use_case(files.clone(), analysis(), &store)?;
+    let _seeded = warm.check(request(Fixing::Fix))?;
+    assert_eq!(kept(&store), 1);
+
+    let failing = AnalysisFake {
+        fails: true,
+        ..AnalysisFake::default()
+    };
+    let cached = use_case(files.clone(), failing, &store)?;
+
+    // Exact full ID, leaf name, structural check, and repeatable flags all hit warm cache.
+    for (filters, expected) in [
+        (&["p/marker"][..], &["p/marker"][..]),
+        (&["marker"], &["p/marker"]),
+        (&["part#closed"], &["p/part#closed", "p/part#closed"]),
+        (&["errors#count"], &["p/part/errors#count"]),
+        (
+            &["marker", "errors#count"],
+            &["p/marker", "p/part/errors#count"],
+        ),
+    ] {
+        let cold_store = StoreFake::default();
+        let cold = use_case(files.clone(), analysis(), &cold_store)?
+            .check(request_for_rules(Fixing::Report, filters))?;
+        let hit = cached.check(request_for_rules(Fixing::Report, filters))?;
+        assert_eq!(hit.report, cold.report);
+        assert_eq!(finding_rules(&hit.report), expected);
+        assert!(hit.report.sourced.is_empty());
+    }
+
+    // Unknown rule against warm cache must still return `CheckError::UnknownRule` without linting.
+    let unknown = cached.check(request_for_rules(Fixing::Report, &["no-such-rule"]));
+    assert!(
+        matches!(unknown, Err(CheckError::UnknownRule { ref rule }) if rule == "no-such-rule"),
+        "unknown rule on warm cache must return UnknownRule, got {unknown:?}"
     );
     Ok(String::new())
 }
