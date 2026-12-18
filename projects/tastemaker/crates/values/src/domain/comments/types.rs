@@ -80,15 +80,6 @@ pub struct SourceLines {
     pub passed: Vec<ByteSpan>,
 }
 
-/// What remains after a recognized ignore marker, before syntax validation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IgnoreMarker<'a> {
-    /// The bracketed rule and its reason.
-    Bracketed(CommentText<'a>),
-    /// The original dash-separated rule and reason.
-    Legacy(CommentText<'a>),
-}
-
 /// What follows a line comment's marker.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CommentBody(pub Box<str>);

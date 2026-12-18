@@ -70,8 +70,9 @@ const UNUSED: Outcome = Outcome {
 };
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    // Covered::File
     Case {
-        name: CaseName("a_bracketed_rule_can_cover_the_whole_file"),
+        name: CaseName("an_ignore_above_all_code_covers_a_finding_about_the_whole_file"),
         word: Word::Succeeds,
         input: || {
             (
@@ -86,83 +87,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         }),
     },
     Case {
-        name: CaseName("a_bracketed_trailing_rule_covers_just_its_line"),
-        word: Word::Succeeds,
-        input: || ("a = 1\nb = 2 # tastemaker-ignore[p/r]: generated\n", 2),
-        expect: Expect::Value(Outcome {
-            reach: Some(lines_of(2, 2)),
-            ..SUPPRESSED
-        }),
-    },
-    Case {
-        name: CaseName("a_bracketed_rule_above_code_covers_its_body"),
-        word: Word::Succeeds,
-        input: || {
-            (
-                "a = 1\n# tastemaker-ignore[p/r]: generated\n[t]\n  x = 1\nb = 2\n",
-                4,
-            )
-        },
-        expect: Expect::Value(Outcome {
-            reach: Some(lines_of(3, 4)),
-            ..SUPPRESSED
-        }),
-    },
-    Case {
-        name: CaseName("a_bracketed_rule_does_not_cover_the_next_item"),
-        word: Word::Succeeds,
-        input: || {
-            (
-                "a = 1\n# tastemaker-ignore[p/r]: generated\nb = 2\nc = 3\n",
-                4,
-            )
-        },
-        expect: Expect::Value(Outcome {
-            reach: Some(lines_of(3, 3)),
-            ..UNUSED
-        }),
-    },
-    Case {
-        name: CaseName("every_malformed_directive_reports_its_own_problem_and_keeps_the_finding"),
-        word: Word::Succeeds,
-        input: || {
-            (
-                concat!(
-                    "# tastemaker-ignore[p/r]:  \t\r\n",
-                    "# tastemaker-ignore[q/z]: generated\n",
-                    "# tastemaker-ignore[]: generated\n",
-                    "# tastemaker-ignore\n",
-                    "# tastemaker-ignore p/r]: generated\n",
-                    "# tastemaker-ignore[p/r: generated\n",
-                    "# tastemaker-ignore[p/r] generated\n",
-                    "# tastemaker-ignore[r]: generated\n",
-                    "key = 1\n",
-                ),
-                9,
-            )
-        },
-        expect: Expect::Value(Outcome {
-            problems: 8,
-            ..UNUSED
-        }),
-    },
-    // Covered::File
-    Case {
-        name: CaseName("an_ignore_above_all_code_covers_a_finding_about_the_whole_file"),
-        word: Word::Succeeds,
-        input: || ("# ignore: p/r - the file is generated\nkey = 1\n", 0),
-        expect: Expect::Value(Outcome {
-            reach: Some(Covered::File),
-            reason: Some(Cow::Borrowed("the file is generated")),
-            ..SUPPRESSED
-        }),
-    },
-    Case {
         name: CaseName("an_ignore_above_all_code_covers_a_finding_on_any_line"),
         word: Word::Succeeds,
         input: || {
             (
-                "\n# ignore: p/r - the file is generated\n\nkey = 1\nother = 2\n",
+                "\n# tastemaker-ignore[p/r]: the file is generated\n\nkey = 1\nother = 2\n",
                 5,
             )
         },
@@ -176,17 +105,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_ignore_at_the_end_of_a_line_covers_that_line"),
         word: Word::Succeeds,
-        input: || ("key = 1\nother = 2 # ignore: p/r - a legacy key\n", 2),
+        input: || ("a = 1\nb = 2 # tastemaker-ignore[p/r]: generated\n", 2),
         expect: Expect::Value(Outcome {
             reach: Some(lines_of(2, 2)),
-            reason: Some(Cow::Borrowed("a legacy key")),
             ..SUPPRESSED
         }),
     },
     Case {
         name: CaseName("an_ignore_at_the_end_of_a_line_leaves_another_line_and_is_unused"),
         word: Word::Succeeds,
-        input: || ("key = 1\nother = 2 # ignore: p/r - a legacy key\n", 1),
+        input: || ("a = 1\nb = 2 # tastemaker-ignore[p/r]: generated\n", 1),
         expect: Expect::Value(Outcome {
             reach: Some(lines_of(2, 2)),
             ..UNUSED
@@ -198,13 +126,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || {
             (
-                "a = 1\n# ignore: p/r - a legacy table\n[t]\n  x = 1\nb = 2\n",
+                "a = 1\n# tastemaker-ignore[p/r]: generated\n[t]\n  x = 1\nb = 2\n",
                 4,
             )
         },
         expect: Expect::Value(Outcome {
             reach: Some(lines_of(3, 4)),
-            reason: Some(Cow::Borrowed("a legacy table")),
             ..SUPPRESSED
         }),
     },
@@ -213,7 +140,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || {
             (
-                "a = 1\n# ignore: p/r - a legacy table\n# a note\nb = 2\n",
+                "a = 1\n# tastemaker-ignore[p/r]: generated\n# a note\nb = 2\n",
                 3,
             )
         },
@@ -227,7 +154,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || {
             (
-                "a = 1\n# ignore: p/r - a legacy table\n[t]\n  x = 1\nb = 2\n",
+                "a = 1\n# tastemaker-ignore[p/r]: generated\n[t]\n  x = 1\nb = 2\n",
                 5,
             )
         },
@@ -241,20 +168,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || {
             (
-                "a = 1\n# ignore: p/r - a legacy list\nb = [\n  1,\n]\nc = 2\n",
+                "a = 1\n# tastemaker-ignore[p/r]: generated\nb = [\n  1,\n]\nc = 2\n",
                 5,
             )
         },
         expect: Expect::Value(Outcome {
             reach: Some(lines_of(3, 5)),
-            reason: Some(Cow::Borrowed("a legacy list")),
             ..SUPPRESSED
         }),
     },
     Case {
         name: CaseName("an_ignore_on_its_own_line_leaves_a_finding_about_the_whole_file"),
         word: Word::Succeeds,
-        input: || ("a = 1\n# ignore: p/r - a legacy key\nb = 2\n", 0),
+        input: || ("a = 1\n# tastemaker-ignore[p/r]: generated\nb = 2\n", 0),
         expect: Expect::Value(Outcome {
             reach: Some(lines_of(3, 3)),
             ..UNUSED
@@ -264,42 +190,60 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_ignore_with_no_code_after_it_covers_nothing"),
         word: Word::Succeeds,
-        input: || ("a = 1\n# ignore: p/r - nothing follows\n\n", 1),
+        input: || ("a = 1\n# tastemaker-ignore[p/r]: nothing follows\n\n", 1),
         expect: Expect::Value(Outcome {
             reach: Some(Covered::Nothing),
             ..UNUSED
         }),
     },
-    // Written::NoRule, Written::NoReason, and a Written::Ignore of a rule not loaded
+    // Written::Malformed, Written::NoRule, Written::NoReason, and unknown rules
     Case {
-        name: CaseName("an_ignore_naming_no_rule_is_a_problem_and_suppresses_nothing"),
+        name: CaseName("every_malformed_directive_reports_its_own_problem_and_keeps_the_finding"),
         word: Word::Succeeds,
-        input: || ("# ignore: - a reason\nkey = 1\n", 2),
-        expect: Expect::Value(UNUSED),
-    },
-    Case {
-        name: CaseName("an_ignore_with_no_reason_is_a_problem_and_suppresses_nothing"),
-        word: Word::Succeeds,
-        input: || ("# ignore: p/r\nkey = 1\n", 2),
-        expect: Expect::Value(UNUSED),
-    },
-    Case {
-        name: CaseName("an_ignore_of_a_rule_not_loaded_is_a_problem_and_suppresses_nothing"),
-        word: Word::Succeeds,
-        input: || ("# ignore: q/z - a reason\nkey = 1\n", 2),
-        expect: Expect::Value(UNUSED),
-    },
-    Case {
-        name: CaseName("a_dash_inside_a_rule_id_is_not_the_separator"),
-        word: Word::Succeeds,
-        input: || ("# ignore: p/r-x - a reason\nkey = 1\n", 2),
-        expect: Expect::Value(UNUSED),
+        input: || {
+            (
+                concat!(
+                    "# tastemaker-ignore[p/r]:  \t\r\n",
+                    "# tastemaker-ignore[q/z]: generated\n",
+                    "# tastemaker-ignore[p/r-x]: generated\n",
+                    "# tastemaker-ignore[]: generated\n",
+                    "# tastemaker-ignore[   ]: generated\n",
+                    "# tastemaker-ignore\n",
+                    "# tastemaker-ignore p/r]: generated\n",
+                    "# tastemaker-ignore[p/r: generated\n",
+                    "# tastemaker-ignore[p/r] generated\n",
+                    "# tastemaker-ignore[p/r] : generated\n",
+                    "# tastemaker-ignore[r]: generated\n",
+                    "# tastemaker-ignore[[p/r]: generated\n",
+                    "# tastemaker-ignore[p /r]: generated\n",
+                    "# tastemaker-ignore[p/]: generated\n",
+                    "key = 1\n",
+                ),
+                15,
+            )
+        },
+        expect: Expect::Value(Outcome {
+            problems: 14,
+            ..UNUSED
+        }),
     },
     // No Written at all
     Case {
         name: CaseName("a_comment_that_is_not_an_ignore_is_not_read_as_one"),
         word: Word::Refuses,
-        input: || ("# ignored: p/r - not the marker\nkey = 1\n", 2),
+        input: || ("# tastemaker-ignored[p/r]: not the marker\nkey = 1\n", 2),
+        expect: Expect::error(Refusal::NotAnIgnore),
+    },
+    Case {
+        name: CaseName("a_legacy_ignore_prefix_at_top_is_not_read_as_a_directive"),
+        word: Word::Refuses,
+        input: || ("# ignore: p/r - legacy syntax\nkey = 1\n", 2),
+        expect: Expect::error(Refusal::NotAnIgnore),
+    },
+    Case {
+        name: CaseName("a_legacy_ignore_prefix_trailing_code_is_not_read_as_a_directive"),
+        word: Word::Refuses,
+        input: || ("key = 1\nother = 2 # ignore: p/r - legacy syntax\n", 2),
         expect: Expect::error(Refusal::NotAnIgnore),
     },
 ];

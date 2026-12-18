@@ -1,10 +1,10 @@
 //! The `comments` service: free functions named by verb that read a file's comments, as the shared `comment` relation
 //! gives them, and its lines as its comments leave them, with no IO and no ports.
 
-use super::constants::{DELETE_MARKER, LEGACY_MARKER, MARKER};
+use super::constants::{DELETE_MARKER, MARKER};
 use super::types::{
-    ByteSpan, Comment, CommentBody, CommentKind, CommentText, Commentary, Documentation,
-    IgnoreMarker, LineCode, LineIndex, Passing, SourceLines,
+    ByteSpan, Comment, CommentBody, CommentKind, CommentText, Commentary, Documentation, LineCode,
+    LineIndex, Passing, SourceLines,
 };
 use crate::domain::findings::types::{ByteOffset, SourceText};
 use crate::domain::findings::types::{Column, Line, Region};
@@ -28,12 +28,8 @@ pub fn deletion(body: CommentText<'_>) -> Option<CommentText<'_>> {
 
 /// Match the first word only. Retain malformed directives so the ignore reader can report them.
 #[must_use]
-pub fn ignore_marker(body: &CommentBody) -> Option<IgnoreMarker<'_>> {
-    let text = body.trim_start();
-    if let Some(rest) = text.strip_prefix(LEGACY_MARKER) {
-        return Some(IgnoreMarker::Legacy(CommentText(rest)));
-    }
-    let rest = text.strip_prefix(MARKER)?;
+pub fn ignore_marker(body: &CommentBody) -> Option<CommentText<'_>> {
+    let rest = body.trim_start().strip_prefix(MARKER)?;
     if rest
         .chars()
         .next()
@@ -41,7 +37,7 @@ pub fn ignore_marker(body: &CommentBody) -> Option<IgnoreMarker<'_>> {
     {
         return None;
     }
-    Some(IgnoreMarker::Bracketed(CommentText(rest)))
+    Some(CommentText(rest))
 }
 
 /// A comment as the shared `comment` relation gives it, its content without its delimiters at `span`: a comment of one
