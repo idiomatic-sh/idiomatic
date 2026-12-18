@@ -1,19 +1,17 @@
 // ignore: idiomatic.arch/file-length - the adapter spec places one schemas.rs for an adapter's wire forms: the store's tables are one postcard format, each table's writing beside its reading and every row naming the one strings table, so a column changes in both directions at once, and no other role could take half of it.
 //! The tables of `check`'s store, written with postcard: flat rows of integers, each text stored once in `strings`
-//! and named by its number. `tools` holds each tool's run, `rules` the rules a run said it evaluated, `inputs` what
-//! each pathspec of a tool's inputs came to, `violations` what it reported, `measurements` what a perf tool measured,
-//! and `files` the stamp of each file the judgement rests on. The build is kept once. A store that does not decode,
-//! or one whose rows name a text it does not hold, is a cold miss.
+//! and named by its number. `tools` holds each tool's run (including exact failure details and captured output on
+//! failed runs), `test_failures` the failing test cases of `JUnit` runs, `rules` the rules a run said it evaluated,
+//! `inputs` what each pathspec of a tool's inputs came to, `violations` what it reported, `measurements` what a perf
+//! tool measured, and `files` the stamp of each file the judgement rests on. The build is kept once. A store that
+//! does not decode, has trailing bytes, or whose rows name a text or scan it does not hold, is a cold miss.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::constants::{
-    COMPLETED, DETACHED, EXITED, RETAINED, SIGNALLED, TESTS_FAILED, TIMED_OUT, UNREADABLE,
-    UNSTARTABLE,
-};
+use super::constants::DETACHED;
 use super::errors::CheckStorePostcardError;
 use crate::outbound::check_store::types::{Build, KeptReport, Stored};
 use asymptote_values::domain::judgement::types::{
@@ -34,6 +32,210 @@ use asymptote_values::domain::violations::types::{
     Place, RepoPath, RuleId, Suppression, ToolId, Violation,
 };
 
+/// One failing or erroring test case, bound to its owning scan index in `tools`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct TestFailureRowSchema {
+    /// Position of the owning failed scan in `tools`.
+    scan: usize,
+    /// Classname attribute, empty when absent.
+    classname: String,
+    /// Test case name.
+    name: String,
+    /// Optional source file.
+    file: Option<String>,
+    /// Optional one-based line number.
+    line: Option<u32>,
+    /// True when the test case was an `<error>`, false for `<failure>`.
+    is_error: bool,
+    /// Failure message, empty when absent.
+    message: String,
+    /// Bounded failure body tail, empty when absent.
+    detail: String,
+}
+
+impl From<(usize, &TestFailure)> for TestFailureRowSchema {
+    fn from((scan, failure): (usize, &TestFailure)) -> Self {
+        let (file, line) = match &failure.location {
+            TestLocation::Unknown => (None, None),
+            TestLocation::File(path) => (Some(path.0.to_string()), None),
+            TestLocation::Line(path, number) => (Some(path.0.to_string()), Some(number.0)),
+        };
+        Self {
+            scan,
+            classname: failure.classname.0.to_string(),
+            name: failure.name.0.to_string(),
+            file,
+            line,
+            is_error: matches!(failure.outcome, TestOutcome::Error),
+            message: failure.message.0.to_string(),
+            detail: failure.detail.0.to_string(),
+        }
+    }
+}
+
+impl From<TestFailureRowSchema> for TestFailure {
+    fn from(schema: TestFailureRowSchema) -> Self {
+        let location = match (schema.file, schema.line) {
+            (Some(file), Some(line)) => TestLocation::Line(RepoPath(file.into()), LineNumber(line)),
+            (Some(file), None) => TestLocation::File(RepoPath(file.into())),
+            (None, _) => TestLocation::Unknown,
+        };
+        Self {
+            classname: TestClass(schema.classname.into()),
+            name: TestName(schema.name.into()),
+            location,
+            outcome: if schema.is_error {
+                TestOutcome::Error
+            } else {
+                TestOutcome::Failure
+            },
+            message: MessageText(schema.message.into()),
+            detail: Tail(schema.detail.into()),
+        }
+    }
+}
+
+/// Exact failure details of a tool run.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+enum FailureSchema {
+    /// A non-verdict exit, with its concise display tail.
+    Exited {
+        /// Native process exit status.
+        code: i32,
+        /// The bounded display tail, separately from full output.
+        stderr: String,
+    },
+    /// A signal ended the process.
+    Signalled {
+        /// The bounded display tail.
+        stderr: String,
+    },
+    /// The configured deadline expired.
+    TimedOut {
+        /// Deadline in seconds.
+        after: u64,
+    },
+    /// Starting the process failed.
+    Unstartable {
+        /// Exact launch error.
+        problem: String,
+    },
+    /// A successful process output could not be decoded.
+    Unreadable {
+        /// Exact decoder error.
+        problem: String,
+        /// Bounded display tail.
+        stderr: String,
+    },
+    /// A `JUnit` report contained failing or erroring test cases (carried in `StoreSchema::test_failures`).
+    TestsFailed,
+}
+
+impl From<&Failure> for FailureSchema {
+    fn from(failure: &Failure) -> Self {
+        match failure {
+            Failure::Exited { code, stderr } => Self::Exited {
+                code: code.0,
+                stderr: stderr.0.to_string(),
+            },
+            Failure::Signalled { stderr } => Self::Signalled {
+                stderr: stderr.0.to_string(),
+            },
+            Failure::TimedOut { after } => Self::TimedOut { after: after.0 },
+            Failure::Unstartable(problem) => Self::Unstartable {
+                problem: problem.0.to_string(),
+            },
+            Failure::Unreadable { problem, stderr } => Self::Unreadable {
+                problem: problem.0.to_string(),
+                stderr: stderr.0.to_string(),
+            },
+            Failure::TestsFailed { .. } => Self::TestsFailed,
+        }
+    }
+}
+
+/// Captured process streams of a failed scan, distinct from no capture.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+enum OutputSchema {
+    /// No process streams were captured.
+    Unavailable,
+    /// Both complete observed streams, including genuinely empty ones.
+    Captured {
+        /// Complete standard output.
+        stdout: String,
+        /// Complete standard error.
+        stderr: String,
+        /// Execution fingerprint, absent only when inputs could not be stamped.
+        inputs_digest: Option<String>,
+    },
+}
+
+impl From<&FailureOutput> for OutputSchema {
+    fn from(output: &FailureOutput) -> Self {
+        match output {
+            FailureOutput::Unavailable => Self::Unavailable,
+            FailureOutput::Captured {
+                stdout,
+                stderr,
+                inputs,
+            } => Self::Captured {
+                stdout: stdout.0.to_string(),
+                stderr: stderr.0.to_string(),
+                inputs_digest: match inputs {
+                    Stamped::Digested(digest) => Some(digest.0.to_string()),
+                    Stamped::Unstamped => None,
+                },
+            },
+        }
+    }
+}
+
+impl From<OutputSchema> for FailureOutput {
+    fn from(output: OutputSchema) -> Self {
+        match output {
+            OutputSchema::Unavailable => Self::Unavailable,
+            OutputSchema::Captured {
+                stdout,
+                stderr,
+                inputs_digest,
+            } => Self::Captured {
+                stdout: DiagnosticText(stdout.into()),
+                stderr: DiagnosticText(stderr.into()),
+                inputs: inputs_digest.map_or(Stamped::Unstamped, |digest| {
+                    Stamped::Digested(Digest(digest.into()))
+                }),
+            },
+        }
+    }
+}
+
+/// Whether a kept run belongs to the check that kept the store or an earlier one.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+enum KeepingSchema {
+    /// Ran in the check that kept the store.
+    Current,
+    /// Completed in an earlier check and retained for reuse.
+    Retained,
+}
+
+impl From<Keeping> for KeepingSchema {
+    fn from(keeping: Keeping) -> Self {
+        match keeping {
+            Keeping::Current => Self::Current,
+            Keeping::Retained => Self::Retained,
+        }
+    }
+}
+
+impl From<KeepingSchema> for Keeping {
+    fn from(keeping: KeepingSchema) -> Self {
+        match keeping {
+            KeepingSchema::Current => Self::Current,
+            KeepingSchema::Retained => Self::Retained,
+        }
+    }
+}
+
 /// One tool's run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct ToolRowSchema {
@@ -41,10 +243,12 @@ pub(super) struct ToolRowSchema {
     tool_id: u32,
     /// The stamp of its inputs; none when they could not be listed.
     inputs_digest: Option<u32>,
-    /// How it ended: `completed`, `retained` (completed by an earlier check), or how it failed.
-    outcome: u32,
-    /// Its exit code, when it exited with one that is no verdict.
-    exit_code: Option<i32>,
+    /// Whether this check ran the tool or retained an earlier completed run.
+    keeping: KeepingSchema,
+    /// Exact failure details; none when the run completed.
+    failure: Option<FailureSchema>,
+    /// Captured process streams on failed runs; `Unavailable` on completed runs or uncaptured failures.
+    output: OutputSchema,
 }
 
 /// A rule a tool's run said it evaluated.
@@ -122,7 +326,7 @@ pub(super) struct FileRowSchema {
     modified: u64,
 }
 
-/// The store: the build and what is kept once, then each table.
+/// The store: the build and what is kept once, then each flat table.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct StoreSchema {
     /// The build that wrote it: another build's store opens empty.
@@ -135,6 +339,8 @@ pub(super) struct StoreSchema {
     strings: Vec<String>,
     /// The tools' runs.
     tools: Vec<ToolRowSchema>,
+    /// Failing or erroring test cases of `TestsFailed` runs, each bound to its index in `tools`.
+    test_failures: Vec<TestFailureRowSchema>,
     /// The rules they said they evaluated.
     rules: Vec<RuleRowSchema>,
     /// What each tool's pathspecs came to.
@@ -172,32 +378,36 @@ fn nanoseconds(moment: Moment) -> u64 {
     u64::try_from(moment.0).unwrap_or(u64::MAX)
 }
 
-/// The outcome word and exit code of a run.
-const fn outcome(status: &Status, keeping: Keeping) -> (&'static str, Option<i32>) {
-    match (status, keeping) {
-        (Status::Completed, Keeping::Current) => (COMPLETED, None),
-        (Status::Completed, Keeping::Retained) => (RETAINED, None),
-        (Status::Failed(Failure::Exited { code, .. }), _) => (EXITED, Some(code.0)),
-        (Status::Failed(Failure::Signalled { .. }), _) => (SIGNALLED, None),
-        (Status::Failed(Failure::TimedOut { .. }), _) => (TIMED_OUT, None),
-        (Status::Failed(Failure::Unstartable(_)), _) => (UNSTARTABLE, None),
-        (Status::Failed(Failure::Unreadable { .. }), _) => (UNREADABLE, None),
-        (Status::Failed(Failure::TestsFailed { .. }), _) => (TESTS_FAILED, None),
-    }
-}
-
 /// Adds the rows of one scan to `store`.
-fn add_scan(store: &mut StoreSchema, strings: &mut StringsSchema, scan: &Scanned) {
+fn add_scan(
+    store: &mut StoreSchema,
+    strings: &mut StringsSchema,
+    scan_index: usize,
+    scan: &Scanned,
+) {
     let tool_id = id(strings, &scan.run.tool.0);
-    let (ended, exit_code) = outcome(&scan.run.status, scan.keeping);
+    let (failure, output) = match &scan.run.status {
+        Status::Completed => (None, OutputSchema::Unavailable),
+        Status::Failed(failure) => {
+            if let Failure::TestsFailed { failures } = failure {
+                for item in failures {
+                    store
+                        .test_failures
+                        .push(TestFailureRowSchema::from((scan_index, item)));
+                }
+            }
+            (Some(failure.into()), (&scan.failure_output).into())
+        }
+    };
     store.tools.push(ToolRowSchema {
         tool_id,
         inputs_digest: match &scan.stamp {
             Stamped::Digested(stamp) => Some(id(strings, &stamp.0)),
             Stamped::Unstamped => None,
         },
-        outcome: id(strings, ended),
-        exit_code,
+        keeping: scan.keeping.into(),
+        failure,
+        output,
     });
     if let Inventory::Declared(rules) = &scan.run.inventory {
         for rule in rules {
@@ -271,8 +481,8 @@ impl From<KeptSchema<'_>> for StoreSchema {
                 Head::Commit(revision) => id(&mut strings, &revision.0),
                 Head::Detached => id(&mut strings, DETACHED),
             });
-            for scan in &report.scanned {
-                add_scan(&mut store, &mut strings, scan);
+            for (scan_index, scan) in report.scanned.iter().enumerate() {
+                add_scan(&mut store, &mut strings, scan_index, scan);
             }
         }
         for (path, record) in &stored.recorded.files {
@@ -288,38 +498,25 @@ impl From<KeptSchema<'_>> for StoreSchema {
     }
 }
 
-/// The status and keeping an outcome word and exit code name. A failed run is kept only to say that it failed: what
-/// it said is not.
-fn status(word: &str, exit_code: Option<i32>) -> Option<(Status, Keeping)> {
-    let failed = |failure| Some((Status::Failed(failure), Keeping::Current));
-    if word == COMPLETED {
-        Some((Status::Completed, Keeping::Current))
-    } else if word == RETAINED {
-        Some((Status::Completed, Keeping::Retained))
-    } else if word == EXITED {
-        failed(Failure::Exited {
-            code: Code(exit_code?),
-            stderr: Tail::default(),
-        })
-    } else if word == SIGNALLED {
-        failed(Failure::Signalled {
-            stderr: Tail::default(),
-        })
-    } else if word == TIMED_OUT {
-        failed(Failure::TimedOut { after: Seconds(0) })
-    } else if word == UNSTARTABLE {
-        failed(Failure::Unstartable(Problem::default()))
-    } else if word == UNREADABLE {
-        failed(Failure::Unreadable {
-            problem: Problem::default(),
-            stderr: Tail::default(),
-        })
-    } else if word == TESTS_FAILED {
-        failed(Failure::TestsFailed {
-            failures: Vec::new(),
-        })
-    } else {
-        None
+/// Converts one failure row together with any `JUnit` test failures belonging to its scan.
+fn failure_from(schema: FailureSchema, failures: Vec<TestFailure>) -> Failure {
+    match schema {
+        FailureSchema::Exited { code, stderr } => Failure::Exited {
+            code: Code(code),
+            stderr: Tail(stderr.into()),
+        },
+        FailureSchema::Signalled { stderr } => Failure::Signalled {
+            stderr: Tail(stderr.into()),
+        },
+        FailureSchema::TimedOut { after } => Failure::TimedOut {
+            after: Seconds(after),
+        },
+        FailureSchema::Unstartable { problem } => Failure::Unstartable(Problem(problem.into())),
+        FailureSchema::Unreadable { problem, stderr } => Failure::Unreadable {
+            problem: Problem(problem.into()),
+            stderr: Tail(stderr.into()),
+        },
+        FailureSchema::TestsFailed => Failure::TestsFailed { failures },
     }
 }
 
@@ -356,30 +553,38 @@ fn violation(
 }
 
 /// The scans the rows of `store` record, in the order of `tools`.
-fn scans(store: &StoreSchema, text: &dyn Fn(u32) -> Option<Box<str>>) -> Option<Vec<Scanned>> {
+fn scans(
+    tools: Vec<ToolRowSchema>,
+    test_failure_rows: Vec<TestFailureRowSchema>,
+    rule_rows: &[RuleRowSchema],
+    input_rows: &[InputRowSchema],
+    violation_rows: &[ViolationRowSchema],
+    measurement_rows: &[MeasurementRowSchema],
+    text: &dyn Fn(u32) -> Option<Box<str>>,
+) -> Option<Vec<Scanned>> {
     let mut violations: BTreeMap<u32, Vec<Violation>> = BTreeMap::new();
-    for row in &store.violations {
+    for row in violation_rows {
         violations
             .entry(row.tool_id)
             .or_default()
             .push(violation(row, text)?);
     }
     let mut rules: BTreeMap<u32, BTreeSet<RuleId>> = BTreeMap::new();
-    for row in &store.rules {
+    for row in rule_rows {
         let _: bool = rules
             .entry(row.tool_id)
             .or_default()
             .insert(RuleId(text(row.rule)?));
     }
     let mut inputs: BTreeMap<u32, Vec<NamedInput>> = BTreeMap::new();
-    for row in &store.inputs {
+    for row in input_rows {
         inputs.entry(row.tool_id).or_default().push(NamedInput {
             spec: Pathspec(text(row.path)?),
             digest: Digest(text(row.digest)?),
         });
     }
     let mut measurements: BTreeMap<u32, Vec<Measurement>> = BTreeMap::new();
-    for row in &store.measurements {
+    for row in measurement_rows {
         let bound =
             |value: Option<f64>| value.map_or(Spread::Absent, |value| Spread::Given(Number(value)));
         measurements
@@ -393,9 +598,29 @@ fn scans(store: &StoreSchema, text: &dyn Fn(u32) -> Option<Box<str>>) -> Option<
                 upper: bound(row.upper),
             });
     }
-    let mut scanned = Vec::with_capacity(store.tools.len());
-    for row in &store.tools {
-        let (status, keeping) = status(&text(row.outcome)?, row.exit_code)?;
+    let mut junit_by_scan: BTreeMap<usize, Vec<TestFailure>> = BTreeMap::new();
+    for row in test_failure_rows {
+        junit_by_scan
+            .entry(row.scan)
+            .or_default()
+            .push(TestFailure::from(row));
+    }
+    let mut scanned = Vec::with_capacity(tools.len());
+    for (scan_index, row) in tools.into_iter().enumerate() {
+        let (status, failure_output) = match row.failure {
+            None => (Status::Completed, FailureOutput::Unavailable),
+            Some(failure) => {
+                let test_cases = if matches!(failure, FailureSchema::TestsFailed) {
+                    junit_by_scan.remove(&scan_index).unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                (
+                    Status::Failed(failure_from(failure, test_cases)),
+                    row.output.into(),
+                )
+            }
+        };
         // A failed run holds no rows: the rows of its tool are those of the completed run kept beside it.
         let failed = matches!(status, Status::Failed(_));
         let found = if failed {
@@ -410,7 +635,7 @@ fn scans(store: &StoreSchema, text: &dyn Fn(u32) -> Option<Box<str>>) -> Option<
             rules.remove(&row.tool_id)
         };
         scanned.push(Scanned {
-            failure_output: FailureOutput::Unavailable,
+            failure_output,
             run: Run {
                 tool: ToolId(text(row.tool_id)?),
                 status,
@@ -432,8 +657,11 @@ fn scans(store: &StoreSchema, text: &dyn Fn(u32) -> Option<Box<str>>) -> Option<
             } else {
                 measurements.remove(&row.tool_id).unwrap_or_default()
             },
-            keeping,
+            keeping: row.keeping.into(),
         });
+    }
+    if !junit_by_scan.is_empty() {
+        return None;
     }
     Some(scanned)
 }
@@ -442,17 +670,22 @@ impl TryFrom<StoreSchema> for Stored {
     type Error = ();
 
     fn try_from(store: StoreSchema) -> Result<Self, Self::Error> {
+        let strings = store.strings;
         let text = |at: u32| -> Option<Box<str>> {
             Some(
-                store
-                    .strings
+                strings
                     .get(usize::try_from(at).ok()?)? // ignore: idiomatic.arch/no-ok-on-result - a place past what usize holds names no text, and a row naming none refuses the whole store
                     .as_str()
                     .into(),
             )
         };
         let report = match store.head {
-            None => KeptReport::Nothing,
+            None => {
+                if !store.test_failures.is_empty() {
+                    return Err(());
+                }
+                KeptReport::Nothing
+            }
             Some(head) => {
                 let head = text(head).ok_or(())?;
                 KeptReport::Kept(Arc::new(Report {
@@ -461,7 +694,16 @@ impl TryFrom<StoreSchema> for Stored {
                     } else {
                         Head::Commit(Revision(head))
                     },
-                    scanned: scans(&store, &text).ok_or(())?,
+                    scanned: scans(
+                        store.tools,
+                        store.test_failures,
+                        &store.rules,
+                        &store.inputs,
+                        &store.violations,
+                        &store.measurements,
+                        &text,
+                    )
+                    .ok_or(())?,
                 }))
             }
         };
@@ -486,287 +728,17 @@ impl TryFrom<StoreSchema> for Stored {
     }
 }
 
-/// One failing or erroring test case retained in diagnostics, bound to its scan index.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct TestFailureSchema {
-    /// Position of the owning failed scan in the report.
-    scan: usize,
-    /// Classname attribute, empty when absent.
-    classname: String,
-    /// Test case name.
-    name: String,
-    /// Optional source file.
-    file: Option<String>,
-    /// Optional one-based line number.
-    line: Option<u32>,
-    /// True when the test case was an `<error>`, false for `<failure>`.
-    is_error: bool,
-    /// Failure message, empty when absent.
-    message: String,
-    /// Bounded failure body tail, empty when absent.
-    detail: String,
-}
-
-impl From<(usize, &TestFailure)> for TestFailureSchema {
-    fn from((scan, failure): (usize, &TestFailure)) -> Self {
-        let (file, line) = match &failure.location {
-            TestLocation::Unknown => (None, None),
-            TestLocation::File(path) => (Some(path.0.to_string()), None),
-            TestLocation::Line(path, number) => (Some(path.0.to_string()), Some(number.0)),
-        };
-        Self {
-            scan,
-            classname: failure.classname.0.to_string(),
-            name: failure.name.0.to_string(),
-            file,
-            line,
-            is_error: matches!(failure.outcome, TestOutcome::Error),
-            message: failure.message.0.to_string(),
-            detail: failure.detail.0.to_string(),
-        }
-    }
-}
-
-impl From<TestFailureSchema> for TestFailure {
-    fn from(schema: TestFailureSchema) -> Self {
-        let location = match (schema.file, schema.line) {
-            (Some(file), Some(line)) => TestLocation::Line(RepoPath(file.into()), LineNumber(line)),
-            (Some(file), None) => TestLocation::File(RepoPath(file.into())),
-            (None, _) => TestLocation::Unknown,
-        };
-        Self {
-            classname: TestClass(schema.classname.into()),
-            name: TestName(schema.name.into()),
-            location,
-            outcome: if schema.is_error {
-                TestOutcome::Error
-            } else {
-                TestOutcome::Failure
-            },
-            message: MessageText(schema.message.into()),
-            detail: Tail(schema.detail.into()),
-        }
-    }
-}
-
-/// Exact failure details; legacy rows keep only the category and exit code.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-enum FailureSchema {
-    /// A non-verdict exit, with its concise display tail.
-    Exited {
-        /// Native process exit status.
-        code: i32,
-        /// The bounded display tail, separately from full output.
-        stderr: String,
-    },
-    /// A signal ended the process.
-    Signalled {
-        /// The bounded display tail.
-        stderr: String,
-    },
-    /// The configured deadline expired.
-    TimedOut {
-        /// Deadline in seconds.
-        after: u64,
-    },
-    /// Starting the process failed.
-    Unstartable {
-        /// Exact launch error.
-        problem: String,
-    },
-    /// A successful process output could not be decoded.
-    Unreadable {
-        /// Exact decoder error.
-        problem: String,
-        /// Bounded display tail.
-        stderr: String,
-    },
-    /// A `JUnit` report contained failing or erroring test cases (carried in `DiagnosticSchema::test_failures`).
-    TestsFailed,
-}
-
-impl From<&Failure> for FailureSchema {
-    fn from(failure: &Failure) -> Self {
-        match failure {
-            Failure::Exited { code, stderr } => Self::Exited {
-                code: code.0,
-                stderr: stderr.0.to_string(),
-            },
-            Failure::Signalled { stderr } => Self::Signalled {
-                stderr: stderr.0.to_string(),
-            },
-            Failure::TimedOut { after } => Self::TimedOut { after: after.0 },
-            Failure::Unstartable(problem) => Self::Unstartable {
-                problem: problem.0.to_string(),
-            },
-            Failure::Unreadable { problem, stderr } => Self::Unreadable {
-                problem: problem.0.to_string(),
-                stderr: stderr.0.to_string(),
-            },
-            Failure::TestsFailed { .. } => Self::TestsFailed,
-        }
-    }
-}
-
-impl From<FailureSchema> for Failure {
-    fn from(failure: FailureSchema) -> Self {
-        match failure {
-            FailureSchema::Exited { code, stderr } => Self::Exited {
-                code: Code(code),
-                stderr: Tail(stderr.into()),
-            },
-            FailureSchema::Signalled { stderr } => Self::Signalled {
-                stderr: Tail(stderr.into()),
-            },
-            FailureSchema::TimedOut { after } => Self::TimedOut {
-                after: Seconds(after),
-            },
-            FailureSchema::Unstartable { problem } => Self::Unstartable(Problem(problem.into())),
-            FailureSchema::Unreadable { problem, stderr } => Self::Unreadable {
-                problem: Problem(problem.into()),
-                stderr: Tail(stderr.into()),
-            },
-            FailureSchema::TestsFailed => Self::TestsFailed {
-                failures: Vec::new(),
-            },
-        }
-    }
-}
-
-/// Captured empty streams are distinct from an older record with no retained output.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-enum OutputSchema {
-    /// Older records contain no capture; their failure detail may also be unavailable.
-    Unavailable,
-    /// Both complete observed streams, including genuinely empty ones.
-    Captured {
-        /// Complete standard output.
-        stdout: String,
-        /// Complete standard error.
-        stderr: String,
-        /// Execution fingerprint, absent only when inputs could not be stamped.
-        inputs_digest: Option<String>,
-    },
-}
-
-impl From<&FailureOutput> for OutputSchema {
-    fn from(output: &FailureOutput) -> Self {
-        match output {
-            FailureOutput::Unavailable => Self::Unavailable,
-            FailureOutput::Captured {
-                stdout,
-                stderr,
-                inputs,
-            } => Self::Captured {
-                stdout: stdout.0.to_string(),
-                stderr: stderr.0.to_string(),
-                inputs_digest: match inputs {
-                    Stamped::Digested(digest) => Some(digest.0.to_string()),
-                    Stamped::Unstamped => None,
-                },
-            },
-        }
-    }
-}
-
-impl From<OutputSchema> for FailureOutput {
-    fn from(output: OutputSchema) -> Self {
-        match output {
-            OutputSchema::Unavailable => Self::Unavailable,
-            OutputSchema::Captured {
-                stdout,
-                stderr,
-                inputs_digest,
-            } => Self::Captured {
-                stdout: DiagnosticText(stdout.into()),
-                stderr: DiagnosticText(stderr.into()),
-                inputs: inputs_digest.map_or(Stamped::Unstamped, |digest| {
-                    Stamped::Digested(Digest(digest.into()))
-                }),
-            },
-        }
-    }
-}
-
 /// One failed scan's retained evidence, bound to its position and tool identity.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 struct DiagnosticSchema {
     /// Position in this report; retained and current runs can share a tool name.
     scan: usize,
     /// Exact configured tool identifier.
     tool: String,
-    /// Failure details; legacy records retain only category and exit code.
+    /// Exact failure details.
     failure: FailureSchema,
     /// Whether complete streams were retained.
     output: OutputSchema,
-}
-
-/// A trailing extension leaves the original postcard tables readable without inventing legacy captures.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct DiagnosticsSchema {
-    /// Every failed scan, including its original report position.
-    failures: Vec<DiagnosticSchema>,
-}
-
-/// Optional trailing `JUnit` test-failure details appended only when a `TestsFailed` scan exists, keeping
-/// `DiagnosticsSchema` byte-for-byte compatible for all other failure variants.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct TestFailuresExtensionSchema {
-    /// Failing test case rows, each carrying its owning scan index.
-    entries: Vec<TestFailureSchema>,
-}
-
-impl From<&Stored> for TestFailuresExtensionSchema {
-    fn from(stored: &Stored) -> Self {
-        let entries = match &stored.report {
-            KeptReport::Nothing => Vec::new(),
-            KeptReport::Kept(report) => report
-                .scanned
-                .iter()
-                .enumerate()
-                .flat_map(|(scan, scanned)| match &scanned.run.status {
-                    Status::Failed(Failure::TestsFailed { failures }) => failures
-                        .iter()
-                        .map(|item| TestFailureSchema::from((scan, item)))
-                        .collect(),
-                    Status::Completed
-                    | Status::Failed(
-                        Failure::Exited { .. }
-                        | Failure::Signalled { .. }
-                        | Failure::TimedOut { .. }
-                        | Failure::Unstartable(_)
-                        | Failure::Unreadable { .. },
-                    ) => Vec::new(),
-                })
-                .collect(),
-        };
-        Self { entries }
-    }
-}
-
-impl From<&Stored> for DiagnosticsSchema {
-    fn from(stored: &Stored) -> Self {
-        let failures = match &stored.report {
-            KeptReport::Nothing => Vec::new(),
-            KeptReport::Kept(report) => report
-                .scanned
-                .iter()
-                .enumerate()
-                .filter_map(|(scan, scanned)| {
-                    let Status::Failed(failure) = &scanned.run.status else {
-                        return None;
-                    };
-                    Some(DiagnosticSchema {
-                        scan,
-                        tool: scanned.run.tool.0.to_string(),
-                        failure: failure.into(),
-                        output: (&scanned.failure_output).into(),
-                    })
-                })
-                .collect(),
-        };
-        Self { failures }
-    }
 }
 
 /// A portable diagnostic artifact bound to the exact bytes of the check store.
@@ -782,7 +754,7 @@ struct FailureArtifactSchema {
     failures: Vec<DiagnosticSchema>,
     /// Failing test cases from current `JUnit` scans; omitted when none exist.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    test_failures: Vec<TestFailureSchema>,
+    test_failures: Vec<TestFailureRowSchema>,
 }
 
 /// Full failures from this check only; an empty list replaces any earlier check's failures.
@@ -791,23 +763,33 @@ pub(super) fn diagnostic_artifact(
     build: &Build,
     bytes: &[u8],
 ) -> Result<Vec<u8>, serde_json::Error> {
-    let mut diagnostics = DiagnosticsSchema::from(stored);
-    let mut test_failures = TestFailuresExtensionSchema::from(stored).entries;
+    let mut failures = Vec::new();
+    let mut test_failures = Vec::new();
     let head = match &stored.report {
         KeptReport::Nothing => None,
         KeptReport::Kept(report) => {
-            diagnostics.failures.retain(|failure| {
-                report
-                    .scanned
-                    .get(failure.scan)
-                    .is_some_and(|scan| scan.keeping == Keeping::Current)
-            });
-            test_failures.retain(|entry| {
-                report
-                    .scanned
-                    .get(entry.scan)
-                    .is_some_and(|scan| scan.keeping == Keeping::Current)
-            });
+            for (scan, scanned) in report.scanned.iter().enumerate() {
+                if scanned.keeping != Keeping::Current {
+                    continue;
+                }
+                let Status::Failed(failure) = &scanned.run.status else {
+                    continue;
+                };
+                if let Failure::TestsFailed {
+                    failures: test_cases,
+                } = failure
+                {
+                    for item in test_cases {
+                        test_failures.push(TestFailureRowSchema::from((scan, item)));
+                    }
+                }
+                failures.push(DiagnosticSchema {
+                    scan,
+                    tool: scanned.run.tool.0.to_string(),
+                    failure: failure.into(),
+                    output: (&scanned.failure_output).into(),
+                });
+            }
             Some(match &report.head {
                 Head::Commit(revision) => revision.0.to_string(),
                 Head::Detached => DETACHED.to_owned(),
@@ -818,119 +800,28 @@ pub(super) fn diagnostic_artifact(
         build: build.0.to_string(),
         head,
         store_digest: blake3::hash(bytes).to_hex().to_string(),
-        failures: diagnostics.failures,
+        failures,
         test_failures,
     })
 }
 
-/// What the store's bytes hold; bytes that do not decode as a store, that another build wrote, whose rows name a text
-/// they do not hold, or whose diagnostic extension is damaged, are refused with the reason.
+/// What the store's bytes hold; bytes that do not decode as a store, have trailing bytes, were written by another
+/// build, or whose rows name a text or scan they do not hold, are refused with the reason.
 pub(super) fn read(bytes: &[u8], build: &Build) -> Result<Stored, CheckStorePostcardError> {
     let (store, remaining) = postcard::take_from_bytes::<StoreSchema>(bytes)
         .map_err(CheckStorePostcardError::Undecodable)?;
+    if !remaining.is_empty() {
+        return Err(CheckStorePostcardError::Damaged);
+    }
     if *store.build != *build.0 {
         return Err(CheckStorePostcardError::OtherBuild);
     }
-    let mut stored = Stored::try_from(store).map_err(|()| CheckStorePostcardError::Unnamed)?;
-    if remaining.is_empty() {
-        return Ok(stored);
-    }
-    let (extension, remainder) = postcard::take_from_bytes::<DiagnosticsSchema>(remaining)
-        .map_err(CheckStorePostcardError::Extension)?;
-    let has_tests_failed = extension
-        .failures
-        .iter()
-        .any(|diag| matches!(diag.failure, FailureSchema::TestsFailed));
-    let mut junit_by_scan: BTreeMap<usize, Vec<TestFailure>> = BTreeMap::new();
-    if has_tests_failed && !remainder.is_empty() {
-        let (junit_ext, trailing) =
-            postcard::take_from_bytes::<TestFailuresExtensionSchema>(remainder)
-                .map_err(CheckStorePostcardError::Extension)?;
-        if !trailing.is_empty() {
-            return Err(CheckStorePostcardError::Damaged);
-        }
-        for row in junit_ext.entries {
-            junit_by_scan
-                .entry(row.scan)
-                .or_default()
-                .push(TestFailure::from(row));
-        }
-    } else if !remainder.is_empty() {
-        return Err(CheckStorePostcardError::Damaged);
-    } else {
-        // No trailing bytes.
-    }
-    match &mut stored.report {
-        KeptReport::Nothing if !extension.failures.is_empty() => {
-            return Err(CheckStorePostcardError::Damaged);
-        }
-        KeptReport::Nothing => {}
-        KeptReport::Kept(report) => {
-            let report = Arc::make_mut(report);
-            let mut seen = BTreeSet::new();
-            for diagnostic in extension.failures {
-                if !seen.insert(diagnostic.scan) {
-                    return Err(CheckStorePostcardError::Damaged);
-                }
-                let scan = report
-                    .scanned
-                    .get_mut(diagnostic.scan)
-                    .ok_or(CheckStorePostcardError::Damaged)?;
-                if scan.run.tool.0.as_ref() != diagnostic.tool
-                    || !matches!(scan.run.status, Status::Failed(_))
-                {
-                    return Err(CheckStorePostcardError::Damaged);
-                }
-                let failure = match diagnostic.failure {
-                    FailureSchema::TestsFailed => Failure::TestsFailed {
-                        failures: junit_by_scan.remove(&diagnostic.scan).unwrap_or_default(),
-                    },
-                    other @ (FailureSchema::Exited { .. }
-                    | FailureSchema::Signalled { .. }
-                    | FailureSchema::TimedOut { .. }
-                    | FailureSchema::Unstartable { .. }
-                    | FailureSchema::Unreadable { .. }) => Failure::from(other),
-                };
-                // The extension may restore detail, never change a successful or differently failed run.
-                let restored = Status::Failed(failure);
-                if outcome(&restored, scan.keeping) != outcome(&scan.run.status, scan.keeping) {
-                    return Err(CheckStorePostcardError::Damaged);
-                }
-                scan.run.status = restored;
-                scan.failure_output = diagnostic.output.into();
-            }
-            if !junit_by_scan.is_empty() {
-                return Err(CheckStorePostcardError::Damaged);
-            }
-            if report
-                .scanned
-                .iter()
-                .filter(|scan| matches!(scan.run.status, Status::Failed(_)))
-                .count()
-                != seen.len()
-            {
-                return Err(CheckStorePostcardError::Damaged);
-            }
-        }
-    }
-    Ok(stored)
+    Stored::try_from(store).map_err(|()| CheckStorePostcardError::Unnamed)
 }
 
 /// The store's bytes for `stored`, kept by `build`.
 pub(super) fn write(stored: &Stored, build: &Build) -> Result<Vec<u8>, postcard::Error> {
-    let mut bytes = postcard::to_allocvec(&StoreSchema::from(KeptSchema(stored, build)))?;
-    let diagnostics = DiagnosticsSchema::from(stored);
-    let has_tests_failed = diagnostics
-        .failures
-        .iter()
-        .any(|diag| matches!(diag.failure, FailureSchema::TestsFailed));
-    bytes.extend(postcard::to_allocvec(&diagnostics)?);
-    if has_tests_failed {
-        bytes.extend(postcard::to_allocvec(&TestFailuresExtensionSchema::from(
-            stored,
-        ))?);
-    }
-    Ok(bytes)
+    postcard::to_allocvec(&StoreSchema::from(KeptSchema(stored, build)))
 }
 
 #[cfg(test)]

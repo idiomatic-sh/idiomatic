@@ -9,6 +9,7 @@ use asymptote_values::domain::judgement::types::{
     Code, Failure as RunFailure, Problem, Tail, TestClass, TestFailure, TestLocation, TestName,
     TestOutcome,
 };
+use asymptote_values::domain::manifest::types::Seconds;
 use asymptote_values::domain::reports::service::failed;
 use asymptote_values::domain::reports::types::{FailureOutput, Keeping, Stamped};
 use asymptote_values::domain::violations::types::{LineNumber, MessageText, RepoPath, ToolId};
@@ -17,13 +18,11 @@ use asymptote_values::domain::violations::types::{LineNumber, MessageText, RepoP
 enum Question {
     /// Whether a checked product, its violations, inputs and file records among it, reads back as written.
     RoundTrip,
-    /// Complete failure details and streams survive the extension.
+    /// Complete failure details and streams survive round-trip in the single store schema.
     Diagnostics,
-    /// An old record is explicitly unavailable, never captured empty.
-    LegacyDiagnostics,
     /// Empty observed streams remain captured empty.
     EmptyDiagnostics,
-    /// Structured `JUnit` test failures survive diagnostic extension round-trip.
+    /// Structured `JUnit` test failures survive round-trip in the single store schema.
     JunitDiagnostics,
     /// Whether every text of the store is held once.
     Once,
@@ -37,9 +36,9 @@ enum Question {
     OtherBuild,
     /// A store whose rows name the texts it dropped.
     Dropped,
-    /// A store whose diagnostic extension lost its last byte.
+    /// A store that lost its last byte.
     Truncated,
-    /// A store with a byte after its diagnostic extension.
+    /// A store with an extra trailing byte.
     Extra,
 }
 type Input = Question;
@@ -54,19 +53,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(true),
     },
     Case {
-        name: CaseName("legacy_failure_output_is_explicitly_unavailable"),
-        word: Word::Succeeds,
-        input: || Question::LegacyDiagnostics,
-        expect: Expect::Value(true),
-    },
-    Case {
         name: CaseName("observed_empty_streams_are_not_unavailable"),
         word: Word::Succeeds,
         input: || Question::EmptyDiagnostics,
         expect: Expect::Value(true),
     },
     Case {
-        name: CaseName("junit_test_failures_round_trip_through_diagnostics"),
+        name: CaseName("junit_test_failures_round_trip_through_store"),
         word: Word::Succeeds,
         input: || Question::JunitDiagnostics,
         expect: Expect::Value(true),
@@ -120,15 +113,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         }),
     },
     Case {
-        name: CaseName("a_truncated_diagnostic_extension_does_not_decode"),
+        name: CaseName("a_truncated_store_does_not_decode"),
         word: Word::Refuses,
         input: || Question::Truncated,
         expect: Expect::Refusal(|error| {
-            selected(matches!(error, CheckStorePostcardError::Extension(_)))
+            selected(matches!(error, CheckStorePostcardError::Undecodable(_)))
         }),
     },
     Case {
-        name: CaseName("a_byte_after_the_diagnostic_extension_is_damage"),
+        name: CaseName("a_byte_after_the_store_is_damage"),
         word: Word::Refuses,
         input: || Question::Extra,
         expect: Expect::Refusal(|error| {
@@ -149,7 +142,7 @@ const fn selected(matched: bool) -> Selection {
 fn subject(question: Input) -> Result<Value, Failure> {
     if matches!(
         question,
-        Question::Diagnostics | Question::LegacyDiagnostics | Question::EmptyDiagnostics
+        Question::Diagnostics | Question::EmptyDiagnostics | Question::JunitDiagnostics
     ) {
         return diagnostics(question);
     }
@@ -185,25 +178,20 @@ fn subject(question: Input) -> Result<Value, Failure> {
         checked()
     };
     let build = Build("build-1".into());
-    let bytes = postcard::to_allocvec(&StoreSchema::from(KeptSchema(&stored, &build)))
-        .expect("the fixture is written and read back");
+    let bytes = super::write(&stored, &build).expect("the fixture is written and read back");
     let read: StoreSchema =
         postcard::from_bytes(&bytes).expect("the fixture is written and read back");
     match question {
         Question::RoundTrip | Question::AfterFailure => {
-            // Read back and written again, the store is the same bytes: nothing changes shape on the way.
+            // Read back and written again, the store is the same value and bytes: nothing changes shape on the way.
             let again = Stored::try_from(read).expect("the store reads back");
-            let rewritten = postcard::to_allocvec(&StoreSchema::from(KeptSchema(&again, &build)))
-                .expect("the fixture is written and read back");
-            // A failed run is kept only to say that it failed, not what it said: after a failing run the bytes are the same,
-            // the failure's text is not.
-            let same = matches!(question, Question::AfterFailure) || again == stored;
-            Ok(same && rewritten == bytes)
+            let rewritten =
+                super::write(&again, &build).expect("the fixture is written and read back");
+            Ok(again == stored && rewritten == bytes)
         }
-        Question::Diagnostics
-        | Question::LegacyDiagnostics
-        | Question::EmptyDiagnostics
-        | Question::JunitDiagnostics => diagnostics(question),
+        Question::Diagnostics | Question::EmptyDiagnostics | Question::JunitDiagnostics => {
+            diagnostics(question)
+        }
         Question::NoStore
         | Question::OtherBuild
         | Question::Dropped
@@ -221,75 +209,96 @@ fn subject(question: Input) -> Result<Value, Failure> {
     }
 }
 
-/// Exercise the production codec, including legacy bytes made with the unchanged original schema.
+/// Exercise the single canonical store codec across failure variants and captured streams.
 fn diagnostics(question: Question) -> Result<Value, Failure> {
     use asymptote_values::domain::renames::types::Head;
     use asymptote_values::domain::reports::types::{DiagnosticText, Digest, Report};
-    let failure = if matches!(question, Question::JunitDiagnostics) {
-        RunFailure::TestsFailed {
-            failures: vec![TestFailure {
-                classname: TestClass("pkg.auth".into()),
-                name: TestName("test_login".into()),
-                location: TestLocation::Line(RepoPath("tests/auth.py".into()), LineNumber(42)),
-                outcome: TestOutcome::Failure,
-                message: MessageText("expected 200".into()),
-                detail: Tail("assert 401 == 200".into()),
-            }],
-        }
-    } else {
-        RunFailure::Unreadable {
-            problem: Problem("exact decoder refusal".into()),
-            stderr: Tail("last line".into()),
-        }
-    };
-    let mut scan = failed(&ToolId("stdout-only".into()), failure);
-    let empty = matches!(question, Question::EmptyDiagnostics);
-    scan.failure_output = FailureOutput::Captured {
-        stdout: DiagnosticText(
-            if empty {
-                String::new()
-            } else {
-                "first diagnostic\n".repeat(400)
-            }
-            .into(),
-        ),
-        stderr: DiagnosticText(
-            if empty {
-                String::new()
-            } else {
-                "early error\n".repeat(400)
-            }
-            .into(),
-        ),
-        inputs: Stamped::Digested(Digest("command-and-input-fingerprint".into())),
-    };
-    let stored = Stored {
-        report: KeptReport::Kept(std::sync::Arc::new(Report {
-            head: Head::Detached,
-            scanned: vec![scan],
-        })),
-        ..Stored::default()
-    };
-    let build = Build("capture-build".into());
-    let bytes = super::write(&stored, &build).expect("the fixture is written and read back");
-    match question {
-        Question::Diagnostics | Question::EmptyDiagnostics | Question::JunitDiagnostics => {
-            Ok(super::read(&bytes, &build).is_ok_and(|read| read == stored))
-        }
-        Question::LegacyDiagnostics => {
-            let old = postcard::to_allocvec(&StoreSchema::from(KeptSchema(&stored, &build)))
-                .expect("the fixture is written and read back");
-            let loaded = super::read(&old, &build)?;
-            let KeptReport::Kept(report) = loaded.report else {
-                panic!("the legacy record keeps its report");
+    let scanned = match question {
+        Question::JunitDiagnostics => {
+            let mut scan = failed(
+                &ToolId("junit".into()),
+                RunFailure::TestsFailed {
+                    failures: vec![
+                        TestFailure {
+                            classname: TestClass("pkg.auth".into()),
+                            name: TestName("test_login".into()),
+                            location: TestLocation::Line(
+                                RepoPath("tests/auth.py".into()),
+                                LineNumber(42),
+                            ),
+                            outcome: TestOutcome::Failure,
+                            message: MessageText("expected 200".into()),
+                            detail: Tail("assert 401 == 200".into()),
+                        },
+                        TestFailure {
+                            classname: TestClass("pkg.db".into()),
+                            name: TestName("test_connect".into()),
+                            location: TestLocation::File(RepoPath("tests/db.py".into())),
+                            outcome: TestOutcome::Error,
+                            message: MessageText("timeout".into()),
+                            detail: Tail(String::new().into()),
+                        },
+                        TestFailure {
+                            classname: TestClass(String::new().into()),
+                            name: TestName("test_unknown".into()),
+                            location: TestLocation::Unknown,
+                            outcome: TestOutcome::Failure,
+                            message: MessageText(String::new().into()),
+                            detail: Tail(String::new().into()),
+                        },
+                    ],
+                },
+            );
+            scan.failure_output = FailureOutput::Captured {
+                stdout: DiagnosticText("<testsuite/>".into()),
+                stderr: DiagnosticText(String::new().into()),
+                inputs: Stamped::Digested(Digest("junit-fingerprint".into())),
             };
-            Ok(report.scanned.iter().all(|loaded_scan| {
-                matches!(loaded_scan.failure_output, FailureOutput::Unavailable)
-                    && matches!(
-                        loaded_scan.run.status,
-                        asymptote_values::domain::judgement::types::Status::Failed(_)
-                    )
-            }))
+            vec![scan]
+        }
+        Question::EmptyDiagnostics => {
+            let mut scan = failed(
+                &ToolId("stdout-only".into()),
+                RunFailure::Unreadable {
+                    problem: Problem("exact decoder refusal".into()),
+                    stderr: Tail("last line".into()),
+                },
+            );
+            scan.failure_output = FailureOutput::Captured {
+                stdout: DiagnosticText(String::new().into()),
+                stderr: DiagnosticText(String::new().into()),
+                inputs: Stamped::Unstamped,
+            };
+            vec![scan]
+        }
+        Question::Diagnostics => {
+            let mut unreadable = failed(
+                &ToolId("stdout-only".into()),
+                RunFailure::Unreadable {
+                    problem: Problem("exact decoder refusal".into()),
+                    stderr: Tail("last line".into()),
+                },
+            );
+            unreadable.failure_output = FailureOutput::Captured {
+                stdout: DiagnosticText("first diagnostic\n".repeat(400).into()),
+                stderr: DiagnosticText("early error\n".repeat(400).into()),
+                inputs: Stamped::Digested(Digest("command-and-input-fingerprint".into())),
+            };
+            let signalled = failed(
+                &ToolId("killed".into()),
+                RunFailure::Signalled {
+                    stderr: Tail("terminated".into()),
+                },
+            );
+            let timed_out = failed(
+                &ToolId("slow".into()),
+                RunFailure::TimedOut { after: Seconds(30) },
+            );
+            let unstartable = failed(
+                &ToolId("missing".into()),
+                RunFailure::Unstartable(Problem("not found".into())),
+            );
+            vec![unreadable, signalled, timed_out, unstartable]
         }
         Question::RoundTrip
         | Question::AfterFailure
@@ -300,7 +309,17 @@ fn diagnostics(question: Question) -> Result<Value, Failure> {
         | Question::Dropped
         | Question::Truncated
         | Question::Extra => panic!("a diagnostic case is required"),
-    }
+    };
+    let stored = Stored {
+        report: KeptReport::Kept(std::sync::Arc::new(Report {
+            head: Head::Detached,
+            scanned,
+        })),
+        ..Stored::default()
+    };
+    let build = Build("capture-build".into());
+    let bytes = super::write(&stored, &build).expect("the fixture is written and read back");
+    Ok(super::read(&bytes, &build).is_ok_and(|read| read == stored))
 }
 
 #[test]
@@ -308,8 +327,7 @@ fn succeeds() {
     run(CASES, Word::Succeeds, subject);
 }
 
-/// What `read` answers for the bytes of the checked product beside a failed run, whose failure the diagnostic extension
-/// carries, damaged as `question` says.
+/// What `read` answers for the bytes of the checked product beside a failed run, damaged as `question` says.
 fn damaged(question: Question) -> Result<Stored, Failure> {
     let build = Build("build-1".into());
     let mut stored = checked();
@@ -338,7 +356,6 @@ fn damaged(question: Question) -> Result<Stored, Failure> {
         Question::Extra => bytes.push(1),
         Question::RoundTrip
         | Question::Diagnostics
-        | Question::LegacyDiagnostics
         | Question::EmptyDiagnostics
         | Question::JunitDiagnostics
         | Question::Once

@@ -13,10 +13,7 @@ pub(crate) enum CheckStorePostcardError {
     /// A row names a text the store's strings table does not hold.
     #[error("a row names a text the store does not hold")]
     Unnamed,
-    /// The diagnostic extension after the store does not decode.
-    #[error("the diagnostic extension does not decode: {0}")]
-    Extension(postcard::Error),
-    /// The diagnostic extension decodes but does not match the store's runs, or bytes follow it.
-    #[error("the diagnostic extension does not match the store")]
+    /// Trailing bytes follow the store.
+    #[error("trailing bytes follow the store")]
     Damaged,
 }
