@@ -1,7 +1,6 @@
 //! Contract, cap-enforcement, and concurrency proofs for `CacheMemoryAdapter`.
 use super::constants::KEPT_SCOPES;
 use super::types::KeptScopes;
-use crate::outbound::cache::factory as cache_factory;
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
 use crate::outbound::cache::interface::CacheOutboundPort as _;
 use crate::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
@@ -21,7 +20,7 @@ fn entry(seed: u8) -> KeptEntry {
 fn passes_contract_and_retaining_suite() {
     let adapter = super::factory::new(NoopInstruments);
     crate::outbound::cache::fixtures::contract::check(&adapter);
-    let built = cache_factory::memory(NoopInstruments);
+    let built = super::factory::new(NoopInstruments);
     crate::outbound::cache::fixtures::contract::check_retaining(&built);
 }
 

@@ -1,25 +1,17 @@
 //! Binary layout of the single-node filter.
-use super::super::super::types::CodecPrimitives;
-use super::super::operator_codec::service::OperatorCodecService;
-use super::super::pack_wire::service::{PackWire as _, PackWireService};
-use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
-use super::service::{PrefixPatternCodec as _, PrefixPatternCodecService};
-use instrumentation::Off;
-use ryo_operators::{PrefixConditionSnapshot, SnapshotWord};
-use ryo_relations::CatalogService;
 
-#[test]
-fn writes_all_kinds_before_the_condition_tag() {
-    let kit = Off;
-    let wire = PackWireService::new(kit);
-    let operators = OperatorCodecService::new(wire.clone(), CatalogService, kit);
-    let codec = PrefixPatternCodecService::new(
-        CodecPrimitives {
-            wire: wire.clone(),
-            operators,
-        },
-        kit,
-    );
+use super::super::operator_codec::factory as operator_codec_factory;
+use super::super::pack_wire::factory as pack_wire_factory;
+use super::super::pack_wire::interface::PackWireServicePort;
+use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
+use super::factory;
+use super::interface::PrefixPatternCodecServicePort;
+use crate::outbound::load::fixtures::fake;
+use instrumentation::Off;
+use ryo_operators::snapshot::schema::{PrefixConditionSnapshot, SnapshotWord};
+
+/// Verify the [`PrefixPatternCodecServicePort`] contract against any conforming implementation.
+fn check(codec: &impl PrefixPatternCodecServicePort, wire: &impl PackWireServicePort) {
     let mut encoded = WireOwnedBytes::default();
     codec.enc_node_filter(
         &mut encoded,
@@ -37,4 +29,13 @@ fn writes_all_kinds_before_the_condition_tag() {
         Ok(PrefixConditionSnapshot::Always)
     );
     assert_eq!(wire.check_exhausted(unread), Ok(()));
+}
+
+#[test]
+fn writes_all_kinds_before_the_condition_tag() {
+    let kit = Off;
+    let wire = pack_wire_factory::new(kit);
+    let operators = operator_codec_factory::new(wire.clone(), fake::shared_catalog(kit), kit);
+    let codec = factory::new(wire.clone(), operators, kit);
+    check(&codec, &wire);
 }

@@ -18,14 +18,14 @@ use crate::outbound::corpus::types::PermissionBits;
 use crate::outbound::corpus::types::{
     CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
     CorpusOutcome, CorpusPoint, DeviceNumber, DiskMode, EntryIndex, FileExecutable, FileIdentity,
-    FileOrigin, FileSize, FileStat, FileVersion, InodeNumber, Nanoseconds, ObservationStatus,
-    OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes, ReadFailure, ReadOutcome, RootState,
-    SkippedDirectories, Stamp, StampedEntry, StatOutcome,
+    FileObservation, FileOrigin, FileSize, FileStat, FileVersion, InodeNumber, Nanoseconds,
+    ObservationStatus, OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes, ReadFailure, ReadOutcome,
+    RootState, SkippedDirectories, Stamp, StampedEntry, StatOutcome,
 };
 use ignore::{DirEntry, Error, WalkBuilder, WalkState};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use ryo_language::{FilePath, ObservedEntryState, RootPath};
+use ryo_language::author::types::{FilePath, ObservedEntryState, RootPath};
 use std::borrow::Borrow;
 use std::fs::{File, Metadata};
 use std::io::{Error as IoError, ErrorKind, Read};
@@ -164,7 +164,7 @@ fn collect_walk_errors(
         | Error::UnrecognizedFileType(_)
         | Error::InvalidDefinition => {
             let entry_path = inherited_path.map_or_else(
-                || FilePath::from(root.to_str().unwrap_or_default().to_owned()),
+                || FilePath::from(root.to_str().map_or_else(String::new, str::to_owned)),
                 |path| diagnostic_path(path, root),
             );
             out.push(UnreadableWalkEntry {
@@ -394,7 +394,7 @@ fn walk_root(root: &RootPath, skipped: &SkippedDirectories) -> Result<WalkedRoot
 }
 
 /// Checks whether an `fstat` stamp and observed byte length agree with the entry being read.
-pub(super) fn read_is_stable(
+fn read_is_stable(
     observed_bytes: FileSize,
     after_stamp: &Stamp,
     expected_stamp: Option<&Stamp>,
@@ -406,6 +406,16 @@ pub(super) fn read_is_stable(
         Some(expected) if expected != after_stamp => ReadStability::Changed,
         Some(_) | None => ReadStability::Stable,
     }
+}
+
+/// Test-only access to the pure stability comparison.
+#[cfg(test)]
+pub(super) fn read_is_stable_for_test(
+    observed_bytes: FileSize,
+    after_stamp: &Stamp,
+    expected_stamp: Option<&Stamp>,
+) -> ReadStability {
+    read_is_stable(observed_bytes, after_stamp, expected_stamp)
 }
 
 /// Builds overlay `CorpusInput` entries from `beside` in their established order.
@@ -474,7 +484,7 @@ fn unreadable_error(path: &FilePath, reason: ReadFailure) -> CorpusError {
 }
 
 /// Enforces the [`MAX_READ_FILE_BYTES`] refusal ceiling without allocating or panicking.
-pub(super) fn check_read_size_ceiling(path: &FilePath, size: FileSize) -> Result<(), CorpusError> {
+fn check_read_size_ceiling(path: &FilePath, size: FileSize) -> Result<(), CorpusError> {
     if size.0 > MAX_READ_FILE_BYTES {
         return Err(CorpusError::TooLarge {
             path: path.clone(),
@@ -482,6 +492,15 @@ pub(super) fn check_read_size_ceiling(path: &FilePath, size: FileSize) -> Result
         });
     }
     Ok(())
+}
+
+/// Test-only access to the pure read-size ceiling check.
+#[cfg(test)]
+pub(super) fn check_read_size_ceiling_for_test(
+    path: &FilePath,
+    size: FileSize,
+) -> Result<(), CorpusError> {
+    check_read_size_ceiling(path, size)
 }
 
 /// Validates path containment, checks metadata before opening (rejecting non-regular files such as
@@ -751,21 +770,24 @@ impl<I: Instruments, C: Borrow<ObservedEntriesCache> + Send + Sync> CorpusOutbou
         state
     }
 
-    fn observed(&self, mut visit: impl FnMut(&Path, ObservedEntryState)) {
+    fn observed(&self) -> Vec<FileObservation> {
         let start = self.instruments.enter(CorpusPoint::Observed.into());
-        let count = {
+        let observations: Vec<FileObservation> = {
             let guard = self.lock_observed_cache();
-            let mut keys: Vec<&PathBuf> = guard.entries.keys().collect();
-            keys.sort_unstable();
-            let total = u64::try_from(keys.len()).unwrap_or(u64::MAX);
-            for key in keys {
-                if let Some(&state) = guard.entries.get(key) {
-                    visit(key.as_path(), state);
-                }
-            }
-            total
+            let mut entries: Vec<FileObservation> = guard
+                .entries
+                .iter()
+                .map(|(path, &state)| FileObservation {
+                    path: path.clone(),
+                    state,
+                })
+                .collect();
+            entries.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+            entries
         };
+        let count = u64::try_from(observations.len()).unwrap_or(u64::MAX);
         self.instruments
             .leave(start, &entries_out(CountAmount::from(count)));
+        observations
     }
 }

@@ -4,7 +4,7 @@ use crate::outbound::refusal::interface::RefusalOutboundPort;
 use crate::outbound::refusal::types::{Refusal, RefusalOutcome, RefusalPoint};
 use instrumentation::{Instruments, OutcomeName, PointName};
 use ryo_relations::description::types::HostedRelation;
-use ryo_ryoql::RyoQlQuery;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 
 /// Fallback [`RefusalOutboundPort`] adapter used when no external validator edge is wired.
 #[derive(Debug)]
@@ -22,7 +22,9 @@ impl<I> RefusalUnspannedAdapter<I> {
 }
 
 impl<I: Instruments> RefusalOutboundPort for RefusalUnspannedAdapter<I> {
-    fn refusal(&self, _query: &RyoQlQuery, _hosted: &[HostedRelation]) -> Refusal {
+    fn refusal(&self, query: &RyoQlQuery, hosted: &[HostedRelation]) -> Refusal {
+        let _: &RyoQlQuery = query;
+        let _: &[HostedRelation] = hosted;
         let point = PointName::from(RefusalPoint::Explain);
         let start = self.instruments.enter(point);
         self.instruments

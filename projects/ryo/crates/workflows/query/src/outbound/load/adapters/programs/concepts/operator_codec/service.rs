@@ -1,131 +1,49 @@
 //! Direct binary wire encoding and fail-closed decoding for primitive operator, table, and
 //! relation types.
-use super::super::super::types::{PackDecodeFault, PackFrameFault};
-use super::super::pack_wire::service::PackWire;
+
+use super::super::super::types::PackDecodeFault;
+use super::super::pack_relations::interface::PackRelationsServicePort;
+use super::super::pack_wire::interface::PackWireServicePort;
 use super::super::pack_wire::types::{
-    WireBytes, WireDepth, WireI64, WireOwnedBytes, WireStr, WireTag, WireU8, WireU16, WireU32,
-    WireU64,
+    WireBytes, WireDepth, WireI64, WireLen, WireOwnedBytes, WireStr, WireTag, WireU8, WireU16,
+    WireU32, WireU64,
 };
+use super::interface::OperatorCodecServicePort;
+use crate::outbound::load::types::PackFrameFault;
 use instrumentation::Instruments;
-use ryo_operators::{
-    AliasName, Comparator, ConstantEntry, ConstantEntryKey, ExistsMark, ExpressionColumn,
-    ExpressionPair, FillMessage, FractionNumber, Function, FunctionCall, InvalidPatternFault,
-    LiteralText, NoColumnNamedFault, OperatorFault, OperatorName, PlanConstant, PlanExpression,
-    PlanNumber, RegexReason, RenderContext, RenderReason, RenderRefusal, RowComparison,
-    SourceAlias, StepNumber, UnsupportedRenderFault, WholeNumber, WithheldInput,
+use ryo_operators::compare::types::{
+    AliasName, Comparator, ConstantEntry, ConstantEntryKey, ExpressionColumn, ExpressionPair,
+    FractionNumber, Function, FunctionCall, LiteralText, PlanConstant, PlanExpression, PlanNumber,
+    RegexReason, RowComparison, SourceAlias, WholeNumber,
 };
-use ryo_relations::catalog::interface::Catalog;
+use ryo_operators::operands::types::ExistsMark;
+use ryo_operators::operator_catalog::errors::{
+    FillMessage, InvalidPatternFault, NoColumnNamedFault, OperatorFault, RenderContext,
+    RenderReason, RenderRefusal, UnsupportedRenderFault, WithheldInput,
+};
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::steps::types::StepNumber;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
 
-/// Relation numbering shared by cache keys and persisted programs.
-/// Each ordinal must fit in the pack format's 16-bit field and resolve back to its relation.
-pub(in crate::outbound::load) trait PackRelations {
-    /// Return the stable wire ordinal of this catalog relation.
-    fn ordinal(&self, relation: Relation) -> Count;
-    /// Resolve an ordinal or reject a value outside this catalog.
-    fn relation_at(&self, ordinal: Count) -> Option<Relation>;
-}
-
-impl<C: Catalog> PackRelations for C {
-    fn ordinal(&self, relation: Relation) -> Count {
-        self.number_of(relation)
-    }
-
-    fn relation_at(&self, ordinal: Count) -> Option<Relation> {
-        self.all().get(usize::from(ordinal)).copied()
-    }
-}
-
-/// Binary wire codec for primitive operator, table, and relation types.
-pub(in crate::outbound::load) trait OperatorCodec: Send + Sync {
-    /// Recorder selected by the load factory.
-    type Instruments: Instruments;
-    /// Write a [`StepNumber`].
-    fn enc_step(&self, encoded: &mut WireOwnedBytes, step: StepNumber);
-    /// Read a [`StepNumber`].
-    fn dec_step(&self, unread: &mut WireBytes<'_>) -> Result<StepNumber, PackDecodeFault>;
-    /// Write a [`Count`].
-    fn enc_count(&self, encoded: &mut WireOwnedBytes, count: Count);
-    /// Read a [`Count`].
-    fn dec_count(&self, unread: &mut WireBytes<'_>) -> Result<Count, PackDecodeFault>;
-    /// Write a [`Presence`] flag.
-    fn enc_presence(&self, encoded: &mut WireOwnedBytes, flag: Presence);
-    /// Read a [`Presence`] flag.
-    fn dec_presence(&self, unread: &mut WireBytes<'_>) -> Result<Presence, PackDecodeFault>;
-    /// Write a [`CellKind`].
-    fn enc_cell_kind(&self, encoded: &mut WireOwnedBytes, kind: CellKind);
-    /// Read a [`CellKind`].
-    fn dec_cell_kind(&self, unread: &mut WireBytes<'_>) -> Result<CellKind, PackDecodeFault>;
-    /// Write the ordered shape pool for a prepared plan.
-    fn enc_shapes(&self, encoded: &mut WireOwnedBytes, shapes: &[Shape]);
-    /// Write a [`Shape`].
-    fn enc_shape(&self, encoded: &mut WireOwnedBytes, shape: &Shape);
-    /// Read a [`Shape`].
-    fn dec_shape(&self, unread: &mut WireBytes<'_>) -> Result<Shape, PackDecodeFault>;
-    /// Write a [`Relation`] by dense catalog ordinal.
-    fn enc_relation(
-        &self,
-        encoded: &mut WireOwnedBytes,
-        relation: Relation,
-    ) -> Result<(), PackFrameFault>;
-    /// Read a [`Relation`] with bounds-checked catalog lookup.
-    fn dec_relation(&self, unread: &mut WireBytes<'_>) -> Result<Relation, PackDecodeFault>;
-    /// Write a [`Comparator`].
-    fn enc_comparator(&self, encoded: &mut WireOwnedBytes, op: Comparator);
-    /// Read a [`Comparator`].
-    fn dec_comparator(&self, unread: &mut WireBytes<'_>) -> Result<Comparator, PackDecodeFault>;
-    /// Write a [`Function`].
-    fn enc_function(&self, encoded: &mut WireOwnedBytes, func: Function);
-    /// Read a [`Function`].
-    fn dec_function(&self, unread: &mut WireBytes<'_>) -> Result<Function, PackDecodeFault>;
-    /// Write an [`OperatorName`].
-    fn enc_operator_name(&self, encoded: &mut WireOwnedBytes, name: OperatorName);
-    /// Read an [`OperatorName`].
-    fn dec_operator_name(
-        &self,
-        unread: &mut WireBytes<'_>,
-    ) -> Result<OperatorName, PackDecodeFault>;
-    /// Write an [`ExistsMark`].
-    fn enc_exists_mark(&self, encoded: &mut WireOwnedBytes, mark: ExistsMark);
-    /// Read an [`ExistsMark`].
-    fn dec_exists_mark(&self, unread: &mut WireBytes<'_>) -> Result<ExistsMark, PackDecodeFault>;
-    /// Write an [`OperatorFault`].
-    fn enc_fault(&self, encoded: &mut WireOwnedBytes, fault: &OperatorFault);
-    /// Read an [`OperatorFault`].
-    fn dec_fault(&self, unread: &mut WireBytes<'_>) -> Result<OperatorFault, PackDecodeFault>;
-    /// Write a [`PlanConstant`].
-    fn enc_constant(&self, encoded: &mut WireOwnedBytes, constant: &PlanConstant);
-    /// Read a [`PlanConstant`] with bounded nesting depth.
-    fn dec_constant(&self, unread: &mut WireBytes<'_>) -> Result<PlanConstant, PackDecodeFault>;
-    /// Write a [`SourceAlias`].
-    fn enc_alias(&self, encoded: &mut WireOwnedBytes, alias: &SourceAlias);
-    /// Read a [`SourceAlias`].
-    fn dec_alias(&self, unread: &mut WireBytes<'_>) -> Result<SourceAlias, PackDecodeFault>;
-    /// Write a [`PlanExpression`].
-    fn enc_expr(&self, encoded: &mut WireOwnedBytes, expr: &PlanExpression);
-    /// Read a [`PlanExpression`] with bounded nesting depth.
-    fn dec_expr(&self, unread: &mut WireBytes<'_>) -> Result<PlanExpression, PackDecodeFault>;
-}
-
-/// [`OperatorCodec`] implementation bound to the load recorder and pack format.
+/// [`OperatorCodecServicePort`] implementation bound to the load recorder and pack format.
 #[derive(Debug, Clone)]
-pub(in crate::outbound::load) struct OperatorCodecService<W, C, I> {
+pub(super) struct OperatorCodecService<W, C, I> {
     /// Binary representation and checked cursor operations.
     wire: W,
     /// Catalog defining the persisted relation ordinals.
     catalog: C,
-    /// Recorder supplied by the load factory.
+    /// Recorder supplied by the composition root.
     instruments: I,
 }
 
-impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: Instruments>
+impl<W: PackWireServicePort<Instruments = I>, C: PackRelationsServicePort, I: Instruments>
     OperatorCodecService<W, C, I>
 {
     /// Bind the dependencies once for all groups.
-    pub(in crate::outbound::load) const fn new(wire: W, catalog: C, instruments: I) -> Self {
+    pub(super) const fn new(wire: W, catalog: C, instruments: I) -> Self {
         Self {
             wire,
             catalog,
@@ -151,15 +69,23 @@ impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: Instrument
                 FractionNumber::from(self.wire.read_u64_fixed(unread)?.0),
             ))),
             3_u8 => {
-                Ok(PlanConstant::List(self.wire.read_vec(unread, |cur| {
-                    self.dec_constant_depth(cur, next)
-                })?))
+                let header = self.wire.read_vec_header(unread)?;
+                let mut items = Vec::with_capacity(header.capacity);
+                for _ in 0..header.len {
+                    items.push(self.dec_constant_depth(unread, next)?);
+                }
+                Ok(PlanConstant::List(items))
             }
-            4_u8 => Ok(PlanConstant::Map(self.wire.read_vec(unread, |cur| {
-                let key = ConstantEntryKey::from(self.wire.read_string(cur)?.0);
-                let value = self.dec_constant_depth(cur, next)?;
-                Ok(ConstantEntry { key, value })
-            })?)),
+            4_u8 => {
+                let header = self.wire.read_vec_header(unread)?;
+                let mut entries = Vec::with_capacity(header.capacity);
+                for _ in 0..header.len {
+                    let key = ConstantEntryKey::from(self.wire.read_string(unread)?.0);
+                    let value = self.dec_constant_depth(unread, next)?;
+                    entries.push(ConstantEntry { key, value });
+                }
+                Ok(PlanConstant::Map(entries))
+            }
             5_u8 => Ok(PlanConstant::Absent),
             _ => Err(PackDecodeFault::InvalidPayload),
         }
@@ -177,12 +103,18 @@ impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: Instrument
                 left: Box::new(self.dec_expr_depth(unread, next)?),
                 right: Box::new(self.dec_expr_depth(unread, next)?),
             })),
-            1_u8 => Ok(PlanExpression::Call(FunctionCall {
-                function: self.dec_function(unread)?,
-                arguments: self
-                    .wire
-                    .read_vec(unread, |cur| self.dec_expr_depth(cur, next))?,
-            })),
+            1_u8 => {
+                let function = self.dec_function(unread)?;
+                let header = self.wire.read_vec_header(unread)?;
+                let mut arguments = Vec::with_capacity(header.capacity);
+                for _ in 0..header.len {
+                    arguments.push(self.dec_expr_depth(unread, next)?);
+                }
+                Ok(PlanExpression::Call(FunctionCall {
+                    function,
+                    arguments,
+                }))
+            }
             2_u8 => Ok(PlanExpression::Column(ExpressionColumn {
                 column: ColumnName::from(self.wire.read_string(unread)?.0),
                 alias: self.dec_alias(unread)?,
@@ -196,10 +128,14 @@ impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: Instrument
                 left: Box::new(self.dec_expr_depth(unread, next)?),
                 right: Box::new(self.dec_expr_depth(unread, next)?),
             })),
-            5_u8 => Ok(PlanExpression::List(
-                self.wire
-                    .read_vec(unread, |cur| self.dec_expr_depth(cur, next))?,
-            )),
+            5_u8 => {
+                let header = self.wire.read_vec_header(unread)?;
+                let mut items = Vec::with_capacity(header.capacity);
+                for _ in 0..header.len {
+                    items.push(self.dec_expr_depth(unread, next)?);
+                }
+                Ok(PlanExpression::List(items))
+            }
             6_u8 => Ok(PlanExpression::Literal(self.dec_constant(unread)?)),
             7_u8 => Ok(PlanExpression::Not(Box::new(
                 self.dec_expr_depth(unread, next)?,
@@ -223,8 +159,8 @@ impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: Instrument
     }
 }
 
-impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: Instruments> OperatorCodec
-    for OperatorCodecService<W, C, I>
+impl<W: PackWireServicePort<Instruments = I>, C: PackRelationsServicePort, I: Instruments>
+    OperatorCodecServicePort for OperatorCodecService<W, C, I>
 {
     type Instruments = I;
 
@@ -300,26 +236,31 @@ impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: Instrument
         self.instruments.measure(
             concat!(module_path!(), stringify!(::enc_shapes)).into(),
             || {
-                self.wire
-                    .write_slice(encoded, shapes, |buf, item| self.enc_shape(buf, item));
+                self.wire.write_len(encoded, WireLen(shapes.len()));
+                for item in shapes {
+                    self.enc_shape(encoded, item);
+                }
             },
         );
     }
 
     fn enc_shape(&self, encoded: &mut WireOwnedBytes, shape: &Shape) {
         let cols = Shape::as_ref(shape);
-        self.wire.write_slice(encoded, cols, |buf, col| {
-            self.wire.write_str(buf, WireStr(col.name.as_ref()));
-            self.enc_cell_kind(buf, col.kind);
-        });
+        self.wire.write_len(encoded, WireLen(cols.len()));
+        for col in cols {
+            self.wire.write_str(encoded, WireStr(col.name.as_ref()));
+            self.enc_cell_kind(encoded, col.kind);
+        }
     }
 
     fn dec_shape(&self, unread: &mut WireBytes<'_>) -> Result<Shape, PackDecodeFault> {
-        let cols = self.wire.read_vec(unread, |cur| {
-            let name = ColumnName::from(self.wire.read_string(cur)?.0);
-            let kind = self.dec_cell_kind(cur)?;
-            Ok(ShapeColumn { name, kind })
-        })?;
+        let header = self.wire.read_vec_header(unread)?;
+        let mut cols = Vec::with_capacity(header.capacity);
+        for _ in 0..header.len {
+            let name = ColumnName::from(self.wire.read_string(unread)?.0);
+            let kind = self.dec_cell_kind(unread)?;
+            cols.push(ShapeColumn { name, kind });
+        }
         Ok(Shape::from(cols))
     }
 
@@ -649,15 +590,18 @@ impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: Instrument
             }
             PlanConstant::List(items) => {
                 self.wire.write_tag(encoded, WireTag(3_u8));
-                self.wire
-                    .write_slice(encoded, items, |buf, item| self.enc_constant(buf, item));
+                self.wire.write_len(encoded, WireLen(items.len()));
+                for item in items {
+                    self.enc_constant(encoded, item);
+                }
             }
             PlanConstant::Map(entries) => {
                 self.wire.write_tag(encoded, WireTag(4_u8));
-                self.wire.write_slice(encoded, entries, |buf, entry| {
-                    self.wire.write_str(buf, WireStr(entry.key.as_ref()));
-                    self.enc_constant(buf, &entry.value);
-                });
+                self.wire.write_len(encoded, WireLen(entries.len()));
+                for entry in entries {
+                    self.wire.write_str(encoded, WireStr(entry.key.as_ref()));
+                    self.enc_constant(encoded, &entry.value);
+                }
             }
             PlanConstant::Absent => self.wire.write_tag(encoded, WireTag(5_u8)),
         }
@@ -698,10 +642,10 @@ impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: Instrument
             PlanExpression::Call(call) => {
                 self.wire.write_tag(encoded, WireTag(1_u8));
                 self.enc_function(encoded, call.function);
-                self.wire
-                    .write_slice(encoded, &call.arguments, |buf, item| {
-                        self.enc_expr(buf, item);
-                    });
+                self.wire.write_len(encoded, WireLen(call.arguments.len()));
+                for item in &call.arguments {
+                    self.enc_expr(encoded, item);
+                }
             }
             PlanExpression::Column(col) => {
                 self.wire.write_tag(encoded, WireTag(2_u8));
@@ -721,8 +665,10 @@ impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: Instrument
             }
             PlanExpression::List(items) => {
                 self.wire.write_tag(encoded, WireTag(5_u8));
-                self.wire
-                    .write_slice(encoded, items, |buf, item| self.enc_expr(buf, item));
+                self.wire.write_len(encoded, WireLen(items.len()));
+                for item in items {
+                    self.enc_expr(encoded, item);
+                }
             }
             PlanExpression::Literal(constant) => {
                 self.wire.write_tag(encoded, WireTag(6_u8));

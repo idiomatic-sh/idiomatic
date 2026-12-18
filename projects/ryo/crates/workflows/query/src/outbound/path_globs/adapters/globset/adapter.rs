@@ -16,7 +16,7 @@ use crate::outbound::path_globs::types::{
 };
 use globset::{GlobBuilder, GlobSetBuilder};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
-use ryo_language::FilePath;
+use ryo_language::author::types::FilePath;
 
 /// `PathGlobsOutboundPort` adapter combining literal binary search, prefix narrowing, and `globset`.
 #[derive(Debug)]
@@ -292,7 +292,7 @@ impl<I: Instruments> PathGlobsOutboundPort for PathGlobsGlobsetAdapter<I> {
             match build_result {
                 Ok(()) => match builder.build() {
                     Ok(set) => {
-                        let prefixes = extract_prefixes(globs).unwrap_or_default();
+                        let prefixes = extract_prefixes(globs).unwrap_or_else(Vec::new);
                         Ok(CompiledPathGlobs::Patterns { set, prefixes })
                     }
                     Err(error) => Err(PathGlobsError::BadGlob {

@@ -1,5 +1,7 @@
-//! Checked wire codecs for prepared step recipes and scalar expressions.
+//! Binary wire codec for [`PreparedStepSnapshot`] and [`ScalarSnapshot`].
 
-pub(in crate::outbound::load) mod service;
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;

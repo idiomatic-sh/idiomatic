@@ -1,7 +1,7 @@
 //! In-memory fake implementation of `SessionReportOutboundPort` for unit tests.
 
 use super::super::interface::SessionReportOutboundPort;
-use super::super::types::RoundTally;
+use super::super::types::{RoundTally, SessionReportText};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use std::sync::{Mutex, PoisonError};
 
@@ -42,6 +42,10 @@ impl SessionReportOutboundPort for SessionReportFake {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(tally.clone());
+    }
+
+    fn report(&self) -> Option<SessionReportText> {
+        None
     }
 }
 

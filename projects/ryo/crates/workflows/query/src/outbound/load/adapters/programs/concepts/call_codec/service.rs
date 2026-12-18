@@ -1,58 +1,49 @@
 //! Direct binary wire encoding and fail-closed decoding for [`OperatorCall`].
+
 use super::super::super::types::{CallPool, PackDecodeFault};
-use super::super::call_args_codec::service::CallArgsCodec;
-use super::super::operator_codec::service::OperatorCodec;
-use super::super::pack_wire::service::PackWire;
+use super::super::call_args_codec::interface::CallArgsCodecServicePort;
+use super::super::operator_codec::interface::OperatorCodecServicePort;
+use super::super::pack_wire::interface::PackWireServicePort;
 use super::super::pack_wire::types::{
     WireBytes, WireI64, WireLen, WireOwnedBytes, WireStr, WireTag, WireU32,
 };
+use super::interface::CallCodecServicePort;
 use instrumentation::Instruments;
-use ryo_operators::{
-    AntijoinArguments, AxisArguments, CaptureArguments, CaptureSeparator, ConstantRow,
-    CyclesArguments, Direction, EdgeArguments, EdgeKeys, ExtendArguments, ExtendedValue,
-    FitsRenderedArguments, LiteralText, OperatorCall, OrderArguments, OrderComparison, OrderKind,
-    OrderedMatchArguments, ProjectArguments, RelationInput, RowsArguments, SetArguments,
-    SharedRows, SortDirection, StepInputs, UnionArguments, WholeNumber,
+use ryo_operators::compare::types::{LiteralText, WholeNumber};
+use ryo_operators::operands::types::{
+    CaptureSeparator, ConstantRow, Direction, EdgeKeys, ExtendedValue, OrderComparison, OrderKind,
+    SortDirection, StepInputs,
 };
+use ryo_operators::operator_catalog::types::{
+    AntijoinArguments, AxisArguments, CaptureArguments, CyclesArguments, EdgeArguments,
+    ExtendArguments, FitsRenderedArguments, OperatorCall, OrderArguments, OrderedMatchArguments,
+    ProjectArguments, RowsArguments, SetArguments, SharedRows, UnionArguments,
+};
+use ryo_operators::steps::types::RelationInput;
 use ryo_table::table::types::ColumnName;
 
-/// Binary wire codec for [`ryo_operators::OperatorCall`].
-pub(in crate::outbound::load) trait CallCodec: Send + Sync {
-    /// Recorder selected by the load factory.
-    type Instruments: Instruments;
-    /// Write the operator calls for a catalog or prepared graph.
-    fn enc_calls(&self, encoded: &mut WireOwnedBytes, pool: CallPool, calls: &[OperatorCall]);
-    /// Read an [`OperatorCall`] from `unread`.
-    fn dec_call(&self, unread: &mut WireBytes<'_>) -> Result<OperatorCall, PackDecodeFault>;
-}
-
-/// [`CallCodec`] implementation bound to the load recorder and pack format.
+/// [`CallCodecServicePort`] implementation bound to the load recorder and pack format.
 #[derive(Debug, Clone)]
-pub(in crate::outbound::load) struct CallCodecService<W, O, A, I> {
+pub(super) struct CallCodecService<W, O, A, I> {
     /// Binary representation and checked cursor operations.
     wire: W,
     /// Operator primitives shared by both pool formats.
     operators: O,
     /// Selection, traversal and aggregate arguments.
     arguments: A,
-    /// Recorder supplied by the load factory.
+    /// Recorder supplied by the composition root.
     instruments: I,
 }
 
 impl<
-    W: PackWire<Instruments = I>,
-    O: OperatorCodec<Instruments = I>,
-    A: CallArgsCodec<Instruments = I>,
+    W: PackWireServicePort<Instruments = I>,
+    O: OperatorCodecServicePort<Instruments = I>,
+    A: CallArgsCodecServicePort<Instruments = I>,
     I: Instruments,
 > CallCodecService<W, O, A, I>
 {
     /// Bind the dependencies once for all groups.
-    pub(in crate::outbound::load) const fn new(
-        wire: W,
-        operators: O,
-        arguments: A,
-        instruments: I,
-    ) -> Self {
+    pub(super) const fn new(wire: W, operators: O, arguments: A, instruments: I) -> Self {
         Self {
             wire,
             operators,
@@ -135,20 +126,25 @@ impl<
         self.operators.enc_step(encoded, args.left);
         self.operators.enc_step(encoded, args.right);
         self.wire
-            .write_slice(encoded, &args.written_inputs.0, |buf, &step| {
-                self.operators.enc_step(buf, step);
-            });
+            .write_len(encoded, WireLen(args.written_inputs.0.len()));
+        for &step in &args.written_inputs.0 {
+            self.operators.enc_step(encoded, step);
+        }
     }
 
     /// Read [`SetArguments`].
     fn dec_set(&self, unread: &mut WireBytes<'_>) -> Result<SetArguments, PackDecodeFault> {
+        let left = self.operators.dec_step(unread)?;
+        let right = self.operators.dec_step(unread)?;
+        let header = self.wire.read_vec_header(unread)?;
+        let mut written = Vec::with_capacity(header.capacity);
+        for _ in 0..header.len {
+            written.push(self.operators.dec_step(unread)?);
+        }
         Ok(SetArguments {
-            left: self.operators.dec_step(unread)?,
-            right: self.operators.dec_step(unread)?,
-            written_inputs: StepInputs(
-                self.wire
-                    .read_vec(unread, |cur| self.operators.dec_step(cur))?,
-            ),
+            left,
+            right,
+            written_inputs: StepInputs(written),
         })
     }
 
@@ -156,21 +152,22 @@ impl<
     fn enc_order(&self, encoded: &mut WireOwnedBytes, args: &OrderArguments) {
         self.operators.enc_step(encoded, args.from);
         self.arguments.enc_cols(encoded, &args.keys);
-        self.wire.write_slice(encoded, &args.by, |buf, cmp| {
-            self.wire.write_str(buf, WireStr(cmp.column.as_ref()));
+        self.wire.write_len(encoded, WireLen(args.by.len()));
+        for cmp in &args.by {
+            self.wire.write_str(encoded, WireStr(cmp.column.as_ref()));
             let kind_tag = match cmp.kind {
                 OrderKind::Number => 0_u8,
                 OrderKind::Text => 1_u8,
                 OrderKind::Natural => 2_u8,
                 OrderKind::NaturalFolded => 3_u8,
             };
-            self.wire.write_tag(buf, WireTag(kind_tag));
+            self.wire.write_tag(encoded, WireTag(kind_tag));
             let dir_tag = match cmp.direction {
                 SortDirection::Ascending => 0_u8,
                 SortDirection::Descending => 1_u8,
             };
-            self.wire.write_tag(buf, WireTag(dir_tag));
-        });
+            self.wire.write_tag(encoded, WireTag(dir_tag));
+        }
         self.wire
             .write_str(encoded, WireStr(args.position.as_ref()));
         self.wire.write_str(encoded, WireStr(args.rank.as_ref()));
@@ -179,29 +176,34 @@ impl<
 
     /// Read [`OrderArguments`].
     fn dec_order(&self, unread: &mut WireBytes<'_>) -> Result<OrderArguments, PackDecodeFault> {
+        let from = self.operators.dec_step(unread)?;
+        let keys = self.arguments.dec_cols(unread)?;
+        let header = self.wire.read_vec_header(unread)?;
+        let mut by = Vec::with_capacity(header.capacity);
+        for _ in 0..header.len {
+            let column = ColumnName::from(self.wire.read_string(unread)?.0);
+            let kind = match self.wire.read_tag(unread)?.0 {
+                0_u8 => OrderKind::Number,
+                1_u8 => OrderKind::Text,
+                2_u8 => OrderKind::Natural,
+                3_u8 => OrderKind::NaturalFolded,
+                _ => return Err(PackDecodeFault::InvalidPayload),
+            };
+            let direction = match self.wire.read_tag(unread)?.0 {
+                0_u8 => SortDirection::Ascending,
+                1_u8 => SortDirection::Descending,
+                _ => return Err(PackDecodeFault::InvalidPayload),
+            };
+            by.push(OrderComparison {
+                column,
+                kind,
+                direction,
+            });
+        }
         Ok(OrderArguments {
-            from: self.operators.dec_step(unread)?,
-            keys: self.arguments.dec_cols(unread)?,
-            by: self.wire.read_vec(unread, |cur| {
-                let column = ColumnName::from(self.wire.read_string(cur)?.0);
-                let kind = match self.wire.read_tag(cur)?.0 {
-                    0_u8 => OrderKind::Number,
-                    1_u8 => OrderKind::Text,
-                    2_u8 => OrderKind::Natural,
-                    3_u8 => OrderKind::NaturalFolded,
-                    _ => return Err(PackDecodeFault::InvalidPayload),
-                };
-                let direction = match self.wire.read_tag(cur)?.0 {
-                    0_u8 => SortDirection::Ascending,
-                    1_u8 => SortDirection::Descending,
-                    _ => return Err(PackDecodeFault::InvalidPayload),
-                };
-                Ok(OrderComparison {
-                    column,
-                    kind,
-                    direction,
-                })
-            })?,
+            from,
+            keys,
+            by,
             position: ColumnName::from(self.wire.read_string(unread)?.0),
             rank: ColumnName::from(self.wire.read_string(unread)?.0),
             step: ColumnName::from(self.wire.read_string(unread)?.0),
@@ -244,9 +246,10 @@ impl<
     fn enc_fits_rendered(&self, encoded: &mut WireOwnedBytes, args: &FitsRenderedArguments) {
         self.operators.enc_step(encoded, args.from);
         self.arguments.enc_cols(encoded, &args.texts);
-        self.wire.write_slice(encoded, &args.literals, |buf, lit| {
-            self.wire.write_str(buf, WireStr(lit.as_ref()));
-        });
+        self.wire.write_len(encoded, WireLen(args.literals.len()));
+        for lit in &args.literals {
+            self.wire.write_str(encoded, WireStr(lit.as_ref()));
+        }
         self.wire.write_str(encoded, WireStr(args.span.as_ref()));
         self.wire
             .write_i64(encoded, WireI64(i64::from(args.max_line)));
@@ -269,12 +272,14 @@ impl<
 
     /// Write [`SharedRows`].
     fn enc_rows(&self, encoded: &mut WireOwnedBytes, shared: &SharedRows) {
-        let args = ryo_operators::operator_catalog::service::arguments(shared);
-        self.wire.write_slice(encoded, &args.rows, |buf, row| {
-            self.wire.write_slice(buf, &row.cells, |inner, cell| {
-                self.wire.write_str(inner, WireStr(cell.as_ref()));
-            });
-        });
+        let args = shared.as_ref();
+        self.wire.write_len(encoded, WireLen(args.rows.len()));
+        for row in &args.rows {
+            self.wire.write_len(encoded, WireLen(row.cells.len()));
+            for cell in &row.cells {
+                self.wire.write_str(encoded, WireStr(cell.as_ref()));
+            }
+        }
         self.arguments.enc_cols(encoded, &args.columns);
     }
 
@@ -306,19 +311,21 @@ impl<
     /// Write [`ExtendArguments`].
     fn enc_extend(&self, encoded: &mut WireOwnedBytes, args: &ExtendArguments) {
         self.operators.enc_step(encoded, args.from);
-        self.wire.write_slice(encoded, &args.values, |buf, val| {
-            self.wire.write_str(buf, WireStr(val.name.as_ref()));
-            self.operators.enc_constant(buf, &val.value);
-        });
+        self.wire.write_len(encoded, WireLen(args.values.len()));
+        for val in &args.values {
+            self.wire.write_str(encoded, WireStr(val.name.as_ref()));
+            self.operators.enc_constant(encoded, &val.value);
+        }
     }
 
     /// Write [`UnionArguments`].
     fn enc_union(&self, encoded: &mut WireOwnedBytes, args: &UnionArguments) {
         self.operators.enc_step(encoded, args.left);
         self.operators.enc_step(encoded, args.right);
-        self.wire.write_slice(encoded, &args.extra, |buf, &step| {
-            self.operators.enc_step(buf, step);
-        });
+        self.wire.write_len(encoded, WireLen(args.extra.len()));
+        for &step in &args.extra {
+            self.operators.enc_step(encoded, step);
+        }
     }
 
     /// Write [`OperatorCall`] variants `Intersection` through `Worklist` (tags `23..=33`).
@@ -473,11 +480,11 @@ impl<
 }
 
 impl<
-    W: PackWire<Instruments = I>,
-    O: OperatorCodec<Instruments = I>,
-    A: CallArgsCodec<Instruments = I>,
+    W: PackWireServicePort<Instruments = I>,
+    O: OperatorCodecServicePort<Instruments = I>,
+    A: CallArgsCodecServicePort<Instruments = I>,
     I: Instruments,
-> CallCodec for CallCodecService<W, O, A, I>
+> CallCodecServicePort for CallCodecService<W, O, A, I>
 {
     type Instruments = I;
 
@@ -522,25 +529,38 @@ impl<
                 destination: ColumnName::from(self.wire.read_string(unread)?.0),
             })),
             7_u8 => Ok(OperatorCall::Difference(self.dec_set(unread)?)),
-            8_u8 => Ok(OperatorCall::Extend(ExtendArguments {
-                from: self.operators.dec_step(unread)?,
-                values: self.wire.read_vec(unread, |cur| {
-                    Ok(ExtendedValue {
-                        name: ColumnName::from(self.wire.read_string(cur)?.0),
-                        value: self.operators.dec_constant(cur)?,
-                    })
-                })?,
-            })),
-            9_u8 => Ok(OperatorCall::FitsRendered(FitsRenderedArguments {
-                from: self.operators.dec_step(unread)?,
-                texts: self.arguments.dec_cols(unread)?,
-                literals: self.wire.read_vec(unread, |cur| {
-                    Ok(LiteralText::from(self.wire.read_string(cur)?.0))
-                })?,
-                span: ColumnName::from(self.wire.read_string(unread)?.0),
-                max_line: WholeNumber::from(self.wire.read_i64(unread)?.0),
-                tab_width: WholeNumber::from(self.wire.read_i64(unread)?.0),
-            })),
+            8_u8 => {
+                let from = self.operators.dec_step(unread)?;
+                let header = self.wire.read_vec_header(unread)?;
+                let mut values = Vec::with_capacity(header.capacity);
+                for _ in 0..header.len {
+                    values.push(ExtendedValue {
+                        name: ColumnName::from(self.wire.read_string(unread)?.0),
+                        value: self.operators.dec_constant(unread)?,
+                    });
+                }
+                Ok(OperatorCall::Extend(ExtendArguments { from, values }))
+            }
+            9_u8 => {
+                let from = self.operators.dec_step(unread)?;
+                let texts = self.arguments.dec_cols(unread)?;
+                let header = self.wire.read_vec_header(unread)?;
+                let mut literals = Vec::with_capacity(header.capacity);
+                for _ in 0..header.len {
+                    literals.push(LiteralText::from(self.wire.read_string(unread)?.0));
+                }
+                let span = ColumnName::from(self.wire.read_string(unread)?.0);
+                let max_line = WholeNumber::from(self.wire.read_i64(unread)?.0);
+                let tab_width = WholeNumber::from(self.wire.read_i64(unread)?.0);
+                Ok(OperatorCall::FitsRendered(FitsRenderedArguments {
+                    from,
+                    texts,
+                    literals,
+                    span,
+                    max_line,
+                    tab_width,
+                }))
+            }
             10_u8 => Ok(OperatorCall::Follow(self.dec_edge(unread)?)),
             11_u8 => Ok(OperatorCall::GroupCount(
                 self.arguments.dec_group_count(unread)?,
@@ -565,12 +585,16 @@ impl<
                 columns: self.arguments.dec_cols(unread)?,
             })),
             28_u8 => {
-                let rows = self.wire.read_vec(unread, |cur| {
-                    let cells = self.wire.read_vec(cur, |inner| {
-                        Ok(LiteralText::from(self.wire.read_string(inner)?.0))
-                    })?;
-                    Ok(ConstantRow { cells })
-                })?;
+                let row_header = self.wire.read_vec_header(unread)?;
+                let mut rows = Vec::with_capacity(row_header.capacity);
+                for _ in 0..row_header.len {
+                    let cell_header = self.wire.read_vec_header(unread)?;
+                    let mut cells = Vec::with_capacity(cell_header.capacity);
+                    for _ in 0..cell_header.len {
+                        cells.push(LiteralText::from(self.wire.read_string(unread)?.0));
+                    }
+                    rows.push(ConstantRow { cells });
+                }
                 let columns = self.arguments.dec_cols(unread)?;
                 Ok(OperatorCall::Rows(SharedRows::from(RowsArguments {
                     rows,
@@ -584,13 +608,16 @@ impl<
             31_u8 => Ok(OperatorCall::SubtreeClass(
                 self.arguments.dec_subtree_class(unread)?,
             )),
-            32_u8 => Ok(OperatorCall::Union(UnionArguments {
-                left: self.operators.dec_step(unread)?,
-                right: self.operators.dec_step(unread)?,
-                extra: self
-                    .wire
-                    .read_vec(unread, |cur| self.operators.dec_step(cur))?,
-            })),
+            32_u8 => {
+                let left = self.operators.dec_step(unread)?;
+                let right = self.operators.dec_step(unread)?;
+                let header = self.wire.read_vec_header(unread)?;
+                let mut extra = Vec::with_capacity(header.capacity);
+                for _ in 0..header.len {
+                    extra.push(self.operators.dec_step(unread)?);
+                }
+                Ok(OperatorCall::Union(UnionArguments { left, right, extra }))
+            }
             33_u8 => Ok(OperatorCall::Worklist(self.arguments.dec_worklist(unread)?)),
             _ => Err(PackDecodeFault::InvalidPayload),
         }

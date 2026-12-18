@@ -1,9 +1,18 @@
 //! Contract and inline-execution tests for `SchedulerSequentialAdapter`.
-use crate::outbound::scheduler::factory as scheduler_factory;
-use crate::outbound::scheduler::fixtures::fake::NoopInstruments;
-use crate::outbound::scheduler::interface::SchedulerOutboundPort as _;
+use crate::outbound::scheduler::errors::SchedulerError;
+use crate::outbound::scheduler::interface::{OwnerRunServicePort as _, SchedulerOutboundPort};
 use instrumentation::recording::Recorder;
 use std::thread;
+
+/// Helper invoking `on_owner` through the [`SchedulerOutboundPort`] session contract.
+fn run_on_owner<S, T, F>(scheduler: &S, work: F) -> Result<T, SchedulerError>
+where
+    S: SchedulerOutboundPort,
+    T: Send,
+    F: FnOnce() -> T + Send,
+{
+    S::OwnerSession::from((scheduler, work)).on_owner()
+}
 
 #[test]
 fn passes_contract() {
@@ -12,9 +21,7 @@ fn passes_contract() {
     crate::outbound::scheduler::fixtures::contract::check(&adapter);
 
     let caller = thread::current().id();
-    let owner = adapter
-        .on_owner(|| thread::current().id())
-        .expect("inline owner");
+    let owner = run_on_owner(&adapter, || thread::current().id()).expect("inline owner");
     assert_eq!(
         owner, caller,
         "sequential on_owner must run on caller thread"
@@ -28,7 +35,4 @@ fn passes_contract() {
             .any(|thread_snap| thread_snap.points.contains_key("scheduler.job")),
         "recorder must capture scheduler.job"
     );
-
-    let via_factory = scheduler_factory::sequential(NoopInstruments);
-    crate::outbound::scheduler::fixtures::contract::check(&via_factory);
 }

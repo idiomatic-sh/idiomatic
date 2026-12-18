@@ -1,11 +1,10 @@
 //! Contract, gitignore, skipped-directory, stability, and cache-bound tests for `CorpusIgnoreAdapter`.
 use super::adapter;
-use super::adapter::read_is_stable;
+use super::adapter::{CorpusIgnoreAdapter, read_is_stable_for_test};
 use super::constants::OBSERVED_ENTRIES_CACHE;
 use super::types::{ObservedEntriesCache, ReadStability};
 use crate::outbound::corpus::constants::MAX_READ_FILE_BYTES;
 use crate::outbound::corpus::errors::CorpusError;
-use crate::outbound::corpus::factory as corpus_factory;
 use crate::outbound::corpus::fixtures::fake::NoopInstruments;
 use crate::outbound::corpus::interface::CorpusOutboundPort as _;
 use crate::outbound::corpus::types::{
@@ -14,7 +13,7 @@ use crate::outbound::corpus::types::{
     OwnedCorpusEntry, OwnedFileBytes, PathList, RootState, SkippedDirectories, Stamp, StampedEntry,
 };
 use instrumentation::recording::Recorder;
-use ryo_language::{FilePath, ObservedEntryState, RootPath};
+use ryo_language::author::types::{FilePath, ObservedEntryState, RootPath};
 #[cfg(unix)]
 use std::ffi::OsString;
 use std::fs;
@@ -46,10 +45,9 @@ fn passes_contract() {
     let dir = contract_dir();
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
     let adapter = super::factory::new(
-        root.clone(),
+        root,
         Vec::new(),
         SkippedDirectories::default(),
-        ObservedEntriesCache::default(),
         NoopInstruments,
     );
     crate::outbound::corpus::fixtures::contract::check(&adapter);
@@ -66,14 +64,6 @@ fn passes_contract() {
         assert_eq!(identity.device.0, native.dev());
         assert_eq!(identity.inode.0, native.ino());
     }
-
-    let via_factory = corpus_factory::ignore(
-        root,
-        Vec::new(),
-        SkippedDirectories::default(),
-        NoopInstruments,
-    );
-    crate::outbound::corpus::fixtures::contract::check(&via_factory);
 }
 
 #[test]
@@ -93,7 +83,7 @@ fn walked_respects_gitignore_skipped_directories_and_deterministic_sort() {
         FilePath::from(String::from("vendor")),
         FilePath::from(String::from("./exact/sub")),
     ]);
-    let adapter = corpus_factory::ignore(root, Vec::new(), skipped, NoopInstruments);
+    let adapter = super::factory::new(root, Vec::new(), skipped, NoopInstruments);
     let walked = adapter
         .inventory(CorpusListing::Walked)
         .expect("walked inventory succeeds");
@@ -122,8 +112,7 @@ fn beside_overrides_read_stat_executable_but_not_observe_entry() {
         path: overlay_path.clone(),
         bytes: OwnedFileBytes::from(b"overlay bytes".as_slice()),
     }];
-    let adapter =
-        corpus_factory::ignore(root, beside, SkippedDirectories::default(), NoopInstruments);
+    let adapter = super::factory::new(root, beside, SkippedDirectories::default(), NoopInstruments);
 
     let read = adapter
         .read(CorpusEntry::Listed(&overlay_path))
@@ -150,7 +139,7 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
     let dir = contract_dir();
     let recorder = Recorder::default();
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-    let adapter = corpus_factory::ignore(
+    let adapter = super::factory::new(
         root.clone(),
         Vec::new(),
         SkippedDirectories::default(),
@@ -176,7 +165,7 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
         stamp: stale_stamp,
     };
     assert_eq!(
-        read_is_stable(FileSize::from(11_u64), &stale_stamp, None),
+        read_is_stable_for_test(FileSize::from(11_u64), &stale_stamp, None),
         ReadStability::Changed
     );
     let unstable = adapter
@@ -191,7 +180,7 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
     assert_eq!(reopened.as_ref(), "cannot read the file");
 
     let file_as_root = RootPath::from(dir.path().join("a/one.rs").to_string_lossy().into_owned());
-    let not_dir_adapter = corpus_factory::ignore(
+    let not_dir_adapter = super::factory::new(
         file_as_root,
         Vec::new(),
         SkippedDirectories::default(),
@@ -209,7 +198,7 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
             .to_string_lossy()
             .into_owned(),
     );
-    let unavailable = corpus_factory::ignore(
+    let unavailable = super::factory::new(
         missing_root,
         Vec::new(),
         SkippedDirectories::default(),
@@ -263,7 +252,7 @@ fn ignore_tracks_observation_cap_and_beside_stamp_stability() {
         limit: ObservationLimit(2_usize),
         ..ObservedEntriesCache::default()
     };
-    let capped = super::factory::new(
+    let capped = CorpusIgnoreAdapter::new(
         root,
         beside,
         SkippedDirectories::default(),
@@ -309,8 +298,7 @@ fn ignore_tracks_observation_cap_and_beside_stamp_stability() {
         ObservationStatus::Capped,
         "exceeding observation cap must mark status Capped rather than truncating silently"
     );
-    let mut visited = Vec::new();
-    capped.observed(|entry_path, state| visited.push((entry_path.to_path_buf(), state)));
+    let visited = capped.observed();
     assert_eq!(visited.len(), 2_usize);
 }
 
@@ -319,7 +307,7 @@ fn default_cache_retains_more_than_65536_observations() {
     let dir = contract_dir();
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
     let large_observations = ObservedEntriesCache::default();
-    let large = super::factory::new(
+    let large = CorpusIgnoreAdapter::new(
         root,
         Vec::new(),
         SkippedDirectories::default(),
@@ -342,8 +330,7 @@ fn default_cache_retains_more_than_65536_observations() {
             .status,
         ObservationStatus::Complete
     );
-    let mut observed_count = 0_usize;
-    large.observed(|_entry_path, _state| observed_count += 1_usize);
+    let observed_count = large.observed().len();
     assert_eq!(
         observed_count, count,
         "large disk corpus must not silently truncate at 65,536 observations"
@@ -353,18 +340,18 @@ fn default_cache_retains_more_than_65536_observations() {
 #[test]
 fn read_size_ceiling_accepts_only_sizes_within_limit() {
     let huge_path = FilePath::from(String::from("huge.bin"));
-    adapter::check_read_size_ceiling(&huge_path, FileSize::from(MAX_READ_FILE_BYTES))
+    adapter::check_read_size_ceiling_for_test(&huge_path, FileSize::from(MAX_READ_FILE_BYTES))
         .expect("exact MAX_READ_FILE_BYTES boundary must pass");
     let oversized = FileSize::from(MAX_READ_FILE_BYTES.saturating_add(1_u64));
     assert_eq!(
-        adapter::check_read_size_ceiling(&huge_path, oversized),
+        adapter::check_read_size_ceiling_for_test(&huge_path, oversized),
         Err(CorpusError::TooLarge {
             path: huge_path.clone(),
             size: oversized,
         })
     );
     assert_eq!(
-        adapter::check_read_size_ceiling(&huge_path, FileSize::from(u64::MAX)),
+        adapter::check_read_size_ceiling_for_test(&huge_path, FileSize::from(u64::MAX)),
         Err(CorpusError::TooLarge {
             path: huge_path,
             size: FileSize::from(u64::MAX),
@@ -376,7 +363,7 @@ fn read_size_ceiling_accepts_only_sizes_within_limit() {
 fn rejects_path_traversal_and_absolute_paths_and_non_regular_files() {
     let dir = contract_dir();
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-    let adapter = corpus_factory::ignore(
+    let adapter = super::factory::new(
         root.clone(),
         Vec::new(),
         SkippedDirectories::default(),
@@ -444,7 +431,7 @@ fn parent_gitignore_does_not_hide_corpus_files_and_malformed_gitignore_does_not_
     fs::write(child.join("sub/.gitignore"), b"[z-a]\n").expect("write bad gitignore");
 
     let root = RootPath::from(child.to_string_lossy().into_owned());
-    let adapter = corpus_factory::ignore(
+    let adapter = super::factory::new(
         root,
         Vec::new(),
         SkippedDirectories::default(),
@@ -514,7 +501,7 @@ fn check_unix_non_utf8_and_fifo() {
         .expect("invoke mkfifo");
     assert!(status.success(), "mkfifo must succeed");
     let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-    let adapter = corpus_factory::ignore(
+    let adapter = super::factory::new(
         root,
         Vec::new(),
         SkippedDirectories::default(),

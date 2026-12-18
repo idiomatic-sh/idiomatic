@@ -1,9 +1,13 @@
 //! What the `session_report` outbound port promises to the query workflow.
 
-use super::types::RoundTally;
+use super::types::{RoundTally, SessionReportText};
 
 /// Consumes per-round session tallies produced by the query workflow.
-pub trait SessionReportOutboundPort: Send + Sync {
+pub(crate) trait SessionReportOutboundPort: Send + Sync {
     /// Receives one completed round's tally; the adapter buffers, emits, or discards it.
     fn round(&self, tally: &RoundTally);
+
+    /// Formats any buffered session report lines retained by this adapter, or `None` when
+    /// this adapter does not retain formatted report output.
+    fn report(&self) -> Option<SessionReportText>;
 }

@@ -1,10 +1,13 @@
 //! Disk I/O, binary build identification, atomic `.ryopack` writes, and bounded mtime eviction.
+
 use super::constants::{
     MAX_CACHED_PACKS, MAX_PACK_FILE_BYTES, PACK_FILE_EXTENSION, PACK_TEMP_PREFIX, PACK_TEMP_SUFFIX,
     PACKS_SUBDIR, SHARED_PACK_FILE_MODE,
 };
-use super::types::{EncodedPack, PackFileName, PackFrameBytes, PackGroupKey};
-use crate::outbound::load::types::{PackBuild, PackBuildIdentity, PackCacheDirectory};
+use super::types::{PackFileName, PackFrameBytes};
+use crate::outbound::load::types::{
+    EncodedPack, PackBuild, PackBuildIdentity, PackCacheDirectory, PackGroupKey,
+};
 use object::{File as ObjectFile, Object as _};
 use std::fs;
 use std::fs::File;
@@ -15,6 +18,14 @@ use std::io::{Error, ErrorKind, Read as _, Result as IoResult, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use tempfile::Builder;
+
+/// One `.ryopack` entry observed during cache eviction.
+struct PackEntry<M> {
+    /// Filesystem modification timestamp when readable.
+    modified: Option<M>,
+    /// Full path to the cached pack file.
+    path: PathBuf,
+}
 
 /// Applies shared-readable POSIX file mode (`0o644`) to `builder` on Unix hosts.
 #[cfg(unix)]
@@ -163,21 +174,21 @@ fn prune_old_packs(dir: &Path, keep: &Path) {
         } else {
             None
         };
-        packs.push((modified, path));
+        packs.push(PackEntry { modified, path });
     }
     if packs.len() <= MAX_CACHED_PACKS {
         return;
     }
     // Order newest first; keep the just-written pack even if filesystem mtime resolution ties.
     packs.sort_by(|left, right| {
-        let left_keep = left.1 == keep;
-        let right_keep = right.1 == keep;
+        let left_keep = left.path == keep;
+        let right_keep = right.path == keep;
         right_keep
             .cmp(&left_keep)
-            .then_with(|| right.0.cmp(&left.0))
-            .then_with(|| right.1.cmp(&left.1))
+            .then_with(|| right.modified.cmp(&left.modified))
+            .then_with(|| right.path.cmp(&left.path))
     });
-    for (_, stale_path) in packs.into_iter().skip(MAX_CACHED_PACKS) {
-        drop(fs::remove_file(stale_path));
+    for stale in packs.into_iter().skip(MAX_CACHED_PACKS) {
+        drop(fs::remove_file(stale.path));
     }
 }

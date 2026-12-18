@@ -1,30 +1,33 @@
 //! Direct binary wire encoding and decoding for [`ProgramsSnapshot`].
-use super::super::super::types::{CallPool, PackDecodeFault, PackFrameFault};
-use super::super::call_codec::service::CallCodec;
-use super::super::operator_codec::service::OperatorCodec;
-use super::super::pack_wire::service::PackWire;
+
+use super::super::super::constants::{V1_PAYLOAD, VERSION_BYTES};
+use super::super::super::types::{CallPool, PackDecodeFault};
+use super::super::call_codec::interface::CallCodecServicePort;
+use super::super::operator_codec::interface::OperatorCodecServicePort;
+use super::super::pack_wire::interface::PackWireServicePort;
 use super::super::pack_wire::types::{
     WireBytes, WireDepth, WireLen, WireOwnedBytes, WireStr, WireTag, WireU32,
 };
-use super::super::prepared_codec::service::PreparedCodec;
+use super::super::prepared_codec::interface::PreparedCodecServicePort;
+use super::interface::ProgramCodecServicePort;
 use super::types::AdmissionTags;
+use crate::outbound::load::types::PackFrameFault;
 use instrumentation::Instruments;
-use ryo_operators::{
-    ColumnSet, HostedNumber, ObservationBindingId, PlanNodeId, RelationInput, RuleOrdinal,
+use ryo_operators::prepare::types::{
+    ColumnSet, HostedNumber, ObservationBindingId, RuleOrdinal, StepScope,
 };
-use ryo_plan::lower::types::{
-    BindingNumber, EmitSubject, PlanEmit, PlanRelation, RelationSource, RuleEmit,
-};
-use ryo_plan::partition::service as partition;
+use ryo_operators::steps::types::{PlanNodeId, RelationInput};
+use ryo_plan::expansion::types::{EmitSubject, PlanEmit, PlanRelation, RelationSource, RuleEmit};
+use ryo_plan::lower::types::BindingNumber;
 use ryo_plan::partition::types::{
     Crossing, CrossingBound, CrossingKey, Cut, FileSlice, KeyBytes, NodeDemand, RuleCut, RuleSlice,
 };
-use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort as SnapshotPrograms;
-use ryo_programs::{
+use ryo_programs::load::types::{ProgramBase, Programs, RuleCoverage};
+use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
+use ryo_programs::program_snapshot::types::{
     AdmittedRecordSnapshot, BindingNodesEntry, CompactCatalogSnapshot, CompactPlannedRuleSnapshot,
     LoadedRuleBindingSnapshot, OptionalRuleCut, OptionalSharedPlan, PlanLocationSnapshot,
-    PlanPoolId, ProgramBase, Programs, ProgramsSnapshot, RuleCoverage, RuleIndexEntry,
-    SharedLoadedPlanSnapshot, SnapshotStepIndex,
+    PlanPoolId, ProgramsSnapshot, RuleIndexEntry, SharedLoadedPlanSnapshot, SnapshotStepIndex,
 };
 use ryo_relations::catalog::types::NodeExtent;
 use ryo_relations::description::types::RelationName;
@@ -33,28 +36,56 @@ use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::ColumnName;
 
-/// Binary wire codec for [`ryo_programs::ProgramsSnapshot`].
-pub(in crate::outbound::load) trait ProgramCodec: Send + Sync {
-    /// Recorder selected by the load factory.
-    type Instruments: Instruments;
-    /// Stable identifier for this binary payload layout.
-    const PAYLOAD_VERSION: [u8; super::super::super::constants::VERSION_BYTES];
-    /// Encode a refusal-free group and release the snapshot before framing.
-    fn encode_programs_payload(
-        &self,
-        programs: &Programs,
-    ) -> Result<WireOwnedBytes, PackFrameFault>;
-    /// Decode a compact binary payload buffer directly into [`ProgramsSnapshot`], verifying exact
-    /// consumption of every byte.
-    fn decode_programs_payload(
-        &self,
-        raw: WireBytes<'_>,
-    ) -> Result<ProgramsSnapshot, PackDecodeFault>;
+/// Write a discriminant tag via the bound wire codec.
+macro_rules! put_tag {
+    ($self:expr, $encoded:expr, $tag:expr) => {
+        $self.wire.write_tag($encoded, WireTag($tag))
+    };
 }
 
-/// [`ProgramCodec`] implementation bound to the load recorder and pack format.
+/// Read a discriminant tag via the bound wire codec.
+macro_rules! get_tag {
+    ($self:expr, $unread:expr) => {
+        $self.wire.read_tag($unread)?.0
+    };
+}
+
+/// Write a `u32` field via the bound wire codec.
+macro_rules! put_u32 {
+    ($self:expr, $encoded:expr, $value:expr) => {
+        $self.wire.write_u32($encoded, WireU32($value))
+    };
+}
+
+/// Read a `u32` field via the bound wire codec.
+macro_rules! get_u32 {
+    ($self:expr, $unread:expr) => {
+        $self.wire.read_u32($unread)?.0
+    };
+}
+
+/// Write a collection length prefix via the bound wire codec.
+macro_rules! put_len {
+    ($self:expr, $encoded:expr, $len:expr) => {
+        $self.wire.write_len($encoded, WireLen($len))
+    };
+}
+
+/// Read a length-prefixed vector using a bounded header capacity.
+macro_rules! read_vec {
+    ($self:expr, $unread:expr, $elem:expr) => {{
+        let header = $self.wire.read_vec_header($unread)?;
+        let mut out = Vec::with_capacity(header.capacity);
+        for _ in 0..header.len {
+            out.push($elem);
+        }
+        out
+    }};
+}
+
+/// [`ProgramCodecServicePort`] implementation bound to the load recorder and pack format.
 #[derive(Debug, Clone)]
-pub(in crate::outbound::load) struct ProgramCodecService<W, O, L, D, X, I> {
+pub(super) struct ProgramCodecService<W, O, L, D, X, I> {
     /// Binary representation and checked cursor operations.
     wire: W,
     /// Operator primitives shared by both pool formats.
@@ -65,21 +96,21 @@ pub(in crate::outbound::load) struct ProgramCodecService<W, O, L, D, X, I> {
     plans: D,
     /// Extracts the persistable representation of compiled programs.
     snapshots: X,
-    /// Recorder supplied by the load factory.
+    /// Recorder supplied by the composition root.
     instruments: I,
 }
 
 impl<
-    W: PackWire<Instruments = I>,
-    O: OperatorCodec<Instruments = I>,
-    L: CallCodec<Instruments = I>,
-    D: PreparedCodec<Instruments = I>,
-    X: SnapshotPrograms<Instruments = I> + Send + Sync,
+    W: PackWireServicePort<Instruments = I>,
+    O: OperatorCodecServicePort<Instruments = I>,
+    L: CallCodecServicePort<Instruments = I>,
+    D: PreparedCodecServicePort<Instruments = I>,
+    X: ProgramSnapshotServicePort<Instruments = I> + Send + Sync,
     I: Instruments,
 > ProgramCodecService<W, O, L, D, X, I>
 {
     /// Bind the dependencies once for all groups.
-    pub(in crate::outbound::load) const fn new(
+    pub(super) const fn new(
         wire: W,
         operators: O,
         calls: L,
@@ -97,18 +128,67 @@ impl<
         }
     }
 
+    /// Write a slice of `u32`-convertible values.
+    fn put_u32s<T: Copy + Into<u32>>(&self, encoded: &mut WireOwnedBytes, values: &[T]) {
+        put_len!(self, encoded, values.len());
+        for &value in values {
+            put_u32!(self, encoded, value.into());
+        }
+    }
+
+    /// Read a vector of values converted from `u32`.
+    fn get_u32s<T: From<u32>>(
+        &self,
+        unread: &mut WireBytes<'_>,
+    ) -> Result<Vec<T>, PackDecodeFault> {
+        Ok(read_vec!(self, unread, T::from(get_u32!(self, unread))))
+    }
+
+    /// Write a slice of string-view values.
+    fn put_strs<T: AsRef<str>>(&self, encoded: &mut WireOwnedBytes, values: &[T]) {
+        put_len!(self, encoded, values.len());
+        for value in values {
+            self.wire.write_str(encoded, WireStr(value.as_ref()));
+        }
+    }
+
+    /// Read a vector of values converted from `String`.
+    fn get_strs<T: From<String>>(
+        &self,
+        unread: &mut WireBytes<'_>,
+    ) -> Result<Vec<T>, PackDecodeFault> {
+        Ok(read_vec!(
+            self,
+            unread,
+            T::from(self.wire.read_string(unread)?.0)
+        ))
+    }
+
+    /// Write a slice of [`StepScope`]s.
+    fn enc_scopes(&self, encoded: &mut WireOwnedBytes, scopes: &[StepScope]) {
+        put_len!(self, encoded, scopes.len());
+        for &scope in scopes {
+            self.plans.enc_scope(encoded, scope);
+        }
+    }
+
+    /// Read a vector of [`StepScope`]s.
+    fn dec_scopes(&self, unread: &mut WireBytes<'_>) -> Result<Vec<StepScope>, PackDecodeFault> {
+        Ok(read_vec!(self, unread, self.plans.dec_scope(unread)?))
+    }
+
     /// Write [`NodeExtent`].
     fn enc_extent(&self, encoded: &mut WireOwnedBytes, extent: NodeExtent) {
         let tag = match extent {
             NodeExtent::Embedded => 0_u8,
             NodeExtent::Own => 1_u8,
         };
-        self.wire.write_tag(encoded, WireTag(tag));
+        put_tag!(self, encoded, tag);
     }
 
     /// Read [`NodeExtent`].
     fn dec_extent(&self, unread: &mut WireBytes<'_>) -> Result<NodeExtent, PackDecodeFault> {
-        match self.wire.read_tag(unread)?.0 {
+        match get_tag!(self, unread) {
             0_u8 => Ok(NodeExtent::Embedded),
             1_u8 => Ok(NodeExtent::Own),
             _ => Err(PackDecodeFault::InvalidPayload),
@@ -117,14 +197,14 @@ impl<
 
     /// Write [`CrossingKey`].
     fn enc_crossing_key(&self, encoded: &mut WireOwnedBytes, key: &CrossingKey) {
-        self.wire.write_u32(encoded, WireU32(u32::from(key.column)));
-        let raw: &[u8] = partition::bytes(&key.text).into();
+        put_u32!(self, encoded, u32::from(key.column));
+        let raw: &[u8] = TextBytes::from(&key.text).into();
         self.wire.write_bytes(encoded, WireBytes(raw));
     }
 
     /// Read [`CrossingKey`].
     fn dec_crossing_key(&self, unread: &mut WireBytes<'_>) -> Result<CrossingKey, PackDecodeFault> {
-        let column = ColumnNumber::from(self.wire.read_u32(unread)?.0);
+        let column = ColumnNumber::from(get_u32!(self, unread));
         let raw = self.wire.read_bytes(unread)?.0;
         Ok(CrossingKey {
             column,
@@ -132,35 +212,52 @@ impl<
         })
     }
 
+    /// Write a slice of [`CrossingKey`]s.
+    fn enc_crossing_keys(&self, encoded: &mut WireOwnedBytes, keys: &[CrossingKey]) {
+        put_len!(self, encoded, keys.len());
+        for item in keys {
+            self.enc_crossing_key(encoded, item);
+        }
+    }
+
+    /// Read a vector of [`CrossingKey`]s.
+    fn dec_crossing_keys(
+        &self,
+        unread: &mut WireBytes<'_>,
+    ) -> Result<Vec<CrossingKey>, PackDecodeFault> {
+        Ok(read_vec!(self, unread, self.dec_crossing_key(unread)?))
+    }
+
     /// Write [`NodeDemand`].
     fn enc_node_demand(&self, encoded: &mut WireOwnedBytes, demand: &NodeDemand) {
         match demand {
             NodeDemand::Column { step, column, keys } => {
-                self.wire.write_tag(encoded, WireTag(0_u8));
+                put_tag!(self, encoded, 0_u8);
                 self.operators.enc_step(encoded, *step);
-                self.wire.write_u32(encoded, WireU32(u32::from(*column)));
-                self.wire
-                    .write_slice(encoded, keys, |buf, item| self.enc_crossing_key(buf, item));
+                put_u32!(self, encoded, u32::from(*column));
+                self.enc_crossing_keys(encoded, keys);
             }
             NodeDemand::Children(inner, extent) => {
-                self.wire.write_tag(encoded, WireTag(1_u8));
+                put_tag!(self, encoded, 1_u8);
                 self.enc_node_demand(encoded, inner);
                 self.enc_extent(encoded, *extent);
             }
             NodeDemand::Below(inner, extent) => {
-                self.wire.write_tag(encoded, WireTag(2_u8));
+                put_tag!(self, encoded, 2_u8);
                 self.enc_node_demand(encoded, inner);
                 self.enc_extent(encoded, *extent);
             }
             NodeDemand::Above(inner, extent) => {
-                self.wire.write_tag(encoded, WireTag(3_u8));
+                put_tag!(self, encoded, 3_u8);
                 self.enc_node_demand(encoded, inner);
                 self.enc_extent(encoded, *extent);
             }
             NodeDemand::Union(items) => {
-                self.wire.write_tag(encoded, WireTag(4_u8));
-                self.wire
-                    .write_slice(encoded, items, |buf, item| self.enc_node_demand(buf, item));
+                put_tag!(self, encoded, 4_u8);
+                put_len!(self, encoded, items.len());
+                for item in items {
+                    self.enc_node_demand(encoded, item);
+                }
             }
         }
     }
@@ -172,13 +269,11 @@ impl<
         depth: WireDepth,
     ) -> Result<NodeDemand, PackDecodeFault> {
         let next = self.wire.descend_depth(depth)?;
-        match self.wire.read_tag(unread)?.0 {
+        match get_tag!(self, unread) {
             0_u8 => Ok(NodeDemand::Column {
                 step: self.operators.dec_step(unread)?,
-                column: ColumnNumber::from(self.wire.read_u32(unread)?.0),
-                keys: self
-                    .wire
-                    .read_vec(unread, |cur| self.dec_crossing_key(cur))?,
+                column: ColumnNumber::from(get_u32!(self, unread)),
+                keys: self.dec_crossing_keys(unread)?,
             }),
             1_u8 => Ok(NodeDemand::Children(
                 Box::new(self.dec_node_demand(unread, next)?),
@@ -192,10 +287,11 @@ impl<
                 Box::new(self.dec_node_demand(unread, next)?),
                 self.dec_extent(unread)?,
             )),
-            4_u8 => Ok(NodeDemand::Union(
-                self.wire
-                    .read_vec(unread, |cur| self.dec_node_demand(cur, next))?,
-            )),
+            4_u8 => Ok(NodeDemand::Union(read_vec!(
+                self,
+                unread,
+                self.dec_node_demand(unread, next)?
+            ))),
             _ => Err(PackDecodeFault::InvalidPayload),
         }
     }
@@ -203,26 +299,21 @@ impl<
     /// Write [`Crossing`].
     fn enc_crossing(&self, encoded: &mut WireOwnedBytes, crossing: &Crossing) {
         self.operators.enc_step(encoded, crossing.step);
-        self.wire
-            .write_slice(encoded, &crossing.columns.0, |buf, &col| {
-                self.wire.write_u32(buf, WireU32(u32::from(col)));
-            });
-        self.wire.write_slice(encoded, &crossing.keys, |buf, item| {
-            self.enc_crossing_key(buf, item);
-        });
+        self.put_u32s(encoded, &crossing.columns.0);
+        self.enc_crossing_keys(encoded, &crossing.keys);
         match &crossing.bound {
-            CrossingBound::All => self.wire.write_tag(encoded, WireTag(0_u8)),
+            CrossingBound::All => put_tag!(self, encoded, 0_u8),
             CrossingBound::KeyedBy { column, nodes } => {
-                self.wire.write_tag(encoded, WireTag(1_u8));
-                self.wire.write_u32(encoded, WireU32(u32::from(*column)));
+                put_tag!(self, encoded, 1_u8);
+                put_u32!(self, encoded, u32::from(*column));
                 self.enc_node_demand(encoded, nodes);
             }
             CrossingBound::Reachable(nodes) => {
-                self.wire.write_tag(encoded, WireTag(2_u8));
+                put_tag!(self, encoded, 2_u8);
                 self.enc_node_demand(encoded, nodes);
             }
             CrossingBound::BelowAncestorDomain(step) => {
-                self.wire.write_tag(encoded, WireTag(3_u8));
+                put_tag!(self, encoded, 3_u8);
                 self.operators.enc_step(encoded, *step);
             }
         }
@@ -233,20 +324,12 @@ impl<
     /// Read [`Crossing`].
     fn dec_crossing(&self, unread: &mut WireBytes<'_>) -> Result<Crossing, PackDecodeFault> {
         let step = self.operators.dec_step(unread)?;
-        let columns = ColumnSet(
-            self.wire
-                .read_vec(unread, |cur| {
-                    Ok(ColumnNumber::from(self.wire.read_u32(cur)?.0))
-                })?
-                .into_boxed_slice(),
-        );
-        let keys = self
-            .wire
-            .read_vec(unread, |cur| self.dec_crossing_key(cur))?;
-        let bound = match self.wire.read_tag(unread)?.0 {
+        let columns = ColumnSet(self.get_u32s(unread)?.into_boxed_slice());
+        let keys = self.dec_crossing_keys(unread)?;
+        let bound = match get_tag!(self, unread) {
             0_u8 => CrossingBound::All,
             1_u8 => CrossingBound::KeyedBy {
-                column: ColumnNumber::from(self.wire.read_u32(unread)?.0),
+                column: ColumnNumber::from(get_u32!(self, unread)),
                 nodes: self.dec_node_demand(unread, WireDepth(0_u8))?,
             },
             2_u8 => CrossingBound::Reachable(self.dec_node_demand(unread, WireDepth(0_u8))?),
@@ -268,17 +351,15 @@ impl<
     /// Write [`RuleCut`].
     fn enc_cut(&self, encoded: &mut WireOwnedBytes, cut: &RuleCut) {
         match cut {
-            RuleCut::FileLocal => self.wire.write_tag(encoded, WireTag(0_u8)),
-            RuleCut::ProjectOnly => self.wire.write_tag(encoded, WireTag(1_u8)),
+            RuleCut::FileLocal => put_tag!(self, encoded, 0_u8),
+            RuleCut::ProjectOnly => put_tag!(self, encoded, 1_u8),
             RuleCut::Split(inner) => {
-                self.wire.write_tag(encoded, WireTag(2_u8));
-                self.wire.write_slice(encoded, &inner.steps, |buf, &scope| {
-                    self.plans.enc_scope(buf, scope);
-                });
-                self.wire
-                    .write_slice(encoded, &inner.crossing, |buf, item| {
-                        self.enc_crossing(buf, item);
-                    });
+                put_tag!(self, encoded, 2_u8);
+                self.enc_scopes(encoded, &inner.steps);
+                put_len!(self, encoded, inner.crossing.len());
+                for item in &inner.crossing {
+                    self.enc_crossing(encoded, item);
+                }
                 self.plans.enc_scope(encoded, inner.emit);
             }
         }
@@ -286,14 +367,12 @@ impl<
 
     /// Read [`RuleCut`].
     fn dec_cut(&self, unread: &mut WireBytes<'_>) -> Result<RuleCut, PackDecodeFault> {
-        match self.wire.read_tag(unread)?.0 {
+        match get_tag!(self, unread) {
             0_u8 => Ok(RuleCut::FileLocal),
             1_u8 => Ok(RuleCut::ProjectOnly),
             2_u8 => Ok(RuleCut::Split(Cut {
-                steps: self
-                    .wire
-                    .read_vec(unread, |cur| self.plans.dec_scope(cur))?,
-                crossing: self.wire.read_vec(unread, |cur| self.dec_crossing(cur))?,
+                steps: self.dec_scopes(unread)?,
+                crossing: read_vec!(self, unread, self.dec_crossing(unread)?),
                 emit: self.plans.dec_scope(unread)?,
             })),
             _ => Err(PackDecodeFault::InvalidPayload),
@@ -307,16 +386,14 @@ impl<
         slice: &RuleSlice,
     ) -> Result<(), PackFrameFault> {
         match slice {
-            RuleSlice::Unsliced => self.wire.write_tag(encoded, WireTag(0_u8)),
+            RuleSlice::Unsliced => put_tag!(self, encoded, 0_u8),
             RuleSlice::Sliced(file) => {
-                self.wire.write_tag(encoded, WireTag(1_u8));
-                self.wire
-                    .try_write_slice(encoded, &file.relations, |buf, &rel| {
-                        self.operators.enc_relation(buf, rel)
-                    })?;
-                self.wire.write_slice(encoded, &file.steps, |buf, &scope| {
-                    self.plans.enc_scope(buf, scope);
-                });
+                put_tag!(self, encoded, 1_u8);
+                put_len!(self, encoded, file.relations.len());
+                for &rel in &file.relations {
+                    self.operators.enc_relation(encoded, rel)?;
+                }
+                self.enc_scopes(encoded, &file.steps);
             }
         }
         Ok(())
@@ -324,15 +401,11 @@ impl<
 
     /// Read [`RuleSlice`].
     fn dec_slice(&self, unread: &mut WireBytes<'_>) -> Result<RuleSlice, PackDecodeFault> {
-        match self.wire.read_tag(unread)?.0 {
+        match get_tag!(self, unread) {
             0_u8 => Ok(RuleSlice::Unsliced),
             1_u8 => Ok(RuleSlice::Sliced(FileSlice {
-                relations: self
-                    .wire
-                    .read_vec(unread, |cur| self.operators.dec_relation(cur))?,
-                steps: self
-                    .wire
-                    .read_vec(unread, |cur| self.plans.dec_scope(cur))?,
+                relations: read_vec!(self, unread, self.operators.dec_relation(unread)?),
+                steps: self.dec_scopes(unread)?,
             })),
             _ => Err(PackDecodeFault::InvalidPayload),
         }
@@ -342,22 +415,20 @@ impl<
     fn enc_plan_emit(&self, encoded: &mut WireOwnedBytes, emit: &PlanEmit) {
         self.operators.enc_step(encoded, emit.step);
         self.wire.write_str(encoded, WireStr(emit.subject.as_ref()));
-        self.wire.write_slice(encoded, &emit.key, |buf, col| {
-            self.wire.write_str(buf, WireStr(col.as_ref()));
-        });
-        self.wire
-            .write_u32(encoded, WireU32(u32::from(emit.subject_column)));
+        self.put_strs(encoded, &emit.key);
+        put_u32!(self, encoded, u32::from(emit.subject_column));
     }
 
     /// Read [`PlanEmit`].
     fn dec_plan_emit(&self, unread: &mut WireBytes<'_>) -> Result<PlanEmit, PackDecodeFault> {
+        let step = self.operators.dec_step(unread)?;
+        let subject = EmitSubject::from(self.wire.read_string(unread)?.0);
+        let key: Vec<ColumnName> = self.get_strs(unread)?;
         Ok(PlanEmit {
-            step: self.operators.dec_step(unread)?,
-            subject: EmitSubject::from(self.wire.read_string(unread)?.0),
-            key: self.wire.read_vec(unread, |cur| {
-                Ok(ColumnName::from(self.wire.read_string(cur)?.0))
-            })?,
-            subject_column: ColumnNumber::from(self.wire.read_u32(unread)?.0),
+            step,
+            subject,
+            key,
+            subject_column: ColumnNumber::from(get_u32!(self, unread)),
         })
     }
 
@@ -367,51 +438,47 @@ impl<
         encoded: &mut WireOwnedBytes,
         catalog: &CompactCatalogSnapshot,
     ) -> Result<(), PackFrameFault> {
-        self.wire
-            .try_write_slice(encoded, &catalog.catalog_relations, |buf, rel| {
-                self.wire.write_str(buf, WireStr(rel.name.as_ref()));
-                match rel.source {
-                    RelationSource::Catalog(cat) => {
-                        self.wire.write_tag(buf, WireTag(0_u8));
-                        self.operators.enc_relation(buf, cat)?;
-                    }
-                    RelationSource::Declared => self.wire.write_tag(buf, WireTag(1_u8)),
-                    RelationSource::Hosted(host) => {
-                        self.wire.write_tag(buf, WireTag(2_u8));
-                        self.wire.write_u32(buf, WireU32(u32::from(host)));
-                    }
-                    RelationSource::Observation(obs) => {
-                        self.wire.write_tag(buf, WireTag(3_u8));
-                        self.wire.write_u32(buf, WireU32(u32::from(obs)));
-                    }
+        put_len!(self, encoded, catalog.catalog_relations.len());
+        for rel in &catalog.catalog_relations {
+            self.wire.write_str(encoded, WireStr(rel.name.as_ref()));
+            match rel.source {
+                RelationSource::Catalog(cat) => {
+                    put_tag!(self, encoded, 0_u8);
+                    self.operators.enc_relation(encoded, cat)?;
                 }
-                self.operators.enc_shape(buf, &rel.shape);
-                Ok::<(), PackFrameFault>(())
-            })?;
+                RelationSource::Declared => put_tag!(self, encoded, 1_u8),
+                RelationSource::Hosted(host) => {
+                    put_tag!(self, encoded, 2_u8);
+                    put_u32!(self, encoded, u32::from(host));
+                }
+                RelationSource::Observation(obs) => {
+                    put_tag!(self, encoded, 3_u8);
+                    put_u32!(self, encoded, u32::from(obs));
+                }
+            }
+            self.operators.enc_shape(encoded, &rel.shape);
+        }
         self.calls
             .enc_calls(encoded, CallPool::Catalog, &catalog.call_pool);
-        self.wire
-            .try_write_slice(encoded, &catalog.planned_rules, |buf, rule| {
-                self.wire
-                    .write_u32(buf, WireU32(u32::from(rule.rule_ordinal)));
-                self.wire.write_slice(buf, &rule.pool_steps, |inner, idx| {
-                    self.wire.write_u32(inner, WireU32(idx.0));
-                });
-                match &rule.rule_emit {
-                    RuleEmit::Unwritten => self.wire.write_tag(buf, WireTag(0_u8)),
-                    RuleEmit::Written(plan) => {
-                        self.wire.write_tag(buf, WireTag(1_u8));
-                        self.enc_plan_emit(buf, plan);
-                    }
+        put_len!(self, encoded, catalog.planned_rules.len());
+        for rule in &catalog.planned_rules {
+            put_u32!(self, encoded, u32::from(rule.rule_ordinal));
+            put_len!(self, encoded, rule.pool_steps.len());
+            for idx in &rule.pool_steps {
+                put_u32!(self, encoded, idx.0);
+            }
+            match &rule.rule_emit {
+                RuleEmit::Unwritten => put_tag!(self, encoded, 0_u8),
+                RuleEmit::Written(plan) => {
+                    put_tag!(self, encoded, 1_u8);
+                    self.enc_plan_emit(encoded, plan);
                 }
-                self.enc_cut(buf, &rule.rule_cut);
-                self.enc_slice(buf, &rule.rule_slice)?;
-                self.wire
-                    .write_slice(buf, &rule.step_scopes, |inner, &scope| {
-                        self.plans.enc_scope(inner, scope);
-                    });
-                Ok(())
-            })
+            }
+            self.enc_cut(encoded, &rule.rule_cut);
+            self.enc_slice(encoded, &rule.rule_slice)?;
+            self.enc_scopes(encoded, &rule.step_scopes);
+        }
+        Ok(())
     }
 
     /// Read [`CompactCatalogSnapshot`].
@@ -419,47 +486,42 @@ impl<
         &self,
         unread: &mut WireBytes<'_>,
     ) -> Result<CompactCatalogSnapshot, PackDecodeFault> {
-        let catalog_relations = self.wire.read_vec(unread, |cur| {
-            let name = RelationName::from(self.wire.read_string(cur)?.0);
-            let source = match self.wire.read_tag(cur)?.0 {
-                0_u8 => RelationSource::Catalog(self.operators.dec_relation(cur)?),
+        let catalog_relations = read_vec!(self, unread, {
+            let name = RelationName::from(self.wire.read_string(unread)?.0);
+            let source = match get_tag!(self, unread) {
+                0_u8 => RelationSource::Catalog(self.operators.dec_relation(unread)?),
                 1_u8 => RelationSource::Declared,
-                2_u8 => RelationSource::Hosted(HostedNumber::from(self.wire.read_u32(cur)?.0)),
-                3_u8 => RelationSource::Observation(ObservationBindingId::from(
-                    self.wire.read_u32(cur)?.0,
-                )),
+                2_u8 => RelationSource::Hosted(HostedNumber::from(get_u32!(self, unread))),
+                3_u8 => {
+                    RelationSource::Observation(ObservationBindingId::from(get_u32!(self, unread)))
+                }
                 _ => return Err(PackDecodeFault::InvalidPayload),
             };
-            let shape = self.operators.dec_shape(cur)?;
-            Ok(PlanRelation {
+            PlanRelation {
                 name,
                 source,
-                shape,
-            })
-        })?;
-        let call_pool = self.wire.read_vec(unread, |cur| self.calls.dec_call(cur))?;
-        let planned_rules = self.wire.read_vec(unread, |cur| {
-            let rule_ordinal = RuleOrdinal::from(self.wire.read_u32(cur)?.0);
-            let pool_steps = self.wire.read_vec(cur, |inner| {
-                Ok(SnapshotStepIndex(self.wire.read_u32(inner)?.0))
-            })?;
-            let rule_emit = match self.wire.read_tag(cur)?.0 {
+                shape: self.operators.dec_shape(unread)?,
+            }
+        });
+        let call_pool = read_vec!(self, unread, self.calls.dec_call(unread)?);
+        let planned_rules = read_vec!(self, unread, {
+            let rule_ordinal = RuleOrdinal::from(get_u32!(self, unread));
+            let raw_steps: Vec<u32> = self.get_u32s(unread)?;
+            let pool_steps = raw_steps.into_iter().map(SnapshotStepIndex).collect();
+            let rule_emit = match get_tag!(self, unread) {
                 0_u8 => RuleEmit::Unwritten,
-                1_u8 => RuleEmit::Written(self.dec_plan_emit(cur)?),
+                1_u8 => RuleEmit::Written(self.dec_plan_emit(unread)?),
                 _ => return Err(PackDecodeFault::InvalidPayload),
             };
-            let rule_cut = self.dec_cut(cur)?;
-            let rule_slice = self.dec_slice(cur)?;
-            let step_scopes = self.wire.read_vec(cur, |cur| self.plans.dec_scope(cur))?;
-            Ok(CompactPlannedRuleSnapshot {
+            CompactPlannedRuleSnapshot {
                 rule_ordinal,
                 pool_steps,
                 rule_emit,
-                rule_cut,
-                rule_slice,
-                step_scopes,
-            })
-        })?;
+                rule_cut: self.dec_cut(unread)?,
+                rule_slice: self.dec_slice(unread)?,
+                step_scopes: self.dec_scopes(unread)?,
+            }
+        });
         Ok(CompactCatalogSnapshot {
             catalog_relations,
             call_pool,
@@ -469,10 +531,11 @@ impl<
 
     /// Write a [`RuleIndexEntry`] slice.
     fn enc_rule_index(&self, encoded: &mut WireOwnedBytes, entries: &[RuleIndexEntry]) {
-        self.wire.write_slice(encoded, entries, |buf, entry| {
-            self.wire.write_u32(buf, WireU32(u32::from(entry.rule)));
-            self.operators.enc_count(buf, entry.index);
-        });
+        put_len!(self, encoded, entries.len());
+        for entry in entries {
+            put_u32!(self, encoded, u32::from(entry.rule));
+            self.operators.enc_count(encoded, entry.index);
+        }
     }
 
     /// Read a [`RuleIndexEntry`] vector.
@@ -480,34 +543,33 @@ impl<
         &self,
         unread: &mut WireBytes<'_>,
     ) -> Result<Vec<RuleIndexEntry>, PackDecodeFault> {
-        self.wire.read_vec(unread, |cur| {
-            Ok(RuleIndexEntry {
-                rule: RuleOrdinal::from(self.wire.read_u32(cur)?.0),
-                index: self.operators.dec_count(cur)?,
-            })
-        })
+        Ok(read_vec!(
+            self,
+            unread,
+            RuleIndexEntry {
+                rule: RuleOrdinal::from(get_u32!(self, unread)),
+                index: self.operators.dec_count(unread)?,
+            }
+        ))
     }
 
     /// Write [`AdmittedRecordSnapshot`].
     fn enc_admitted(&self, encoded: &mut WireOwnedBytes, rec: &AdmittedRecordSnapshot) {
-        self.wire.write_u32(encoded, WireU32(rec.plan_id.0));
-        self.wire
-            .write_slice(encoded, &rec.rule_bases, |buf, base| {
-                self.wire.write_str(buf, WireStr(base.name.as_ref()));
-                self.wire.write_u32(buf, WireU32(u32::from(base.input)));
-                self.wire.write_u32(buf, WireU32(u32::from(base.node)));
-            });
-        self.wire
-            .write_slice(encoded, &rec.rule_hosted, |buf, &host| {
-                self.wire.write_u32(buf, WireU32(u32::from(host)));
-            });
+        put_u32!(self, encoded, rec.plan_id.0);
+        put_len!(self, encoded, rec.rule_bases.len());
+        for base in &rec.rule_bases {
+            self.wire.write_str(encoded, WireStr(base.name.as_ref()));
+            put_u32!(self, encoded, u32::from(base.input));
+            put_u32!(self, encoded, u32::from(base.node));
+        }
+        self.put_u32s(encoded, &rec.rule_hosted);
         for tag in AdmissionTags::from(rec.rule_admission).0 {
             self.wire.write_tag(encoded, tag);
         }
         match &rec.remapped_cut {
-            OptionalRuleCut::Absent => self.wire.write_tag(encoded, WireTag(0_u8)),
+            OptionalRuleCut::Absent => put_tag!(self, encoded, 0_u8),
             OptionalRuleCut::Cut(cut) => {
-                self.wire.write_tag(encoded, WireTag(1_u8));
+                put_tag!(self, encoded, 1_u8);
                 self.enc_cut(encoded, cut);
             }
         }
@@ -518,17 +580,17 @@ impl<
         &self,
         unread: &mut WireBytes<'_>,
     ) -> Result<AdmittedRecordSnapshot, PackDecodeFault> {
-        let plan_id = PlanPoolId(self.wire.read_u32(unread)?.0);
-        let rule_bases = self.wire.read_vec(unread, |cur| {
-            Ok(ProgramBase {
-                name: RelationName::from(self.wire.read_string(cur)?.0),
-                input: RelationInput::from(self.wire.read_u32(cur)?.0),
-                node: PlanNodeId::from(self.wire.read_u32(cur)?.0),
-            })
-        })?;
-        let rule_hosted = self.wire.read_vec(unread, |cur| {
-            Ok(HostedNumber::from(self.wire.read_u32(cur)?.0))
-        })?;
+        let plan_id = PlanPoolId(get_u32!(self, unread));
+        let rule_bases = read_vec!(
+            self,
+            unread,
+            ProgramBase {
+                name: RelationName::from(self.wire.read_string(unread)?.0),
+                input: RelationInput::from(get_u32!(self, unread)),
+                node: PlanNodeId::from(get_u32!(self, unread)),
+            }
+        );
+        let rule_hosted = self.get_u32s(unread)?;
         let rule_admission = AdmissionTags([
             self.wire.read_tag(unread)?,
             self.wire.read_tag(unread)?,
@@ -536,7 +598,7 @@ impl<
             self.wire.read_tag(unread)?,
         ])
         .decode()?;
-        let remapped_cut = match self.wire.read_tag(unread)?.0 {
+        let remapped_cut = match get_tag!(self, unread) {
             0_u8 => OptionalRuleCut::Absent,
             1_u8 => OptionalRuleCut::Cut(self.dec_cut(unread)?),
             _ => return Err(PackDecodeFault::InvalidPayload),
@@ -553,65 +615,38 @@ impl<
     /// Write [`RuleCoverage`].
     fn enc_coverage(&self, encoded: &mut WireOwnedBytes, cov: &RuleCoverage) {
         self.plans.enc_scope(encoded, cov.emit);
-        self.wire
-            .write_slice(encoded, &cov.frontiers, |buf, &step| {
-                self.operators.enc_step(buf, step);
-            });
-        self.wire.write_slice(encoded, &cov.reads, |buf, name| {
-            self.wire.write_str(buf, WireStr(name.as_ref()));
-        });
-        self.wire
-            .write_slice(encoded, &cov.negative_file, |buf, name| {
-                self.wire.write_str(buf, WireStr(name.as_ref()));
-            });
-        self.wire
-            .write_slice(encoded, &cov.negative_project, |buf, name| {
-                self.wire.write_str(buf, WireStr(name.as_ref()));
-            });
+        put_len!(self, encoded, cov.frontiers.len());
+        for &step in &cov.frontiers {
+            self.operators.enc_step(encoded, step);
+        }
+        self.put_strs(encoded, &cov.reads);
+        self.put_strs(encoded, &cov.negative_file);
+        self.put_strs(encoded, &cov.negative_project);
     }
 
     /// Read [`RuleCoverage`].
     fn dec_coverage(&self, unread: &mut WireBytes<'_>) -> Result<RuleCoverage, PackDecodeFault> {
         Ok(RuleCoverage {
             emit: self.plans.dec_scope(unread)?,
-            frontiers: self
-                .wire
-                .read_vec(unread, |cur| self.operators.dec_step(cur))?
-                .into_boxed_slice(),
-            reads: self
-                .wire
-                .read_vec(unread, |cur| {
-                    Ok(RelationName::from(self.wire.read_string(cur)?.0))
-                })?
-                .into_boxed_slice(),
-            negative_file: self
-                .wire
-                .read_vec(unread, |cur| {
-                    Ok(RelationName::from(self.wire.read_string(cur)?.0))
-                })?
-                .into_boxed_slice(),
-            negative_project: self
-                .wire
-                .read_vec(unread, |cur| {
-                    Ok(RelationName::from(self.wire.read_string(cur)?.0))
-                })?
-                .into_boxed_slice(),
+            frontiers: read_vec!(self, unread, self.operators.dec_step(unread)?).into_boxed_slice(),
+            reads: self.get_strs(unread)?.into_boxed_slice(),
+            negative_file: self.get_strs(unread)?.into_boxed_slice(),
+            negative_project: self.get_strs(unread)?.into_boxed_slice(),
         })
     }
 }
 
 impl<
-    W: PackWire<Instruments = I>,
-    O: OperatorCodec<Instruments = I>,
-    L: CallCodec<Instruments = I>,
-    D: PreparedCodec<Instruments = I>,
-    X: SnapshotPrograms<Instruments = I> + Send + Sync,
+    W: PackWireServicePort<Instruments = I>,
+    O: OperatorCodecServicePort<Instruments = I>,
+    L: CallCodecServicePort<Instruments = I>,
+    D: PreparedCodecServicePort<Instruments = I>,
+    X: ProgramSnapshotServicePort<Instruments = I> + Send + Sync,
     I: Instruments,
-> ProgramCodec for ProgramCodecService<W, O, L, D, X, I>
+> ProgramCodecServicePort for ProgramCodecService<W, O, L, D, X, I>
 {
     type Instruments = I;
-    const PAYLOAD_VERSION: [u8; super::super::super::constants::VERSION_BYTES] =
-        super::super::super::constants::V1_PAYLOAD;
+    const PAYLOAD_VERSION: [u8; VERSION_BYTES] = V1_PAYLOAD;
 
     fn encode_programs_payload(
         &self,
@@ -629,72 +664,59 @@ impl<
                 let mut encoded = self
                     .wire
                     .writer_with_bytes(WireBytes(&snap.symbols.bytes.0));
-                self.wire
-                    .write_slice(&mut encoded, &snap.symbols.ends, |buf, end| {
-                        self.wire.write_u32(buf, WireU32(end.0));
-                    });
-                self.wire
-                    .write_slice(&mut encoded, &snap.symbols.reserved, |buf, &id| {
-                        self.wire.write_u32(buf, WireU32(u32::from(id)));
-                    });
-                self.wire
-                    .write_u32(&mut encoded, WireU32(u32::from(snap.absent)));
-                self.wire.write_len(&mut encoded, WireLen(snap.plans.len()));
+                put_len!(self, &mut encoded, snap.symbols.ends.len());
+                for end in &snap.symbols.ends {
+                    put_u32!(self, &mut encoded, end.0);
+                }
+                self.put_u32s(&mut encoded, &snap.symbols.reserved);
+                put_u32!(self, &mut encoded, u32::from(snap.absent));
+                put_len!(self, &mut encoded, snap.plans.len());
                 for plan in &snap.plans {
                     self.plans.enc_prepared(&mut encoded, plan)?;
                 }
-                self.wire
-                    .write_len(&mut encoded, WireLen(snap.catalogs.len()));
+                put_len!(self, &mut encoded, snap.catalogs.len());
                 for catalog in &snap.catalogs {
                     self.enc_catalog(&mut encoded, catalog)?;
                 }
                 self.enc_rule_index(&mut encoded, &snap.admitted_index);
-                self.wire
-                    .write_slice(&mut encoded, &snap.admitted, |buf, item| {
-                        self.enc_admitted(buf, item);
-                    });
+                put_len!(self, &mut encoded, snap.admitted.len());
+                for item in &snap.admitted {
+                    self.enc_admitted(&mut encoded, item);
+                }
                 self.enc_rule_index(&mut encoded, &snap.emit_index);
-                self.wire
-                    .write_slice(&mut encoded, &snap.emits, |buf, item| {
-                        self.enc_plan_emit(buf, item);
-                    });
+                put_len!(self, &mut encoded, snap.emits.len());
+                for item in &snap.emits {
+                    self.enc_plan_emit(&mut encoded, item);
+                }
                 self.enc_rule_index(&mut encoded, &snap.ordinary_coverage);
                 self.enc_rule_index(&mut encoded, &snap.slice_coverage);
-                self.wire
-                    .write_slice(&mut encoded, &snap.coverages, |buf, item| {
-                        self.enc_coverage(buf, item);
-                    });
-                self.wire
-                    .write_slice(&mut encoded, &snap.plan_index, |buf, loc| {
-                        self.wire
-                            .write_u32(buf, WireU32(u32::from(loc.rule_ordinal)));
-                        self.operators.enc_count(buf, loc.catalog_index);
-                        self.operators.enc_count(buf, loc.planned_index);
-                    });
+                put_len!(self, &mut encoded, snap.coverages.len());
+                for item in &snap.coverages {
+                    self.enc_coverage(&mut encoded, item);
+                }
+                put_len!(self, &mut encoded, snap.plan_index.len());
+                for loc in &snap.plan_index {
+                    put_u32!(self, &mut encoded, u32::from(loc.rule_ordinal));
+                    self.operators.enc_count(&mut encoded, loc.catalog_index);
+                    self.operators.enc_count(&mut encoded, loc.planned_index);
+                }
                 match &snap.shared_build {
-                    OptionalSharedPlan::Absent => self.wire.write_tag(&mut encoded, WireTag(0_u8)),
+                    OptionalSharedPlan::Absent => put_tag!(self, &mut encoded, 0_u8),
                     OptionalSharedPlan::Shared(shared) => {
-                        self.wire.write_tag(&mut encoded, WireTag(1_u8));
-                        self.wire
-                            .write_u32(&mut encoded, WireU32(shared.shared_plan_id.0));
-                        self.wire
-                            .write_slice(&mut encoded, &shared.binding_nodes, |buf, entry| {
-                                self.operators.enc_count(buf, entry.binding.0);
-                                self.wire.write_slice(buf, &entry.node_ids, |inner, &id| {
-                                    self.wire.write_u32(inner, WireU32(u32::from(id)));
-                                });
-                            });
-                        self.wire.write_slice(
-                            &mut encoded,
-                            &shared.loaded_bindings,
-                            |buf, entry| {
-                                self.wire
-                                    .write_u32(buf, WireU32(u32::from(entry.rule_ordinal)));
-                                self.operators.enc_count(buf, entry.binding_number.0);
-                                self.wire
-                                    .write_u32(buf, WireU32(u32::from(entry.dense_ordinal)));
-                            },
-                        );
+                        put_tag!(self, &mut encoded, 1_u8);
+                        put_u32!(self, &mut encoded, shared.shared_plan_id.0);
+                        put_len!(self, &mut encoded, shared.binding_nodes.len());
+                        for entry in &shared.binding_nodes {
+                            self.operators.enc_count(&mut encoded, entry.binding.0);
+                            self.put_u32s(&mut encoded, &entry.node_ids);
+                        }
+                        put_len!(self, &mut encoded, shared.loaded_bindings.len());
+                        for entry in &shared.loaded_bindings {
+                            put_u32!(self, &mut encoded, u32::from(entry.rule_ordinal));
+                            self.operators
+                                .enc_count(&mut encoded, entry.binding_number.0);
+                            put_u32!(self, &mut encoded, u32::from(entry.dense_ordinal));
+                        }
                     }
                 }
                 Ok(encoded)
@@ -707,61 +729,53 @@ impl<
         raw: WireBytes<'_>,
     ) -> Result<ProgramsSnapshot, PackDecodeFault> {
         let mut unread = raw;
+        let bytes = DictionaryBytes(self.wire.read_bytes(&mut unread)?.0);
+        let raw_ends: Vec<u32> = self.get_u32s(&mut unread)?;
         let symbols = DictionarySnapshot {
-            bytes: DictionaryBytes(self.wire.read_bytes(&mut unread)?.0),
-            ends: self.wire.read_vec(&mut unread, |cur| {
-                Ok(SlotEndOffset(self.wire.read_u32(cur)?.0))
-            })?,
-            reserved: self.wire.read_vec(&mut unread, |cur| {
-                Ok(TextId::from(self.wire.read_u32(cur)?.0))
-            })?,
+            bytes,
+            ends: raw_ends.into_iter().map(SlotEndOffset).collect(),
+            reserved: self.get_u32s(&mut unread)?,
         };
-        let absent = TextId::from(self.wire.read_u32(&mut unread)?.0);
-        let plans = self
-            .wire
-            .read_vec(&mut unread, |cur| self.plans.dec_prepared(cur))?;
-        let catalogs = self
-            .wire
-            .read_vec(&mut unread, |cur| self.dec_catalog(cur))?;
+        let absent = TextId::from(get_u32!(self, &mut unread));
+        let plans = read_vec!(self, &mut unread, self.plans.dec_prepared(&mut unread)?);
+        let catalogs = read_vec!(self, &mut unread, self.dec_catalog(&mut unread)?);
         let admitted_index = self.dec_rule_index(&mut unread)?;
-        let admitted = self
-            .wire
-            .read_vec(&mut unread, |cur| self.dec_admitted(cur))?;
+        let admitted = read_vec!(self, &mut unread, self.dec_admitted(&mut unread)?);
         let emit_index = self.dec_rule_index(&mut unread)?;
-        let emits = self
-            .wire
-            .read_vec(&mut unread, |cur| self.dec_plan_emit(cur))?;
+        let emits = read_vec!(self, &mut unread, self.dec_plan_emit(&mut unread)?);
         let ordinary_coverage = self.dec_rule_index(&mut unread)?;
         let slice_coverage = self.dec_rule_index(&mut unread)?;
-        let coverages = self
-            .wire
-            .read_vec(&mut unread, |cur| self.dec_coverage(cur))?;
-        let plan_index = self.wire.read_vec(&mut unread, |cur| {
-            Ok(PlanLocationSnapshot {
-                rule_ordinal: RuleOrdinal::from(self.wire.read_u32(cur)?.0),
-                catalog_index: self.operators.dec_count(cur)?,
-                planned_index: self.operators.dec_count(cur)?,
-            })
-        })?;
-        let shared_build = match self.wire.read_tag(&mut unread)?.0 {
+        let coverages = read_vec!(self, &mut unread, self.dec_coverage(&mut unread)?);
+        let plan_index = read_vec!(
+            self,
+            &mut unread,
+            PlanLocationSnapshot {
+                rule_ordinal: RuleOrdinal::from(get_u32!(self, &mut unread)),
+                catalog_index: self.operators.dec_count(&mut unread)?,
+                planned_index: self.operators.dec_count(&mut unread)?,
+            }
+        );
+        let shared_build = match get_tag!(self, &mut unread) {
             0_u8 => OptionalSharedPlan::Absent,
             1_u8 => OptionalSharedPlan::Shared(SharedLoadedPlanSnapshot {
-                shared_plan_id: PlanPoolId(self.wire.read_u32(&mut unread)?.0),
-                binding_nodes: self.wire.read_vec(&mut unread, |cur| {
-                    Ok(BindingNodesEntry {
-                        binding: BindingNumber(self.operators.dec_count(cur)?),
-                        node_ids: self.wire.read_vec(cur, |inner| {
-                            Ok(PlanNodeId::from(self.wire.read_u32(inner)?.0))
-                        })?,
-                    })
-                })?,
-                loaded_bindings: self.wire.read_vec(&mut unread, |cur| {
-                    Ok(LoadedRuleBindingSnapshot {
-                        rule_ordinal: RuleOrdinal::from(self.wire.read_u32(cur)?.0),
-                        binding_number: BindingNumber(self.operators.dec_count(cur)?),
-                        dense_ordinal: RuleOrdinal::from(self.wire.read_u32(cur)?.0),
-                    })
-                })?,
+                shared_plan_id: PlanPoolId(get_u32!(self, &mut unread)),
+                binding_nodes: read_vec!(
+                    self,
+                    &mut unread,
+                    BindingNodesEntry {
+                        binding: BindingNumber(self.operators.dec_count(&mut unread)?),
+                        node_ids: self.get_u32s(&mut unread)?,
+                    }
+                ),
+                loaded_bindings: read_vec!(
+                    self,
+                    &mut unread,
+                    LoadedRuleBindingSnapshot {
+                        rule_ordinal: RuleOrdinal::from(get_u32!(self, &mut unread)),
+                        binding_number: BindingNumber(self.operators.dec_count(&mut unread)?),
+                        dense_ordinal: RuleOrdinal::from(get_u32!(self, &mut unread)),
+                    }
+                ),
             }),
             _ => return Err(PackDecodeFault::InvalidPayload),
         };

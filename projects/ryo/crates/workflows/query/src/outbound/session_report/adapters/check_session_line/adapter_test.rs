@@ -1,8 +1,6 @@
 //! Contract, bounded-buffer, and formatter proofs for `SessionReportCheckSessionLineAdapter`.
-use super::connection::CheckSessionLineConnection;
 use super::constants::TALLY_BUFFER;
 use super::types::TallyBuffer;
-use crate::outbound::session_report::factory as session_report_factory;
 use crate::outbound::session_report::fixtures::fake::NoopInstruments;
 use crate::outbound::session_report::interface::SessionReportOutboundPort as _;
 use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
@@ -12,13 +10,8 @@ use std::collections::BTreeMap;
 
 #[test]
 fn passes_contract() {
-    let conn = CheckSessionLineConnection::new();
-    let adapter = super::factory::new(conn, NoopInstruments);
+    let adapter = super::factory::new(NoopInstruments);
     crate::outbound::session_report::fixtures::contract::check(&adapter);
-
-    let factory_conn = CheckSessionLineConnection::new();
-    let via_factory = session_report_factory::check_session_line(factory_conn, NoopInstruments);
-    crate::outbound::session_report::fixtures::contract::check(&via_factory);
 }
 
 #[test]
@@ -30,8 +23,7 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
     );
 
     let recorder = Recorder::default();
-    let connection = CheckSessionLineConnection::new();
-    let adapter = super::factory::new(connection.clone(), recorder.clone());
+    let adapter = super::factory::new(recorder.clone());
 
     let total_rounds = TALLY_BUFFER + 10_usize;
     for round_index in 0_usize..total_rounds {
@@ -76,17 +68,9 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
         });
     }
 
-    assert_eq!(
-        usize::from(connection.buffered_len()),
-        TALLY_BUFFER,
-        "TallyBuffer must never retain more than TALLY_BUFFER snapshots"
-    );
-
-    let mut out = Vec::new();
-    connection
-        .write(&mut out)
-        .expect("write via connection succeeds");
-    let text = String::from_utf8(out).expect("valid UTF-8 report");
+    let text = adapter
+        .report()
+        .expect("check_session_line adapter returns formatted report");
     let expected = format!(
         "UNANSWERED\t1\tearly line break error\n\
          UNANSWERED\t2\tpermission denied\n\
@@ -102,23 +86,17 @@ fn tally_buffer_enforces_bound_and_formats_expected_lines() {
         total_rounds * 2,
     );
     assert_eq!(
-        text, expected,
+        text.as_ref(),
+        expected,
         "all cumulative totals and last-round fields"
     );
-
-    let mut full: &mut [u8] = &mut [];
-    let error = connection
-        .write(&mut full)
-        .expect_err("writer has no capacity");
-    assert_eq!(error.kind(), std::io::ErrorKind::WriteZero);
-    let mut retry = Vec::new();
-    connection
-        .write(&mut retry)
-        .expect("retry after writer failure");
     assert_eq!(
-        retry,
-        expected.as_bytes(),
-        "a failed write must retain all tallies"
+        adapter
+            .report()
+            .expect("repeated report retains tallies")
+            .as_ref(),
+        expected,
+        "repeated report calls must retain all tallies"
     );
 
     let snapshot = recorder.snapshot().expect("balanced spans");

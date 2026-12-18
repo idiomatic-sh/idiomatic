@@ -1,5 +1,7 @@
-//! Checked codecs for the larger boxed [`ryo_operators::OperatorCall`] argument structs.
+//! Binary wire codec for `OperatorCall` argument structs.
 
-pub(in crate::outbound::load) mod service;
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;

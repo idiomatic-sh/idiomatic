@@ -1,3 +1,7 @@
-//! Binary wire codec for [`ryo_operators::PreparedSnapshot`].
+//! Binary wire codec for [`PreparedSnapshot`].
 
-pub(crate) mod service;
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
+#[cfg(test)]
+mod service_test;

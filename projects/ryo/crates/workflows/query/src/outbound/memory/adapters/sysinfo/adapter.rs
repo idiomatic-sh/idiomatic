@@ -28,7 +28,7 @@ impl<I> MemorySysinfoAdapter<I> {
 }
 
 /// Resolves `asked` against observed `(available, total)` host memory byte counts.
-pub(super) fn resolve_budget(
+fn resolve_budget(
     asked: MemoryBudget,
     available: MemoryBytes,
     total: MemoryBytes,
@@ -72,6 +72,16 @@ pub(super) fn resolve_budget(
             Ok(computed.min(available))
         }
     }
+}
+
+/// Test-only access to the pure budget-resolution calculation.
+#[cfg(test)]
+pub(super) fn resolve_budget_for_test(
+    asked: MemoryBudget,
+    available: MemoryBytes,
+    total: MemoryBytes,
+) -> Result<MemoryBytes, MemoryError> {
+    resolve_budget(asked, available, total)
 }
 
 /// Maps a [`MemoryError`] to its closed [`MemoryOutcome`] label.

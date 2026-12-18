@@ -4,7 +4,7 @@ use super::errors::PathGlobsError;
 use super::types::{Glob, GlobPathOrdinal, SortedPaths};
 
 /// Compiles, validates, and evaluates path glob filters against sorted repository path slices.
-pub trait PathGlobsOutboundPort: Send + Sync {
+pub(crate) trait PathGlobsOutboundPort: Send + Sync {
     /// Compiled representation of a glob list retained across selections.
     type Compiled: Send + Sync + 'static;
 

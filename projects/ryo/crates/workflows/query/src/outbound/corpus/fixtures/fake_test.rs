@@ -6,7 +6,7 @@ use super::super::super::types::{
     RepositorySource, RootState,
 };
 use super::CorpusFake;
-use ryo_language::{FilePath, ObservedEntryState};
+use ryo_language::author::types::{FilePath, ObservedEntryState};
 use std::path::PathBuf;
 
 #[test]

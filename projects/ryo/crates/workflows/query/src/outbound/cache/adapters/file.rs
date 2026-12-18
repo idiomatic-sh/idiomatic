@@ -4,7 +4,7 @@ mod adapter;
 mod constants;
 pub(crate) mod factory;
 mod schemas;
-pub(crate) mod types;
+mod types;
 mod writer;
 
 #[cfg(test)]

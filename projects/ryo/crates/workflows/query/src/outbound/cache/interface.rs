@@ -4,7 +4,7 @@ use super::errors::CacheError;
 use super::types::{CachePersistence, Kept};
 
 /// Store of request-scoped findings kept between runs.
-pub trait CacheOutboundPort: Send + Sync {
+pub(crate) trait CacheOutboundPort: Send + Sync {
     /// Reports whether this store retains findings or discards every write.
     fn persistence(&self) -> CachePersistence;
 

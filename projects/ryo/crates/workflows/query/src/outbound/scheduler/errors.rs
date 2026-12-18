@@ -4,7 +4,7 @@ use super::types::SchedulerFailure;
 
 /// Why a scheduled job set or owner-thread callback could not run.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum SchedulerError {
+pub(crate) enum SchedulerError {
     /// The worker pool could not be built or is unavailable.
     #[error("cannot start workers: {reason}")]
     Unavailable {

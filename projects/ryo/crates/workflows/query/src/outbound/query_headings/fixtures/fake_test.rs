@@ -3,7 +3,8 @@ use super::super::super::errors::QueryHeadingsError;
 use super::super::super::interface::QueryHeadingsOutboundPort as _;
 use super::super::super::types::{Heading, Message};
 use super::QueryHeadingsFake;
-use ryo_ryoql::{QueryView, RyoQlQuery};
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 
 #[test]
 fn passes_contract_and_matches_all_heading_error_variants() {

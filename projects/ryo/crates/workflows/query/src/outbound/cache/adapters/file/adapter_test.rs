@@ -4,7 +4,6 @@ use super::constants::FINDINGS_FILE;
 use super::writer;
 use crate::outbound::cache::constants::MAX_KEPT_SCOPES;
 use crate::outbound::cache::errors::CacheError;
-use crate::outbound::cache::factory as cache_factory;
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
 use crate::outbound::cache::interface::CacheOutboundPort as _;
 use crate::outbound::cache::types::{
@@ -60,7 +59,7 @@ fn passes_contract_and_retaining_suite() {
         directory: CacheDirectory(dir_two.path().to_path_buf()),
         build: CacheBuild::Explicit(BuildIdentity::from("contract-build")),
     };
-    let built = cache_factory::file(location_two, NoopInstruments);
+    let built = super::factory::new(location_two, NoopInstruments);
     crate::outbound::cache::fixtures::contract::check_retaining(&built);
 }
 
@@ -72,7 +71,7 @@ fn running_build_is_deterministic_and_persists_across_instances() {
     assert!(!first.0.is_empty());
 
     let dir = tempfile::tempdir().expect("tempdir created");
-    let writer = cache_factory::file(
+    let writer = super::factory::new(
         CacheLocation {
             directory: CacheDirectory(dir.path().to_path_buf()),
             build: CacheBuild::Running,
@@ -86,7 +85,7 @@ fn running_build_is_deterministic_and_persists_across_instances() {
 
     assert_shared_readable_mode(&dir.path().join(FINDINGS_FILE));
 
-    let reader = cache_factory::file(
+    let reader = super::factory::new(
         CacheLocation {
             directory: CacheDirectory(dir.path().to_path_buf()),
             build: CacheBuild::Running,

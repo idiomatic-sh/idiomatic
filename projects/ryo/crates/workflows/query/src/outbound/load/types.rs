@@ -4,11 +4,14 @@ use super::constants::{
     LOAD_LOADED_OUTCOME, LOAD_MISS_OUTCOME,
 };
 use instrumentation::{CountName, OutcomeName, PointName};
-use ryo_operators::RuleOrdinal;
-use ryo_plan::lower::types::{ContextObservation, ContextTable, RuleId, RuleRole};
-use ryo_programs::{LinkedLanguage, Parameter};
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_plan::expansion::types::RuleRole;
+use ryo_plan::lower::schema::RuleId;
+use ryo_plan::lower::types::{ContextObservation, ContextTable};
+use ryo_programs::load::types::{LinkedLanguage, Parameter};
 use ryo_relations::description::types::HostedRelation;
-use ryo_ryoql::{QueryModuleCatalog, RuleText};
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use std::path::{Path, PathBuf};
 
 /// Root directory under which precompiled `.ryopack` files are stored in a `packs/` subdirectory.
@@ -76,6 +79,41 @@ pub enum PackCachePolicy {
     Disabled,
     /// Persist and restore refusal-free compiled rule packs inside the configured cache location.
     Enabled(PackCacheLocation),
+}
+
+/// Canonical 32-byte `blake3` key uniquely identifying one `(PackBuildIdentity, LoadGroup)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PackGroupKey(pub(crate) [u8; 32]);
+
+/// Owned encoded `.ryopack` frame bytes ready for atomic persistence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EncodedPack(pub(crate) Vec<u8>);
+
+/// Why an on-disk `.ryopack` frame was rejected as corrupt, incompatible, or invalid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PackFrameFault {
+    /// One relation ordinal was not representable or did not identify the original relation.
+    InvalidOrdinal,
+    /// A group with refusals cannot be persisted.
+    SnapshotRefused,
+    /// File was shorter than the leading checksum.
+    TooShort,
+    /// Leading `blake3` digest did not match the body bytes.
+    ChecksumMismatch,
+    /// Magic header did not match the selected envelope.
+    InvalidHeader,
+    /// Header length prefix, slice, or group key was truncated.
+    Truncated,
+    /// Embedded build identity bytes were not valid UTF-8.
+    InvalidUtf8,
+    /// Embedded build identity did not match the active binary.
+    BuildMismatch,
+    /// Embedded group key did not match the requested `LoadGroup`.
+    KeyMismatch,
+    /// Payload serialization or decoding failed, or trailing bytes remained.
+    InvalidPayload,
+    /// Deserialized snapshot failed domain validation (`restore_programs`).
+    InvalidDomain,
 }
 
 /// One rule supplied inside a [`LoadPack`].

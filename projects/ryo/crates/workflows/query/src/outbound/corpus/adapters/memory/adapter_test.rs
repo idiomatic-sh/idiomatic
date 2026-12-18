@@ -1,18 +1,18 @@
 //! Contract, shared-buffer, inventory completeness, and cache-bound tests for `CorpusMemoryAdapter`.
 use super::adapter;
+use super::adapter::CorpusMemoryAdapter;
 use super::constants::UNKNOWN_OBSERVATIONS;
 use super::types::UnknownObservations;
 use crate::outbound::corpus::constants::MAX_READ_FILE_BYTES;
 use crate::outbound::corpus::errors::CorpusError;
-use crate::outbound::corpus::factory as corpus_factory;
 use crate::outbound::corpus::fixtures::fake::NoopInstruments;
 use crate::outbound::corpus::interface::CorpusOutboundPort as _;
 use crate::outbound::corpus::types::{
     CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
-    FileOrigin, FileSize, ObservationLimit, ObservationStatus, OwnedCorpusEntry, OwnedFileBytes,
-    Stamp, StampedEntry,
+    FileObservation, FileOrigin, FileSize, ObservationLimit, ObservationStatus, OwnedCorpusEntry,
+    OwnedFileBytes, Stamp, StampedEntry,
 };
-use ryo_language::{
+use ryo_language::author::types::{
     EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState,
     ProjectInventoryCompleteness,
 };
@@ -39,22 +39,14 @@ fn passes_contract() {
     let adapter = super::factory::new(
         contract_files(),
         GivenProjectInventory::default(),
-        UnknownObservations::default(),
         NoopInstruments,
     );
     crate::outbound::corpus::fixtures::contract::check(&adapter);
-
-    let via_factory = corpus_factory::memory(
-        contract_files(),
-        GivenProjectInventory::default(),
-        NoopInstruments,
-    );
-    crate::outbound::corpus::fixtures::contract::check(&via_factory);
 }
 
 #[test]
 fn given_file_bytes_are_shared_without_copy_and_stamp_is_given() {
-    let adapter = corpus_factory::memory(
+    let adapter = super::factory::new(
         contract_files(),
         GivenProjectInventory::default(),
         NoopInstruments,
@@ -78,7 +70,7 @@ fn given_file_bytes_are_shared_without_copy_and_stamp_is_given() {
 
 #[test]
 fn completeness_and_unknown_observations_tracking() {
-    let partial = corpus_factory::memory(
+    let partial = super::factory::new(
         contract_files(),
         GivenProjectInventory {
             entries: vec![EntryObservation {
@@ -105,23 +97,22 @@ fn completeness_and_unknown_observations_tracking() {
         partial.observe_entry(Path::new("c/unknown.rs")),
         ObservedEntryState::Unknown
     );
-    let mut observed = Vec::new();
-    partial.observed(|path, state| observed.push((path.to_path_buf(), state)));
+    let observed = partial.observed();
     assert_eq!(
         observed,
         vec![
-            (
-                Path::new("c/unknown.rs").to_path_buf(),
-                ObservedEntryState::Unknown
-            ),
-            (
-                Path::new("z/unknown.rs").to_path_buf(),
-                ObservedEntryState::Unknown
-            ),
+            FileObservation {
+                path: Path::new("c/unknown.rs").to_path_buf(),
+                state: ObservedEntryState::Unknown,
+            },
+            FileObservation {
+                path: Path::new("z/unknown.rs").to_path_buf(),
+                state: ObservedEntryState::Unknown,
+            },
         ]
     );
 
-    let complete = corpus_factory::memory(
+    let complete = super::factory::new(
         contract_files(),
         GivenProjectInventory {
             entries: Vec::new(),
@@ -137,7 +128,7 @@ fn completeness_and_unknown_observations_tracking() {
     let mut dup_files = contract_files();
     dup_files.push(contract_files().remove(0_usize));
     let dup_adapter =
-        corpus_factory::memory(dup_files, GivenProjectInventory::default(), NoopInstruments);
+        super::factory::new(dup_files, GivenProjectInventory::default(), NoopInstruments);
     let CorpusInventory::Walked(entries) = dup_adapter
         .inventory(CorpusListing::Walked)
         .expect("walked succeeds")
@@ -154,7 +145,7 @@ fn completeness_and_unknown_observations_tracking() {
 #[test]
 fn duplicate_paths_resolve_consistently_last_wins() {
     // Duplicate paths resolve consistently (last-wins) between inventory, stat, and stamped read.
-    let dup_pair = corpus_factory::memory(
+    let dup_pair = super::factory::new(
         vec![
             CorpusFile {
                 executable: FileExecutable::PosixNotExecutable,
@@ -211,12 +202,12 @@ fn memory_enforces_max_read_file_bytes_and_stamp_stability_and_non_silent_cap() 
         executable: FileExecutable::PosixNotExecutable,
     };
     let max_size = FileSize::from(MAX_READ_FILE_BYTES);
-    adapter::validate_memory_read(&path, max_size, &stamp, Some(&stamp), max_size)
+    adapter::validate_memory_read_for_test(&path, max_size, &stamp, Some(&stamp), max_size)
         .expect("exact MAX_READ_FILE_BYTES boundary must succeed");
 
     let oversized = FileSize::from(MAX_READ_FILE_BYTES.saturating_add(1_u64));
     assert_eq!(
-        adapter::validate_memory_read(&path, oversized, &stamp, None, max_size),
+        adapter::validate_memory_read_for_test(&path, oversized, &stamp, None, max_size),
         Err(CorpusError::TooLarge {
             path: path.clone(),
             size: oversized,
@@ -224,7 +215,13 @@ fn memory_enforces_max_read_file_bytes_and_stamp_stability_and_non_silent_cap() 
         "length exceeding MAX_READ_FILE_BYTES must fail closed with TooLarge"
     );
     assert_eq!(
-        adapter::validate_memory_read(&path, FileSize::from(u64::MAX), &stamp, None, max_size),
+        adapter::validate_memory_read_for_test(
+            &path,
+            FileSize::from(u64::MAX),
+            &stamp,
+            None,
+            max_size
+        ),
         Err(CorpusError::TooLarge {
             path: path.clone(),
             size: FileSize::from(u64::MAX),
@@ -235,7 +232,7 @@ fn memory_enforces_max_read_file_bytes_and_stamp_stability_and_non_silent_cap() 
         limit: ObservationLimit(2_usize),
         ..UnknownObservations::default()
     };
-    let adapter = super::factory::new(
+    let adapter = CorpusMemoryAdapter::new(
         contract_files(),
         GivenProjectInventory {
             entries: Vec::new(),
@@ -284,15 +281,14 @@ fn memory_enforces_max_read_file_bytes_and_stamp_stability_and_non_silent_cap() 
         ObservationStatus::Capped,
         "exceeding observation cap must mark status Capped rather than truncating silently"
     );
-    let mut seen = Vec::new();
-    adapter.observed(|entry_path, state| seen.push((entry_path.to_path_buf(), state)));
+    let seen = adapter.observed();
     assert_eq!(seen.len(), 2_usize);
 }
 
 #[test]
 fn default_cache_retains_more_than_65536_observations() {
     let large_observations = UnknownObservations::default();
-    let large = super::factory::new(
+    let large = CorpusMemoryAdapter::new(
         contract_files(),
         GivenProjectInventory {
             entries: Vec::new(),
@@ -317,8 +313,7 @@ fn default_cache_retains_more_than_65536_observations() {
             .status,
         ObservationStatus::Complete
     );
-    let mut observed_count = 0_usize;
-    large.observed(|_entry_path, _state| observed_count += 1_usize);
+    let observed_count = large.observed().len();
     assert_eq!(
         observed_count, count,
         "large corpus must not silently truncate at 65,536 observations"

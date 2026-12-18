@@ -1,25 +1,19 @@
 //! Both logical and prepared pools retain the selection flags.
-use super::super::super::types::{CallPool, CodecPrimitives};
-use super::super::operator_codec::service::OperatorCodecService;
-use super::super::pack_wire::service::{PackWire as _, PackWireService};
-use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
-use super::service::{CallArgsCodec as _, CallArgsCodecService};
-use instrumentation::Off;
-use ryo_operators::{CountMark, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
-use ryo_relations::CatalogService;
 
-#[test]
-fn writes_probe_ordinal_and_counted_mode_in_both_pools() {
-    let kit = Off;
-    let wire = PackWireService::new(kit);
-    let operators = OperatorCodecService::new(wire.clone(), CatalogService, kit);
-    let codec = CallArgsCodecService::new(
-        CodecPrimitives {
-            wire: wire.clone(),
-            operators,
-        },
-        kit,
-    );
+use super::super::super::types::CallPool;
+use super::super::operator_codec::factory as operator_codec_factory;
+use super::super::pack_wire::factory as pack_wire_factory;
+use super::super::pack_wire::interface::PackWireServicePort;
+use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
+use super::factory;
+use super::interface::CallArgsCodecServicePort;
+use crate::outbound::load::fixtures::fake;
+use instrumentation::Off;
+use ryo_operators::operands::types::{CountMark, ProbeMark, RowCondition, SelectedColumns};
+use ryo_operators::operator_catalog::types::SelectArguments;
+
+/// Verify the [`CallArgsCodecServicePort`] contract against any conforming implementation.
+fn check(codec: &impl CallArgsCodecServicePort, wire: &impl PackWireServicePort) {
     let args = SelectArguments {
         sources: Vec::new(),
         columns: SelectedColumns::All,
@@ -35,4 +29,13 @@ fn writes_probe_ordinal_and_counted_mode_in_both_pools() {
         assert_eq!(codec.dec_select(&mut unread).expect("selection"), args);
         assert_eq!(wire.check_exhausted(unread), Ok(()));
     }
+}
+
+#[test]
+fn writes_probe_ordinal_and_counted_mode_in_both_pools() {
+    let kit = Off;
+    let wire = pack_wire_factory::new(kit);
+    let operators = operator_codec_factory::new(wire.clone(), fake::shared_catalog(kit), kit);
+    let codec = factory::new(wire.clone(), operators, kit);
+    check(&codec, &wire);
 }

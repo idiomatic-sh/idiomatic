@@ -34,7 +34,8 @@ impl<I: Instruments> CacheOutboundPort for CacheDiscardAdapter<I> {
         Ok(Kept::default())
     }
 
-    fn keep(&self, _updates: &Kept) -> Result<(), CacheError> {
+    fn keep(&self, updates: &Kept) -> Result<(), CacheError> {
+        let _: &Kept = updates;
         let point = PointName::from(CachePoint::Keep);
         let start = self.instruments.enter(point);
         self.instruments

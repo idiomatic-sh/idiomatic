@@ -5,7 +5,7 @@ use crate::outbound::corpus::types::{
     CorpusInput, ObservationLimit, ObservationStatus, OwnedCorpusEntry, ReadFailure, StampedEntry,
 };
 use rustc_hash::FxHashMap;
-use ryo_language::{FilePath, ObservedEntryState};
+use ryo_language::author::types::{FilePath, ObservedEntryState};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -20,7 +20,7 @@ pub(super) struct ObservedEntriesState {
 
 /// Bounded per-corpus memo of physical entry observations keyed by native path.
 #[derive(Debug)]
-pub(crate) struct ObservedEntriesCache {
+pub(super) struct ObservedEntriesCache {
     /// Synchronized physical entry map and overflow marker.
     pub(super) state: Mutex<ObservedEntriesState>,
     /// Maximum number of distinct observed entries retained.

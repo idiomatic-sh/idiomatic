@@ -1,7 +1,9 @@
 //! In-memory fake implementation of `SchedulerOutboundPort` for unit tests.
 
 use super::super::errors::SchedulerError;
-use super::super::interface::SchedulerOutboundPort;
+use super::super::interface::{
+    OwnerRunServicePort, SchedulerOutboundPort, SpreadRunServicePort, WorkersRunServicePort,
+};
 use super::super::types::{JobCount, JobNumber, SchedulerFailure, Spread, WorkerCount};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 
@@ -33,55 +35,129 @@ impl SchedulerFake {
     }
 }
 
-impl SchedulerOutboundPort for SchedulerFake {
-    fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
-    where
-        J: Send,
-        T: Send,
-        F: Fn(JobNumber, J) -> T + Sync,
-    {
-        if u32::from(self.workers) == 0_u32 {
+/// Borrowed spread session for [`SchedulerFake`].
+pub(crate) struct FakeSpreadWriter<'a, F> {
+    /// Owning fake scheduler.
+    fake: &'a SchedulerFake,
+    /// Bound job closure.
+    work: F,
+}
+
+impl<'a, F> From<(&'a SchedulerFake, F)> for FakeSpreadWriter<'a, F> {
+    fn from((fake, work): (&'a SchedulerFake, F)) -> Self {
+        Self { fake, work }
+    }
+}
+
+impl<J, T, F> SpreadRunServicePort<J, T> for FakeSpreadWriter<'_, F>
+where
+    J: Send,
+    T: Send,
+    F: Fn(JobNumber, J) -> T + Sync,
+{
+    fn spread(self, jobs: Vec<J>) -> Result<Spread<T>, SchedulerError> {
+        if u32::from(self.fake.workers) == 0_u32 {
             return Err(SchedulerError::NoWorkers);
         }
         let mut values = Vec::with_capacity(jobs.len());
         for (index, job) in jobs.into_iter().enumerate() {
             let number = JobNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
-            values.push(work(number, job));
+            values.push((self.work)(number, job));
         }
         Ok(Spread { values })
     }
+}
 
-    fn on_owner<T, F>(&self, work: F) -> Result<T, SchedulerError>
-    where
-        T: Send,
-        F: FnOnce() -> T + Send,
-    {
-        if u32::from(self.workers) == 0_u32 {
+/// Borrowed owner-thread session for [`SchedulerFake`].
+pub(crate) struct FakeOwnerWriter<'a, F> {
+    /// Owning fake scheduler.
+    fake: &'a SchedulerFake,
+    /// Bound owner callback.
+    work: F,
+}
+
+impl<'a, F> From<(&'a SchedulerFake, F)> for FakeOwnerWriter<'a, F> {
+    fn from((fake, work): (&'a SchedulerFake, F)) -> Self {
+        Self { fake, work }
+    }
+}
+
+impl<T, F> OwnerRunServicePort<T> for FakeOwnerWriter<'_, F>
+where
+    T: Send,
+    F: FnOnce() -> T + Send,
+{
+    fn on_owner(self) -> Result<T, SchedulerError> {
+        if u32::from(self.fake.workers) == 0_u32 {
             return Err(SchedulerError::NoWorkers);
         }
-        Ok(work())
+        Ok((self.work)())
     }
+}
 
-    fn spread_workers<T, F>(&self, limit: JobCount, work: F) -> Result<Spread<T>, SchedulerError>
-    where
-        T: Send,
-        F: Fn(JobNumber, JobCount) -> T + Sync,
-    {
-        let workers = u32::from(self.workers);
+/// Borrowed per-worker session for [`SchedulerFake`].
+pub(crate) struct FakeWorkersWriter<'a, F> {
+    /// Owning fake scheduler.
+    fake: &'a SchedulerFake,
+    /// Bound worker callback.
+    work: F,
+}
+
+impl<'a, F> From<(&'a SchedulerFake, F)> for FakeWorkersWriter<'a, F> {
+    fn from((fake, work): (&'a SchedulerFake, F)) -> Self {
+        Self { fake, work }
+    }
+}
+
+impl<T, F> WorkersRunServicePort<T> for FakeWorkersWriter<'_, F>
+where
+    T: Send,
+    F: Fn(JobNumber, JobCount) -> T + Sync,
+{
+    fn spread_workers(self, limit: JobCount) -> Result<Spread<T>, SchedulerError> {
+        let workers = u32::from(self.fake.workers);
         if workers == 0_u32 {
             return Err(SchedulerError::NoWorkers);
         }
         let active = workers.min(u32::from(limit));
         let share = JobCount::from(active);
         let slots = vec![share; usize::try_from(active).unwrap_or(0_usize)];
-        self.spread(slots, work)
+        FakeSpreadWriter::from((self.fake, self.work)).spread(slots)
+    }
+}
+
+impl SchedulerOutboundPort for SchedulerFake {
+    type SpreadSession<'a, J, T, F>
+        = FakeSpreadWriter<'a, F>
+    where
+        Self: 'a,
+        J: Send + 'a,
+        T: Send + 'a,
+        F: Fn(JobNumber, J) -> T + Sync + 'a;
+
+    type OwnerSession<'a, T, F>
+        = FakeOwnerWriter<'a, F>
+    where
+        Self: 'a,
+        T: Send + 'a,
+        F: FnOnce() -> T + Send + 'a;
+
+    type WorkersSession<'a, T, F>
+        = FakeWorkersWriter<'a, F>
+    where
+        Self: 'a,
+        T: Send + 'a,
+        F: Fn(JobNumber, JobCount) -> T + Sync + 'a;
+
+    fn slots(&self) -> JobCount {
+        JobCount::from(u32::from(self.workers))
     }
 }
 
 /// Failing fake of [`SchedulerOutboundPort`] that refuses every operation with a scripted error.
 #[derive(Clone, Debug)]
 pub(crate) struct FailingSchedulerFake {
-    /// Error returned by `spread` and `on_owner`.
+    /// Error returned by `spread`, `on_owner`, and `spread_workers`.
     error: SchedulerError,
 }
 
@@ -96,30 +172,79 @@ impl FailingSchedulerFake {
     }
 }
 
+/// Borrowed failing session for [`FailingSchedulerFake`].
+pub(crate) struct FailingSchedulerWriter<'a, F> {
+    /// Owning failing fake scheduler.
+    fake: &'a FailingSchedulerFake,
+    /// Bound closure dropped when the scripted failure is returned.
+    work: F,
+}
+
+impl<'a, F> From<(&'a FailingSchedulerFake, F)> for FailingSchedulerWriter<'a, F> {
+    fn from((fake, work): (&'a FailingSchedulerFake, F)) -> Self {
+        Self { fake, work }
+    }
+}
+
+impl<J, T, F> SpreadRunServicePort<J, T> for FailingSchedulerWriter<'_, F>
+where
+    J: Send,
+    T: Send,
+    F: Fn(JobNumber, J) -> T + Sync,
+{
+    fn spread(self, _jobs: Vec<J>) -> Result<Spread<T>, SchedulerError> {
+        drop(self.work);
+        Err(self.fake.error.clone())
+    }
+}
+
+impl<T, F> OwnerRunServicePort<T> for FailingSchedulerWriter<'_, F>
+where
+    T: Send,
+    F: FnOnce() -> T + Send,
+{
+    fn on_owner(self) -> Result<T, SchedulerError> {
+        drop(self.work);
+        Err(self.fake.error.clone())
+    }
+}
+
+impl<T, F> WorkersRunServicePort<T> for FailingSchedulerWriter<'_, F>
+where
+    T: Send,
+    F: Fn(JobNumber, JobCount) -> T + Sync,
+{
+    fn spread_workers(self, _limit: JobCount) -> Result<Spread<T>, SchedulerError> {
+        drop(self.work);
+        Err(self.fake.error.clone())
+    }
+}
+
 impl SchedulerOutboundPort for FailingSchedulerFake {
-    fn spread<J, T, F>(&self, _jobs: Vec<J>, _work: F) -> Result<Spread<T>, SchedulerError>
+    type SpreadSession<'a, J, T, F>
+        = FailingSchedulerWriter<'a, F>
     where
-        J: Send,
-        T: Send,
-        F: Fn(JobNumber, J) -> T + Sync,
-    {
-        Err(self.error.clone())
-    }
+        Self: 'a,
+        J: Send + 'a,
+        T: Send + 'a,
+        F: Fn(JobNumber, J) -> T + Sync + 'a;
 
-    fn on_owner<T, F>(&self, _work: F) -> Result<T, SchedulerError>
+    type OwnerSession<'a, T, F>
+        = FailingSchedulerWriter<'a, F>
     where
-        T: Send,
-        F: FnOnce() -> T + Send,
-    {
-        Err(self.error.clone())
-    }
+        Self: 'a,
+        T: Send + 'a,
+        F: FnOnce() -> T + Send + 'a;
 
-    fn spread_workers<T, F>(&self, _limit: JobCount, _work: F) -> Result<Spread<T>, SchedulerError>
+    type WorkersSession<'a, T, F>
+        = FailingSchedulerWriter<'a, F>
     where
-        T: Send,
-        F: Fn(JobNumber, JobCount) -> T + Sync,
-    {
-        Err(self.error.clone())
+        Self: 'a,
+        T: Send + 'a,
+        F: Fn(JobNumber, JobCount) -> T + Sync + 'a;
+
+    fn slots(&self) -> JobCount {
+        JobCount::from(0_u32)
     }
 }
 

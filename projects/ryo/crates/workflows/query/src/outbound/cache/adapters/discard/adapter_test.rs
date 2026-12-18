@@ -1,5 +1,4 @@
 //! Behavioral proofs for `CacheDiscardAdapter`.
-use crate::outbound::cache::factory as cache_factory;
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
 use crate::outbound::cache::interface::CacheOutboundPort as _;
 use crate::outbound::cache::types::{Kept, KeptEntry, KeptKey, KeptRecord, KeptScope};
@@ -9,7 +8,6 @@ fn passes_contract_and_reads_empty_after_keep() {
     let adapter = super::factory::new(NoopInstruments);
     crate::outbound::cache::fixtures::contract::check(&adapter);
 
-    let built = cache_factory::discard(NoopInstruments);
     let kept = Kept {
         scopes: vec![KeptEntry {
             key: KeptKey([9_u8; 16]),
@@ -18,9 +16,9 @@ fn passes_contract_and_reads_empty_after_keep() {
             },
         }],
     };
-    built.keep(&kept).expect("discard keep succeeds");
+    adapter.keep(&kept).expect("discard keep succeeds");
     assert_eq!(
-        built.read().expect("discard read succeeds"),
+        adapter.read().expect("discard read succeeds"),
         Kept::default()
     );
 }

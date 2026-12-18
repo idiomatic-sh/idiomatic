@@ -1,7 +1,7 @@
 //! Conversion from the domain admission policy into its four binary flags.
 
 use super::super::pack_wire::types::WireTag;
-use ryo_programs::{Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse};
+use ryo_programs::load::types::{Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse};
 
 /// File keying, slicing, inventory and layout in pack order.
 pub(in crate::outbound::load::adapters::programs) struct AdmissionTags(

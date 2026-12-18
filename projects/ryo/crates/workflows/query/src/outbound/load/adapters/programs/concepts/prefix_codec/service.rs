@@ -1,61 +1,46 @@
 //! Direct binary wire encoding and decoding for [`SyntaxPrefixSnapshot`].
+
 use super::super::super::types::PackDecodeFault;
-use super::super::operator_codec::service::OperatorCodec;
-use super::super::pack_wire::service::PackWire;
+use super::super::operator_codec::interface::OperatorCodecServicePort;
+use super::super::pack_wire::interface::PackWireServicePort;
 use super::super::pack_wire::types::{
     WireBytes, WireLen, WireOwnedBytes, WireTag, WireU8, WireU32, WireU64,
 };
-use super::super::prefix_pattern_codec::service::PrefixPatternCodec;
+use super::super::prefix_pattern_codec::interface::PrefixPatternCodecServicePort;
+use super::interface::PrefixCodecServicePort;
 use instrumentation::Instruments;
-use ryo_operators::{
+use ryo_operators::snapshot::schema::{
     BytePredicateSnapshot, ChildCountIndex, GlobPoolId, MatcherIndex, MatcherPlanSnapshot,
     OptionalEdges, OptionalMatcherIndex, OptionalNodeBinding, PatternRegIndex, PrefixDedupSnapshot,
     PrefixFingerprintValue, PrefixMatcherSnapshot, PrefixMaterializeModeSnapshot,
     PrefixNodeBindingSnapshot, PrefixOutColSnapshot, PrefixPhysicalColSnapshot, PrefixTextIndex,
-    RegexPoolId, RelationInput, SnapshotBytes, SyntaxPrefixSnapshot, UnionBranchSnapshot,
+    RegexPoolId, SnapshotBytes, SyntaxPrefixSnapshot, UnionBranchSnapshot,
 };
+use ryo_operators::steps::types::RelationInput;
 use ryo_table::table::types::CellWord;
 
-/// Binary wire codec for [`ryo_operators::SyntaxPrefixSnapshot`].
-pub(in crate::outbound::load) trait PrefixCodec: Send + Sync {
-    /// Recorder selected by the load factory.
-    type Instruments: Instruments;
-    /// Write [`SyntaxPrefixSnapshot`].
-    fn enc_prefix(&self, encoded: &mut WireOwnedBytes, prefix: &SyntaxPrefixSnapshot);
-    /// Read [`SyntaxPrefixSnapshot`].
-    fn dec_prefix(
-        &self,
-        unread: &mut WireBytes<'_>,
-    ) -> Result<SyntaxPrefixSnapshot, PackDecodeFault>;
-}
-
-/// [`PrefixCodec`] implementation bound to the load recorder and pack format.
+/// [`PrefixCodecServicePort`] implementation bound to the load recorder and pack format.
 #[derive(Debug, Clone)]
-pub(in crate::outbound::load) struct PrefixCodecService<W, O, F, I> {
+pub(super) struct PrefixCodecService<W, O, F, I> {
     /// Binary representation and checked cursor operations.
     wire: W,
     /// Operator primitives shared by both pool formats.
     operators: O,
     /// Nested matcher conditions and tree patterns.
     patterns: F,
-    /// Recorder supplied by the load factory.
+    /// Recorder supplied by the composition root.
     instruments: I,
 }
 
 impl<
-    W: PackWire<Instruments = I>,
-    O: OperatorCodec<Instruments = I>,
-    F: PrefixPatternCodec<Instruments = I>,
+    W: PackWireServicePort<Instruments = I>,
+    O: OperatorCodecServicePort<Instruments = I>,
+    F: PrefixPatternCodecServicePort<Instruments = I>,
     I: Instruments,
 > PrefixCodecService<W, O, F, I>
 {
     /// Bind the dependencies once for all groups.
-    pub(in crate::outbound::load) const fn new(
-        wire: W,
-        operators: O,
-        patterns: F,
-        instruments: I,
-    ) -> Self {
+    pub(super) const fn new(wire: W, operators: O, patterns: F, instruments: I) -> Self {
         Self {
             wire,
             operators,
@@ -167,15 +152,17 @@ impl<
             }
             BytePredicateSnapshot::InSet(items) => {
                 self.wire.write_tag(encoded, WireTag(2_u8));
-                self.wire.write_slice(encoded, items, |buf, item| {
-                    self.wire.write_bytes(buf, WireBytes(&item.0));
-                });
+                self.wire.write_len(encoded, WireLen(items.len()));
+                for item in items {
+                    self.wire.write_bytes(encoded, WireBytes(&item.0));
+                }
             }
             BytePredicateSnapshot::NotInSet(items) => {
                 self.wire.write_tag(encoded, WireTag(3_u8));
-                self.wire.write_slice(encoded, items, |buf, item| {
-                    self.wire.write_bytes(buf, WireBytes(&item.0));
-                });
+                self.wire.write_len(encoded, WireLen(items.len()));
+                for item in items {
+                    self.wire.write_bytes(encoded, WireBytes(&item.0));
+                }
             }
             BytePredicateSnapshot::StartsWith(bytes) => {
                 self.wire.write_tag(encoded, WireTag(4_u8));
@@ -208,16 +195,22 @@ impl<
             1_u8 => Ok(BytePredicateSnapshot::Ne(SnapshotBytes(
                 self.wire.read_bytes(unread)?.0,
             ))),
-            2_u8 => Ok(BytePredicateSnapshot::InSet(
-                self.wire.read_vec(unread, |cur| {
-                    Ok(SnapshotBytes(self.wire.read_bytes(cur)?.0))
-                })?,
-            )),
-            3_u8 => Ok(BytePredicateSnapshot::NotInSet(
-                self.wire.read_vec(unread, |cur| {
-                    Ok(SnapshotBytes(self.wire.read_bytes(cur)?.0))
-                })?,
-            )),
+            2_u8 => {
+                let header = self.wire.read_vec_header(unread)?;
+                let mut items = Vec::with_capacity(header.capacity);
+                for _ in 0..header.len {
+                    items.push(SnapshotBytes(self.wire.read_bytes(unread)?.0));
+                }
+                Ok(BytePredicateSnapshot::InSet(items))
+            }
+            3_u8 => {
+                let header = self.wire.read_vec_header(unread)?;
+                let mut items = Vec::with_capacity(header.capacity);
+                for _ in 0..header.len {
+                    items.push(SnapshotBytes(self.wire.read_bytes(unread)?.0));
+                }
+                Ok(BytePredicateSnapshot::NotInSet(items))
+            }
             4_u8 => Ok(BytePredicateSnapshot::StartsWith(SnapshotBytes(
                 self.wire.read_bytes(unread)?.0,
             ))),
@@ -236,11 +229,11 @@ impl<
 }
 
 impl<
-    W: PackWire<Instruments = I>,
-    O: OperatorCodec<Instruments = I>,
-    F: PrefixPatternCodec<Instruments = I>,
+    W: PackWireServicePort<Instruments = I>,
+    O: OperatorCodecServicePort<Instruments = I>,
+    F: PrefixPatternCodecServicePort<Instruments = I>,
     I: Instruments,
-> PrefixCodec for PrefixCodecService<W, O, F, I>
+> PrefixCodecServicePort for PrefixCodecService<W, O, F, I>
 {
     type Instruments = I;
 
@@ -252,13 +245,15 @@ impl<
                     .write_u64_fixed(encoded, WireU64(prefix.prefix_fingerprint.0));
                 self.patterns.enc_words(encoded, &prefix.kind_words);
                 self.wire
-                    .write_slice(encoded, &prefix.byte_predicates, |buf, item| {
-                        self.enc_byte_pred(buf, item);
-                    });
+                    .write_len(encoded, WireLen(prefix.byte_predicates.len()));
+                for item in &prefix.byte_predicates {
+                    self.enc_byte_pred(encoded, item);
+                }
                 self.wire
-                    .write_slice(encoded, &prefix.const_texts, |buf, text| {
-                        self.wire.write_bytes(buf, WireBytes(&text.0));
-                    });
+                    .write_len(encoded, WireLen(prefix.const_texts.len()));
+                for text in &prefix.const_texts {
+                    self.wire.write_bytes(encoded, WireBytes(&text.0));
+                }
                 self.wire.write_len(encoded, WireLen(prefix.matchers.len()));
                 for matcher in &prefix.matchers {
                     self.wire
@@ -291,43 +286,54 @@ impl<
                         }
                         MatcherPlanSnapshot::Union(branches) => {
                             self.wire.write_tag(encoded, WireTag(2_u8));
-                            self.wire.write_slice(encoded, branches, |inner, branch| {
-                                self.wire.write_u32(inner, WireU32(branch.branch_matcher.0));
+                            self.wire.write_len(encoded, WireLen(branches.len()));
+                            for branch in branches {
                                 self.wire
-                                    .write_slice(inner, &branch.branch_output, |buf, item| {
-                                        self.enc_out_col(buf, item);
-                                    });
-                                self.enc_dedup(inner, branch.branch_dedup);
-                            });
+                                    .write_u32(encoded, WireU32(branch.branch_matcher.0));
+                                self.wire
+                                    .write_len(encoded, WireLen(branch.branch_output.len()));
+                                for item in &branch.branch_output {
+                                    self.enc_out_col(encoded, item);
+                                }
+                                self.enc_dedup(encoded, branch.branch_dedup);
+                            }
                         }
                     }
                 }
                 self.wire
-                    .write_slice(encoded, &prefix.node_bindings, |buf, entry| match entry {
-                        OptionalNodeBinding::Absent => self.wire.write_tag(buf, WireTag(0_u8)),
+                    .write_len(encoded, WireLen(prefix.node_bindings.len()));
+                for entry in &prefix.node_bindings {
+                    match entry {
+                        OptionalNodeBinding::Absent => self.wire.write_tag(encoded, WireTag(0_u8)),
                         OptionalNodeBinding::Bound(binding) => {
-                            self.wire.write_tag(buf, WireTag(1_u8));
-                            self.wire.write_u32(buf, WireU32(binding.bound_matcher.0));
+                            self.wire.write_tag(encoded, WireTag(1_u8));
                             self.wire
-                                .write_slice(buf, &binding.bound_output, |buf, item| {
-                                    self.enc_out_col(buf, item);
-                                });
-                            self.enc_dedup(buf, binding.bound_dedup);
+                                .write_u32(encoded, WireU32(binding.bound_matcher.0));
+                            self.wire
+                                .write_len(encoded, WireLen(binding.bound_output.len()));
+                            for item in &binding.bound_output {
+                                self.enc_out_col(encoded, item);
+                            }
+                            self.enc_dedup(encoded, binding.bound_dedup);
                             let mode_tag = match binding.bound_mode {
                                 PrefixMaterializeModeSnapshot::Direct => 0_u8,
                                 PrefixMaterializeModeSnapshot::Fallback => 1_u8,
                             };
-                            self.wire.write_tag(buf, WireTag(mode_tag));
+                            self.wire.write_tag(encoded, WireTag(mode_tag));
                         }
-                    });
+                    }
+                }
                 self.wire
-                    .write_slice(encoded, &prefix.node_matchers, |buf, entry| match entry {
-                        OptionalMatcherIndex::Absent => self.wire.write_tag(buf, WireTag(0_u8)),
+                    .write_len(encoded, WireLen(prefix.node_matchers.len()));
+                for entry in &prefix.node_matchers {
+                    match entry {
+                        OptionalMatcherIndex::Absent => self.wire.write_tag(encoded, WireTag(0_u8)),
                         OptionalMatcherIndex::Matcher(id) => {
-                            self.wire.write_tag(buf, WireTag(1_u8));
-                            self.wire.write_u32(buf, WireU32(id.0));
+                            self.wire.write_tag(encoded, WireTag(1_u8));
+                            self.wire.write_u32(encoded, WireU32(id.0));
                         }
-                    });
+                    }
+                }
             },
         );
     }
@@ -338,74 +344,102 @@ impl<
     ) -> Result<SyntaxPrefixSnapshot, PackDecodeFault> {
         let prefix_fingerprint = PrefixFingerprintValue(self.wire.read_u64_fixed(unread)?.0);
         let kind_words = self.patterns.dec_words(unread)?;
-        let byte_predicates = self.wire.read_vec(unread, |cur| self.dec_byte_pred(cur))?;
-        let const_texts = self.wire.read_vec(unread, |cur| {
-            Ok(SnapshotBytes(self.wire.read_bytes(cur)?.0))
-        })?;
-        let matchers = self.wire.read_vec(unread, |cur| {
-            let tree_relation = RelationInput::from(self.wire.read_u32(cur)?.0);
-            let edges_input = match self.wire.read_tag(cur)?.0 {
+        let pred_header = self.wire.read_vec_header(unread)?;
+        let mut byte_predicates = Vec::with_capacity(pred_header.capacity);
+        for _ in 0..pred_header.len {
+            byte_predicates.push(self.dec_byte_pred(unread)?);
+        }
+        let text_header = self.wire.read_vec_header(unread)?;
+        let mut const_texts = Vec::with_capacity(text_header.capacity);
+        for _ in 0..text_header.len {
+            const_texts.push(SnapshotBytes(self.wire.read_bytes(unread)?.0));
+        }
+        let matcher_header = self.wire.read_vec_header(unread)?;
+        let mut matchers = Vec::with_capacity(matcher_header.capacity);
+        for _ in 0..matcher_header.len {
+            let tree_relation = RelationInput::from(self.wire.read_u32(unread)?.0);
+            let edges_input = match self.wire.read_tag(unread)?.0 {
                 0_u8 => OptionalEdges::Absent,
-                1_u8 => OptionalEdges::Relation(RelationInput::from(self.wire.read_u32(cur)?.0)),
+                1_u8 => OptionalEdges::Relation(RelationInput::from(self.wire.read_u32(unread)?.0)),
                 _ => return Err(PackDecodeFault::InvalidPayload),
             };
-            let matcher_plan = match self.wire.read_tag(cur)?.0 {
+            let matcher_plan = match self.wire.read_tag(unread)?.0 {
                 0_u8 => MatcherPlanSnapshot::SingleNode {
-                    required_kinds: self.patterns.dec_words(cur)?,
-                    condition: self.patterns.dec_cond(cur)?,
-                    reads_base_text: self.operators.dec_presence(cur)?,
-                    needs_text: self.operators.dec_presence(cur)?,
-                    needs_span: self.operators.dec_presence(cur)?,
+                    required_kinds: self.patterns.dec_words(unread)?,
+                    condition: self.patterns.dec_cond(unread)?,
+                    reads_base_text: self.operators.dec_presence(unread)?,
+                    needs_text: self.operators.dec_presence(unread)?,
+                    needs_span: self.operators.dec_presence(unread)?,
                 },
-                1_u8 => {
-                    MatcherPlanSnapshot::TreePattern(Box::new(self.patterns.dec_tree_pattern(cur)?))
+                1_u8 => MatcherPlanSnapshot::TreePattern(Box::new(
+                    self.patterns.dec_tree_pattern(unread)?,
+                )),
+                2_u8 => {
+                    let branch_header = self.wire.read_vec_header(unread)?;
+                    let mut branches = Vec::with_capacity(branch_header.capacity);
+                    for _ in 0..branch_header.len {
+                        let branch_matcher = MatcherIndex(self.wire.read_u32(unread)?.0);
+                        let out_header = self.wire.read_vec_header(unread)?;
+                        let mut branch_output = Vec::with_capacity(out_header.capacity);
+                        for _ in 0..out_header.len {
+                            branch_output.push(self.dec_out_col(unread)?);
+                        }
+                        let branch_dedup = self.dec_dedup(unread)?;
+                        branches.push(UnionBranchSnapshot {
+                            branch_matcher,
+                            branch_output,
+                            branch_dedup,
+                        });
+                    }
+                    MatcherPlanSnapshot::Union(branches)
                 }
-                2_u8 => MatcherPlanSnapshot::Union(self.wire.read_vec(cur, |inner| {
-                    Ok(UnionBranchSnapshot {
-                        branch_matcher: MatcherIndex(self.wire.read_u32(inner)?.0),
-                        branch_output: self.wire.read_vec(inner, |out| self.dec_out_col(out))?,
-                        branch_dedup: self.dec_dedup(inner)?,
-                    })
-                })?),
                 _ => return Err(PackDecodeFault::InvalidPayload),
             };
-            Ok(PrefixMatcherSnapshot {
+            matchers.push(PrefixMatcherSnapshot {
                 tree_relation,
                 edges_input,
                 matcher_plan,
-            })
-        })?;
-        let node_bindings = self
-            .wire
-            .read_vec(unread, |cur| match self.wire.read_tag(cur)?.0 {
-                0_u8 => Ok(OptionalNodeBinding::Absent),
+            });
+        }
+        let binding_header = self.wire.read_vec_header(unread)?;
+        let mut node_bindings = Vec::with_capacity(binding_header.capacity);
+        for _ in 0..binding_header.len {
+            let entry = match self.wire.read_tag(unread)?.0 {
+                0_u8 => OptionalNodeBinding::Absent,
                 1_u8 => {
-                    let bound_matcher = MatcherIndex(self.wire.read_u32(cur)?.0);
-                    let bound_output = self.wire.read_vec(cur, |cur| self.dec_out_col(cur))?;
-                    let bound_dedup = self.dec_dedup(cur)?;
-                    let bound_mode = match self.wire.read_tag(cur)?.0 {
+                    let bound_matcher = MatcherIndex(self.wire.read_u32(unread)?.0);
+                    let out_header = self.wire.read_vec_header(unread)?;
+                    let mut bound_output = Vec::with_capacity(out_header.capacity);
+                    for _ in 0..out_header.len {
+                        bound_output.push(self.dec_out_col(unread)?);
+                    }
+                    let bound_dedup = self.dec_dedup(unread)?;
+                    let bound_mode = match self.wire.read_tag(unread)?.0 {
                         0_u8 => PrefixMaterializeModeSnapshot::Direct,
                         1_u8 => PrefixMaterializeModeSnapshot::Fallback,
                         _ => return Err(PackDecodeFault::InvalidPayload),
                     };
-                    Ok(OptionalNodeBinding::Bound(PrefixNodeBindingSnapshot {
+                    OptionalNodeBinding::Bound(PrefixNodeBindingSnapshot {
                         bound_matcher,
                         bound_output,
                         bound_dedup,
                         bound_mode,
-                    }))
+                    })
                 }
-                _ => Err(PackDecodeFault::InvalidPayload),
-            })?;
-        let node_matchers = self
-            .wire
-            .read_vec(unread, |cur| match self.wire.read_tag(cur)?.0 {
-                0_u8 => Ok(OptionalMatcherIndex::Absent),
-                1_u8 => Ok(OptionalMatcherIndex::Matcher(MatcherIndex(
-                    self.wire.read_u32(cur)?.0,
-                ))),
-                _ => Err(PackDecodeFault::InvalidPayload),
-            })?;
+                _ => return Err(PackDecodeFault::InvalidPayload),
+            };
+            node_bindings.push(entry);
+        }
+        let nm_header = self.wire.read_vec_header(unread)?;
+        let mut node_matchers = Vec::with_capacity(nm_header.capacity);
+        for _ in 0..nm_header.len {
+            let entry = match self.wire.read_tag(unread)?.0 {
+                0_u8 => OptionalMatcherIndex::Absent,
+                1_u8 => OptionalMatcherIndex::Matcher(MatcherIndex(self.wire.read_u32(unread)?.0)),
+                _ => return Err(PackDecodeFault::InvalidPayload),
+            };
+            node_matchers.push(entry);
+        }
         Ok(SyntaxPrefixSnapshot {
             prefix_fingerprint,
             kind_words,

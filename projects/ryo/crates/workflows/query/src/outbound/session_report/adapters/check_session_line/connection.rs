@@ -1,22 +1,18 @@
-//! Shared handle enabling edges to format buffered `CHECK_SESSION live` lines into any writer.
+//! Shared bounded tally history and `CHECK_SESSION live` report formatter.
 use super::constants::{
     PREFIX_ADMISSION_EPOCH, PREFIX_CHECK_SESSION_LIVE, PREFIX_TM_ROUND_COUNTS, PREFIX_UNANSWERED,
     TALLY_BUFFER, ZERO_TIME,
 };
 use super::types::{CumulativeSessionTotals, MultiCallEpoch, TallyBuffer};
-use crate::outbound::session_report::types::{RoundTally, SessionFailureReason};
+use crate::outbound::session_report::types::{RoundTally, SessionFailureReason, SessionReportText};
+use core::fmt::{Result as FmtResult, Write as _};
 use ryo_table::table::types::Count;
-use std::io::{Result as IoResult, Write};
 use std::sync::{Arc, PoisonError};
 
-/// Shared handle to a bounded `TallyBuffer` passed to
-/// [`crate::outbound::session_report::factory::check_session_line`].
-///
-/// Cloning shares the same bounded history so an edge can hand one clone to the factory and
-/// format the collected report after the run completes.
+/// Bounded `TallyBuffer` resource owned by a `check_session_line` adapter instance.
 #[derive(Clone, Debug, Default)]
-pub struct CheckSessionLineConnection {
-    /// Bounded tally history shared with the constructed adapter.
+pub(super) struct CheckSessionLineConnection {
+    /// Bounded tally history shared within one adapter instance.
     pub(super) buffer: Arc<TallyBuffer>,
 }
 
@@ -70,11 +66,9 @@ pub(super) fn push_tally(buffer: &TallyBuffer, tally: &RoundTally) {
     guard.push_back(tally.clone());
 }
 
-/// Formats cumulative totals and the latest tally in `buffer` into `writer` with zero legacy timings.
-pub(super) fn write_buffer<W>(buffer: &TallyBuffer, writer: &mut W) -> IoResult<()>
-where
-    W: Write,
-{
+/// Formats cumulative totals and the latest tally in `buffer` into a multi-line report string with
+/// zero legacy timings.
+pub(super) fn format_buffer(buffer: &TallyBuffer) -> SessionReportText {
     let latest: RoundTally = {
         let guard = buffer
             .history
@@ -88,29 +82,26 @@ where
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
 
+    let mut out = String::new();
     for (reason, count) in &totals.reasons {
         let clean = sanitize_reason(reason);
-        writeln!(
-            writer,
-            "{PREFIX_UNANSWERED}\t{}\t{clean}",
-            usize::from(*count)
-        )?;
+        let _: FmtResult = writeln!(out, "{PREFIX_UNANSWERED}\t{}\t{clean}", usize::from(*count));
     }
-    writeln!(
-        writer,
+    let _: FmtResult = writeln!(
+        out,
         "{PREFIX_ADMISSION_EPOCH} reused_binding_entries={}",
         usize::from(latest.reused_binding_entries)
-    )?;
+    );
     if totals.multi_call_epoch == MultiCallEpoch::MultiCall {
-        writeln!(
-            writer,
+        let _: FmtResult = writeln!(
+            out,
             "{PREFIX_TM_ROUND_COUNTS} epochs={} bulk_screen_files={}",
             usize::from(totals.rounds),
             usize::from(latest.bulk_screen_files)
-        )?;
+        );
     }
-    writeln!(
-        writer,
+    let _: FmtResult = writeln!(
+        out,
         "{PREFIX_CHECK_SESSION_LIVE} calls={} requests={} \
          failed_calls={} programs={} bindings={} sources={} reads={} parses={} \
          distinct_pairs={} skipped={} evaluated={} productive={} empty={} refused={} \
@@ -138,37 +129,14 @@ where
         usize::from(latest.requirement_programs),
         usize::from(latest.requirement_bindings),
         usize::from(latest.visit_projects),
-    )
+    );
+    SessionReportText::from(out)
 }
 
 impl CheckSessionLineConnection {
     /// Creates an empty bounded session-report handle.
-    #[must_use = "pass a clone to session_report::factory::check_session_line and write after the run"]
-    pub fn new() -> Self {
+    #[must_use = "pass into SessionReportCheckSessionLineAdapter::new"]
+    pub(super) fn new() -> Self {
         Self::default()
-    }
-
-    /// Formats the recorded session report lines into `writer`.
-    ///
-    /// # Errors
-    ///
-    /// Returns any I/O error raised by `writer`.
-    pub fn write<W>(&self, writer: &mut W) -> IoResult<()>
-    where
-        W: Write,
-    {
-        write_buffer(&self.buffer, writer)
-    }
-
-    /// Returns the number of round tallies currently retained in the bounded buffer.
-    #[cfg(test)]
-    pub(super) fn buffered_len(&self) -> Count {
-        Count::from(
-            self.buffer
-                .history
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .len(),
-        )
     }
 }

@@ -1,15 +1,14 @@
 //! Unit proofs for [`super::service`] wire encoding, bounds checking, and fail-closed decoding.
-use super::service::{PackWire as _, PackWireService};
+use super::interface::PackWireServicePort;
 use super::types::{
-    WireBytes, WireI64, WireI128, WireOwnedBytes, WireStr, WireU16, WireU32, WireU64,
+    WireBytes, WireI64, WireI128, WireLen, WireOwnedBytes, WireStr, WireU16, WireU32, WireU64,
 };
 use crate::outbound::load::adapters::programs::types::PackDecodeFault;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 
-#[test]
-fn wire_primitives_round_trip_and_reject_truncation_overflow_and_trailing_bytes() {
-    let wire = PackWireService::new(Off);
+/// Shared behavioral contract verified for any [`PackWireServicePort`].
+fn check(wire: &impl PackWireServicePort) {
     let mut encoded = WireOwnedBytes::default();
     wire.write_u16(&mut encoded, WireU16(0xBEEF_u16));
     wire.write_u32(&mut encoded, WireU32(0x1234_5678_u32));
@@ -20,9 +19,11 @@ fn wire_primitives_round_trip_and_reject_truncation_overflow_and_trailing_bytes(
     wire.write_i128(&mut encoded, WireI128(i128::MIN));
     wire.write_bytes(&mut encoded, WireBytes(b"\x00\xff"));
     wire.write_str(&mut encoded, WireStr("hello-wire"));
-    wire.write_slice(&mut encoded, &[1_u32, 2_u32, 3_u32], |buf, &val| {
-        wire.write_u32(buf, WireU32(val));
-    });
+    let items = [1_u32, 2_u32, 3_u32];
+    wire.write_len(&mut encoded, WireLen(items.len()));
+    for &val in &items {
+        wire.write_u32(&mut encoded, WireU32(val));
+    }
 
     let mut unread = WireBytes(&encoded.0);
     assert_eq!(
@@ -55,9 +56,11 @@ fn wire_primitives_round_trip_and_reject_truncation_overflow_and_trailing_bytes(
         wire.read_string(&mut unread).expect("string").0,
         "hello-wire"
     );
-    let list = wire
-        .read_vec(&mut unread, |cur| wire.read_u32(cur).map(|val| val.0))
-        .expect("vec");
+    let header = wire.read_vec_header(&mut unread).expect("vec header");
+    let mut list = Vec::with_capacity(header.prealloc.0);
+    for _ in 0..header.count.0 {
+        list.push(wire.read_u32(&mut unread).expect("u32 item").0);
+    }
     assert_eq!(list, vec![1_u32, 2_u32, 3_u32]);
     wire.check_exhausted(unread).expect("no trailing bytes");
 
@@ -76,8 +79,7 @@ fn wire_primitives_round_trip_and_reject_truncation_overflow_and_trailing_bytes(
     wire.write_u64(&mut forged, WireU64(u64::MAX));
     let mut oversized = WireBytes(&forged.0);
     assert_eq!(
-        wire.read_vec(&mut oversized, |cur| wire.read_u32(cur))
-            .unwrap_err(),
+        wire.read_vec_header(&mut oversized).unwrap_err(),
         PackDecodeFault::InvalidPayload
     );
 
@@ -97,22 +99,33 @@ fn wire_primitives_round_trip_and_reject_truncation_overflow_and_trailing_bytes(
         PackDecodeFault::InvalidPayload
     );
 
-    // Forged multi-byte element count exceeding actual payload fails cleanly without OOM.
+    // Forged multi-byte element count caps eager preallocation and fails cleanly on decode.
     let mut amplified = WireOwnedBytes::default();
     wire.write_u64(&mut amplified, WireU64(2_000_u64));
     amplified.0.resize(2_048_usize, 0_u8);
     let mut truncated = WireBytes(&amplified.0);
-    assert_eq!(
-        wire.read_vec(&mut truncated, |cur| wire.read_i128(cur))
-            .unwrap_err(),
-        PackDecodeFault::InvalidPayload
-    );
+    let amp_header = wire.read_vec_header(&mut truncated).expect("capped header");
+    assert!(amp_header.prealloc.0 <= 1_024_usize);
+    let mut decoded_err = None;
+    for _ in 0..amp_header.count.0 {
+        if let Err(err) = wire.read_i128(&mut truncated) {
+            decoded_err = Some(err);
+            break;
+        }
+    }
+    assert_eq!(decoded_err, Some(PackDecodeFault::InvalidPayload));
+}
+
+#[test]
+fn wire_primitives_round_trip_and_reject_truncation_overflow_and_trailing_bytes() {
+    let wire = super::factory::new(Off);
+    check(&wire);
 }
 
 #[test]
 fn starts_a_payload_with_the_complete_length_prefixed_pool() {
     let kit = Recorder::default();
-    let codec = PackWireService::new(kit.clone());
+    let codec = super::factory::new(kit.clone());
     let pool = [0xA5_u8; 128];
     let encoded = codec.writer_with_bytes(WireBytes(&pool));
     assert_eq!(encoded.0.split_at(2), (&[0x80_u8, 1][..], pool.as_slice()));
@@ -123,7 +136,7 @@ fn starts_a_payload_with_the_complete_length_prefixed_pool() {
 
 #[test]
 fn fixed_fields_consume_exactly_their_width_or_leave_truncated_bytes_intact() {
-    let wire = PackWireService::new(Off);
+    let wire = super::factory::new(Off);
     let mut unread = WireBytes(&[1, 2, 3, 4, 5, 6, 7, 8, 0xab, 0xcd]);
     assert_eq!(
         wire.read_u64_fixed(&mut unread),
@@ -139,7 +152,7 @@ fn fixed_fields_consume_exactly_their_width_or_leave_truncated_bytes_intact() {
 
 #[test]
 fn truncated_string_consumes_only_its_length_prefix() {
-    let wire = PackWireService::new(Off);
+    let wire = super::factory::new(Off);
     let mut unread = WireBytes(&[0x80, 0x01, b'a', b'b']);
     assert_eq!(
         wire.read_string(&mut unread),

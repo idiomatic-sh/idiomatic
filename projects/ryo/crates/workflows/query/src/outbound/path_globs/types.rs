@@ -5,7 +5,7 @@ use super::constants::{
 };
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::{CountName, OutcomeName, PointName};
-use ryo_language::FilePath;
+use ryo_language::author::types::FilePath;
 
 /// Strictly sorted, deduplicated repository-relative paths required by
 /// [`super::interface::PathGlobsOutboundPort::select`].
@@ -13,7 +13,7 @@ use ryo_language::FilePath;
 /// The inner vector is private so unsorted slices cannot bypass canonical sorting:
 ///
 /// ```compile_fail
-/// use ryo_query::outbound::path_globs::types::SortedPaths;
+/// use ryo_query::SortedPaths;
 /// let _ = SortedPaths(Vec::new());
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -103,7 +103,7 @@ impl Display for GlobSchema {
 /// validation:
 ///
 /// ```compile_fail
-/// use ryo_query::outbound::path_globs::types::Glob;
+/// use ryo_query::Glob;
 /// let _ = Glob(String::from("[unclosed"));
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

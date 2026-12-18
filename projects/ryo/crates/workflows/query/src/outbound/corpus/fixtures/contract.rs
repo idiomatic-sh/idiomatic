@@ -6,7 +6,7 @@ use super::super::types::{
     CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, FileExecutable, FileSize, FileStat,
     OriginatingRoot, OwnedCorpusEntry, PathList, RootState, Stamp, StampedEntry,
 };
-use ryo_language::{FilePath, ObservedEntryState, RootPath};
+use ryo_language::author::types::{FilePath, ObservedEntryState, RootPath};
 use std::path::Path;
 
 /// Verifies `root`, `inventory` (walked and listed), and `read` behavior.
@@ -170,15 +170,12 @@ fn check_metadata_and_observations(adapter: &impl CorpusOutboundPort) {
         ObservedEntryState::Directory,
         "observe_entry must report Directory for parent directory"
     );
-    let mut visited = Vec::new();
-    adapter.observed(|path, state| {
-        visited.push((path.to_path_buf(), state));
-    });
+    let visited = adapter.observed();
     let mut sorted = visited.clone();
-    sorted.sort_by(|left, right| left.0.cmp(&right.0));
+    sorted.sort_by(|left, right| left.path.cmp(&right.path));
     assert_eq!(
         visited, sorted,
-        "observed must emit entries in sorted native-path order"
+        "observed must return entries in sorted native-path order"
     );
 }
 

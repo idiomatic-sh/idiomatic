@@ -1,9 +1,9 @@
 //! Fast literal, prefix, and `globset`-backed adapter for the `path_globs` port.
 
 mod adapter;
-pub(super) mod constants;
+mod constants;
 pub(crate) mod factory;
-pub(crate) mod types;
+mod types;
 
 #[cfg(test)]
 mod adapter_test;

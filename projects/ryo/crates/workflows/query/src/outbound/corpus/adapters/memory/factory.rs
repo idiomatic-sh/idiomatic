@@ -4,20 +4,22 @@ use super::types::UnknownObservations;
 use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::CorpusFile;
 use instrumentation::Instruments;
-use ryo_language::GivenProjectInventory;
-use std::borrow::Borrow;
+use ryo_language::author::types::GivenProjectInventory;
 
 /// Bind the caller's inputs to the memory adapter.
 #[must_use = "use the constructed corpus port"]
-pub(crate) fn new<I, C>(
+pub(crate) fn new<I>(
     files: Vec<CorpusFile>,
     inventory: GivenProjectInventory,
-    observations: C,
     instruments: I,
 ) -> impl CorpusOutboundPort
 where
     I: Instruments,
-    C: Borrow<UnknownObservations> + Send + Sync,
 {
-    CorpusMemoryAdapter::new(files, inventory, observations, instruments)
+    CorpusMemoryAdapter::new(
+        files,
+        inventory,
+        UnknownObservations::default(),
+        instruments,
+    )
 }

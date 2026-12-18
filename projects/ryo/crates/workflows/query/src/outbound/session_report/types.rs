@@ -38,6 +38,30 @@ impl Display for SessionFailureReason {
     }
 }
 
+/// Formatted multi-line session report text returned by [`super::interface::SessionReportOutboundPort::report`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionReportText(pub String);
+
+impl From<String> for SessionReportText {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl AsRef<str> for SessionReportText {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl Display for SessionReportText {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.write_str(self.0.as_str())
+    }
+}
+
 /// One completed nonempty epoch tally handed to [`super::interface::SessionReportOutboundPort::round`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RoundTally {

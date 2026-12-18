@@ -1,5 +1,7 @@
-//! Binary wire codec for [`ryo_operators::OperatorCall`].
+//! Binary wire codec for `OperatorCall`.
 
-pub(crate) mod service;
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;

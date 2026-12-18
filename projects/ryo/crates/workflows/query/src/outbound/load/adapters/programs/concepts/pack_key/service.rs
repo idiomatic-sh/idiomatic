@@ -1,33 +1,24 @@
 //! Canonical `blake3` hashing of `(BuildIdentity, LoadGroup)` into a 32-byte [`PackGroupKey`].
+
 use super::super::super::constants::{V1_FRAME, V1_PAYLOAD, VERSIONED_KEY_PREFIX};
-use super::super::super::types::{PackGroupKey, PackVersion};
-use super::super::operator_codec::service::PackRelations;
-use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
+use super::super::super::types::PackVersion;
+use super::super::pack_relations::interface::PackRelationsServicePort;
+use super::interface::PackKeyServicePort;
+use crate::outbound::load::types::{
+    LoadGroup, LoadPack, LoadRule, PackBuildIdentity, PackGroupKey,
+};
 use blake3::{Hash, Hasher};
 use instrumentation::Instruments;
-use ryo_operators::{PlanConstant, PlanNumber};
-use ryo_plan::lower::types::{ContextObservation, ContextTable, RuleRole};
-use ryo_programs::{LinkedLanguage, Parameter, Supply};
-use ryo_relations::catalog::interface::Catalog;
+use ryo_operators::compare::types::{PlanConstant, PlanNumber};
+use ryo_plan::expansion::types::RuleRole;
+use ryo_plan::lower::types::{ContextObservation, ContextTable};
+use ryo_programs::load::types::{LinkedLanguage, Parameter, Supply};
+use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::description::types::{HostKind, HostedRelation};
-use ryo_ryoql::RuleText;
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::ryo_ql_syntax::schema::CatalogSources;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, Count};
-
-/// Derive the address a persisted group must match on both reads and writes.
-pub(in crate::outbound::load) trait PackKey: Send + Sync {
-    /// The same measurement kit type as the load adapter.
-    type Instruments: Instruments;
-
-    /// Hash the build identity and every input affecting compilation of this group.
-    #[must_use = "use the computed key to address and verify the pack"]
-    fn compute_group_key(
-        &self,
-        version: PackVersion,
-        build: &PackBuildIdentity,
-        group: &LoadGroup<'_>,
-    ) -> PackGroupKey;
-}
 
 /// Typed discriminator byte fed into the canonical key hasher.
 #[derive(Clone, Copy)]
@@ -119,7 +110,7 @@ fn hash_parameter(hasher: &mut Hasher, param: &Parameter) {
 
 /// Hash one [`ContextObservation`].
 fn hash_observation(hasher: &mut Hasher, obs: &ContextObservation) {
-    let obs_name: &str = ryo_ryoql::check::service::observation_name_text(&obs.name).into();
+    let obs_name: &str = obs.name.as_ref();
     hash_str(hasher, KeyText(obs_name));
     hash_len(hasher, Count::from(obs.columns.len()));
     for col in &obs.columns {
@@ -128,8 +119,7 @@ fn hash_observation(hasher: &mut Hasher, obs: &ContextObservation) {
     hash_len(hasher, Count::from(obs.producers.len()));
     for producer in &obs.producers {
         let _hasher = hasher.update(&u32::from(producer.rule).to_le_bytes());
-        let output: &str =
-            ryo_ryoql::check::service::observation_name_text(&producer.output).into();
+        let output: &str = producer.output.as_ref();
         hash_str(hasher, KeyText(output));
     }
 }
@@ -163,7 +153,7 @@ fn hash_rule(hasher: &mut Hasher, rule: &LoadRule<'_>) {
         RuleText::Missing => hash_tag(hasher, KeyTag(0_u8)),
         RuleText::Written(query_text) => {
             hash_tag(hasher, KeyTag(1_u8));
-            let text: &str = ryo_ryoql::ryo_ql_syntax::service::query_text_text(query_text).into();
+            let text: &str = query_text.as_ref();
             hash_str(hasher, KeyText(text));
         }
     }
@@ -184,12 +174,11 @@ fn hash_rule(hasher: &mut Hasher, rule: &LoadRule<'_>) {
 
 /// Hash every module document and rule in one [`LoadPack`].
 fn hash_pack(hasher: &mut Hasher, pack: &LoadPack<'_>) {
-    let sources: Vec<_> = ryo_ryoql::ryo_ql_syntax::service::sources(pack.modules).collect();
+    let sources: Vec<_> = CatalogSources::from(pack.modules).collect();
     hash_len(hasher, Count::from(sources.len()));
     for source in sources {
-        let id: &str = ryo_ryoql::ryo_ql_syntax::service::query_source_id_text(source.id).into();
-        let name: &str =
-            ryo_ryoql::ryo_ql_syntax::service::query_source_id_text(source.name).into();
+        let id: &str = source.id.as_ref();
+        let name: &str = source.name.as_ref();
         let text: &str = source.text.into();
         hash_str(hasher, KeyText(id));
         hash_str(hasher, KeyText(name));
@@ -216,9 +205,9 @@ fn hash_hosted(hasher: &mut Hasher, rel: &HostedRelation) {
     }
 }
 
-/// Computes persisted cache addresses with the recorder chosen by the load adapter's caller.
+/// Computes persisted cache addresses with the recorder chosen by the composition root.
 #[derive(Debug)]
-pub(in crate::outbound::load) struct PackKeyService<C, V, I> {
+pub(super) struct PackKeyService<C, V, I> {
     /// Relation numbering used by the loader.
     catalog: C,
     /// Closed catalog defining the original persistent identities.
@@ -229,13 +218,15 @@ pub(in crate::outbound::load) struct PackKeyService<C, V, I> {
     instruments: I,
 }
 
-impl<C: PackRelations, V: Catalog, I: Instruments> PackKeyService<C, V, I> {
+impl<C: PackRelationsServicePort, V: CatalogServicePort + Send + Sync, I: Instruments>
+    PackKeyService<C, V, I>
+{
     /// Bind the selected relation catalog and recorder when the cache is configured.
     /// The v1 order enumerates every variant of the closed `Relation` enum, even for
     /// groups with no supplies. Extra lookup slots can only alias existing variants.
     /// The decoder rejects aliases by checking the ordinal in both directions.
     #[must_use = "supply the keys to the cached programs adapter"]
-    pub(in crate::outbound::load) fn new(catalog: C, canonical: V, instruments: I) -> Self {
+    pub(super) fn new(catalog: C, canonical: V, instruments: I) -> Self {
         let mut hash = Hasher::new();
         let mut original = true;
         for (index, relation) in canonical.all().iter().enumerate() {
@@ -299,8 +290,8 @@ impl<C: PackRelations, V: Catalog, I: Instruments> PackKeyService<C, V, I> {
     }
 }
 
-impl<C: PackRelations + Send + Sync, V: Catalog + Send + Sync, I: Instruments> PackKey
-    for PackKeyService<C, V, I>
+impl<C: PackRelationsServicePort, V: CatalogServicePort + Send + Sync, I: Instruments>
+    PackKeyServicePort for PackKeyService<C, V, I>
 {
     type Instruments = I;
 

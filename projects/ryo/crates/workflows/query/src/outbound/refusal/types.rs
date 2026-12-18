@@ -1,7 +1,7 @@
 //! Plain data types crossing the `refusal` port boundary.
 use super::constants::{REFUSAL_EXPLAIN_POINT, REFUSAL_UNSPANNED_OUTCOME};
 use instrumentation::{OutcomeName, PointName};
-use ryo_ryoql::RefusedQuery;
+use ryo_ryoql::check::types::RefusedQuery;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 
 /// Diagnostic wording describing why a query was refused.

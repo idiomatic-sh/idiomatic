@@ -1,11 +1,11 @@
-//! Outbound ports, adapters, factories, and test fixtures owned by the `query` workflow.
+//! Outbound ports, adapters, and test fixtures owned by the `query` workflow.
 
-pub mod cache;
-pub mod corpus;
-pub mod load;
-pub mod memory;
-pub mod path_globs;
-pub mod query_headings;
-pub mod refusal;
-pub mod scheduler;
-pub mod session_report;
+pub(crate) mod cache;
+pub(crate) mod corpus;
+pub(crate) mod load;
+pub(crate) mod memory;
+pub(crate) mod path_globs;
+pub(crate) mod query_headings;
+pub(crate) mod refusal;
+pub(crate) mod scheduler;
+pub(crate) mod session_report;

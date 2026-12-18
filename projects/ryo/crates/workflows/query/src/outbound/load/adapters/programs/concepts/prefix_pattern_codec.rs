@@ -1,5 +1,7 @@
-//! Binary wire codec for [`ryo_operators::TreePatternSnapshot`] and nested prefix conditions.
+//! Binary wire codec for [`TreePatternSnapshot`] and nested prefix conditions.
 
-pub(crate) mod service;
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;

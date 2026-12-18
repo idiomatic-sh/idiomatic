@@ -10,8 +10,8 @@ use super::constants::{
 };
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::{CountName, OutcomeName, PointName};
-use ryo_engine::InputReadFailure;
-use ryo_language::{Bytes, FilePath, ObservedEntryState, RootPath};
+use ryo_engine::scan::types::InputReadFailure;
+use ryo_language::author::types::{Bytes, FilePath, ObservedEntryState, RootPath};
 use std::path::PathBuf;
 use std::sync::Arc;
 

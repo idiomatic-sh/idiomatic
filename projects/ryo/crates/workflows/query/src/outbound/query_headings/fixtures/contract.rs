@@ -1,7 +1,8 @@
 //! Shared behavioral contract every `query_headings` adapter and fake must pass.
 
 use super::super::interface::QueryHeadingsOutboundPort;
-use ryo_ryoql::{QueryView, RyoQlQuery};
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 
 /// Verifies that any `QueryHeadingsOutboundPort` resolves headings deterministically for a valid query.
 pub(crate) fn check(adapter: &impl QueryHeadingsOutboundPort) {

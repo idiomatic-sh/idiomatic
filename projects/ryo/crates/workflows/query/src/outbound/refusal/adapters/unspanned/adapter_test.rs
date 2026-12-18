@@ -1,19 +1,16 @@
 //! Contract and instrumentation proofs for `RefusalUnspannedAdapter`.
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
-use crate::outbound::refusal::factory as refusal_factory;
 use crate::outbound::refusal::interface::RefusalOutboundPort as _;
 use crate::outbound::refusal::types::{Refusal, RefusalPoint};
 use instrumentation::PointName;
 use instrumentation::recording::Recorder;
-use ryo_ryoql::{QueryView, RyoQlQuery};
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 
 #[test]
 fn passes_contract_and_records_unspanned_outcome() {
     let adapter = super::factory::new(NoopInstruments);
     crate::outbound::refusal::fixtures::contract::check(&adapter);
-
-    let built = refusal_factory::unspanned(NoopInstruments);
-    crate::outbound::refusal::fixtures::contract::check(&built);
 
     let recorder = Recorder::default();
     let metered = super::factory::new(recorder.clone());

@@ -1,5 +1,4 @@
 //! Contract and scan-equality tests for `PathGlobsGlobsetAdapter`.
-use crate::outbound::path_globs::factory as path_globs_factory;
 use crate::outbound::path_globs::fixtures::fake::NoopInstruments;
 use crate::outbound::path_globs::interface::PathGlobsOutboundPort as _;
 use crate::outbound::path_globs::types::{
@@ -7,7 +6,7 @@ use crate::outbound::path_globs::types::{
 };
 use globset::{GlobBuilder, GlobSetBuilder};
 use instrumentation::recording::Recorder;
-use ryo_language::FilePath;
+use ryo_language::author::types::FilePath;
 
 /// Parses a valid test glob through `Glob::try_from`.
 fn glob(pattern: &str) -> Glob {
@@ -54,9 +53,6 @@ fn reference_scan(
 fn passes_contract() {
     let adapter = super::factory::new(NoopInstruments);
     crate::outbound::path_globs::fixtures::contract::check(&adapter);
-
-    let via_factory = path_globs_factory::globset(NoopInstruments);
-    crate::outbound::path_globs::fixtures::contract::check(&via_factory);
 }
 
 #[test]

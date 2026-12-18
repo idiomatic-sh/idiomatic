@@ -2,7 +2,7 @@
 
 use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use crate::outbound::session_report::types::{
-    RoundTally, SessionReportOutcome, SessionReportPoint,
+    RoundTally, SessionReportOutcome, SessionReportPoint, SessionReportText,
 };
 use instrumentation::Instruments;
 
@@ -22,12 +22,17 @@ impl<I> SessionReportOffAdapter<I> {
 }
 
 impl<I: Instruments> SessionReportOutboundPort for SessionReportOffAdapter<I> {
-    fn round(&self, _tally: &RoundTally) {
+    fn round(&self, tally: &RoundTally) {
+        let _: &RoundTally = tally;
         let start = self.instruments.enter(SessionReportPoint::Round.into());
         self.instruments.outcome(
             SessionReportPoint::Round.into(),
             SessionReportOutcome::Dropped.into(),
         );
         self.instruments.leave(start, &[]);
+    }
+
+    fn report(&self) -> Option<SessionReportText> {
+        None
     }
 }

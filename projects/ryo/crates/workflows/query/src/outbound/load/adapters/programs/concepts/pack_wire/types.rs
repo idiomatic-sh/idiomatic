@@ -36,6 +36,15 @@ pub(crate) struct WireI128(pub(crate) i128);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WireLen(pub(crate) usize);
 
+/// Decoded length and safe eager preallocation capacity for a wire vector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WireVecHeader {
+    /// Total number of elements expected on the wire.
+    pub(crate) count: WireLen,
+    /// Capped preallocation capacity preventing allocation amplification on forged lengths.
+    pub(crate) prealloc: WireLen,
+}
+
 /// Borrowed payload bytes. Decoding consumes the slice from the front.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct WireBytes<'a>(pub(crate) &'a [u8]);

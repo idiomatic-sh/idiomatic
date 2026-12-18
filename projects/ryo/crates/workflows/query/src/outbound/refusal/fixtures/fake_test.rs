@@ -2,10 +2,11 @@
 use super::super::super::interface::RefusalOutboundPort as _;
 use super::super::super::types::{Refusal, RefusalText};
 use super::RefusalFake;
-use ryo_ryoql::{
+use ryo_ryoql::check::types::{RefusedKind, RefusedQuery};
+use ryo_ryoql::query_tokens::types::{
     Attribution, ByteOffset, QuerySpan, QueryView, RefusalMessage as RyoqlRefusalMessage,
-    RefusedKind, RefusedQuery, RyoQlQuery,
 };
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 
 #[test]
 fn passes_contract_and_returns_spanned_when_configured() {

@@ -3,7 +3,7 @@
 use super::super::interface::RefusalOutboundPort;
 use super::super::types::Refusal;
 use ryo_relations::description::types::HostedRelation;
-use ryo_ryoql::RyoQlQuery;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Genuine in-memory fake implementing [`RefusalOutboundPort`] with configurable refusal answer.

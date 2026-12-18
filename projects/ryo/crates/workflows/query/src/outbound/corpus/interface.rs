@@ -2,14 +2,14 @@
 
 use super::errors::CorpusError;
 use super::types::{
-    CorpusEntry, CorpusInventory, CorpusListing, FileExecutable, FileStat, FileVersion,
-    OriginatingRoot, ReadFailure, RootState,
+    CorpusEntry, CorpusInventory, CorpusListing, FileExecutable, FileObservation, FileStat,
+    FileVersion, OriginatingRoot, ReadFailure, RootState,
 };
-use ryo_language::{FilePath, ObservedEntryState};
+use ryo_language::author::types::{FilePath, ObservedEntryState};
 use std::path::Path;
 
 /// Owns repository file discovery, content reads, metadata stats, and project entry observations.
-pub trait CorpusOutboundPort: Send + Sync {
+pub(crate) trait CorpusOutboundPort: Send + Sync {
     /// Lists the files of one request: walks the root for `Walked`, or retains caller paths for
     /// `Listed` with no filesystem calls.
     ///
@@ -54,6 +54,6 @@ pub trait CorpusOutboundPort: Send + Sync {
     /// lookups, memoized per corpus value.
     fn observe_entry(&self, path: &Path) -> ObservedEntryState;
 
-    /// Visits recorded entry observations in sorted native-path order, lending each path.
-    fn observed(&self, visit: impl FnMut(&Path, ObservedEntryState));
+    /// Returns recorded entry observations in sorted native-path order.
+    fn observed(&self) -> Vec<FileObservation>;
 }

@@ -4,7 +4,7 @@ use super::connection::CheckSessionLineConnection;
 use super::types::TallyBuffer;
 use crate::outbound::session_report::interface::SessionReportOutboundPort;
 use crate::outbound::session_report::types::{
-    RoundTally, SessionReportOutcome, SessionReportPoint,
+    RoundTally, SessionReportOutcome, SessionReportPoint, SessionReportText,
 };
 use instrumentation::Instruments;
 use std::sync::Arc;
@@ -39,5 +39,9 @@ impl<I: Instruments> SessionReportOutboundPort for SessionReportCheckSessionLine
             SessionReportOutcome::Recorded.into(),
         );
         self.instruments.leave(start, &[]);
+    }
+
+    fn report(&self) -> Option<SessionReportText> {
+        Some(connection::format_buffer(&self.buffer))
     }
 }

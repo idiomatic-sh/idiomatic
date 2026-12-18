@@ -1,8 +1,9 @@
 //! Fail-closed binary wire encoding and decoding primitives (LEB128 varints, fixed integers,
 //! length-prefixed slices, and recursion-safe collection readers).
+use super::interface::PackWireServicePort;
 use super::types::{
     WireBytes, WireDepth, WireI64, WireI128, WireLen, WireOwnedBytes, WireStr, WireString, WireTag,
-    WireU8, WireU16, WireU32, WireU64,
+    WireU8, WireU16, WireU32, WireU64, WireVecHeader,
 };
 use crate::outbound::load::adapters::programs::types::PackDecodeFault;
 use instrumentation::Instruments;
@@ -17,105 +18,21 @@ const MAX_WIRE_DEPTH: u8 = 128;
 /// amplify small wire buffers into multi-gigabyte allocations before failing at EOF.
 const MAX_VEC_PREALLOC: usize = 1024;
 
-/// Compact fail-closed binary wire primitives for `.ryopack` payload serialization.
-pub(in crate::outbound::load) trait PackWire: Send + Sync {
-    /// Recorder selected by the load factory.
-    type Instruments: Instruments;
-    /// Increment recursive decode depth, rejecting inputs deeper than [`MAX_WIRE_DEPTH`].
-    fn descend_depth(&self, depth: WireDepth) -> Result<WireDepth, PackDecodeFault>;
-    /// Start a binary payload with its length-prefixed byte pool.
-    /// The method name preserves the recorded `writer_with_bytes` replay point.
-    fn writer_with_bytes(&self, pool: WireBytes<'_>) -> WireOwnedBytes;
-    /// Verify that decoding consumed the complete payload.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PackDecodeFault::InvalidPayload`] if unconsumed trailing bytes remain.
-    fn check_exhausted(&self, unread: WireBytes<'_>) -> Result<(), PackDecodeFault>;
-    /// Write a single tag byte.
-    fn write_tag(&self, encoded: &mut WireOwnedBytes, tag: WireTag);
-    /// Read a single tag byte.
-    fn read_tag(&self, unread: &mut WireBytes<'_>) -> Result<WireTag, PackDecodeFault>;
-    /// Write an unsigned 8-bit integer.
-    fn write_u8(&self, encoded: &mut WireOwnedBytes, value: WireU8);
-    /// Read an unsigned 8-bit integer.
-    fn read_u8(&self, unread: &mut WireBytes<'_>) -> Result<WireU8, PackDecodeFault>;
-    /// Write an unsigned 64-bit integer as LEB128 varint.
-    fn write_u64(&self, encoded: &mut WireOwnedBytes, value: WireU64);
-    /// Read an unsigned 64-bit LEB128 varint, rejecting overlong, non-canonical, or overflowing encodings.
-    fn read_u64(&self, unread: &mut WireBytes<'_>) -> Result<WireU64, PackDecodeFault>;
-    /// Write a fixed 8-byte little-endian `u64` (ideal for hashes, bit patterns, and words).
-    fn write_u64_fixed(&self, encoded: &mut WireOwnedBytes, value: WireU64);
-    /// Read a fixed 8-byte little-endian `u64`.
-    fn read_u64_fixed(&self, unread: &mut WireBytes<'_>) -> Result<WireU64, PackDecodeFault>;
-    /// Write an unsigned 16-bit integer as LEB128 varint.
-    fn write_u16(&self, encoded: &mut WireOwnedBytes, value: WireU16);
-    /// Read an unsigned 16-bit LEB128 varint.
-    fn read_u16(&self, unread: &mut WireBytes<'_>) -> Result<WireU16, PackDecodeFault>;
-    /// Write an unsigned 32-bit integer as LEB128 varint.
-    fn write_u32(&self, encoded: &mut WireOwnedBytes, value: WireU32);
-    /// Read an unsigned 32-bit LEB128 varint.
-    fn read_u32(&self, unread: &mut WireBytes<'_>) -> Result<WireU32, PackDecodeFault>;
-    /// Write a signed 64-bit integer using zigzag + LEB128 varint.
-    fn write_i64(&self, encoded: &mut WireOwnedBytes, value: WireI64);
-    /// Read a zigzag + LEB128 signed 64-bit integer.
-    fn read_i64(&self, unread: &mut WireBytes<'_>) -> Result<WireI64, PackDecodeFault>;
-    /// Write a signed 128-bit integer in fixed 16-byte little-endian format.
-    fn write_i128(&self, encoded: &mut WireOwnedBytes, value: WireI128);
-    /// Read a fixed 16-byte little-endian `i128`.
-    fn read_i128(&self, unread: &mut WireBytes<'_>) -> Result<WireI128, PackDecodeFault>;
-    /// Write a `usize` collection or slice length as a varint.
-    fn write_len(&self, encoded: &mut WireOwnedBytes, len: WireLen);
-    /// Read a length bounded by the remaining unread bytes so corrupt payloads can never OOM.
-    fn read_len(&self, unread: &mut WireBytes<'_>) -> Result<WireLen, PackDecodeFault>;
-    /// Write a length-prefixed byte slice.
-    fn write_bytes(&self, encoded: &mut WireOwnedBytes, bytes: WireBytes<'_>);
-    /// Read a length-prefixed owned byte vector.
-    fn read_bytes(&self, unread: &mut WireBytes<'_>) -> Result<WireOwnedBytes, PackDecodeFault>;
-    /// Write a length-prefixed UTF-8 string slice.
-    fn write_str(&self, encoded: &mut WireOwnedBytes, text: WireStr<'_>);
-    /// Read and UTF-8 validate a length-prefixed string.
-    fn read_string(&self, unread: &mut WireBytes<'_>) -> Result<WireString, PackDecodeFault>;
-    /// Write a length-prefixed slice of items using `write_item`.
-    fn write_slice<T, F>(&self, encoded: &mut WireOwnedBytes, items: &[T], write_item: F)
-    where
-        F: FnMut(&mut WireOwnedBytes, &T);
-    /// Encode a length-prefixed list, aborting on the first unrepresentable element.
-    fn try_write_slice<T, F, E>(
-        &self,
-        encoded: &mut WireOwnedBytes,
-        items: &[T],
-        write_item: F,
-    ) -> Result<(), E>
-    where
-        F: FnMut(&mut WireOwnedBytes, &T) -> Result<(), E>;
-
-    /// Read a length-prefixed `Vec<T>` using `read_item`, capping eager preallocation to prevent
-    /// allocation amplification on forged length prefixes.
-    fn read_vec<T, F>(
-        &self,
-        unread: &mut WireBytes<'_>,
-        read_item: F,
-    ) -> Result<Vec<T>, PackDecodeFault>
-    where
-        F: FnMut(&mut WireBytes<'_>) -> Result<T, PackDecodeFault>;
-}
-
-/// [`PackWire`] implementation bound to the load recorder and pack format.
+/// [`PackWireServicePort`] implementation bound to the load recorder and pack format.
 #[derive(Debug, Clone)]
-pub(in crate::outbound::load) struct PackWireService<I> {
-    /// Recorder supplied by the load factory.
+pub(super) struct PackWireService<I> {
+    /// Recorder supplied by the composition root.
     instruments: I,
 }
 
 impl<I: Instruments> PackWireService<I> {
     /// Bind the dependencies once for all groups.
-    pub(in crate::outbound::load) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> PackWire for PackWireService<I> {
+impl<I: Instruments> PackWireServicePort for PackWireService<I> {
     type Instruments = I;
 
     fn descend_depth(&self, depth: WireDepth) -> Result<WireDepth, PackDecodeFault> {
@@ -272,6 +189,17 @@ impl<I: Instruments> PackWire for PackWireService<I> {
         Ok(WireLen(len))
     }
 
+    fn read_vec_header(
+        &self,
+        unread: &mut WireBytes<'_>,
+    ) -> Result<WireVecHeader, PackDecodeFault> {
+        let count = self.read_len(unread)?;
+        Ok(WireVecHeader {
+            count,
+            prealloc: WireLen(count.0.min(MAX_VEC_PREALLOC)),
+        })
+    }
+
     fn write_bytes(&self, encoded: &mut WireOwnedBytes, bytes: WireBytes<'_>) {
         self.write_len(encoded, WireLen(bytes.0.len()));
         encoded.0.extend_from_slice(bytes.0);
@@ -292,48 +220,6 @@ impl<I: Instruments> PackWire for PackWireService<I> {
         let slice = take_slice(unread, len)?;
         let text = std::str::from_utf8(slice.0).map_err(|_err| PackDecodeFault::InvalidPayload)?;
         Ok(WireString(text.to_owned()))
-    }
-
-    fn write_slice<T, F>(&self, encoded: &mut WireOwnedBytes, items: &[T], mut write_item: F)
-    where
-        F: FnMut(&mut WireOwnedBytes, &T),
-    {
-        self.write_len(encoded, WireLen(items.len()));
-        for item in items {
-            write_item(encoded, item);
-        }
-    }
-
-    fn try_write_slice<T, F, E>(
-        &self,
-        encoded: &mut WireOwnedBytes,
-        items: &[T],
-        mut write_item: F,
-    ) -> Result<(), E>
-    where
-        F: FnMut(&mut WireOwnedBytes, &T) -> Result<(), E>,
-    {
-        self.write_len(encoded, WireLen(items.len()));
-        for item in items {
-            write_item(encoded, item)?;
-        }
-        Ok(())
-    }
-
-    fn read_vec<T, F>(
-        &self,
-        unread: &mut WireBytes<'_>,
-        mut read_item: F,
-    ) -> Result<Vec<T>, PackDecodeFault>
-    where
-        F: FnMut(&mut WireBytes<'_>) -> Result<T, PackDecodeFault>,
-    {
-        let len = self.read_len(unread)?;
-        let mut out = Vec::with_capacity(len.0.min(MAX_VEC_PREALLOC));
-        for _ in 0..len.0 {
-            out.push(read_item(unread)?);
-        }
-        Ok(out)
     }
 }
 

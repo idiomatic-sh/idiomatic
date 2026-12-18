@@ -5,11 +5,11 @@ use super::super::errors::CorpusError;
 use super::super::interface::CorpusOutboundPort;
 use super::super::types::{
     CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
-    FileOrigin, FileSize, FileStat, FileVersion, OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes,
-    ReadFailure, RootState, Stamp, StampedEntry,
+    FileObservation, FileOrigin, FileSize, FileStat, FileVersion, OriginatingRoot,
+    OwnedCorpusEntry, OwnedFileBytes, ReadFailure, RootState, Stamp, StampedEntry,
 };
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_language::{FilePath, ObservedEntryState};
+use ryo_language::author::types::{FilePath, ObservedEntryState};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -193,14 +193,18 @@ impl CorpusOutboundPort for CorpusFake {
         state
     }
 
-    fn observed(&self, mut visit: impl FnMut(&Path, ObservedEntryState)) {
+    fn observed(&self) -> Vec<FileObservation> {
         let guard = self
             .observations
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        for (path, &state) in guard.iter() {
-            visit(path.as_path(), state);
-        }
+        guard
+            .iter()
+            .map(|(path, &state)| FileObservation {
+                path: path.clone(),
+                state,
+            })
+            .collect()
     }
 }
 

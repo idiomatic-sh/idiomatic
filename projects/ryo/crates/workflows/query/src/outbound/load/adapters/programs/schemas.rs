@@ -3,15 +3,12 @@
 //! Frame layout:
 //! `[32B BLAKE3(body)] [5B b"RYPK\x01"] [u64 LE build_len + UTF-8 build] [32B group_key] [postcard CompiledPackSchema]`.
 
-use super::concepts::frame_codec::service::FrameEnvelope;
 use super::concepts::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::concepts::program_codec::types::AdmissionTags;
 use super::constants::{GROUP_KEY_BYTES, PACK_CHECKSUM_BYTES, PACK_FILE_HEADER, PACK_U64_BYTES};
-use super::types::{EncodedPack, PackFrameFault, PackGroupKey};
-use super::types::{PackDecodeFault, PostcardEnvelope, VersionLabel};
-use crate::outbound::load::types::PackBuildIdentity;
-use ryo_programs::{Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse};
-
+use super::types::PackDecodeFault;
+use crate::outbound::load::types::{EncodedPack, PackBuildIdentity, PackFrameFault, PackGroupKey};
+use ryo_programs::load::types::{Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse};
 use serde::{Deserialize, Serialize};
 
 /// Non-bare byte length wrapper for header framing helpers.
@@ -25,9 +22,29 @@ struct CursorSchema<'a>(&'a [u8]);
 /// Top-level postcard wire container borrowing a compiled `.ryopack` payload without copying.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct CompiledPackSchema<'a> {
-    /// Compact binary wire encoding of [`ryo_programs::ProgramsSnapshot`].
+    /// Compact binary wire encoding of [`ryo_programs::program_snapshot::types::ProgramsSnapshot`].
     #[serde(borrow)]
     payload: &'a [u8],
+}
+
+/// Wire framing inputs converted into a checksummed [`EncodedPack`].
+struct FramePayloadSchema<'a> {
+    /// Binary build identity embedded in the header.
+    identity: &'a PackBuildIdentity,
+    /// Canonical group key embedded in the header.
+    group_key: PackGroupKey,
+    /// Compact binary payload bytes.
+    encoded_payload: WireOwnedBytes,
+}
+
+/// Wire verification inputs checked before borrowing payload bytes as [`WireBytes`].
+struct VerifyPayloadSchema<'a> {
+    /// Raw on-disk frame bytes.
+    frame: WireBytes<'a>,
+    /// Expected build identity for the active binary.
+    expected_identity: &'a PackBuildIdentity,
+    /// Expected group key for the requested load group.
+    expected_key: PackGroupKey,
 }
 
 impl<'a> From<CompiledPackSchema<'a>> for WireBytes<'a> {
@@ -67,8 +84,10 @@ impl AdmissionTags {
         Admission::try_from(AdmissionSchema(self))
     }
 }
+
 impl TryFrom<AdmissionSchema> for Admission {
     type Error = PackDecodeFault;
+
     fn try_from(AdmissionSchema(tags): AdmissionSchema) -> Result<Self, Self::Error> {
         let [files_tag, slice_tag, inv_tag, layout_tag] = tags.0;
         let file_cells = match files_tag.0 {
@@ -100,19 +119,19 @@ impl TryFrom<AdmissionSchema> for Admission {
     }
 }
 
-impl FrameEnvelope for PostcardEnvelope {
-    const HEADER: VersionLabel = VersionLabel(PACK_FILE_HEADER);
-    /// Serialize the postcard envelope and cover the complete header and payload with its checksum.
-    fn frame_payload(
-        &self,
-        build: &PackBuildIdentity,
-        group_key: PackGroupKey,
-        encoded_payload: WireOwnedBytes,
-    ) -> Result<EncodedPack, PackFrameFault> {
-        let build_bytes = build.as_ref().as_bytes();
+impl TryFrom<FramePayloadSchema<'_>> for EncodedPack {
+    type Error = PackFrameFault;
+
+    fn try_from(schema: FramePayloadSchema<'_>) -> Result<Self, Self::Error> {
+        let FramePayloadSchema {
+            identity,
+            group_key,
+            encoded_payload,
+        } = schema;
+        let build_bytes = identity.as_ref().as_bytes();
         let build_len = u64::try_from(build_bytes.len()).unwrap_or(u64::MAX);
         let estimated_len = PACK_CHECKSUM_BYTES
-            + Self::HEADER.0.len()
+            + PACK_FILE_HEADER.len()
             + PACK_U64_BYTES
             + build_bytes.len()
             + GROUP_KEY_BYTES
@@ -121,16 +140,16 @@ impl FrameEnvelope for PostcardEnvelope {
 
         let mut framed = Vec::with_capacity(estimated_len);
         framed.extend_from_slice(&[0_u8; PACK_CHECKSUM_BYTES]);
-        framed.extend_from_slice(&Self::HEADER.0);
+        framed.extend_from_slice(&PACK_FILE_HEADER);
         framed.extend_from_slice(&build_len.to_le_bytes());
         framed.extend_from_slice(build_bytes);
         framed.extend_from_slice(&group_key.0);
 
-        let schema = CompiledPackSchema {
+        let container = CompiledPackSchema {
             payload: encoded_payload.0.as_slice(),
         };
-        let mut framed =
-            postcard::to_extend(&schema, framed).map_err(|_err| PackFrameFault::InvalidPayload)?;
+        let mut framed = postcard::to_extend(&container, framed)
+            .map_err(|_err| PackFrameFault::InvalidPayload)?;
         drop(encoded_payload);
 
         let (checksum_slot, body) = framed
@@ -140,24 +159,27 @@ impl FrameEnvelope for PostcardEnvelope {
         checksum_slot.copy_from_slice(digest.as_bytes());
         Ok(EncodedPack(framed))
     }
+}
 
-    /// Verify the entire frame before borrowing the embedded bytes.
-    fn checked_payload<'a>(
-        &self,
-        frame: WireBytes<'a>,
-        expected_build: &PackBuildIdentity,
-        expected_key: PackGroupKey,
-    ) -> Result<WireBytes<'a>, PackFrameFault> {
+impl<'a> TryFrom<VerifyPayloadSchema<'a>> for WireBytes<'a> {
+    type Error = PackFrameFault;
+
+    fn try_from(schema: VerifyPayloadSchema<'a>) -> Result<Self, Self::Error> {
+        let VerifyPayloadSchema {
+            frame,
+            expected_identity,
+            expected_key,
+        } = schema;
         let Some((checksum, body)) = frame.0.split_at_checked(PACK_CHECKSUM_BYTES) else {
             return Err(PackFrameFault::TooShort);
         };
         if blake3::hash(body).as_bytes().as_slice() != checksum {
             return Err(PackFrameFault::ChecksumMismatch);
         }
-        let Some((magic, rest)) = body.split_at_checked(Self::HEADER.0.len()) else {
+        let Some((magic, rest)) = body.split_at_checked(PACK_FILE_HEADER.len()) else {
             return Err(PackFrameFault::InvalidHeader);
         };
-        if magic != Self::HEADER.0.as_slice() {
+        if magic != PACK_FILE_HEADER.as_slice() {
             return Err(PackFrameFault::InvalidHeader);
         }
 
@@ -166,7 +188,7 @@ impl FrameEnvelope for PostcardEnvelope {
         let build_slice = take_bytes(&mut cursor, build_len)?;
         let build_str =
             std::str::from_utf8(build_slice).map_err(|_err| PackFrameFault::InvalidUtf8)?;
-        if build_str != expected_build.as_ref() {
+        if build_str != expected_identity.as_ref() {
             return Err(PackFrameFault::BuildMismatch);
         }
 
@@ -175,14 +197,41 @@ impl FrameEnvelope for PostcardEnvelope {
             return Err(PackFrameFault::KeyMismatch);
         }
 
-        let (schema, trailing): (CompiledPackSchema<'_>, &[u8]) =
+        let (container, trailing): (CompiledPackSchema<'_>, &[u8]) =
             postcard::take_from_bytes(cursor.0).map_err(|_err| PackFrameFault::InvalidPayload)?;
         if !trailing.is_empty() {
             return Err(PackFrameFault::InvalidPayload);
         }
-        Ok(schema.into())
+        Ok(container.into())
     }
 }
+
+/// Frames an encoded payload with its header and leading `blake3` checksum.
+pub(super) fn frame_payload(
+    identity: &PackBuildIdentity,
+    group_key: PackGroupKey,
+    encoded_payload: WireOwnedBytes,
+) -> Result<EncodedPack, PackFrameFault> {
+    EncodedPack::try_from(FramePayloadSchema {
+        identity,
+        group_key,
+        encoded_payload,
+    })
+}
+
+/// Verifies a checksummed `.ryopack` frame and returns a borrow of its embedded payload bytes.
+pub(super) fn checked_payload<'a>(
+    frame: WireBytes<'a>,
+    expected_identity: &PackBuildIdentity,
+    expected_key: PackGroupKey,
+) -> Result<WireBytes<'a>, PackFrameFault> {
+    WireBytes::try_from(VerifyPayloadSchema {
+        frame,
+        expected_identity,
+        expected_key,
+    })
+}
+
 #[cfg(test)]
 #[path = "schemas_test.rs"]
 mod tests;

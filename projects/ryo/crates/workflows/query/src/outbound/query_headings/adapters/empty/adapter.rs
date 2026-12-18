@@ -7,8 +7,8 @@ use crate::outbound::query_headings::types::{
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_ryoql::RyoQlQuery;
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 
 /// Fallback [`QueryHeadingsOutboundPort`] adapter used when no external validator/planner edge is wired.
 #[derive(Debug)]
@@ -29,7 +29,7 @@ impl<I: Instruments> QueryHeadingsOutboundPort for QueryHeadingsEmptyAdapter<I> 
     fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         let point = PointName::from(QueryHeadingsPoint::Resolve);
         let start = self.instruments.enter(point);
-        if <&str>::from(ryo_ql_syntax::root(query)).trim().is_empty() {
+        if <&str>::from(QueryView::from(query)).trim().is_empty() {
             self.instruments
                 .outcome(point, OutcomeName::from(QueryHeadingsOutcome::Refused));
             self.instruments.leave(start, &[]);

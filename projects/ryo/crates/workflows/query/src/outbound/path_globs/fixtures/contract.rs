@@ -2,7 +2,7 @@
 
 use super::super::interface::PathGlobsOutboundPort;
 use crate::outbound::path_globs::types::{Glob, GlobPathOrdinal, GlobSchema, SortedPaths};
-use ryo_language::FilePath;
+use ryo_language::author::types::FilePath;
 
 /// Runs the shared `PathGlobsOutboundPort` contract against any implementation.
 pub(crate) fn check(adapter: &impl PathGlobsOutboundPort) {

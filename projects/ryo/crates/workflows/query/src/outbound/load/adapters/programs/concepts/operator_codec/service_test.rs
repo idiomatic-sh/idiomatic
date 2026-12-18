@@ -1,19 +1,20 @@
-//! Ordered shape pool encoding.
+//! Ordered shape pool encoding and relation ordinal checks for [`OperatorCodecServicePort`].
+
 use super::super::super::types::PackDecodeFault;
-use super::super::pack_wire::service::{PackWire as _, PackWireService};
+use super::super::pack_relations::interface::PackRelationsServicePort;
+use super::super::pack_wire::factory as pack_wire_factory;
+use super::super::pack_wire::interface::PackWireServicePort;
 use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
-use super::service::{OperatorCodec as _, OperatorCodecService, PackRelations};
+use super::factory;
+use super::interface::OperatorCodecServicePort;
+use crate::outbound::load::fixtures::fake;
 use instrumentation::Off;
-use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 
-#[test]
-fn retains_empty_and_populated_shapes_in_pool_order() {
-    let kit = Off;
-    let wire = PackWireService::new(kit);
-    let codec = OperatorCodecService::new(wire.clone(), CatalogService, kit);
+/// Verify the [`OperatorCodecServicePort`] contract against any conforming implementation.
+fn check(codec: &impl OperatorCodecServicePort, wire: &impl PackWireServicePort) {
     let mut encoded = WireOwnedBytes::default();
     let shapes = [
         Shape::from(Vec::new()),
@@ -25,24 +26,37 @@ fn retains_empty_and_populated_shapes_in_pool_order() {
     codec.enc_shapes(&mut encoded, &shapes);
     assert_eq!(encoded.0, [2, 0, 1, 2, b'i', b'd', 0]);
     let mut unread = WireBytes(&encoded.0);
-    let actual = wire
-        .read_vec(&mut unread, |cur| codec.dec_shape(cur))
-        .expect("shape pool");
+    let header = wire.read_vec_header(&mut unread).expect("shape pool count");
+    let mut actual = Vec::with_capacity(header.capacity);
+    for _ in 0..header.len {
+        actual.push(codec.dec_shape(&mut unread).expect("shape"));
+    }
     assert_eq!(actual, shapes);
     assert_eq!(wire.check_exhausted(unread), Ok(()));
 }
 
+#[test]
+fn retains_empty_and_populated_shapes_in_pool_order() {
+    let kit = Off;
+    let wire = pack_wire_factory::new(kit);
+    let codec = factory::new(wire.clone(), fake::shared_catalog(kit), kit);
+    check(&codec, &wire);
+}
+
 /// Keep all canonical assignments and admit one extra decode-only alias.
+#[derive(Clone)]
 struct ExtraAlias;
-impl PackRelations for ExtraAlias {
+
+impl PackRelationsServicePort for ExtraAlias {
     fn ordinal(&self, relation: Relation) -> Count {
-        CatalogService.ordinal(relation)
+        fake::catalog(Off).ordinal(relation)
     }
+
     fn relation_at(&self, ordinal: Count) -> Option<Relation> {
         if ordinal == Count::from(usize::from(u16::MAX)) {
             Some(Relation::SyntaxTree)
         } else {
-            CatalogService.relation_at(ordinal)
+            fake::catalog(Off).relation_at(ordinal)
         }
     }
 }
@@ -50,8 +64,8 @@ impl PackRelations for ExtraAlias {
 #[test]
 fn rejects_an_extra_ordinal_for_an_existing_relation() {
     let kit = Off;
-    let wire = PackWireService::new(kit);
-    let codec = OperatorCodecService::new(wire.clone(), ExtraAlias, kit);
+    let wire = pack_wire_factory::new(kit);
+    let codec = factory::new(wire, ExtraAlias, kit);
     let mut unread = WireBytes(&[0xff, 0xff, 0x03]);
     assert_eq!(
         codec.dec_relation(&mut unread),
