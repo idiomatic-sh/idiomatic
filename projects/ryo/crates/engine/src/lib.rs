@@ -20,8 +20,8 @@ pub mod scan;
 pub mod scan_family;
 /// File screening: owner-side screen preparation and two-pass per-file screening.
 pub mod screen;
+pub mod shard_spread;
 pub mod source_read;
-pub mod spread;
 pub mod whole_file_openers;
 
 #[cfg(test)]

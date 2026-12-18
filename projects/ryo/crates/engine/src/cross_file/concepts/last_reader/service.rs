@@ -68,6 +68,23 @@ pub(super) struct HandoverRetentionReader<'a, P, S: Tables> {
     frontiers: RwLock<FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>>,
 }
 
+impl<'a, P, S: Tables> HandoverRetentionReader<'a, P, S> {
+    /// Constructs a concurrent handover retention reader for `owner`.
+    pub(super) fn with(
+        owner: &'a P,
+        tracker: ReaderTracker,
+        blocks: FxHashMap<BlockKey, Arc<S::Packed>>,
+        frontiers: FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>,
+    ) -> Self {
+        Self {
+            owner,
+            tracker,
+            blocks: RwLock::new(blocks),
+            frontiers: RwLock::new(frontiers),
+        }
+    }
+}
+
 /// Interns a borrowed path slice into a dense list ordinal.
 fn intern_path_list<'a>(
     path_lists: &mut FxHashMap<&'a [FilePath], Count>,
@@ -134,12 +151,7 @@ where
             FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>,
         ),
     ) -> Self {
-        Self {
-            owner,
-            tracker,
-            blocks: RwLock::new(blocks),
-            frontiers: RwLock::new(frontiers),
-        }
+        Self::with(owner, tracker, blocks, frontiers)
     }
 }
 

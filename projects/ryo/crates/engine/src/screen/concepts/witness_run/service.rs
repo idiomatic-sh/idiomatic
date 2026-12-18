@@ -515,6 +515,17 @@ pub(super) struct WitnessSessionWriter<'a, P, F> {
     buffers: &'a mut ScreenScratch,
 }
 
+impl<'a, P, F> WitnessSessionWriter<'a, P, F> {
+    /// Bind the owning witness service, file view, and exclusive scratch buffer.
+    pub(super) fn with(owner: &'a P, file: &'a F, buffers: &'a mut ScreenScratch) -> Self {
+        Self {
+            owner,
+            file,
+            buffers,
+        }
+    }
+}
+
 impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort>
     WitnessRunService<WitnessRunPolicies<I, G, M>>
 {
@@ -532,46 +543,40 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort>
 
 impl<'a, P, F> From<(&'a P, &'a F, &'a mut ScreenScratch)> for WitnessSessionWriter<'a, P, F> {
     fn from((owner, file, buffers): (&'a P, &'a F, &'a mut ScreenScratch)) -> Self {
-        Self {
-            owner,
-            file,
-            buffers,
-        }
+        Self::with(owner, file, buffers)
     }
 }
 
-impl<P, F> WitnessSessionWriter<'_, P, F> {
-    /// Reborrows this writer by value for a single domain or need evaluation step.
-    fn step(&mut self) -> WitnessSessionWriter<'_, P, F> {
-        WitnessSessionWriter {
-            owner: self.owner,
-            file: self.file,
-            buffers: &mut *self.buffers,
-        }
-    }
+/// Complete projected word array paired with the compiled pattern to evaluate against it.
+struct ProjectedWordPattern<'f, 'p> {
+    /// Projected per-position dictionary word identifiers.
+    words: &'f [TextId],
+    /// Compiled pattern descriptor from the witness program.
+    pattern: &'p CompiledPattern,
 }
 
 /// Extracts complete projected words and a valid compiled pattern for word matching.
-fn projected_word_pattern<'f, 'p, F>(
-    file: &'f F,
+fn projected_word_pattern<'f, 'p>(
+    word_coverage: ProjectionCoverage,
+    position_words: PositionWords<'f>,
     program: &'p WitnessProgram,
     check: PatternCheck,
-) -> Option<(&'f [TextId], &'p CompiledPattern)>
-where
-    F: ScreenFileServicePort,
-{
-    if file.complete().words != ProjectionCoverage::Complete {
+) -> Option<ProjectedWordPattern<'f, 'p>> {
+    if word_coverage != ProjectionCoverage::Complete {
         return None;
     }
-    let PositionWords::Projected(words) = file.words() else {
+    let PositionWords::Projected(words) = position_words else {
         return None;
     };
     let pattern = program.patterns.get(check.slot.0)?;
-    (!matches!(pattern.outcome, CompiledOutcome::Refused)).then_some((words, pattern))
+    (!matches!(pattern.outcome, CompiledOutcome::Refused))
+        .then_some(ProjectedWordPattern { words, pattern })
 }
 
-impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFileServicePort>
-    WitnessSessionWriter<'_, WitnessRunService<WitnessRunPolicies<I, G, M>>, F>
+impl<Owner, F> WitnessSessionWriter<'_, Owner, F>
+where
+    Owner: WitnessRunServicePort,
+    F: ScreenFileServicePort,
 {
     /// Combines target answers and edge-filters `candidates`, extracted to keep `eval_lazy_edge` short.
     fn finish_lazy_edge_eval(
@@ -789,7 +794,9 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
                 return DomainMemoAnswer::Unconstrained;
             };
             let lhs_precision = *lhs_precision;
-            let Some((words, pattern)) = projected_word_pattern(file, program, check) else {
+            let Some(ProjectedWordPattern { words, pattern }) =
+                projected_word_pattern(file.complete().words, file.words(), program, check)
+            else {
                 return DomainMemoAnswer::approx(lhs_mask.clone());
             };
             let tag_cache = &mut buffers.eval.tag_cache;
@@ -802,7 +809,8 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
                 polarity: check.polarity,
                 pattern,
             };
-            let word_matcher = M::Session::from((&owner.policies.words, file));
+            let word_matcher =
+                <Owner::Words as FactWordsServicePort>::Session::from((owner.words(), file));
             let mut last: Option<LastFilteredWord> = None;
             let mut mask = WitnessBitMask::default();
             for pos in NodeSet::from_words(&lhs_mask.words) {
@@ -854,7 +862,9 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
             buffers,
         } = self;
         let value = (|| -> DomainMemoAnswer {
-            let Some((words, pattern)) = projected_word_pattern(file, program, check) else {
+            let Some(ProjectedWordPattern { words, pattern }) =
+                projected_word_pattern(file.complete().words, file.words(), program, check)
+            else {
                 return DomainMemoAnswer::Unconstrained;
             };
             let tag_cache = &mut buffers.eval.tag_cache;
@@ -867,7 +877,8 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
                 polarity: check.polarity,
                 pattern,
             };
-            let word_matcher = M::Session::from((&owner.policies.words, file));
+            let word_matcher =
+                <Owner::Words as FactWordsServicePort>::Session::from((owner.words(), file));
             let zero_word = TextId::from(0_u32);
             let zero_match =
                 word_matcher.match_compiled_word_in_cache(matcher, zero_word, tag_cache);
@@ -1209,11 +1220,9 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
                     file,
                     buffers,
                 } = self;
-                let value = M::Session::from((&owner.policies.words, file)).eval_fact_domain(
-                    program,
-                    domain,
-                    &mut buffers.eval,
-                );
+                let value =
+                    <Owner::Words as FactWordsServicePort>::Session::from((owner.words(), file))
+                        .eval_fact_domain(program, domain, &mut buffers.eval);
                 EvalStep {
                     next: Self {
                         owner,
@@ -1349,7 +1358,7 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
         let value = match need {
             Need::PathMatches { pattern, polarity } => {
                 let path: &str = file.path().into();
-                match owner.policies.words.patterns().match_bytes_direct(
+                match owner.words().patterns().match_bytes_direct(
                     program,
                     *pattern,
                     TextBytes::from(path.as_bytes()),
@@ -1359,36 +1368,38 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
                     PatternMatch::Misses => NeedMemoAnswer::Empty,
                 }
             }
-            Need::SyntaxMatches { pattern, polarity } => M::Session::from((
-                &owner.policies.words,
-                file,
-            ))
-            .eval_syntax_matches(program, *pattern, *polarity, &mut buffers.eval),
-            Need::RowExists(slot) => match M::Session::from((&owner.policies.words, file))
-                .probe_fact_exists(program, *slot, &mut buffers.eval)
-            {
-                FactSlotStatus::Empty => NeedMemoAnswer::Empty,
-                FactSlotStatus::Occupied | FactSlotStatus::Unknown | FactSlotStatus::Unread => {
-                    NeedMemoAnswer::MayHold
+            Need::SyntaxMatches { pattern, polarity } => {
+                <Owner::Words as FactWordsServicePort>::Session::from((owner.words(), file))
+                    .eval_syntax_matches(program, *pattern, *polarity, &mut buffers.eval)
+            }
+            Need::RowExists(slot) => {
+                match <Owner::Words as FactWordsServicePort>::Session::from((owner.words(), file))
+                    .probe_fact_exists(program, *slot, &mut buffers.eval)
+                {
+                    FactSlotStatus::Empty => NeedMemoAnswer::Empty,
+                    FactSlotStatus::Occupied | FactSlotStatus::Unknown | FactSlotStatus::Unread => {
+                        NeedMemoAnswer::MayHold
+                    }
                 }
-            },
+            }
             Need::FactColumnMatches {
                 slot,
                 column,
                 pattern,
                 polarity,
-            } => M::Session::from((&owner.policies.words, file)).evaluate(
-                program,
-                *slot,
-                *column,
-                PatternCheck {
-                    slot: *pattern,
-                    polarity: *polarity,
-                },
-                &mut buffers.eval,
-            ),
+            } => <Owner::Words as FactWordsServicePort>::Session::from((owner.words(), file))
+                .evaluate(
+                    program,
+                    *slot,
+                    *column,
+                    PatternCheck {
+                        slot: *pattern,
+                        polarity: *polarity,
+                    },
+                    &mut buffers.eval,
+                ),
             Need::FactColumnScalar { slot, column, test } => {
-                M::Session::from((&owner.policies.words, file))
+                <Owner::Words as FactWordsServicePort>::Session::from((owner.words(), file))
                     .eval_fact_column_scalar(program, *slot, *column, *test)
             }
             Need::Any
@@ -1552,8 +1563,12 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort> WitnessRunSer
     for WitnessRunService<WitnessRunPolicies<I, G, M>>
 {
     type Recorder = I;
+    type Words = M;
     fn instruments(&self) -> &I {
         &self.policies.instruments
+    }
+    fn words(&self) -> &M {
+        &self.policies.words
     }
     type Session<'a, F>
         = WitnessSessionWriter<'a, Self, F>
@@ -1579,7 +1594,11 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
         let mut alive_roots = 0_usize;
         for (idx, &root_idx) in plan.roots.iter().enumerate() {
             if let Some(&need_id) = prog_state.roots.get(root_idx.0) {
-                if self.step().eval_need(program, need_id).value == NeedMemoAnswer::Empty {
+                if WitnessSessionWriter::with(self.owner, self.file, &mut *self.buffers)
+                    .eval_need(program, need_id)
+                    .value
+                    == NeedMemoAnswer::Empty
+                {
                     if let Some(slot) = absent_mask.get_mut(idx) {
                         *slot = Presence::Absent;
                     }
@@ -1595,7 +1614,10 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
             };
             if self.file.projection_domain(binding, place) == DomainDemand::Needed
                 && let Some(&need_id) = prog_state.roots.get(domain_root.root.0)
-                && self.step().eval_need(program, need_id).value == NeedMemoAnswer::Empty
+                && WitnessSessionWriter::with(self.owner, self.file, &mut *self.buffers)
+                    .eval_need(program, need_id)
+                    .value
+                    == NeedMemoAnswer::Empty
                 && let Some(slot) = absent_mask.get_mut(usize::from(domain_root.input))
             {
                 *slot = Presence::Absent;
@@ -1637,7 +1659,11 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
             let Some(cert) = prog_state.exact.get(cert_pos) else {
                 return Presence::Absent;
             };
-            if self.step().eval_need(program, cert.guard).value != NeedMemoAnswer::Empty {
+            if WitnessSessionWriter::with(self.owner, self.file, &mut *self.buffers)
+                .eval_need(program, cert.guard)
+                .value
+                != NeedMemoAnswer::Empty
+            {
                 return Presence::Absent;
             }
             let all_facts_known =
@@ -1653,7 +1679,8 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
             if !all_facts_known {
                 return Presence::Absent;
             }
-            let _done = self.step().ensure_domain(program, cert.nodes);
+            let _done = WitnessSessionWriter::with(self.owner, self.file, &mut *self.buffers)
+                .ensure_domain(program, cert.nodes);
             match self.buffers.eval.domain_answers.get(cert.nodes.0) {
                 Some(DomainMemoAnswer::Nodes {
                     mask,
@@ -1685,7 +1712,10 @@ impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFile
         let mut alive_roots = 0_usize;
         for root_idx in &plan.roots {
             let is_empty = prog_state.roots.get(root_idx.0).is_some_and(|&need_id| {
-                self.step().eval_need(program, need_id).value == NeedMemoAnswer::Empty
+                WitnessSessionWriter::with(self.owner, self.file, &mut *self.buffers)
+                    .eval_need(program, need_id)
+                    .value
+                    == NeedMemoAnswer::Empty
             });
             if !is_empty {
                 alive_roots = alive_roots.saturating_add(1_usize);

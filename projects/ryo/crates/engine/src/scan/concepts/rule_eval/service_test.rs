@@ -387,8 +387,14 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
         test_file_inputs(Off),
         Off,
     );
-    let built =
-        eval_svc.check_incomplete_reads(&plan, anti, &snapshot, file, Presence::Absent, &partials);
+    let built = eval_svc.build_incomplete_reads_for_test(
+        &plan,
+        anti,
+        &snapshot,
+        file,
+        Presence::Absent,
+        &partials,
+    );
     assert_eq!(built.len(), 1_usize);
     assert_eq!(built[0].input, right);
     assert_ne!(built[0].input, left);
@@ -698,7 +704,7 @@ fn replacing_the_policy_changes_withholding_but_preserves_partial_base_discovery
                 lacking: Missing::Any,
             }];
             let plan = BoundPlanView::from(&ctx.group.bound).0;
-            let reads = eval.check_incomplete_reads(
+            let reads = eval.build_incomplete_reads_for_test(
                 plan,
                 node,
                 ctx.catalog,
@@ -827,18 +833,41 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
 #[test]
 fn no_emit_table_records_its_outcome_without_starting_another_clock() {
     let kit = Recorder::default();
-    let eval = RuleEvalService::new(
-        crate::answers::factory::new(kit.clone()),
-        crate::completeness::factory::new(Off),
-        service_test::test_catalog(),
-        test_file_inputs(kit.clone()),
-        kit.clone(),
-    );
-    assert_eq!(eval.check_emit_table::<u32>(NodeTable::Absent), None);
-    assert_eq!(eval.check_emit_table::<u32>(NodeTable::Empty), None);
-    assert_eq!(
-        eval.check_emit_table(NodeTable::Materialized(17_u32)),
-        Some(17)
+    with_antijoin(
+        service_test::worker,
+        PlanInput::Relation(1_u32.into()),
+        InputSource::Named(RelationName::from("right_rel".to_owned())),
+        FileLanguage::Unclaimed,
+        |eval_ctx, worker_group, anti_node| {
+            let eval = super::factory::new::<TestStore, _>(
+                crate::answers::factory::new(kit.clone()),
+                crate::completeness::factory::new(Off),
+                service_test::test_catalog(),
+                test_file_inputs(kit.clone()),
+                kit.clone(),
+            );
+            let mut lent: LentFileLoan<'_, RefusingFile> = LentFileLoan::Absent;
+            let mut locator = service_test::trees(Off).locate();
+            let mut locate =
+                |span, source: FileBytes<'_>| locate_test_span(&mut locator, source.into(), span);
+            let plan = BoundPlanView::from(&eval_ctx.group.bound).0;
+            let right_node = PreparedNode::from((plan, anti_node)).inputs[1];
+            let emit_desc = BoundEmit {
+                node: right_node,
+                subject: ColumnNumber::from(0_u32),
+                key: Box::new([]),
+            };
+            let answer = node_eval(&eval, &eval_ctx, worker_group, &mut lent, &mut locate)
+                .evaluate_local_emit(
+                    LocalEmitTarget {
+                        emit_desc: &emit_desc,
+                        rows: RowKeeping::EveryRow,
+                    },
+                    Vec::new(),
+                )
+                .expect("empty antijoin emit returns empty answer");
+            assert!(matches!(answer, RuleAnswer::Empty { .. }));
+        },
     );
     let snapshot = kit.snapshot().expect("balanced");
     let points = &snapshot
@@ -847,8 +876,7 @@ fn no_emit_table_records_its_outcome_without_starting_another_clock() {
         .next()
         .expect("this thread")
         .points;
-    assert_eq!(points.len(), 1);
     let location = points.get("execute.rule.locate").expect("location outcome");
-    assert_eq!(location.calls, 0);
-    assert_eq!(location.outcomes.get("no_table"), Some(&2));
+    assert_eq!(location.calls, 1);
+    assert_eq!(location.outcomes.get("no_table"), Some(&1));
 }

@@ -1,12 +1,15 @@
 //! Replay and synthetic growth workloads for [`ryo_engine::screen::interface::ScreenServicePort`].
 use crate::corpus::{Branch, FixtureFile};
 use crate::fake_store::{Store, TestReader as FakeReader, TestTable};
+use crate::workers;
 use crate::{corpus, programs, screening, walk};
 use divan::Bencher;
+use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 
 use ryo_engine::screen::concepts::clauses::interface::ClausesServicePort;
 use ryo_engine::screen::concepts::exact::types::{LocationColumn, Proof};
+use ryo_engine::screen::concepts::fact_words::interface::FactWordsServicePort;
 use ryo_engine::screen::concepts::probe::interface::{
     ProbeServicePort, ProbeSessionServicePort as _,
 };
@@ -194,7 +197,11 @@ where
 {
     let writer = tree.writer(Count::from(512));
     corpus::write_file_tree(writer, &file.events);
-    let _done = writer.finished();
+    if writer.finished().kind_codes().is_empty() {
+        return Err(ReplayError::new(
+            "prepared screen file tree finished without kind codes",
+        ));
+    }
     let parse = if file.events.iter().any(|ev| ev.0 == 4) {
         ParseRecovery::Recovered
     } else {
@@ -344,12 +351,12 @@ fn verify_screen_views() -> Result<(), ReplayError> {
     let mut state = build_screen_state(
         "target",
         &[corpus::synthetic_file(0, "target")],
-        screening::bind_screen(crate::workers::bind(Off)),
+        screening::bind_screen(workers::bind(Off)),
     )?;
     let (kinds, fields) = screening::screen_vocab();
     let lang = screening::bench_screen_language(&kinds, &fields);
     let bindings = [BindingNumber(Count::from(0)), BindingNumber(Count::from(1))];
-    let screens = prepare_screens_with(&state.0, &screening::ALL_IDENTIFIERS).prepare_screens(
+    let screens = prepare_screens_with(&state.0, &corpus::ALL_IDENTIFIERS).prepare_screens(
         &state.1,
         &ScreenRequirements::for_programs(&state.1),
         &state.2,
@@ -398,7 +405,7 @@ fn verify_screen_views() -> Result<(), ReplayError> {
             "row guards changed a skip or lost an unknown binding",
         ));
     }
-    verify_screen_instruments(&state.0);
+    verify_screen_instruments()?;
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run; 2];
     {
@@ -472,22 +479,50 @@ fn check_located_bindings(
     Ok(())
 }
 
-/// Checks instrument accessors across screen, clauses, probe, and witness-run policies.
-fn verify_screen_instruments(screen: &impl ScreenServicePort) {
-    let _screen_kit = ScreenServicePort::instruments(screen);
-    let clause_policy = clauses::factory::new(Off);
-    let _clause_kit = ClausesServicePort::instruments(&clause_policy);
-    let probe_policy = probe::factory::new(Off);
-    let _probe_kit = ProbeServicePort::instruments(&probe_policy);
+/// Checks instrument accessors across screen, clauses, probe, fact-words, and witness-run policies.
+fn verify_screen_instruments() -> Result<(), ReplayError> {
+    let screen = screening::build_screen_service(
+        crate::worker::dictionaries(Recorder::default()),
+        Recorder::default(),
+        screening::build_exact_service(Recorder::default()),
+    );
+    let clause_policy = clauses::factory::new(Recorder::default());
+    let probe_policy = probe::factory::new(Recorder::default());
+    let fact_policy = fact_words::factory::new(
+        word_patterns::factory::new(crate::graph::compare(Off), Off),
+        Recorder::default(),
+    );
     let witness_policy = witness_run::factory::new(
         probe::factory::new(Off),
         fact_words::factory::new(
             word_patterns::factory::new(crate::graph::compare(Off), Off),
             Off,
         ),
-        Off,
+        Recorder::default(),
     );
-    let _witness_kit = WitnessRunServicePort::instruments(&witness_policy);
+    let point = instrumentation::point_literal(b"bench.instruments_check");
+    for (kit, label) in [
+        (ScreenServicePort::instruments(&screen), "ScreenServicePort"),
+        (
+            ClausesServicePort::instruments(&clause_policy),
+            "ClausesServicePort",
+        ),
+        (
+            ProbeServicePort::instruments(&probe_policy),
+            "ProbeServicePort",
+        ),
+        (
+            FactWordsServicePort::instruments(&fact_policy),
+            "FactWordsServicePort",
+        ),
+        (
+            WitnessRunServicePort::instruments(&witness_policy),
+            "WitnessRunServicePort",
+        ),
+    ] {
+        workers::verify_recorded_span(kit, point, "bench.instruments_check", label)?;
+    }
+    Ok(())
 }
 
 /// Releasing a file must invalidate all its located nodes.
@@ -539,7 +574,7 @@ where
         [RuleOrdinal::from(0), RuleOrdinal::from(1)],
         [BindingNumber(Count::from(0)), BindingNumber(Count::from(1))],
     );
-    let screens = S::Preparation::from((&state.0, &screening::ALL_IDENTIFIERS)).prepare_screens(
+    let screens = S::Preparation::from((&state.0, &corpus::ALL_IDENTIFIERS)).prepare_screens(
         &state.1,
         &reqs,
         &state.2,
@@ -685,12 +720,14 @@ pub(crate) fn contents_and_checks(bencher: Bencher<'_, '_>, count: u32) {
     let raw: Vec<FixtureFile> = (0_u32..count)
         .map(|idx| corpus::synthetic_file(idx, "target"))
         .collect();
-    if let Ok(mut state) = build_screen_state(
-        "target",
-        &raw,
-        screening::bind_screen(crate::workers::bind(Off)),
-    ) {
-        let _ignored = run_screen_pass(&mut state, Some(bencher));
+    if let Ok(mut state) =
+        build_screen_state("target", &raw, screening::bind_screen(workers::bind(Off)))
+    {
+        assert_eq!(
+            run_screen_pass(&mut state, Some(bencher)).0,
+            [0_u64; 5],
+            "timed screen pass must return default sentinel"
+        );
     }
 }
 

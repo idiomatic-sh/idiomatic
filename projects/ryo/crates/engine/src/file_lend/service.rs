@@ -1,9 +1,7 @@
 //! Constructed [`FileLendService`] driving `TypedReader::visit` delivery, no-lend host evaluation,
 //! and scan measurement window closing.
 use super::interface::{FileLendServicePort, NoLendServicePort, ReaderLendServicePort};
-use super::types::{
-    DeliverySession, DeliveryState, NoLendState, PendingDelivery, ReaderLendState, WorkerFile,
-};
+use super::types::WorkerFile;
 use crate::file_visit::types::{FileDemand, ScanScratch};
 use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::scan::concepts::evaluation::interface::{
@@ -58,6 +56,74 @@ pub(super) struct LendPolicies<E, A, Sym, I> {
     symbols: Sym,
     /// Measurement adapter shared across all file visits.
     instruments: I,
+}
+
+/// Active state of a no-lend evaluation session.
+pub(super) struct NoLendState<'a, P, B, X, Pr, O> {
+    /// Retained evaluation and fact policies.
+    policies: &'a P,
+    /// Worker scratch borrowed for the duration of the session.
+    scratch: &'a mut B,
+    /// Cross-file crossing sink borrowed for the duration of the session.
+    sink: &'a mut X,
+    /// Project table providers for this scan.
+    projects: &'a [Pr],
+    /// File-project policy for this scan.
+    file_project: &'a O,
+}
+
+/// Active state of a reader-backed file-lend session.
+pub(super) struct ReaderLendState<'a, P, I, B, X, R, Pr, O> {
+    /// Retained evaluation, fact, and symbol policies.
+    policies: &'a P,
+    /// Measurement adapter borrowed from the owning service.
+    instruments: &'a I,
+    /// Worker scratch borrowed for the duration of the visit.
+    scratch: &'a mut B,
+    /// Cross-file crossing sink borrowed for the duration of the visit.
+    sink: &'a mut X,
+    /// Language reader driving `TypedReader::visit`.
+    reader: &'a mut R,
+    /// Project table providers for this scan.
+    projects: &'a [Pr],
+    /// File-project policy for this scan.
+    file_project: &'a O,
+}
+
+/// Borrowed evaluation inputs held until `ConsumeServicePort::consume` receives the lent file.
+pub(super) struct PendingDelivery<'a, E, B, X, Pr, O> {
+    /// Selected evaluation policy.
+    eval: &'a E,
+    /// Worker scratch borrowed for the visit.
+    scratch: &'a mut B,
+    /// Cross-file crossing sink borrowed for the visit.
+    sink: &'a mut X,
+    /// Project table providers for this scan.
+    projects: &'a [Pr],
+    /// File-project policy for this scan.
+    file_project: &'a O,
+}
+
+/// Tracks delivery separately from the parser's final success or failure.
+pub(super) struct DeliveryState<'a, E, A, B, X, Pr, O, F> {
+    /// Active fact-access policy borrowed for numbered delivery.
+    access: &'a A,
+    /// Evaluation inputs consumed on the first delivery.
+    delivery: Option<PendingDelivery<'a, E, B, X, Pr, O>>,
+    /// Runtime inputs and destination for this file.
+    input: WorkerFile<'a, F>,
+    /// The parser must deliver precisely once.
+    delivered: Count,
+    /// First answer, accepted only after the visit succeeds.
+    result: Option<ScanResult>,
+}
+
+/// Pairs an active delivery consumer with the deferred per-file facts model.
+pub(super) struct DeliverySession<'a, C, F> {
+    /// Consumer retaining delivery counters and evaluation state.
+    consumer: &'a mut C,
+    /// Deferred per-file facts offered during delivery.
+    facts: &'a mut F,
 }
 
 impl<S> Debug for FileLendService<S> {

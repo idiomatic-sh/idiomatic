@@ -1,25 +1,49 @@
-//! DHAT heap allocation suite proving `ScanServicePort::scan` has O(1) steady-state per-cell allocations when scaling row/cell count N=64 vs 4N=256 within a file.
+//! DHAT heap allocation suite proving `ScanServicePort::scan` and `file_inputs` scale without per-entry heap-box overhead.
+use crate::fake_store::{self, Store};
 use crate::program_builder::{base, select_where};
 use crate::scan_builder::{DemoHost, DemoProjectTables, RecordingSink};
 use crate::scan_measure::{self, Paths};
 use crate::subject::answers::types::RowKeeping;
+use crate::subject::scan::concepts::catalog_snapshot;
+use crate::subject::scan::concepts::catalog_snapshot::interface::CatalogSnapshotServicePort as _;
+use crate::subject::scan::concepts::file_inputs;
+use crate::subject::scan::concepts::file_inputs::interface::{
+    CacheResetServicePort as _, FileEvalSessionServicePort as _, FileInputsServicePort,
+    FilePlanServicePort as _,
+};
+use crate::subject::scan::concepts::file_inputs::types::{
+    FileFactCache, FileInputs, ProviderLoan, RefusalSlot,
+};
+use crate::subject::scan::concepts::file_relations;
+use crate::subject::scan::concepts::file_relations::types::CatalogSnapshot;
+use crate::subject::scan::errors::PartialCause;
 use crate::subject::scan::interface::{
     ScanPreparationServicePort as _, ScanSessionServicePort as _, ScanWorkersServicePort as _,
     WorkerStateServicePort as _,
 };
 use crate::subject::scan::types::{
     BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
-    FileLanguage, FileRead, JobRules, ProjectNotes, RequestPlace, ScanInputs, ScanLoad, ScanTarget,
-    SelectionNumber, SyntaxGate,
+    FileLanguage, FileRead, JobRules, LanguageWalkSnapshot, PartialRead, ProjectNotes,
+    RequestPlace, ScanInputs, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
 };
-use crate::subject::screen::types::ScreenRequirements;
+use crate::subject::screen::types::{
+    Completeness, ParseRecovery, PositionWords, ProjectionCoverage, ScreenRequirements,
+};
 use crate::walk_fixture::DemoFileProject;
-use crate::{program_builder, scan_builder};
+use crate::{graph, program_builder, scan_builder, subject, workers};
 use dhat::HeapStats;
 use instrumentation::Off;
-use ryo_language::author::types::ProjectSearchScope;
-use ryo_language::author::types::RootPath;
-use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::{
+    ByteSlice, Bytes, ProjectSearchScope, RootPath, SourcePath, SyntaxCompleteness,
+};
+use ryo_language::connection::concepts::facts::interface::{
+    CatalogFillServicePort as LanguageCatalogFill, FileFactsServicePort, NamedFillServicePort,
+};
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::{
+    FactAnswer, FileCompleteness, FileRows, FillCompleteness, FillExtent, NamedRequest,
+};
+use ryo_language::{RenderOutcome, RenderRequest};
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::PlanConstant;
@@ -28,11 +52,25 @@ use ryo_operators::compare::types::PlanNumber;
 use ryo_operators::compare::types::RowComparison;
 use ryo_operators::compare::types::SourceAlias;
 use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::plan_inputs::interface::PlanInputsServicePort as _;
+use ryo_operators::prepare::types::{Demand, PreparedProgram};
+use ryo_operators::run::types::TraversalFieldWords;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
+use ryo_plan::lower::types::StepNodes;
+use ryo_programs::bind::types::{BoundParts, BoundPrograms, InputSource};
 use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
+use ryo_relations::row_writer::types::Missing;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::{ColumnName, Count};
+use ryo_table::table_fill::interface::TableFillServicePort;
+use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
+use ryo_tree::tree_read::types::FileColumns;
+use ryo_tree::trees::interface::TreesServicePort as _;
+use std::collections::BTreeMap;
 
 /// Base per-file fact row count `N` compared against `4N` rows.
 const BASE_ROWS: usize = 64;
@@ -253,4 +291,207 @@ fn line_paths(last: usize) -> Vec<String> {
     (0_usize..=last)
         .map(|idx| format!("src/lines_{idx:03}.txt"))
         .collect()
+}
+
+struct UnusedFacts;
+struct UnusedFill;
+impl<W> From<(&mut UnusedFacts, W)> for UnusedFill {
+    fn from((_facts, _sink): (&mut UnusedFacts, W)) -> Self {
+        Self
+    }
+}
+impl LanguageCatalogFill for UnusedFill {
+    fn fill(self, _: Relation, _: &Demand, _: &mut Dictionary) -> FactAnswer {
+        FactAnswer::Answered(FillExtent::Whole)
+    }
+}
+impl NamedFillServicePort for UnusedFill {
+    fn named(self, _: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+        Vec::new()
+    }
+}
+impl FileFactsServicePort for UnusedFacts {
+    type Fill<'a, T>
+        = UnusedFill
+    where
+        Self: 'a,
+        T: TableFillServicePort + 'a;
+    type Named<'a, 'b, T>
+        = UnusedFill
+    where
+        Self: 'a,
+        'b: 'a,
+        T: TableFillServicePort + 'b;
+    fn completeness(&self) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+    fn fills_are_complete(&self) -> FillCompleteness {
+        FillCompleteness::Complete
+    }
+    fn notes(&mut self, _: &FileColumns, _: ByteSlice<'_>, _: &mut Bytes) {}
+    fn render(
+        &mut self,
+        _: RenderRequest<'_>,
+        _: &mut Dictionary,
+    ) -> Result<RenderOutcome, WalkError> {
+        Ok(RenderOutcome::NotApplicable)
+    }
+}
+
+fn measure_demands_and_eval_turns<S>(
+    inputs_svc: &S,
+    snapshot: &CatalogSnapshot,
+    tree_cols: &FileColumns,
+    bound: &BoundPrograms,
+    relation_count: usize,
+    eval_turns: usize,
+) -> (u64, u64)
+where
+    S: FileInputsServicePort,
+{
+    let hosted = BTreeMap::new();
+    let walk = LanguageWalkSnapshot::default();
+    let mut cache = FileFactCache::<Store>::from(Count::from(snapshot.all.len()));
+
+    let record_demands = |target_cache: &mut FileFactCache<Store>| {
+        let inputs = FileInputs {
+            file: FileId::from(0_u32),
+            path: SourcePath::from("scaling.src"),
+            source: FileBytes::from(b"".as_slice()),
+            tree: tree_cols,
+            parse: ParseRecovery::Whole,
+            completeness: Completeness {
+                kinds: ProjectionCoverage::Complete,
+                fields: ProjectionCoverage::Complete,
+                words: ProjectionCoverage::Complete,
+            },
+            position_words: PositionWords::NotProjected,
+            kind_words: &[],
+            field_words: TraversalFieldWords::Fixed(&[]),
+            text_kinds: &[],
+            bound,
+            catalog: snapshot,
+            hosted: &hosted,
+            binding_hosted: &[],
+            named_tables: &[],
+            named_errors: &[],
+            project_tables: &[],
+            refusal_out: RefusalSlot::Ignored,
+            walk: &walk,
+            file_language: FileLanguage::Unclaimed,
+        };
+        let session = S::Eval::from((inputs_svc, ProviderLoan::<UnusedFacts>::Absent));
+        let mut plan_inputs = session.plan(&inputs, target_cache);
+        let before = crate::blocks();
+        for idx in 0_usize..relation_count {
+            let input_id = RelationInput::from(u32::try_from(idx).expect("idx fits u32"));
+            drop(plan_inputs.facts(input_id));
+        }
+        let drained = plan_inputs.take_demanded_catalog();
+        assert_eq!(drained.len(), relation_count);
+        assert_eq!(plan_inputs.take_demanded_catalog(), []);
+        crate::blocks() - before
+    };
+
+    // Measure demand vector growth without per-entry linked-box allocations.
+    let demand_blocks = record_demands(&mut cache);
+
+    // Measure repeated rule-evaluation drain/reset cycles after warmup.
+    let mut buffers = workers::runner(Store::default().worker(WorkerShare(Count::from(1))), Off);
+    let mut reset_writes = buffers.writes();
+    let mut reset = S::Reset::from((inputs_svc, &mut reset_writes));
+    reset.reset(&mut cache, Count::from(snapshot.all.len()));
+    let before_evals = crate::blocks();
+    for turn in 0_usize..eval_turns {
+        let rel = snapshot.all[turn % snapshot.all.len()];
+        inputs_svc.record_partial(
+            &mut cache,
+            rel,
+            PartialRead {
+                relation: rel.into(),
+                cause: PartialCause::from(String::new()),
+                lacking: Missing::Any,
+            },
+        );
+    }
+    let eval_blocks = crate::blocks() - before_evals;
+    reset.release_all(&mut cache);
+    (demand_blocks, eval_blocks)
+}
+
+#[test]
+fn file_inputs_demand_and_partial_logs_scale_without_per_entry_box_allocations() {
+    if !crate::isolated(concat!(
+        module_path!(),
+        "::file_inputs_demand_and_partial_logs_scale_without_per_entry_box_allocations"
+    )) {
+        return;
+    }
+    let _profiler = crate::profile("scan/file-inputs-contiguous-logs");
+
+    let snapshot = catalog_snapshot::factory::new(graph::relations(Off), Off).capture();
+    let inputs: Vec<InputSource> = snapshot
+        .all
+        .iter()
+        .take(32_usize)
+        .copied()
+        .map(InputSource::Filled)
+        .collect();
+    assert_eq!(inputs.len(), 32_usize, "catalog has at least 32 relations");
+    let bound = BoundPrograms::from(BoundParts {
+        plan: PreparedProgram::default(),
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs,
+        bindings: Vec::new(),
+    });
+    let trees = fake_store::trees(Off);
+    let tree = trees.empty();
+    let inputs_svc = file_inputs::factory::new(
+        file_relations::factory::new(workers::dictionaries(Off), fake_store::table(Off), Off),
+        trees.lookup().clone(),
+        subject::demand::factory::new(Off),
+        Off,
+    );
+
+    // Warm up allocator state before comparing N vs 4N.
+    let _warm = measure_demands_and_eval_turns(
+        &inputs_svc,
+        &snapshot,
+        tree.as_ref(),
+        &bound,
+        8_usize,
+        16_usize,
+    );
+    let (base_demand_blocks, base_partial_blocks) = measure_demands_and_eval_turns(
+        &inputs_svc,
+        &snapshot,
+        tree.as_ref(),
+        &bound,
+        8_usize,
+        16_usize,
+    );
+    let (quad_demand_blocks, quad_partial_blocks) = measure_demands_and_eval_turns(
+        &inputs_svc,
+        &snapshot,
+        tree.as_ref(),
+        &bound,
+        32_usize,
+        64_usize,
+    );
+
+    // Contiguous Vec doubling adds <= 4 blocks between 8 and 32 distinct demanded relations (vs 24 boxed nodes)
+    // and <= 6 blocks between 16 and 64 partial entries (vs 48 boxed nodes).
+    let demand_delta = quad_demand_blocks.saturating_sub(base_demand_blocks);
+    assert!(
+        demand_delta <= 8_u64,
+        "demanded catalog log must scale with Vec doubling, not per-entry boxes: N=8 blocks={base_demand_blocks}, 4N=32 blocks={quad_demand_blocks}, delta={demand_delta}"
+    );
+    let partial_delta = quad_partial_blocks.saturating_sub(base_partial_blocks);
+    assert!(
+        partial_delta <= 8_u64,
+        "partial read log must scale with Vec doubling, not per-entry boxes: P=16 blocks={base_partial_blocks}, 4P=64 blocks={quad_partial_blocks}, delta={partial_delta}"
+    );
 }

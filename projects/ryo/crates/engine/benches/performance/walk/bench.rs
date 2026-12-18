@@ -33,6 +33,7 @@ use ryo_language::AbsenceCause;
 use ryo_language::CellsServicePort;
 use ryo_language::Demand;
 use ryo_language::Expansions;
+use ryo_language::RenderOutcome;
 use ryo_language::author::types::Bytes;
 use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort as _, FactsServicePort, FileFactsServicePort,
@@ -364,13 +365,20 @@ pub(crate) fn fill_functions(
     let mut sink = store.write_filled(shape);
     write_rows(&mut source, &mut sink, Relation::Function, &demand, dict)?;
     let render_context = RenderContext::from(String::new());
-    let _render = source.render(
-        RenderRequest {
-            node: Position::from(0_u32),
-            context: &render_context,
-        },
-        dict,
-    );
+    let render = source
+        .render(
+            RenderRequest {
+                node: Position::from(0_u32),
+                context: &render_context,
+            },
+            dict,
+        )
+        .map_err(|err| ReplayError::new(err.to_string()))?;
+    if !matches!(render, RenderOutcome::Unsupported(_)) {
+        return Err(ReplayError::new(
+            "NoSyntaxRenderer facts double unexpectedly rendered position 0",
+        ));
+    }
     FillWriterServicePort::filled(sink)
         .map(|slot| store.bound(&slot))
         .map_err(|err| ReplayError::new(err.to_string()))

@@ -718,9 +718,16 @@ pub(super) struct CompileRequirementsReader<'a, P, W> {
     classifier: &'a W,
 }
 
+impl<'a, P, W> CompileRequirementsReader<'a, P, W> {
+    /// Binds compiler owner and language word classifier.
+    pub(super) fn with(owner: &'a P, classifier: &'a W) -> Self {
+        Self { owner, classifier }
+    }
+}
+
 impl<'a, P, W> From<(&'a P, &'a W)> for CompileRequirementsReader<'a, P, W> {
     fn from((owner, classifier): (&'a P, &'a W)) -> Self {
-        Self { owner, classifier }
+        Self::with(owner, classifier)
     }
 }
 

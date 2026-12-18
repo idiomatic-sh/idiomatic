@@ -53,7 +53,7 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
         Off,
     ));
 }
-fn check_inputs<J>(_: &J)
+fn check_inputs<J>(service: &J)
 where
     J: JoinedServicePort,
 {
@@ -71,7 +71,7 @@ where
         frontiers: &frontiers,
         empty_tree: &empty_tree,
     };
-    let inputs = J::Inputs::from(inputs);
+    let inputs = J::Inputs::from((service, inputs));
     assert!(
         matches!(inputs.phase(), RunPhase::AfterLastFile(subjects) if subjects.0.len() == 1_usize)
     );
@@ -98,7 +98,7 @@ where
         absent: TextId::from(5_u32),
     };
     // Empty path at a valid slot is valid for capture_path.
-    let mut resources = J::Resources::from(resources);
+    let mut resources = J::Resources::from((service, resources));
     let _ok = resources
         .capture_path(CellWord::from(0_u64))
         .expect("empty path at valid slot is ok");

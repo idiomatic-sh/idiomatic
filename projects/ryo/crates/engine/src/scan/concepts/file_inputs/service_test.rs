@@ -2,12 +2,12 @@
 //! refused/partial/malformed fills) and `FileResources` (`Resources` + `RenderRows`).
 use super::interface::{
     CacheResetServicePort as _, CatalogFillServicePort as _, FileCacheServicePort as _,
-    FileEvalSessionServicePort as _, FileInputsServicePort,
+    FileEvalSessionServicePort as _, FileInputsServicePort, FilePlanServicePort as _,
 };
 
 use super::types::{
-    CatalogFillRequest, FileEvalParts, FileFactCache, FileInputs, FileResources, FillTiming,
-    LazyFillState, LentProvider, ProviderLoan, RefusalSlot, RelationCoverage, RunWordsView,
+    CatalogFillRequest, FileFactCache, FileInputs, FileResources, FillTiming, LazyFillState,
+    LentProvider, ProviderLoan, RefusalSlot, RelationCoverage, RunWordsView,
 };
 use crate::scan::concepts::catalog_snapshot::types::CatalogView;
 use crate::scan::concepts::fact_access::service_test::RefusingFile;
@@ -19,10 +19,11 @@ use crate::scan::errors::FileRefusal;
 use crate::scan::service_test;
 use crate::scan::service_test::fake_store;
 use crate::scan::service_test::fake_store::Store;
-use crate::scan::types::{FileBytes, FileLanguage, LanguageWalkSnapshot};
+use crate::scan::types::{FileBytes, FileLanguage, HostSource, LanguageWalkSnapshot};
 use crate::screen::interface::ScreenFileServicePort;
 use crate::screen::types::{
-    Completeness, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
+    Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
+    ScreenWord,
 };
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
@@ -56,6 +57,7 @@ use ryo_operators::plan_inputs::interface::PlanInputsServicePort as PlanInputs;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::interface::PrepareServicePort as _;
 use ryo_operators::prepare::types::ColumnSet;
+use ryo_operators::prepare::types::FrontierPlace;
 use ryo_operators::prepare::types::LogicalNode;
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PlanInput;
@@ -77,10 +79,8 @@ use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
-use ryo_plan::lower::types::StepNodes;
-use ryo_programs::bind::types::BoundPrograms;
-use ryo_programs::bind::types::InputSource;
-use ryo_programs::bind::types::{BoundParts, BoundPlanView};
+use ryo_plan::lower::types::{BindingNumber, StepNodes};
+use ryo_programs::bind::types::{BoundParts, BoundPlanView, BoundPrograms, InputSource};
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
@@ -90,8 +90,9 @@ use ryo_relations::terms::types::AbsenceCause;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -103,7 +104,9 @@ use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
-use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText, FileColumns};
+use ryo_tree::tree_read::types::{
+    EmbeddedMapping, EmbeddedText, FileColumns, KindsPresent, Presence,
+};
 use ryo_tree::trees::interface::TreesServicePort;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -303,7 +306,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
         inputs: vec![InputSource::Filled(rel)],
         bindings: Vec::new(),
     });
-    let cache = FileFactCache::from(Count::from(service_test::catalog(Off).all().len()));
+    let mut cache = FileFactCache::from(Count::from(service_test::catalog(Off).all().len()));
     let mut word_cache = WordTranslationCache::default();
     let reserved = fake_store::table(Off).reserved_words(CellWord::from(0_u64));
     let (lang, tree, hosted) = (
@@ -313,6 +316,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     );
 
     let policy = catalog_fixture();
+    let screen_policy = catalog_fixture();
     let base_inputs = || FileInputs {
         file: FileId::from(0_u32),
         path: SourcePath::from("a.src"),
@@ -330,7 +334,6 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
         text_kinds: &[],
         bound: &bound,
         catalog: &snapshot,
-        cache: &cache,
         hosted: &hosted,
         binding_hosted: &[],
         named_tables: &[],
@@ -342,10 +345,11 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     };
     {
         let screen = screening(
-            &policy,
+            &screen_policy,
             &reader_store,
             buffers.writes(),
             base_inputs(),
+            &mut cache,
             RunWordsView::Mutable(&mut run_words),
             ProviderLoan::Lent(LentProvider {
                 facts: &mut facts,
@@ -363,28 +367,22 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
         assert_lazy_screen_fill(&screen, existing, rel);
     }
     assert_eq!(facts.fills, 1_usize);
-    assert_eval_plan_lent(&policy, base_inputs(), &mut run_words);
+    assert_eval_plan_lent(&policy, &base_inputs(), &mut cache, &mut run_words);
     assert_eq!(facts.fills, 1_usize);
 }
 
-fn assert_eval_plan_lent<F>(policy: &F, inputs: FileInputs<'_, Store>, run_words: &mut Dictionary)
-where
+fn assert_eval_plan_lent<F>(
+    policy: &F,
+    inputs: &FileInputs<'_, Store>,
+    cache: &mut FileFactCache<Store>,
+    _run_words: &mut Dictionary,
+) where
     F: FileInputsServicePort,
 {
-    let paths = [SourcePath::from("a.src")];
-    let mut session = evaluating(
-        policy,
-        inputs,
-        FileResources {
-            symbols: run_words,
-            paths: &paths,
-            absent: TextId::from(0_u32),
-            source: FileBytes::from(&b"abc"[..]),
-        },
-        ProviderLoan::<RefusingFile>::Absent,
-    );
+    let session = evaluating(policy, ProviderLoan::<RefusingFile>::Absent);
+    let plan = session.plan(inputs, cache);
     assert!(matches!(
-        PlanInputs::facts(&session.split().plan, 0_u32.into()),
+        PlanInputs::facts(&plan, 0_u32.into()),
         FactRows::Lent(_)
     ));
 }
@@ -419,54 +417,10 @@ fn file_resources_renders_and_translates_by_spelling() {
     let mut word_cache = WordTranslationCache::default();
     let reserved = fake_store::table(Off).reserved_words(CellWord::from(0_u64));
     let lang = LanguageName::from("test-lang".to_owned());
-    let tree = TreesServicePort::empty(&fake_store::trees(Off));
-    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
-    let walk = LanguageWalkSnapshot::default();
-    let bound = BoundPrograms::from(BoundParts {
-        plan: PreparedProgram::default(),
-        nodes: StepNodes::from(BTreeMap::new()),
-        inputs: Vec::new(),
-        bindings: Vec::new(),
-    });
-    let cache = FileFactCache::from(Count::from(snapshot.all.len()));
-    let hosted = BTreeMap::new();
     let paths = [SourcePath::from("src/file.src")];
     let policy = catalog_fixture();
-    let mut session = evaluating(
+    let session = evaluating(
         &policy,
-        FileInputs {
-            file: FileId::from(0_u32),
-            path: SourcePath::from("src/file.src"),
-            source: FileBytes::from(&b"x"[..]),
-            tree: tree.as_ref(),
-            parse: ParseRecovery::Whole,
-            completeness: Completeness {
-                kinds: ProjectionCoverage::Complete,
-                fields: ProjectionCoverage::Complete,
-                words: ProjectionCoverage::Complete,
-            },
-            position_words: PositionWords::NotProjected,
-            kind_words: &[],
-            field_words: FieldWords::Fixed(&[]),
-            text_kinds: &[],
-            bound: &bound,
-            catalog: &snapshot,
-            cache: &cache,
-            hosted: &hosted,
-            binding_hosted: &[],
-            named_tables: &[],
-            named_errors: &[],
-            project_tables: &[],
-            refusal_out: RefusalSlot::Ignored,
-            walk: &walk,
-            file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
-        },
-        FileResources {
-            symbols: &mut run_words,
-            paths: &paths,
-            absent: TextId::from(0_u32),
-            source: FileBytes::from(&b"x"[..]),
-        },
         ProviderLoan::Lent(LentProvider {
             facts: &mut facts,
             file_words: &mut file_words,
@@ -480,10 +434,14 @@ fn file_resources_renders_and_translates_by_spelling() {
             word_cache: &mut word_cache,
         }),
     );
-    let FileEvalParts {
-        plan: _plan,
-        mut resources,
-    } = session.split();
+    let mut resources = session.resources(
+        FileResources {
+            paths: &paths,
+            absent: TextId::from(0_u32),
+            source: FileBytes::from(&b"x"[..]),
+        },
+        &mut run_words,
+    );
     let _cap_ok = resources
         .capture_path(CellWord::from(0_u64))
         .expect("capture 0");
@@ -515,59 +473,16 @@ fn file_resources_renders_and_translates_by_spelling() {
 fn resources_resolves_paths_and_refuses_render_without_numbered_file() {
     let mut dict = fresh_words();
     let paths = [SourcePath::from("src/main.txt")];
-    let tree = TreesServicePort::empty(&fake_store::trees(Off));
-    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
-    let walk = LanguageWalkSnapshot::default();
-    let bound = BoundPrograms::from(BoundParts {
-        plan: PreparedProgram::default(),
-        nodes: StepNodes::from(BTreeMap::new()),
-        inputs: Vec::new(),
-        bindings: Vec::new(),
-    });
-    let cache = FileFactCache::from(Count::from(snapshot.all.len()));
-    let hosted = BTreeMap::new();
     let policy = catalog_fixture();
-    let mut session = evaluating(
-        &policy,
-        FileInputs {
-            file: FileId::from(0_u32),
-            path: SourcePath::from("src/main.txt"),
-            source: FileBytes::from(&b"hello"[..]),
-            tree: tree.as_ref(),
-            parse: ParseRecovery::Whole,
-            completeness: Completeness {
-                kinds: ProjectionCoverage::Complete,
-                fields: ProjectionCoverage::Complete,
-                words: ProjectionCoverage::Complete,
-            },
-            position_words: PositionWords::NotProjected,
-            kind_words: &[],
-            field_words: FieldWords::Fixed(&[]),
-            text_kinds: &[],
-            bound: &bound,
-            catalog: &snapshot,
-            cache: &cache,
-            hosted: &hosted,
-            binding_hosted: &[],
-            named_tables: &[],
-            named_errors: &[],
-            project_tables: &[],
-            refusal_out: RefusalSlot::Ignored,
-            walk: &walk,
-            file_language: FileLanguage::Unclaimed,
-        },
+    let session = evaluating(&policy, ProviderLoan::<RefusingFile>::Absent);
+    let mut resources = session.resources(
         FileResources {
-            symbols: &mut dict,
             paths: &paths,
             absent: TextId::from(0_u32),
             source: FileBytes::from(&b"hello"[..]),
         },
-        ProviderLoan::<RefusingFile>::Absent,
+        &mut dict,
     );
-    let FileEvalParts {
-        plan: _plan,
-        mut resources,
-    } = session.split();
     assert_eq!(
         <&[u8]>::from(resources.path(CellWord::from(0_u64))),
         b"src/main.txt"
@@ -605,12 +520,11 @@ fn check_fact_answer_mode(
     let mut run_words = fresh_words();
     let mut file_words = fresh_words();
     let reserved = fake_store::table(Off).reserved_words(CellWord::from(0_u64));
-    let (lang, tree, hosted) = (
-        LanguageName::from("test-lang".to_owned()),
+    let lang = LanguageName::from("test-lang".to_owned());
+    let (tree, hosted) = (
         TreesServicePort::empty(&fake_store::trees(Off)),
         BTreeMap::new(),
     );
-    let paths = [SourcePath::from("a.src")];
     let (catalog_words, mut facts) = (catalog_fixture(), ModeFacts { mode });
     let mut cache = FileFactCache::from(Count::from(service_test::catalog(Off).all().len()));
     let mut word_cache = WordTranslationCache::default();
@@ -626,18 +540,17 @@ fn check_fact_answer_mode(
         reserved: &reserved,
         word_cache: &mut word_cache,
     };
+    let req = CatalogFillRequest {
+        catalog: snapshot,
+        relation: rel,
+        demand: &Demand::Exists,
+        timing: FillTiming::Lazy,
+    };
     let outcome = fill_catalog(&catalog_words, &mut buffers.writes(), &mut provider)
-        .fill_catalog_relation(
-            &CatalogFillRequest {
-                catalog: snapshot,
-                relation: rel,
-                demand: &Demand::Exists,
-                facts: &cache,
-                timing: FillTiming::Lazy,
-            },
-            &mut run_words,
-        );
-    let (policy, refusal_cell) = (catalog_fixture(), OnceCell::new());
+        .fill_catalog_relation(&req, (&mut cache).into(), &mut run_words);
+    let (policy, screen_policy, refusal_cell) =
+        (catalog_fixture(), catalog_fixture(), OnceCell::new());
+    let hosted_map = &hosted;
     let base_inputs = || FileInputs {
         file: FileId::from(0_u32),
         path: SourcePath::from("a.src"),
@@ -655,8 +568,7 @@ fn check_fact_answer_mode(
         text_kinds: &[],
         bound,
         catalog: snapshot,
-        cache: &cache,
-        hosted: &hosted,
+        hosted: hosted_map,
         binding_hosted: &[],
         named_tables: &[],
         named_errors: &[],
@@ -666,34 +578,32 @@ fn check_fact_answer_mode(
         file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
     };
     let known = screening(
-        &policy,
+        &screen_policy,
         &reader_store,
         buffers.writes(),
         base_inputs(),
+        &mut cache,
         RunWordsView::Borrowed(&run_words),
         ProviderLoan::<ModeFacts>::Absent,
     )
     .rows_known(rel);
     {
-        let mut session = evaluating(
-            &policy,
-            base_inputs(),
-            FileResources {
-                symbols: &mut run_words,
-                paths: &paths,
-                absent: TextId::from(0_u32),
-                source: FileBytes::from(&b""[..]),
-            },
-            ProviderLoan::<ModeFacts>::Absent,
-        );
-        let parts = session.split();
+        let inputs = base_inputs();
+        let session = evaluating(&policy, ProviderLoan::<ModeFacts>::Absent);
+        let plan = session.plan(&inputs, &mut cache);
         let check = ModeOutcomeCheck {
             mode,
             rel,
             known,
             outcome,
         };
-        assert_fact_answer_mode(check, &cache, &reader_store, &parts.plan, &refusal_cell);
+        assert_fact_answer_mode(
+            check,
+            plan.fact_cache(),
+            &reader_store,
+            &plan,
+            &refusal_cell,
+        );
     }
     reset(&catalog_words, &mut buffers.writes()).release_all(&mut cache);
 }
@@ -850,51 +760,46 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let walk = LanguageWalkSnapshot::default();
     let (bound, base_node) = prepare_supply_tree_plan(&snapshot, &mut dict);
-    let cache = FileFactCache::from(Count::from(service_test::catalog(Off).all().len()));
+    let mut cache = FileFactCache::from(Count::from(service_test::catalog(Off).all().len()));
     let hosted = BTreeMap::new();
     let paths = [SourcePath::from("src/tree.src")];
     let policy = catalog_fixture();
-    let mut session = evaluating(
-        &policy,
-        FileInputs {
-            file: FileId::from(0_u32),
-            path: SourcePath::from("src/tree.src"),
-            source: FileBytes::from(&b"foo"[..]),
-            tree: tree.as_ref(),
-            parse: ParseRecovery::Whole,
-            completeness: Completeness {
-                kinds: ProjectionCoverage::Complete,
-                fields: ProjectionCoverage::Complete,
-                words: ProjectionCoverage::Complete,
-            },
-            position_words: PositionWords::NotProjected,
-            kind_words: &kind_words,
-            field_words: FieldWords::Fixed(&[]),
-            text_kinds: &text_kinds,
-            bound: &bound,
-            catalog: &snapshot,
-            cache: &cache,
-            hosted: &hosted,
-            binding_hosted: &[],
-            named_tables: &[],
-            named_errors: &[],
-            project_tables: &[],
-            refusal_out: RefusalSlot::Ignored,
-            walk: &walk,
-            file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+    let inputs = FileInputs {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("src/tree.src"),
+        source: FileBytes::from(&b"foo"[..]),
+        tree: tree.as_ref(),
+        parse: ParseRecovery::Whole,
+        completeness: Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
         },
+        position_words: PositionWords::NotProjected,
+        kind_words: &kind_words,
+        field_words: FieldWords::Fixed(&[]),
+        text_kinds: &text_kinds,
+        bound: &bound,
+        catalog: &snapshot,
+        hosted: &hosted,
+        binding_hosted: &[],
+        named_tables: &[],
+        named_errors: &[],
+        project_tables: &[],
+        refusal_out: RefusalSlot::Ignored,
+        walk: &walk,
+        file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+    };
+    let session = evaluating(&policy, ProviderLoan::<RefusingFile>::Absent);
+    let mut file_inputs = session.plan(&inputs, &mut cache);
+    let mut resources = session.resources(
         FileResources {
-            symbols: &mut dict,
             paths: &paths,
             absent,
             source: FileBytes::from(&b"foo"[..]),
         },
-        ProviderLoan::<RefusingFile>::Absent,
+        &mut dict,
     );
-    let FileEvalParts {
-        plan: mut file_inputs,
-        mut resources,
-    } = session.split();
     assert!(matches!(
         file_inputs.native_extent(0_u32.into()),
         NativeExtent::Own
@@ -999,53 +904,48 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
     let _ins_map1 = walk
         .input_relations
         .insert(RelationInput::from(1_u32), Relation::SyntaxTree);
-    let (cache, hosted) = (
+    let (mut cache, hosted) = (
         FileFactCache::from(Count::from(service_test::catalog(Off).all().len())),
         BTreeMap::new(),
     );
     let paths = [SourcePath::from("src/macro.src")];
     let policy = catalog_fixture();
-    let mut session = evaluating(
-        &policy,
-        FileInputs {
-            file: FileId::from(0_u32),
-            path: SourcePath::from("src/macro.src"),
-            source: FileBytes::from(&b"foo"[..]),
-            tree: tree.as_ref(),
-            parse: ParseRecovery::Whole,
-            completeness: Completeness {
-                kinds: ProjectionCoverage::Complete,
-                fields: ProjectionCoverage::Complete,
-                words: ProjectionCoverage::Complete,
-            },
-            position_words: PositionWords::NotProjected,
-            kind_words: &kind_words,
-            field_words: FieldWords::Fixed(&[]),
-            text_kinds: &text_kinds,
-            bound: &bound,
-            catalog: &snapshot,
-            cache: &cache,
-            hosted: &hosted,
-            binding_hosted: &[],
-            named_tables: &[],
-            named_errors: &[],
-            project_tables: &[],
-            refusal_out: RefusalSlot::Ignored,
-            walk: &walk,
-            file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+    let inputs = FileInputs {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("src/macro.src"),
+        source: FileBytes::from(&b"foo"[..]),
+        tree: tree.as_ref(),
+        parse: ParseRecovery::Whole,
+        completeness: Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
         },
+        position_words: PositionWords::NotProjected,
+        kind_words: &kind_words,
+        field_words: FieldWords::Fixed(&[]),
+        text_kinds: &text_kinds,
+        bound: &bound,
+        catalog: &snapshot,
+        hosted: &hosted,
+        binding_hosted: &[],
+        named_tables: &[],
+        named_errors: &[],
+        project_tables: &[],
+        refusal_out: RefusalSlot::Ignored,
+        walk: &walk,
+        file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+    };
+    let session = evaluating(&policy, ProviderLoan::<RefusingFile>::Absent);
+    let mut file_inputs = session.plan(&inputs, &mut cache);
+    let mut resources = session.resources(
         FileResources {
-            symbols: &mut dict,
             paths: &paths,
             absent,
             source: FileBytes::from(&b"foo"[..]),
         },
-        ProviderLoan::<RefusingFile>::Absent,
+        &mut dict,
     );
-    let FileEvalParts {
-        plan: mut file_inputs,
-        mut resources,
-    } = session.split();
     assert!(matches!(
         file_inputs.native_extent(0_u32.into()),
         NativeExtent::Whole
@@ -1076,7 +976,6 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
     });
     let (mut buffers, _reader_store) = file_stores();
     let mut run_words = fresh_words();
-    let mut res_words = fresh_words();
     let mut file_words = fresh_words();
     let mut facts = CountingFacts {
         dictionaries: service_test::dictionaries(Off),
@@ -1092,45 +991,37 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
         BTreeMap::new(),
     );
     let walk = LanguageWalkSnapshot::default();
-    let cache = FileFactCache::<_>::from(Count::from(snapshot.all.len()));
-    let paths = [SourcePath::from("a.src")];
+    let mut cache = FileFactCache::<_>::from(Count::from(snapshot.all.len()));
 
     let policy = catalog_fixture();
-    let mut session = evaluating(
+    let inputs = FileInputs {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("a.src"),
+        source: FileBytes::from(&b"abc"[..]),
+        tree: tree.as_ref(),
+        parse: ParseRecovery::Whole,
+        completeness: Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
+        },
+        position_words: PositionWords::NotProjected,
+        kind_words: &[],
+        field_words: FieldWords::Fixed(&[]),
+        text_kinds: &[],
+        bound: &bound,
+        catalog: &snapshot,
+        hosted: &hosted,
+        binding_hosted: &[],
+        named_tables: &[],
+        named_errors: &[],
+        project_tables: &[],
+        refusal_out: RefusalSlot::Ignored,
+        walk: &walk,
+        file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+    };
+    let session = evaluating(
         &policy,
-        FileInputs {
-            file: FileId::from(0_u32),
-            path: SourcePath::from("a.src"),
-            source: FileBytes::from(&b"abc"[..]),
-            tree: tree.as_ref(),
-            parse: ParseRecovery::Whole,
-            completeness: Completeness {
-                kinds: ProjectionCoverage::Complete,
-                fields: ProjectionCoverage::Complete,
-                words: ProjectionCoverage::Complete,
-            },
-            position_words: PositionWords::NotProjected,
-            kind_words: &[],
-            field_words: FieldWords::Fixed(&[]),
-            text_kinds: &[],
-            bound: &bound,
-            catalog: &snapshot,
-            cache: &cache,
-            hosted: &hosted,
-            binding_hosted: &[],
-            named_tables: &[],
-            named_errors: &[],
-            project_tables: &[],
-            refusal_out: RefusalSlot::Ignored,
-            walk: &walk,
-            file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
-        },
-        FileResources {
-            symbols: &mut res_words,
-            paths: &paths,
-            absent: TextId::from(0_u32),
-            source: FileBytes::from(&b"abc"[..]),
-        },
         ProviderLoan::Lent(LentProvider {
             facts: &mut facts,
             file_words: &mut file_words,
@@ -1144,10 +1035,7 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
             word_cache: &mut word_cache,
         }),
     );
-    let FileEvalParts {
-        plan: mut inputs,
-        resources: _resources,
-    } = session.split();
+    let mut inputs = session.plan(&inputs, &mut cache);
 
     let keyed = Demand::Key {
         column: ColumnNumber::from(2_u32),
@@ -1178,16 +1066,13 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
     });
     let (mut buffers, _reader_store) = file_stores();
     let mut run_words = fresh_words();
-    let mut res_words = fresh_words();
     let tree = TreesServicePort::empty(&fake_store::trees(Off));
     let hosted = BTreeMap::new();
     let walk = LanguageWalkSnapshot::default();
-    let paths = [SourcePath::from("missing.src")];
-    let missing_cache = FileFactCache::<_>::from(Count::from(snapshot.all.len()));
+    let mut missing_cache = FileFactCache::<_>::from(Count::from(snapshot.all.len()));
     let policy = catalog_fixture();
-    let mut session = evaluating(
-        &policy,
-        FileInputs {
+    {
+        let inputs = FileInputs {
             file: FileId::from(0_u32),
             path: SourcePath::from("missing.src"),
             source: FileBytes::from(&b""[..]),
@@ -1204,7 +1089,6 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
             text_kinds: &[],
             bound: &bound,
             catalog: &snapshot,
-            cache: &missing_cache,
             hosted: &hosted,
             binding_hosted: &[],
             named_tables: &[],
@@ -1213,22 +1097,13 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
             refusal_out: RefusalSlot::Ignored,
             walk: &walk,
             file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
-        },
-        FileResources {
-            symbols: &mut res_words,
-            paths: &paths,
-            absent: TextId::from(0_u32),
-            source: FileBytes::from(&b""[..]),
-        },
-        ProviderLoan::<RefusingFile>::Absent,
-    );
-    let FileEvalParts {
-        plan: mut missing_inputs,
-        resources: _resources,
-    } = session.split();
-    writing(&mut missing_inputs, buffers.writes(), &mut run_words)
-        .fill(0_u32.into(), &Demand::Exists)
-        .expect("missing claimed provider returns Ok with PartialRead");
+        };
+        let session = evaluating(&policy, ProviderLoan::<RefusingFile>::Absent);
+        let mut missing_inputs = session.plan(&inputs, &mut missing_cache);
+        writing(&mut missing_inputs, buffers.writes(), &mut run_words)
+            .fill(0_u32.into(), &Demand::Exists)
+            .expect("missing claimed provider returns Ok with PartialRead");
+    }
     assert_eq!(
         RelationCoverage::from((&missing_cache, rel)),
         RelationCoverage::Partial
@@ -1400,9 +1275,6 @@ fn fill_two_rules_with_incoming(
 ) -> ([u64; 16], usize, Vec<Demand>) {
     let (mut buffers, _reader_store) = file_stores();
     let mut run_words = fresh_words();
-    let mut res_words = fresh_words();
-    let _reserved_zero = service_test::dictionaries(Off)
-        .intern(&mut run_words, TextBytes::from(&b"reserved_zero"[..]));
     let mut file_words = fresh_words();
     let mut facts = ColumnAwareFacts {
         dictionaries: service_test::dictionaries(Off),
@@ -1416,45 +1288,37 @@ fn fill_two_rules_with_incoming(
         BTreeMap::new(),
         LanguageWalkSnapshot::default(),
     );
-    let cache = FileFactCache::<_>::from(Count::from(snapshot.all.len()));
-    let paths = [SourcePath::from("a.src")];
+    let mut cache = FileFactCache::<_>::from(Count::from(snapshot.all.len()));
     let policy = catalog_fixture();
     let (row0, width) = {
-        let mut session = evaluating(
+        let file_inputs = FileInputs {
+            file: FileId::from(7_u32),
+            path: SourcePath::from("a.src"),
+            source: FileBytes::from(&b"abc"[..]),
+            tree: tree.as_ref(),
+            parse: ParseRecovery::Whole,
+            completeness: Completeness {
+                kinds: ProjectionCoverage::Complete,
+                fields: ProjectionCoverage::Complete,
+                words: ProjectionCoverage::Complete,
+            },
+            position_words: PositionWords::NotProjected,
+            kind_words: &[],
+            field_words: FieldWords::Fixed(&[]),
+            text_kinds: &[],
+            bound,
+            catalog: snapshot,
+            hosted: &hosted,
+            binding_hosted: &[],
+            named_tables: &[],
+            named_errors: &[],
+            project_tables: &[],
+            refusal_out: RefusalSlot::Ignored,
+            walk: &walk,
+            file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+        };
+        let session = evaluating(
             &policy,
-            FileInputs {
-                file: FileId::from(7_u32),
-                path: SourcePath::from("a.src"),
-                source: FileBytes::from(&b"abc"[..]),
-                tree: tree.as_ref(),
-                parse: ParseRecovery::Whole,
-                completeness: Completeness {
-                    kinds: ProjectionCoverage::Complete,
-                    fields: ProjectionCoverage::Complete,
-                    words: ProjectionCoverage::Complete,
-                },
-                position_words: PositionWords::NotProjected,
-                kind_words: &[],
-                field_words: FieldWords::Fixed(&[]),
-                text_kinds: &[],
-                bound,
-                catalog: snapshot,
-                cache: &cache,
-                hosted: &hosted,
-                binding_hosted: &[],
-                named_tables: &[],
-                named_errors: &[],
-                project_tables: &[],
-                refusal_out: RefusalSlot::Ignored,
-                walk: &walk,
-                file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
-            },
-            FileResources {
-                symbols: &mut res_words,
-                paths: &paths,
-                absent: TextId::from(0_u32),
-                source: FileBytes::from(&b"abc"[..]),
-            },
             ProviderLoan::Lent(LentProvider {
                 facts: &mut facts,
                 file_words: &mut file_words,
@@ -1468,10 +1332,7 @@ fn fill_two_rules_with_incoming(
                 word_cache: &mut word_cache,
             }),
         );
-        let FileEvalParts {
-            plan: mut inputs,
-            resources: _resources,
-        } = session.split();
+        let mut inputs = session.plan(&file_inputs, &mut cache);
         writing(&mut inputs, buffers.writes(), &mut run_words)
             .fill(0_u32.into(), incoming)
             .expect("rule A fill");
@@ -1561,8 +1422,8 @@ fn reset_clears_unavailable_relations_and_lazy_failures_before_reusing_a_worker(
     let mut buffers = service_test::runner(factory.worker(WorkerShare(Count::from(1_usize))), Off);
     let mut cache = FileFactCache::from(Count::from(1_usize));
     let relation = service_test::catalog(Off).all()[0];
-    catalog_fixture().record_unavailable(&cache, relation);
-    catalog_fixture().record_lazy_failure(&cache, relation);
+    catalog_fixture().record_unavailable(&mut cache, relation);
+    catalog_fixture().record_lazy_failure(&mut cache, relation);
     let kit = Recorder::default();
     reset(&catalog_measured(kit.clone()), &mut buffers.writes())
         .reset(&mut cache, Count::from(3_usize));
@@ -1632,10 +1493,10 @@ where
 }
 
 fn check(service: &impl FileInputsServicePort) {
-    let cache = FileFactCache::<Store>::from(Count::from(0_usize));
+    let mut cache = FileFactCache::<Store>::from(Count::from(0_usize));
     let relation = service_test::catalog(Off).all()[0];
-    service.record_lazy_failure(&cache, relation);
-    service.record_lazy_failure(&cache, relation);
+    service.record_lazy_failure(&mut cache, relation);
+    service.record_lazy_failure(&mut cache, relation);
     assert_eq!(FailedRelations::from(&cache).0, vec![relation]);
     assert_eq!(LazyFillState::from(&cache), LazyFillState::Failed);
 }
@@ -1644,24 +1505,330 @@ fn a_repeated_failure_has_one_relation() {
     check(&catalog_fixture());
 }
 
-fn evaluating<'a, 'f, F, P>(
-    policy: &'a P,
-    inputs: FileInputs<'a, Store>,
-    resources: FileResources<'a>,
-    provider: ProviderLoan<'f, F>,
-) -> P::Eval<'a, 'f, Store, F>
+#[test]
+fn take_demanded_catalog_drains_distinct_demands_without_replaying_history() {
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
+    let rel_a = Relation::Function;
+    let rel_b = *snapshot
+        .all
+        .iter()
+        .find(|&&rel| rel != rel_a)
+        .expect("at least two catalog relations");
+    let bound = BoundPrograms::from(BoundParts {
+        plan: PreparedProgram::default(),
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: vec![InputSource::Filled(rel_a), InputSource::Filled(rel_b)],
+        bindings: Vec::new(),
+    });
+    let (mut buffers, _reader_store) = file_stores();
+    let mut run_words = fresh_words();
+    let tree = TreesServicePort::empty(&fake_store::trees(Off));
+    let hosted = BTreeMap::new();
+    let walk = LanguageWalkSnapshot::default();
+    let mut cache = FileFactCache::<_>::from(Count::from(snapshot.all.len()));
+    let policy = catalog_fixture();
+    let file_inputs = FileInputs {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("drain.src"),
+        source: FileBytes::from(&b""[..]),
+        tree: tree.as_ref(),
+        parse: ParseRecovery::Whole,
+        completeness: Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
+        },
+        position_words: PositionWords::NotProjected,
+        kind_words: &[],
+        field_words: FieldWords::Fixed(&[]),
+        text_kinds: &[],
+        bound: &bound,
+        catalog: &snapshot,
+        hosted: &hosted,
+        binding_hosted: &[],
+        named_tables: &[],
+        named_errors: &[],
+        project_tables: &[],
+        refusal_out: RefusalSlot::Ignored,
+        walk: &walk,
+        file_language: FileLanguage::Unclaimed,
+    };
+    let session = evaluating(&policy, ProviderLoan::<RefusingFile>::Absent);
+    let mut inputs = session.plan(&file_inputs, &mut cache);
+
+    assert_eq!(inputs.take_demanded_catalog(), []);
+
+    // Record relation A via fill and repeat via facts -> deduplicates to [A].
+    writing(&mut inputs, buffers.writes(), &mut run_words)
+        .fill(0_u32.into(), &Demand::Exists)
+        .expect("unclaimed fill succeeds");
+    assert!(matches!(
+        PlanInputs::facts(&inputs, 0_u32.into()),
+        FactRows::Lent(_)
+    ));
+    assert_eq!(inputs.take_demanded_catalog(), vec![rel_a]);
+    // Second drain must be empty (proving genuine consumption, not copying).
+    assert_eq!(inputs.take_demanded_catalog(), []);
+
+    // Record relation B -> returns only [B], never replaying A.
+    assert!(matches!(
+        PlanInputs::facts(&inputs, 1_u32.into()),
+        FactRows::Refused(_)
+    ));
+    assert_eq!(inputs.take_demanded_catalog(), vec![rel_b]);
+    assert_eq!(inputs.take_demanded_catalog(), []);
+}
+
+fn evaluating<'a, F, P>(policy: &'a P, provider: ProviderLoan<'a, F>) -> P::Eval<'a, F>
 where
-    F: FactSource + 'f,
-    'f: 'a,
+    F: FactSource + 'a,
     P: FileInputsServicePort,
 {
-    P::Eval::from((policy, inputs, resources, provider))
+    P::Eval::from((policy, provider))
 }
+#[test]
+fn file_inputs_instruments_accessor_exposes_configured_recorder() {
+    let kit = Recorder::default();
+    let svc = catalog_measured(kit.clone());
+    let point = instrumentation::point_literal(b"file_inputs.instruments_check");
+    let tok = svc.instruments().enter(point);
+    svc.instruments().leave(tok, &[]);
+    let snap = kit.snapshot().expect("snapshot");
+    let calls = snap
+        .threads
+        .values()
+        .next()
+        .and_then(|thread| thread.points.get("file_inputs.instruments_check"))
+        .map_or(0, |span| span.calls);
+    assert_eq!(calls, 1);
+}
+
+fn build_sample_screen_tree<T>(trees: &T) -> T::File
+where
+    T: TreesServicePort,
+{
+    let mut tree = TreesServicePort::empty(trees);
+    {
+        let sink = tree.writer(Count::from(4_usize));
+        sink.enter_node(0_u16.into(), 0_u16.into(), 0_u32.into());
+        sink.token(1_u16.into(), 0_u16.into(), 0_u32.into(), 5_u32.into());
+        sink.leave_node(5_u32.into());
+        let _finished = sink.finished();
+    }
+    tree
+}
+
+fn sample_screen_file_inputs<'a>(
+    file: FileId,
+    path: &'a str,
+    tree: &'a FileColumns,
+    bound: &'a BoundPrograms,
+    snapshot: &'a CatalogSnapshot,
+    hosted: &'a BTreeMap<HostSource, Result<<Store as PackTables>::Table, FileRefusal>>,
+    walk: &'a LanguageWalkSnapshot,
+) -> FileInputs<'a, Store> {
+    FileInputs {
+        file,
+        path: SourcePath::from(path),
+        source: FileBytes::from(&b"hello"[..]),
+        tree,
+        parse: ParseRecovery::Whole,
+        completeness: Completeness {
+            kinds: ProjectionCoverage::Complete,
+            fields: ProjectionCoverage::Complete,
+            words: ProjectionCoverage::Complete,
+        },
+        position_words: PositionWords::NotProjected,
+        kind_words: &[],
+        field_words: FieldWords::Fixed(&[]),
+        text_kinds: &[],
+        bound,
+        catalog: snapshot,
+        hosted,
+        binding_hosted: &[],
+        named_tables: &[],
+        named_errors: &[],
+        project_tables: &[],
+        refusal_out: RefusalSlot::Ignored,
+        walk,
+        file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+    }
+}
+
+#[test]
+fn screen_file_adapter_reads_word_columns_and_intersects() {
+    let (mut buffers, reader_store) = file_stores();
+    let dicts = service_test::dictionaries(Off);
+    let mut dict = fresh_words();
+    let hello_id = dicts.intern(&mut dict, TextBytes::from(&b"hello"[..]));
+    let frozen = dicts.freeze(dict);
+    let trees = fake_store::trees(Off);
+    let tree = build_sample_screen_tree(&trees);
+
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
+    let walk = LanguageWalkSnapshot::default();
+    let rel = Relation::Function;
+    let bound = BoundPrograms::from(BoundParts {
+        plan: PreparedProgram::default(),
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: vec![InputSource::Filled(rel)],
+        bindings: Vec::new(),
+    });
+    let mut cache = FileFactCache::from(Count::from(snapshot.all.len()));
+    let mut file_words = fresh_words();
+    let mut word_cache = WordTranslationCache::default();
+    let reserved = fake_store::table(Off).reserved_words(CellWord::from(0_u64));
+    let lang = LanguageName::from("test-lang".to_owned());
+    let mut facts = CountingFacts {
+        dictionaries: service_test::dictionaries(Off),
+        fills: 0_usize,
+        rendered_text: b"render",
+        mode: CountingMode::Single,
+    };
+    let hosted = BTreeMap::new();
+    let screen_policy = catalog_fixture();
+    let sym_col = service_test::catalog(Off)
+        .kinds(rel)
+        .iter()
+        .position(|kind| *kind == CellKind::Symbol)
+        .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+        .expect("Function has a Symbol column");
+
+    let mut run_dict = dicts.layer(&frozen);
+    let file_inputs = sample_screen_file_inputs(
+        FileId::from(0_u32),
+        "screen.src",
+        tree.as_ref(),
+        &bound,
+        &snapshot,
+        &hosted,
+        &walk,
+    );
+    let screen = screening(
+        &screen_policy,
+        &reader_store,
+        buffers.writes(),
+        file_inputs,
+        &mut cache,
+        RunWordsView::Mutable(&mut run_dict),
+        ProviderLoan::Lent(LentProvider {
+            facts: &mut facts,
+            file_words: &mut file_words,
+            language: &lang,
+            bounds: ExtentBounds {
+                home: FileId::from(0_u32),
+                elements: Count::from(2_usize),
+                bytes: Count::from(5_usize),
+            },
+            reserved: &reserved,
+            word_cache: &mut word_cache,
+        }),
+    );
+    assert_eq!(screen.word_text(hello_id).as_ref(), b"hello");
+    assert_eq!(
+        screen.find(TextBytes::from(&b"hello"[..])),
+        TextLookup::Found(hello_id)
+    );
+    assert!(matches!(screen.word_column(rel, sym_col), Facts::Unknown));
+    assert!(matches!(screen.facts(rel), Facts::Rows(_)));
+    let Facts::Rows(mut words) = screen.word_column(rel, sym_col) else {
+        panic!("expected symbol column rows after lazy fill");
+    };
+    let first = words.next().expect("one filled row");
+    let ScreenWord::Known(id) = first else {
+        panic!("expected ScreenWord::Known");
+    };
+    assert_eq!(screen.word_text(id).as_ref(), b"sym");
+    assert!(screen.read_in_part().is_empty());
+    assert_eq!(
+        screen.projection_domain(
+            BindingNumber(Count::from(0_usize)),
+            FrontierPlace {
+                rule: 0_u32.into(),
+                input: 0_usize.into(),
+            },
+        ),
+        DomainDemand::Unneeded
+    );
+    assert_eq!(
+        screen.intersects(&KindsPresent::default()),
+        Presence::Absent
+    );
+}
+
+#[test]
+fn screen_file_adapter_reads_frozen_dictionary() {
+    let (mut buffers, reader_store) = file_stores();
+    let dicts = service_test::dictionaries(Off);
+    let mut dict = fresh_words();
+    let hello_id = dicts.intern(&mut dict, TextBytes::from(&b"hello"[..]));
+    let frozen = dicts.freeze(dict);
+    let trees = fake_store::trees(Off);
+    let tree = build_sample_screen_tree(&trees);
+
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
+    let walk = LanguageWalkSnapshot::default();
+    let rel = Relation::Function;
+    let bound = BoundPrograms::from(BoundParts {
+        plan: PreparedProgram::default(),
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: vec![InputSource::Filled(rel)],
+        bindings: Vec::new(),
+    });
+    let mut partial_facts = ModeFacts { mode: 2 };
+    let mut partial_cache = FileFactCache::from(Count::from(snapshot.all.len()));
+    let mut file_words = fresh_words();
+    let mut word_cache = WordTranslationCache::default();
+    let reserved = fake_store::table(Off).reserved_words(CellWord::from(0_u64));
+    let lang = LanguageName::from("test-lang".to_owned());
+    let hosted = BTreeMap::new();
+    let screen_policy = catalog_fixture();
+    let partial_inputs = sample_screen_file_inputs(
+        FileId::from(1_u32),
+        "partial.src",
+        tree.as_ref(),
+        &bound,
+        &snapshot,
+        &hosted,
+        &walk,
+    );
+    let screen_frozen = screening(
+        &screen_policy,
+        &reader_store,
+        buffers.writes(),
+        partial_inputs,
+        &mut partial_cache,
+        RunWordsView::Frozen(&frozen),
+        ProviderLoan::Lent(LentProvider {
+            facts: &mut partial_facts,
+            file_words: &mut file_words,
+            language: &lang,
+            bounds: ExtentBounds {
+                home: FileId::from(1_u32),
+                elements: Count::from(2_usize),
+                bytes: Count::from(5_usize),
+            },
+            reserved: &reserved,
+            word_cache: &mut word_cache,
+        }),
+    );
+    assert_eq!(screen_frozen.word_text(hello_id).as_ref(), b"hello");
+    assert_eq!(
+        screen_frozen.find(TextBytes::from(&b"hello"[..])),
+        TextLookup::Found(hello_id)
+    );
+    assert_eq!(
+        screen_frozen.find(TextBytes::from(&b"missing"[..])),
+        TextLookup::Missing
+    );
+}
+
 fn screening<'a, 'f, F, P, W>(
     policy: &'a P,
     store: &'a Store,
     writes: W,
     inputs: FileInputs<'a, Store>,
+    cache: &'a mut FileFactCache<Store>,
     run_words: RunWordsView<'a>,
     provider: ProviderLoan<'f, F>,
 ) -> P::Screen<'a, 'f, Store, F, W>
@@ -1671,7 +1838,7 @@ where
     P: FileInputsServicePort,
     W: WorkerWriteServicePort<Store = Store> + 'a,
 {
-    P::Screen::from((policy, store, writes, inputs, run_words, provider))
+    P::Screen::from((policy, store, writes, inputs, cache, run_words, provider))
 }
 fn writing<'a, P, W>(inputs: &'a mut P, writes: W, words: &'a mut Dictionary) -> P::Fill<'a, W>
 where

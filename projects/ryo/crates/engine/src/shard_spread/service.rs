@@ -1,5 +1,5 @@
 //! Serial dispatch of bound cross-file jobs.
-use super::interface::{DispatchServicePort, SpreadServicePort};
+use super::interface::{DispatchServicePort, ShardSpreadServicePort};
 use super::types::{CrossFileJobs, JobAnswers};
 use crate::cross_file::errors::CrossFileError;
 use crate::cross_file::schema::CrossFileCount;
@@ -41,19 +41,19 @@ impl<A> From<JobAnswers<A>> for Vec<CrossFileAnswer<A>> {
 
 /// Runs all program groups serially on one shard.
 #[derive(Clone, Debug)]
-pub(super) struct SerialSpreadService<I> {
+pub(super) struct ShardSpreadService<I> {
     /// Measuring adapter recording `cross_file.spread` windows.
     instruments: I,
 }
 
-impl<I: Instruments> SerialSpreadService<I> {
+impl<I: Instruments> ShardSpreadService<I> {
     /// Bind the recorder before accepting any work.
     pub(super) const fn new(kit: I) -> Self {
         Self { instruments: kit }
     }
 }
 
-/// Borrowed serial dispatch writer binding a [`SerialSpreadService`] owner to a shard runner.
+/// Borrowed serial dispatch writer binding a [`ShardSpreadService`] owner to a shard runner.
 pub(super) struct SerialSpreadWriter<'a, P, R> {
     /// Owning spread policy.
     service: &'a P,
@@ -61,13 +61,20 @@ pub(super) struct SerialSpreadWriter<'a, P, R> {
     run: R,
 }
 
-impl<'a, P, R> From<(&'a P, R)> for SerialSpreadWriter<'a, P, R> {
-    fn from((service, run): (&'a P, R)) -> Self {
+impl<'a, P, R> SerialSpreadWriter<'a, P, R> {
+    /// Bind the owning spread policy and shard runner.
+    pub(super) const fn with(service: &'a P, run: R) -> Self {
         Self { service, run }
     }
 }
 
-impl<S: Tables, I: Instruments> SpreadServicePort<S> for SerialSpreadService<I> {
+impl<'a, P, R> From<(&'a P, R)> for SerialSpreadWriter<'a, P, R> {
+    fn from((service, run): (&'a P, R)) -> Self {
+        Self::with(service, run)
+    }
+}
+
+impl<S: Tables, I: Instruments> ShardSpreadServicePort<S> for ShardSpreadService<I> {
     type Session<'a, R>
         = SerialSpreadWriter<'a, Self, R>
     where
@@ -80,14 +87,14 @@ impl<S: Tables, I: Instruments> SpreadServicePort<S> for SerialSpreadService<I> 
     }
 }
 
-impl<S, I, R> DispatchServicePort<S> for SerialSpreadWriter<'_, SerialSpreadService<I>, R>
+impl<S, I, R> DispatchServicePort<S> for SerialSpreadWriter<'_, ShardSpreadService<I>, R>
 where
     S: Tables,
     I: Instruments,
     R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<S::Answers>, CrossFileError> + Sync,
 {
     fn spread(self, jobs: CrossFileJobs) -> Result<JobAnswers<S::Answers>, CrossFileError> {
-        let width = SpreadServicePort::<S>::width(self.service);
+        let width = ShardSpreadServicePort::<S>::width(self.service);
         let spread_start = self
             .service
             .instruments

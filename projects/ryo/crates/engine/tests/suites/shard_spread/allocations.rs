@@ -2,9 +2,9 @@
 use crate::fake_store::Store;
 use dhat::HeapStats;
 use instrumentation::Off;
-use ryo_engine::spread::{
+use ryo_engine::shard_spread::{
     factory,
-    interface::{DispatchServicePort as _, SpreadServicePort},
+    interface::{DispatchServicePort as _, ShardSpreadServicePort},
     types::{CrossFileJobs, JobAnswers},
 };
 use ryo_table::table::types::Count;
@@ -24,7 +24,7 @@ fn allocation_budget() {
 }
 fn exercise<S>(service: &S)
 where
-    S: SpreadServicePort<Store>,
+    S: ShardSpreadServicePort<Store>,
 {
     for count in 1_usize..=1024_usize {
         let jobs = CrossFileJobs {

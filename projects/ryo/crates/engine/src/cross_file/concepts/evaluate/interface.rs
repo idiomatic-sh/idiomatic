@@ -1,27 +1,35 @@
 //! The `evaluate` contract.
 
-use super::types::{MemoAdmissionGate, RepeatSeeded};
 use super::types::{PublishRequest, ReadyEntryInput};
-use crate::cross_file::concepts::framing::types::{FramedEval, GroupMemos, WorkEntry};
+use crate::completeness::interface::CompletenessServicePort;
+use crate::cross_file::concepts::framing::interface::FramingServicePort;
+use crate::cross_file::concepts::framing::types::{GroupMemos, WorkEntry};
 use crate::cross_file::concepts::framing::types::{ShardData, ShardScratch};
+use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::last_reader::interface::HandoverRetentionServicePort;
+use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use crate::cross_file::concepts::readiness::types::LocateCache;
+use crate::cross_file::concepts::repeats::interface::RepeatsServicePort;
 use crate::cross_file::concepts::repeats::types::EvaluatedMemo;
-use crate::cross_file::concepts::repeats::types::NodeReuseCandidate;
 use crate::cross_file::errors::CrossFileError;
 use crate::cross_file::types::CrossFileAnswer;
 use crate::cross_file::types::ShardCount;
 use crate::cross_file::types::ShardOrdinal;
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
+use crate::rule_budget::types::BudgetCheck;
 use crate::scan::types::RuleAnswer;
+use crate::shard_spread::types::JobAnswers;
 use crate::source_read::interface::SourceReadServicePort;
-use crate::spread::types::JobAnswers;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_tree::locate::interface::LocateServicePort;
+use ryo_tree::trees::interface::TreesServicePort;
 
 use crate::scan::errors::FileRefusal;
 use instrumentation::Instruments;
 use ryo_operators::run::interface::RunServicePort;
-use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_table::tables::{interface::TablesServicePort as StoreFactory, types::WorkerShare};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Operations available to the cross-file coordinator.
@@ -30,6 +38,50 @@ pub trait EvaluateServicePort<F: StoreFactory>: Send + Sync {
     type Locate: LocateServicePort + Clone;
     /// Selected recorder.
     type Kit: Instruments;
+    /// Selected cross-file framing collaborator.
+    type Framing: FramingServicePort<Self::Kit>;
+    /// Selected readiness collaborator validating request inputs before framing.
+    type Readiness: ReadinessServicePort;
+    /// Selected repeat memo and node reuse collaborator.
+    type Repeats: RepeatsServicePort;
+    /// Selected completeness and operator restriction collaborator.
+    type Completeness: CompletenessServicePort + Send + Sync;
+    /// Selected operator catalog.
+    type Operators: OperatorCatalog;
+    /// Selected tree lookup and empty-tree collaborator.
+    type Trees: TreesServicePort;
+    /// Selected dictionary collaborator.
+    type Dictionaries: InternServicePort<Instruments = Self::Kit>;
+
+    /// Borrow the selected framing collaborator.
+    fn framing(&self) -> &Self::Framing;
+    /// Borrow the selected readiness collaborator.
+    fn readiness(&self) -> &Self::Readiness;
+    /// Borrow the selected repeat memo collaborator.
+    fn repeats(&self) -> &Self::Repeats;
+    /// Borrow the selected completeness collaborator.
+    fn classifier(&self) -> &Self::Completeness;
+    /// Borrow the selected operator catalog.
+    fn operators(&self) -> &Self::Operators;
+    /// Borrow the selected tree collaborator.
+    fn trees(&self) -> &Self::Trees;
+    /// Borrow the selected dictionary collaborator.
+    fn dictionaries(&self) -> &Self::Dictionaries;
+
+    /// Allocates one shard worker's reusable execution buffers, word dictionary, and caches.
+    fn open_scratch<'p>(
+        &self,
+        share: WorkerShare,
+        joined: &'p JoinedHandovers<F::Store>,
+        shared_words: &FrozenDictionary,
+    ) -> ShardScratch<'p, F::Store, Self::Locate, Self::Kit, Self::Worker>;
+
+    /// Checks the configured rule memory budget.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`CrossFileError::MemoryRead`] if budget sampling fails.
+    fn check_budget(&self) -> Result<BudgetCheck, CrossFileError>;
 
     /// Instrumentation for execution and publication.
     fn observer(&self) -> &Self::Kit;
@@ -146,24 +198,4 @@ pub trait ReadyEntryServicePort<F: StoreFactory> {
         self,
         memos: &mut GroupMemos<F::Store>,
     ) -> Result<RuleAnswer<<F::Store as Tables>::Answers>, FileRefusal>;
-
-    /// Probes `memos.reuse` for reusable intermediate nodes, seeding hits into `scratch.buffers`
-    /// and returning missed candidates for post-run retention.
-    fn seed_reusable_nodes(
-        self,
-        framed: &FramedEval<'_, F::Store>,
-        reusable: MemoAdmissionGate,
-        memos: &mut GroupMemos<F::Store>,
-    ) -> Vec<NodeReuseCandidate>;
-
-    /// Runs the operator plan (or seeds from repeat/node memos) for a framed entry.
-    ///
-    /// # Errors
-    /// Propagates any refusal from running the plan.
-    fn execute_or_reuse_plan(
-        self,
-        framed: &FramedEval<'_, F::Store>,
-        reusable: MemoAdmissionGate,
-        memos: &mut GroupMemos<F::Store>,
-    ) -> Result<RepeatSeeded, FileRefusal>;
 }

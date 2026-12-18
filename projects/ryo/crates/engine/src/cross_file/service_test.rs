@@ -1,8 +1,16 @@
 //! Integration unit tests for `CrossFileService` across `project_population`, `receive`, and
 //! `cross_file`.
 use super::concepts::evaluate::types::EvaluationServices;
+use super::concepts::joined::types::{BlockKey, FrontierSlotKey, JoinedHandovers};
+use super::concepts::last_reader::interface::{
+    HandoverRetentionServicePort, LastReaderServicePort,
+};
+use super::concepts::last_reader::types::{ReaderItem, ReaderTracker, RetainedSlot};
 use super::concepts::population::interface::PopulationLayoutServicePort;
-use super::concepts::population::types::{PopulationBuild, PopulationParts, ProjectSourceParts};
+use super::concepts::population::types::{
+    PopulationBuild, PopulationCatalog, PopulationParts, PopulationStaging, ProjectSourceParts,
+    RuleProjectRelations,
+};
 use super::concepts::{
     carry, evaluate, framing, joined, last_reader, packing, population, project_collect,
     project_writing, readiness, repeats,
@@ -11,10 +19,12 @@ use super::interface::{
     CrossFileSessionServicePort as _, PopulationReachServicePort as _,
     ProjectSessionServicePort as _,
 };
-use super::types::{CrossFileAnswers, CrossFileWorkers};
+use super::types::{CrossFileAnswers, CrossFileWorkers, OwnedCutFrontier};
 use crate::cross_file::types::ClosedPopulations;
 use crate::missing::interface::MissingServicePort;
 use crate::scan::service_test::{DummyWalkEngine, PanicOnPerFileProjectEngine};
+use core::marker::PhantomData;
+use rustc_hash::FxHashMap;
 use ryo_language::author::types::{
     DependencyFingerprint, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries,
     ObservedEntryState, ProjectDependency, ProjectDependencyState, ProjectEntries,
@@ -37,10 +47,10 @@ use super::types::{
 use crate::answers::types::{AbsentWord, RowKeeping};
 use crate::rule_budget::interface::RuleBudgetServicePort;
 use crate::rule_budget::types::BudgetCheck;
+use crate::shard_spread::interface::{DispatchServicePort, ShardSpreadServicePort};
+use crate::shard_spread::types::{CrossFileJobs, JobAnswers};
 use crate::source_read::interface::SourceReadServicePort;
 use crate::source_read::types::ProjectSource;
-use crate::spread::interface::{DispatchServicePort, SpreadServicePort};
-use crate::spread::types::{CrossFileJobs, JobAnswers};
 
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::scan::types::{BindingPlace, RuleAnswer};
@@ -193,7 +203,7 @@ impl<'a, R> From<(&'a TwoShardSpread, R)> for Pair<'a, R> {
         Self(spread, runner)
     }
 }
-impl SpreadServicePort<TestStore> for TwoShardSpread {
+impl ShardSpreadServicePort<TestStore> for TwoShardSpread {
     type Session<'a, R>
         = Pair<'a, R>
     where
@@ -251,15 +261,17 @@ impl<'a, T, O> From<(&'a RecordingBuilder<T>, &'a O)> for RecordingSession<'a, T
         Self(policy, observe)
     }
 }
-impl<T: PopulationServicePort, O: FileProject> PopulationReadServicePort<T::Population>
+impl<T: PopulationServicePort, O: FileProject> PopulationReadServicePort
     for RecordingSession<'_, T, O>
 {
+    type Population = T::Population;
+
     fn build_project_population(
         self,
         programs: &Programs,
         selected: &[RuleOrdinal],
         inputs: &ProjectInputs<'_>,
-    ) -> T::Population {
+    ) -> Self::Population {
         let _previous = self.0.builds.fetch_add(1, Ordering::Relaxed);
         T::Session::from((&self.0.inner, self.1))
             .build_project_population(programs, selected, inputs)
@@ -297,8 +309,13 @@ impl<T: PopulationServicePort> PopulationServicePort for RecordingBuilder<T> {
     fn sources(&self) -> &Self::Sources {
         self.inner.sources()
     }
+    type Packed = T::Packed;
+    type Project = T::Project;
     type Population = T::Population;
     type Instruments = T::Instruments;
+    fn instruments(&self) -> &Self::Instruments {
+        self.inner.instruments()
+    }
 
     type Session<'a, O>
         = RecordingSession<'a, T, O>
@@ -307,6 +324,28 @@ impl<T: PopulationServicePort> PopulationServicePort for RecordingBuilder<T> {
         O: FileProject + 'a;
     fn supports_in_visit(&self, inventory: &[FilePath], in_visit: &[Relation]) -> Presence {
         self.inner.supports_in_visit(inventory, in_visit)
+    }
+
+    fn snapshot_catalog(&self) -> PopulationCatalog {
+        self.inner.snapshot_catalog()
+    }
+
+    fn selected_project_relations(
+        &self,
+        programs: &Programs,
+        selected: &[RuleOrdinal],
+    ) -> Vec<RuleProjectRelations> {
+        self.inner.selected_project_relations(programs, selected)
+    }
+
+    fn finish_population(
+        &self,
+        inputs: &ProjectInputs<'_>,
+        reach: FxHashMap<RuleOrdinal, ProjectReach>,
+        build: PopulationStaging<Self::Packed>,
+        catalog: PopulationCatalog,
+    ) -> Self::Population {
+        self.inner.finish_population(inputs, reach, build, catalog)
     }
 }
 
@@ -358,7 +397,7 @@ fn make_binding(rule: u32) -> ScanBinding {
 
 fn make_service<L>(
     language: L,
-    spread: impl SpreadServicePort<TestStore>,
+    spread: impl ShardSpreadServicePort<TestStore>,
     budget: impl RuleBudgetServicePort,
     builds: Arc<AtomicUsize>,
 ) -> impl CrossFileServicePort<Store = TestStore, Stores = TestStores, Instruments = Off>
@@ -372,14 +411,14 @@ where
 
 fn make_service_with_reader<L, R>(
     language: L,
-    spread: impl SpreadServicePort<TestStore>,
+    spread: impl ShardSpreadServicePort<TestStore>,
     budget: impl RuleBudgetServicePort,
     builds: Arc<AtomicUsize>,
     make_reader: impl Fn() -> R,
 ) -> impl CrossFileServicePort<Store = TestStore, Stores = TestStores, Instruments = Off>
 where
     L: LanguagePort<Instruments = Off>,
-    R: last_reader::interface::LastReaderServicePort,
+    R: LastReaderServicePort,
 {
     let language = Arc::new(language);
     let stores = Arc::new(Store::default());
@@ -559,7 +598,7 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
     let populations = Arc::new(AtomicUsize::default());
     let svc = make_service(
         TestLang,
-        crate::spread::factory::new::<TestStore>(Off),
+        crate::shard_spread::factory::new::<TestStore>(Off),
         crate::rule_budget::factory::new(Off),
         Arc::clone(&populations),
     );
@@ -591,7 +630,7 @@ where
     );
 
     let mut handover = svc.handover(&FrozenDictionary::default(), AbsentWord::Missing, &[]);
-    assert_eq!(handover.record_count(), Count::from(0_usize));
+    assert_eq!(Count::from(handover.records.len()), Count::from(0_usize));
     assert_eq!(handover.dispatched_requests.len(), 0_usize);
     svc.file(&mut handover).frontier(
         FileId::from(0_u32),
@@ -806,7 +845,7 @@ fn make_counting_service(
             calls: Arc::clone(&calls),
             refuse_relation,
         },
-        crate::spread::factory::new::<TestStore>(Off),
+        crate::shard_spread::factory::new::<TestStore>(Off),
         crate::rule_budget::factory::new(Off),
         Arc::default(),
     );
@@ -971,7 +1010,7 @@ where
 fn refusal_for_an_unknown_entry_does_not_poison_another_observers_request() {
     let svc = make_service(
         TestLang,
-        crate::spread::factory::new::<TestStore>(Off),
+        crate::shard_spread::factory::new::<TestStore>(Off),
         crate::rule_budget::factory::new(Off),
         Arc::default(),
     );
@@ -1034,50 +1073,44 @@ struct ExternalRetention<HRet, S> {
     inner: HRet,
     release_item_calls: Arc<AtomicUsize>,
     release_all_calls: Arc<AtomicUsize>,
-    marker: core::marker::PhantomData<fn() -> S>,
+    marker: PhantomData<fn() -> S>,
 }
 
 impl<'a, R, S>
     From<(
         &'a ExternalLastReader<R>,
-        last_reader::types::ReaderTracker,
-        rustc_hash::FxHashMap<joined::types::BlockKey, Arc<S::Packed>>,
-        rustc_hash::FxHashMap<joined::types::FrontierSlotKey, Arc<super::types::OwnedCutFrontier>>,
+        ReaderTracker,
+        FxHashMap<BlockKey, Arc<S::Packed>>,
+        FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>,
     )> for ExternalRetention<R::Retention<'a, S>, S>
 where
-    R: last_reader::interface::LastReaderServicePort,
+    R: LastReaderServicePort,
     S: Tables,
 {
     fn from(
         (owner, tracker, blocks, frontiers): (
             &'a ExternalLastReader<R>,
-            last_reader::types::ReaderTracker,
-            rustc_hash::FxHashMap<joined::types::BlockKey, Arc<S::Packed>>,
-            rustc_hash::FxHashMap<
-                joined::types::FrontierSlotKey,
-                Arc<super::types::OwnedCutFrontier>,
-            >,
+            ReaderTracker,
+            FxHashMap<BlockKey, Arc<S::Packed>>,
+            FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>,
         ),
     ) -> Self {
         Self {
             inner: R::Retention::<'a, S>::from((&owner.inner, tracker, blocks, frontiers)),
             release_item_calls: Arc::clone(&owner.release_item_calls),
             release_all_calls: Arc::clone(&owner.release_all_calls),
-            marker: core::marker::PhantomData,
+            marker: PhantomData,
         }
     }
 }
 
-impl<S: Tables, HRet: last_reader::interface::HandoverRetentionServicePort<S>>
-    last_reader::interface::HandoverRetentionServicePort<S> for ExternalRetention<HRet, S>
+impl<S: Tables, HRet: HandoverRetentionServicePort<S>> HandoverRetentionServicePort<S>
+    for ExternalRetention<HRet, S>
 {
-    fn frontier(
-        &self,
-        key: joined::types::FrontierSlotKey,
-    ) -> last_reader::types::RetainedSlot<super::types::OwnedCutFrontier> {
+    fn frontier(&self, key: FrontierSlotKey) -> RetainedSlot<OwnedCutFrontier> {
         self.inner.frontier(key)
     }
-    fn block(&self, key: joined::types::BlockKey) -> last_reader::types::RetainedSlot<S::Packed> {
+    fn block(&self, key: BlockKey) -> RetainedSlot<S::Packed> {
         self.inner.block(key)
     }
     fn release_after_reader(&self, work_index: Count) {
@@ -1092,9 +1125,7 @@ impl<S: Tables, HRet: last_reader::interface::HandoverRetentionServicePort<S>>
     }
 }
 
-impl<R: last_reader::interface::LastReaderServicePort> last_reader::interface::LastReaderServicePort
-    for ExternalLastReader<R>
-{
+impl<R: LastReaderServicePort> LastReaderServicePort for ExternalLastReader<R> {
     type Retention<'a, S>
         = ExternalRetention<R::Retention<'a, S>, S>
     where
@@ -1103,9 +1134,9 @@ impl<R: last_reader::interface::LastReaderServicePort> last_reader::interface::L
 
     fn count_readers<S>(
         &self,
-        items: &[last_reader::types::ReaderItem<'_>],
-        joined: &joined::types::JoinedHandovers<S>,
-    ) -> last_reader::types::ReaderTracker
+        items: &[ReaderItem<'_>],
+        joined: &JoinedHandovers<S>,
+    ) -> ReaderTracker
     where
         S: Tables,
     {
@@ -1118,11 +1149,11 @@ fn make_service_with_external_reader<R>(
     make_reader: impl Fn() -> R,
 ) -> impl CrossFileServicePort<Store = TestStore, Stores = TestStores, Instruments = Off>
 where
-    R: last_reader::interface::LastReaderServicePort,
+    R: LastReaderServicePort,
 {
     make_service_with_reader(
         TestLang,
-        crate::spread::factory::new::<TestStore>(Off),
+        crate::shard_spread::factory::new::<TestStore>(Off),
         crate::rule_budget::factory::new(Off),
         Arc::new(AtomicUsize::new(0_usize)),
         make_reader,

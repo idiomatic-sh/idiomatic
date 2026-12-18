@@ -29,7 +29,7 @@ use ryo_engine::scan::types::FileBytes;
 use ryo_engine::scan::types::RequestPlace;
 use ryo_engine::scan::types::RuleAnswer;
 use ryo_engine::scan::types::ScanBinding;
-use ryo_engine::spread::types::CrossFileJobs;
+use ryo_engine::shard_spread::types::CrossFileJobs;
 
 use crate::walk_fixture::DemoFileProject;
 use crate::{
@@ -125,7 +125,7 @@ fn one_recorder_observes_the_scan_tree_dictionary_and_handover() {
     let log = PointLog::default();
     let service = project::cross_file_service(
         DemoLanguagePort::healthy(),
-        ryo_engine::spread::factory::new::<Store>(log.clone()),
+        ryo_engine::shard_spread::factory::new::<Store>(log.clone()),
         ryo_engine::rule_budget::factory::new(log.clone()),
         log.clone(),
     );
@@ -157,7 +157,7 @@ fn cross_file_scan_handover_worker_transfer_deterministic_order_and_points() {
     let log = PointLog::default();
     let svc = project::cross_file_service(
         DemoLanguagePort::healthy(),
-        ryo_engine::spread::factory::new::<Store>(log.clone()),
+        ryo_engine::shard_spread::factory::new::<Store>(log.clone()),
         ryo_engine::rule_budget::factory::new(log.clone()),
         log.clone(),
     );
@@ -272,7 +272,7 @@ fn check_receipt_budget_and_sharding(
     bad_port.corrupt_receipt = true;
     let bad_svc = project::cross_file_service(
         bad_port,
-        ryo_engine::spread::factory::new::<Store>(Off),
+        ryo_engine::shard_spread::factory::new::<Store>(Off),
         ryo_engine::rule_budget::factory::new(Off),
         Off,
     );
@@ -326,7 +326,7 @@ fn check_receipt_budget_and_sharding(
 
     let mem_err = project::cross_file_service(
         port,
-        ryo_engine::spread::factory::new::<Store>(Off),
+        ryo_engine::shard_spread::factory::new::<Store>(Off),
         SelectiveBudget {
             exceed_call: None,
             calls: AtomicUsize::new(0_usize),
@@ -370,7 +370,7 @@ fn cross_file_closed_populations_receipt_budget_sharding_and_repeat_memo() {
     let port = DemoLanguagePort::healthy();
     let svc = project::cross_file_service(
         port.clone(),
-        ryo_engine::spread::factory::new::<Store>(log.clone()),
+        ryo_engine::shard_spread::factory::new::<Store>(log.clone()),
         ryo_engine::rule_budget::factory::new(log.clone()),
         log.clone(),
     );
@@ -510,7 +510,7 @@ fn cross_file_seventy_distinct_populations_in_one_call_succeed_and_promote_lru()
     let port = DemoLanguagePort::healthy();
     let svc = project::cross_file_service(
         port.clone(),
-        ryo_engine::spread::factory::new::<Store>(Off),
+        ryo_engine::shard_spread::factory::new::<Store>(Off),
         ryo_engine::rule_budget::factory::new(Off),
         Off,
     );
@@ -657,7 +657,7 @@ fn cross_file_empty_handovers_decodes_project_symbol_text_without_null_collision
     let port = DemoLanguagePort::healthy();
     let svc = project::cross_file_service(
         port,
-        ryo_engine::spread::factory::new::<Store>(Off),
+        ryo_engine::shard_spread::factory::new::<Store>(Off),
         ryo_engine::rule_budget::factory::new(Off),
         Off,
     );

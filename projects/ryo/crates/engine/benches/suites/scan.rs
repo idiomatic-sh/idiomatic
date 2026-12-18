@@ -27,7 +27,7 @@ use ryo_engine::cross_file::types::Handover;
 use ryo_engine::scan::interface::CrossFileSinkServicePort;
 use ryo_engine::scan::interface::ScanServicePort;
 use ryo_engine::scan::interface::WorkerStateServicePort as _;
-use ryo_engine::scan::interface::{ScanPreparationServicePort as _, ScanSessionServicePort as _};
+use ryo_engine::scan::interface::{ScanPreparationServicePort, ScanSessionServicePort};
 use ryo_engine::scan::types::BindingLayout;
 use ryo_engine::scan::types::BindingPlace;
 use ryo_engine::scan::types::EnabledRule;
@@ -247,7 +247,12 @@ where
     );
     for (idx, file) in raw.into_iter().enumerate() {
         files.push((file.path.clone(), file.source.clone()));
-        let _old = map.insert(u32::try_from(idx).unwrap_or(u32::MAX), file);
+        if map
+            .insert(u32::try_from(idx).unwrap_or(u32::MAX), file)
+            .is_some()
+        {
+            return Err(ReplayError::new("duplicate corpus file ordinal"));
+        }
     }
     let shared_map = Arc::new(map);
     let walk_arc = Arc::new(walk::corpus_numbered(
@@ -327,26 +332,33 @@ where
         .iter()
         .map(|(path, _)| SourcePath::from(path.as_str()))
         .collect();
-    let shared = S::Preparation::from((
-        &state.0,
-        &[][..],
-        core::slice::from_ref(&screening::ALL_IDENTIFIERS),
-        &screening::ALL_IDENTIFIERS,
-    ))
-    .share(ScanInputs {
-        loads: &loads,
-        bindings: &bindings,
-        languages: &langs,
-        targets: &targets,
-        paths: &paths,
-    });
+    let shared = ScanPreparationServicePort::share(
+        S::Preparation::from((
+            &state.0,
+            &[][..],
+            core::slice::from_ref(&corpus::ALL_IDENTIFIERS),
+            &corpus::ALL_IDENTIFIERS,
+        )),
+        ScanInputs {
+            loads: &loads,
+            bindings: &bindings,
+            languages: &langs,
+            targets: &targets,
+            paths: &paths,
+        },
+    );
     let mut scratch = ScanWorkersServicePort::open(
         &state.0,
         &shared,
         WorkerShare(Count::from(1)),
         JobRules(&places),
     );
-    let _open_counters = scratch.open_counters();
+    let open_counters = scratch.open_counters();
+    assert_eq!(
+        usize::from(open_counters.requirement_bindings),
+        bindings.len(),
+        "open_counters requirement_bindings mismatch"
+    );
     let out = body(&state.0, &mut scratch);
     scratch.close();
     out
@@ -507,12 +519,15 @@ where
                         &root,
                     );
                     let mut sink = CheckedSink::new(cross_file.file(&mut handover), file.file);
-                    session(svc, &obs, &mut sink, scratch)
-                        .scan(file, &mut findings)
-                        .status
-                        .map_err(|error| {
-                            ReplayError::new(format!("failed to scan carry input: {error:?}"))
-                        })?;
+                    ScanSessionServicePort::scan(
+                        session(svc, &obs, &mut sink, scratch),
+                        file,
+                        &mut findings,
+                    )
+                    .status
+                    .map_err(|error| {
+                        ReplayError::new(format!("failed to scan carry input: {error:?}"))
+                    })?;
                     if sink.extra_requests != 0
                         || sink.frontiers != [1, 1]
                         || sink.notes != 0
@@ -570,7 +585,11 @@ where
             for (idx, (path, bytes)) in state.3.iter().enumerate() {
                 findings.rules.clear();
                 let file = walk::mk_scan_file(idx, path, bytes, &enabled, &root);
-                let scanned = session(svc, &obs_host, &mut sink, scratch).scan(file, &mut findings);
+                let scanned = ScanSessionServicePort::scan(
+                    session(svc, &obs_host, &mut sink, scratch),
+                    file,
+                    &mut findings,
+                );
                 assert!(
                     scanned.status.is_ok(),
                     "scan fixture failed on file {idx}: {:?}",
@@ -708,7 +727,11 @@ pub(crate) fn visit_and_publish(bencher: Bencher<'_, '_>, count: u32) {
     if let Ok(state) =
         bind_scan(workers::bind(Off)).prepare(programs::build_engine_programs("target"), raw)
     {
-        let _ignored = run_scan_all::<_, 3>(&state, Some(bencher));
+        assert_eq!(
+            run_scan_all::<_, 3>(&state, Some(bencher)).0,
+            [0_u64; 7],
+            "timed scan pass must return default sentinel"
+        );
     }
 }
 

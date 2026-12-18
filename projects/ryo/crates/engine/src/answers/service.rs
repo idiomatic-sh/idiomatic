@@ -1,31 +1,13 @@
+// ignore: idiomatic.arch/file-length - Cohesive answer publication, certified location emission, and persistent 32-way radix chunk-tree dictionary service (`service/` groups are prohibited at top-level concept tier).
 //! Publish retained materialized rows and certified locations.
-use super::interface::LocationsServicePort;
-use super::interface::{AnswersServicePort, AnswersSessionServicePort};
-use super::types::AdmittedFiles;
-use super::types::AnswerPlace;
-use super::types::AnswerPlaces;
-use super::types::AnswerText;
-use super::types::AnswerWord;
-use super::types::AnswerWords;
-use super::types::AnswerWordsIndex;
-use super::types::AnswerWordsRead;
-use super::types::CHUNK_BITS;
-use super::types::CHUNK_MASK;
-use super::types::CHUNK_WIDTH;
-use super::types::CertifiedLocationContext;
-use super::types::ChunkBranch;
-use super::types::ChunkChild;
-use super::types::ChunkLeaf;
-use super::types::LocatedBatch;
-use super::types::NodeOrigin;
-use super::types::PathOrdinal;
-use super::types::PersistentTextChunks;
-use super::types::PublishAnswers;
-use super::types::RowAdmission;
-use super::types::StoredText;
-use super::types::TypedCandidate;
-use super::types::TypedWord;
-use super::types::{AbsentWord, RowKeeping};
+use super::constants::{CHUNK_BITS, CHUNK_MASK, CHUNK_WIDTH};
+use super::interface::{AnswersServicePort, AnswersSessionServicePort, LocationsServicePort};
+use super::types::{
+    AbsentWord, AdmittedFiles, AnswerPlace, AnswerPlaces, AnswerText, AnswerWord, AnswerWords,
+    AnswerWordsIndex, AnswerWordsRead, CertifiedLocationContext, ChunkBranch, ChunkChild,
+    ChunkLeaf, ChunkLen, ChunkShift, LocatedBatch, NodeOrigin, PathOrdinal, PersistentTextChunks,
+    PublishAnswers, RowAdmission, RowKeeping, StoredText, TypedCandidate, TypedWord,
+};
 use crate::scan::constants::{
     FINDING_NO_SOURCE_ORIGIN, LOCATION_FILE_COLUMN, LOCATION_NODE_COLUMN, LOCATION_SPAN_COLUMN,
     NODE_NO_SOURCE_ORIGIN, NULL_WORD,
@@ -39,15 +21,13 @@ use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
 use core::ops::Index;
 use instrumentation::Instruments;
-use ryo_language::author::types::SourcePath;
-use ryo_language::author::types::ToolMessage;
+use ryo_language::author::types::{SourcePath, ToolMessage};
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::NodeTable;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_relations::cells::types::{FileId, Flag, Integer};
-use ryo_symbols::lookup::types::TextCount;
-use ryo_symbols::lookup::types::{TextBytes, TextId};
+use ryo_symbols::lookup::types::{TextBytes, TextCount, TextId};
 use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -60,8 +40,7 @@ use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::types::{Line, LineColumn};
 use ryo_tree::tree_read::types::Element;
-use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::sync::Arc;
 
 impl StoredText {
@@ -73,11 +52,18 @@ impl StoredText {
 }
 
 /// Inserts `value` at append position `idx`, cloning only shared nodes along the active path.
-fn insert_chunk_node(slot: &mut Option<ChunkChild>, shift: u32, idx: usize, value: StoredText) {
-    if shift == 0_u32 {
+fn insert_chunk_node(
+    slot: &mut Option<ChunkChild>,
+    shift: ChunkShift,
+    idx: ChunkLen,
+    value: StoredText,
+) {
+    let shift_val = u32::from(shift);
+    let raw_idx = usize::from(idx);
+    if shift_val == 0_u32 {
         let child = slot.get_or_insert_with(|| {
             ChunkChild::Leaf(Arc::new(ChunkLeaf {
-                len: 0_usize,
+                len: ChunkLen::from(0_usize),
                 items: [const { None }; CHUNK_WIDTH],
             }))
         });
@@ -85,16 +71,16 @@ fn insert_chunk_node(slot: &mut Option<ChunkChild>, shift: u32, idx: usize, valu
             return;
         };
         let leaf = Arc::make_mut(arc);
-        let pos = idx & CHUNK_MASK;
+        let pos = raw_idx & CHUNK_MASK;
         if let Some(entry) = leaf.items.get_mut(pos) {
             *entry = Some(value);
-            leaf.len = leaf.len.max(pos + 1_usize);
+            leaf.len = ChunkLen::from(usize::from(leaf.len).max(pos + 1_usize));
         }
         return;
     }
     let child = slot.get_or_insert_with(|| {
         ChunkChild::Branch(Arc::new(ChunkBranch {
-            len: 0_usize,
+            len: ChunkLen::from(0_usize),
             children: [const { None }; CHUNK_WIDTH],
         }))
     });
@@ -102,53 +88,59 @@ fn insert_chunk_node(slot: &mut Option<ChunkChild>, shift: u32, idx: usize, valu
         return;
     };
     let branch = Arc::make_mut(arc);
-    let child_idx = (idx >> shift) & CHUNK_MASK;
+    let child_idx = (raw_idx >> shift_val) & CHUNK_MASK;
     if let Some(child_slot) = branch.children.get_mut(child_idx) {
-        insert_chunk_node(child_slot, shift - CHUNK_BITS, idx, value);
-        branch.len = branch.len.max(child_idx + 1_usize);
+        insert_chunk_node(
+            child_slot,
+            ChunkShift::from(shift_val - CHUNK_BITS),
+            idx,
+            value,
+        );
+        branch.len = ChunkLen::from(usize::from(branch.len).max(child_idx + 1_usize));
     }
 }
 
 impl PersistentTextChunks {
     /// Appends `value` to the persistent tree, reusing uniquely owned tail leaves in place.
     fn push(&mut self, value: StoredText) {
-        let idx = self.len;
-        while (idx >> CHUNK_BITS) >= (1_usize << self.shift) {
-            let old_root = self.root.take();
+        let idx = usize::from(self.len);
+        while (idx >> CHUNK_BITS) >= (1_usize << u32::from(self.shift)) {
+            let old_root = core::mem::take(&mut self.root);
             let mut children = [const { None }; CHUNK_WIDTH];
             if let Some(first) = children.first_mut() {
                 *first = old_root;
             }
             self.root = Some(ChunkChild::Branch(Arc::new(ChunkBranch {
-                len: 1_usize,
+                len: ChunkLen::from(1_usize),
                 children,
             })));
-            self.shift += CHUNK_BITS;
+            self.shift = ChunkShift::from(u32::from(self.shift) + CHUNK_BITS);
         }
-        insert_chunk_node(&mut self.root, self.shift, idx, value);
-        self.len = idx + 1_usize;
+        insert_chunk_node(&mut self.root, self.shift, ChunkLen::from(idx), value);
+        self.len = ChunkLen::from(idx + 1_usize);
     }
 
     /// Borrows the entry at `idx` in O(log₃₂ N) (≤ 7 hops) without locking.
     #[must_use = "Inspect the resolved text entry."]
-    fn get(&self, idx: usize) -> Option<&StoredText> {
-        if idx >= self.len {
+    fn get(&self, idx: ChunkLen) -> Option<&StoredText> {
+        let raw_idx = usize::from(idx);
+        if raw_idx >= usize::from(self.len) {
             return None;
         }
         let mut node = self.root.as_ref()?;
-        let mut shift = self.shift;
+        let mut shift = u32::from(self.shift);
         while shift > 0_u32 {
             let ChunkChild::Branch(branch) = node else {
                 return None;
             };
-            let child_idx = (idx >> shift) & CHUNK_MASK;
+            let child_idx = (raw_idx >> shift) & CHUNK_MASK;
             node = branch.children.get(child_idx)?.as_ref()?;
             shift -= CHUNK_BITS;
         }
         let ChunkChild::Leaf(leaf) = node else {
             return None;
         };
-        leaf.items.get(idx & CHUNK_MASK)?.as_ref()
+        leaf.items.get(raw_idx & CHUNK_MASK)?.as_ref()
     }
 }
 
@@ -156,15 +148,26 @@ impl AnswerWords {
     /// Borrows a previously interned symbol text by answer `TextId`.
     #[must_use = "Inspect the resolved symbol text for row comparison or decoding."]
     fn symbol_text(&self, id: TextId) -> Option<&StoredText> {
-        let idx = usize::try_from(u32::from(id)).ok()?;
-        self.symbols.get(idx)
+        match usize::try_from(u32::from(id)) {
+            Ok(idx) => self.symbols.get(ChunkLen::from(idx)),
+            Err(_) => None,
+        }
     }
 
     /// Borrows a previously interned path text by [`PathOrdinal`].
     #[must_use = "Inspect the resolved path text for row comparison or decoding."]
     fn path_text(&self, id: PathOrdinal) -> Option<&StoredText> {
-        let idx = usize::try_from(u32::from(id)).ok()?;
-        self.paths.get(idx)
+        match usize::try_from(u32::from(id)) {
+            Ok(idx) => self.paths.get(ChunkLen::from(idx)),
+            Err(_) => None,
+        }
+    }
+}
+
+impl From<&AnswerWordsIndex> for AnswerWords {
+    #[inline]
+    fn from(index: &AnswerWordsIndex) -> Self {
+        index.words.clone()
     }
 }
 
@@ -173,19 +176,18 @@ impl Display for AnswerText {
         f.write_str(self.as_ref())
     }
 }
+
 impl Borrow<str> for StoredText {
     #[inline]
     fn borrow(&self) -> &str {
         self.0.as_ref()
     }
 }
-impl Debug for PublishAnswers<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(PublishAnswers))
-            .field(stringify!(emit), &self.emit)
-            .field(stringify!(absent), &self.absent)
-            .field(stringify!(paths), &self.paths.len())
-            .finish_non_exhaustive()
+
+impl From<&str> for StoredText {
+    #[inline]
+    fn from(value: &str) -> Self {
+        Self(value.into())
     }
 }
 
@@ -196,7 +198,7 @@ impl AnswerWordsIndex {
         if let Some(&existing) = self.path_ids.get(path_str) {
             return Ok(existing);
         }
-        let raw = u32::try_from(self.words.paths.len)
+        let raw = u32::try_from(usize::from(self.words.paths.len))
             .map_err(|err| ToolMessage::from(err.to_string()))?;
         let ordinal = PathOrdinal::from(raw);
         let key = StoredText::from(path_str);
@@ -212,7 +214,7 @@ impl AnswerWordsIndex {
         if let Some(&existing) = self.symbol_ids.get(text) {
             return Ok(existing);
         }
-        let raw_id = u32::try_from(self.words.symbols.len)
+        let raw_id = u32::try_from(usize::from(self.words.symbols.len))
             .map_err(|err| ToolMessage::from(err.to_string()))?;
         let id = TextId::from(raw_id);
         let key = StoredText::from(text);
@@ -221,6 +223,17 @@ impl AnswerWordsIndex {
         Ok(id)
     }
 }
+
+impl Debug for PublishAnswers<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(PublishAnswers))
+            .field(stringify!(emit), &self.emit)
+            .field(stringify!(absent), &self.absent)
+            .field(stringify!(paths), &self.paths.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Comparable decoded cell value used for `OnePerKey` key matching and lexicographic tie-breaking.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum ComparableCell<'a> {
@@ -795,13 +808,6 @@ impl<I: Instruments, S: Tables, R: RunServicePort<S>, L: FnMut(ByteSpan) -> Answ
                 .outcome(point, ScanOutcome::Certified.into());
         }
         result
-    }
-}
-
-impl From<&str> for StoredText {
-    #[inline]
-    fn from(value: &str) -> Self {
-        Self(value.into())
     }
 }
 

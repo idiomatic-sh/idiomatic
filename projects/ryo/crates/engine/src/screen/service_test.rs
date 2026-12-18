@@ -1633,29 +1633,29 @@ fn the_screen_never_changes_a_finding() {
     assert_eq!(spans3_match.len(), 1_usize);
 }
 
+struct AcceptTargetFn;
+impl IdentifierTest for AcceptTargetFn {
+    fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (word, slot) in texts.iter().zip(out.iter_mut()) {
+            let text: &str = (*word).into();
+            *slot = if text == "target_fn" {
+                WordForm::Identifier
+            } else {
+                WordForm::NotIdentifier
+            };
+        }
+    }
+}
+
+struct DenyTargetFn;
+impl IdentifierTest for DenyTargetFn {
+    fn classify(&self, _texts: &[NameText<'_>], out: &mut [WordForm]) {
+        out.fill(WordForm::NotIdentifier);
+    }
+}
+
 #[test]
 fn shared_requirements_isolate_disagreeing_classifiers_for_verdict_skip() {
-    struct AcceptTargetFn;
-    impl IdentifierTest for AcceptTargetFn {
-        fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
-            for (word, slot) in texts.iter().zip(out.iter_mut()) {
-                let text: &str = (*word).into();
-                *slot = if text == "target_fn" {
-                    WordForm::Identifier
-                } else {
-                    WordForm::NotIdentifier
-                };
-            }
-        }
-    }
-
-    struct DenyTargetFn;
-    impl IdentifierTest for DenyTargetFn {
-        fn classify(&self, _texts: &[NameText<'_>], out: &mut [WordForm]) {
-            out.fill(WordForm::NotIdentifier);
-        }
-    }
-
     let (programs, bound, mut dict_accept, _) = parity_programs();
     let mut dict_deny = wiring::dictionaries(Off).layer(ProgramSymbolsView::from(&programs).0);
     let _kinds_deny = intern_kind_words(&mut dict_deny, &KINDS);

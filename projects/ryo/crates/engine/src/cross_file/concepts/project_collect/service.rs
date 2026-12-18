@@ -1,72 +1,42 @@
 //! Closed project population key construction, caching, provider collection and row staging.
-use super::types::ActivePopulation;
-use super::types::CacheEntry;
-use super::types::ClosedCollectRequest;
-use super::types::DigestState;
-use super::types::DigestTag;
-use super::types::InventoryInputs;
-use super::types::ObservationFreshness;
-use super::types::ObservedBatch;
-use super::types::ProjectRowCollector;
-use super::types::RawWord;
-use super::types::ReceiptCheck;
-use super::types::RowWidth;
-use super::types::StagedPartial;
-use super::types::StagedProjectRows;
-use super::types::StagedRowSpan;
-use super::types::ValidatedProject;
+use super::interface::{CollectSessionServicePort, ProjectCollectServicePort};
+use super::types::{
+    ActivePopulation, CacheEntry, ClosedCollectRequest, DigestState, DigestTag, InventoryInputs,
+    ObservationFreshness, ObservedBatch, ProjectRowCollector, RawWord, ReceiptCheck, RowWidth,
+    StagedPartial, StagedProjectRows, StagedRowSpan, ValidatedProject,
+};
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
-use crate::cross_file::concepts::project_collect::interface::CollectSessionServicePort;
-use crate::cross_file::concepts::project_collect::interface::ProjectCollectServicePort;
-use crate::cross_file::concepts::project_writing::interface::ProjectTablesWriterServicePort;
-use crate::cross_file::concepts::project_writing::interface::ProjectWritingServicePort;
-use crate::cross_file::constants::CLOSED_POPULATION_LIMIT;
-use crate::cross_file::constants::MSG_RECEIPT_DIFFERS;
+use crate::cross_file::concepts::project_writing::interface::{
+    ProjectTablesWriterServicePort, ProjectWritingServicePort,
+};
+use crate::cross_file::constants::{CLOSED_POPULATION_LIMIT, MSG_RECEIPT_DIFFERS};
 use crate::cross_file::schema::CrossFileCount;
-use crate::cross_file::types::CachedPopulation;
-use crate::cross_file::types::ClosedPopulationKey;
-use crate::cross_file::types::ClosedPopulations;
-use crate::cross_file::types::CollectedPopulation;
-use crate::cross_file::types::CrossFilePoint;
-use crate::cross_file::types::InventoryInputsDigest;
-use crate::cross_file::types::OwnedAuthority;
-use crate::cross_file::types::ProjectAuthority;
-use crate::cross_file::types::ProjectInputs;
-use crate::cross_file::types::ProjectRoot;
-use crate::cross_file::types::RequestFile;
+use crate::cross_file::types::{
+    CachedPopulation, ClosedPopulationKey, ClosedPopulations, CollectedPopulation, CrossFilePoint,
+    InventoryInputsDigest, OwnedAuthority, ProjectAuthority, ProjectInputs, ProjectRoot,
+    RequestFile,
+};
 use crate::missing::interface::MissingServicePort;
-use crate::scan::errors::FileRefusal;
-use crate::scan::errors::PartialCause;
-use crate::scan::errors::ProjectRefusal;
-use instrumentation::CountAmount;
-use instrumentation::Instruments;
-use instrumentation::MeasurementCount;
+use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
+use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
-use ryo_language::author::types::ByteSlice;
-use ryo_language::author::types::EntryObservation;
-use ryo_language::author::types::FilePath;
-use ryo_language::author::types::ObservedEntries;
-use ryo_language::author::types::ProjectEntries;
-use ryo_language::author::types::Repository;
+use ryo_language::author::types::{
+    ByteSlice, EntryObservation, FilePath, ObservedEntries, ProjectEntries, Repository,
+};
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::errors::LanguageError;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
-use ryo_language::connection::concepts::language_port::types::FileNote;
-use ryo_language::connection::concepts::language_port::types::ProjectAnswer;
-use ryo_language::connection::concepts::language_port::types::ProjectToRead;
-use ryo_language::connection::concepts::manifest::types::ManifestFile;
-use ryo_language::connection::concepts::manifest::types::Refused;
-use ryo_language::connection::concepts::project_rows::types::Delivery;
-use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::language_port::types::{
+    FileNote, ProjectAnswer, ProjectToRead, RefusedManifest,
+};
+use ryo_language::connection::concepts::manifest::types::{ManifestFile, Refused};
+use ryo_language::connection::concepts::project_rows::types::{Delivery, ProjectFileRows};
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::form::interface::FormServicePort;
 use ryo_relations::form::schema::{EncodedEntry, TypedEntry};
-use ryo_relations::row_writer::types::Missing;
-use ryo_relations::row_writer::types::PartialReport;
-use ryo_relations::row_writer::types::ReportScope;
-use ryo_relations::row_writer::types::ReportText;
+use ryo_relations::row_writer::types::{Missing, PartialReport, ReportScope, ReportText};
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
@@ -77,12 +47,14 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::ops::Deref;
 use std::sync::Arc;
+
 impl Default for DigestState {
     /// Starts a new deterministic 128-bit digest state.
     fn default() -> Self {
         Self([0xCBF2_9CE4_8422_2325_u64, 0x8422_2325_CBF2_9CE4_u64])
     }
 }
+
 impl DigestState {
     /// Mixes one domain-tagged byte slice with length-prefixing into the digest state.
     fn mix(&mut self, tag: DigestTag, bytes: ByteSlice<'_>) {
@@ -246,6 +218,7 @@ impl From<(&ObservedEntries, &[EntryObservation])> for ReceiptCheck {
         }
     }
 }
+
 impl From<&ProjectInputs<'_>> for Repository {
     fn from(inputs: &ProjectInputs<'_>) -> Self {
         match inputs.authority {
@@ -254,6 +227,7 @@ impl From<&ProjectInputs<'_>> for Repository {
         }
     }
 }
+
 impl<P: FileProject + ?Sized> From<(&P, &[EntryObservation])> for ObservationFreshness {
     fn from((observe, observed): (&P, &[EntryObservation])) -> Self {
         if observed.is_empty() {
@@ -267,6 +241,7 @@ impl<P: FileProject + ?Sized> From<(&P, &[EntryObservation])> for ObservationFre
         }
     }
 }
+
 impl<S: Tables> From<&ClosedCollectRequest<'_, S>> for ClosedPopulationKey {
     fn from(req: &ClosedCollectRequest<'_, S>) -> Self {
         let inputs = req.inputs;
@@ -286,6 +261,7 @@ impl<S: Tables> From<&ClosedCollectRequest<'_, S>> for ClosedPopulationKey {
         }
     }
 }
+
 impl<K> ClosedPopulations<K>
 where
     K: Send + Sync + 'static,
@@ -296,6 +272,7 @@ where
             let _removed = self.entries.remove(pos);
         }
     }
+
     /// Returns the number of retained closed collections.
     #[cfg(test)]
     pub(crate) fn len(&self) -> Count {
@@ -303,24 +280,14 @@ where
     }
 }
 
-/// Reusable selection or a collection bound to one store and observer.
-pub(super) struct ProjectCollectService<P, B> {
-    /// Collection policy.
-    policy: P,
-    /// Selected instrumentation or a borrowing session.
-    binding: B,
-}
-impl<P, B> From<(P, B)> for ProjectCollectService<P, B> {
-    fn from((policy, binding): (P, B)) -> Self {
-        Self { policy, binding }
-    }
-}
-/// Collaborators selected for every closed collection.
-pub(super) struct CollectPolicy<L, M, D, W, P> {
+/// Collaborators and instrumentation retained across closed project collections.
+pub(super) struct ProjectCollectService<L, M, I, D, W, P> {
     /// Project reader.
     language: L,
     /// Missing contribution diagnostics.
     missing: M,
+    /// Measurement observer for collection passes.
+    instruments: I,
     /// Dictionary operations.
     dictionaries: D,
     /// Per-relation output builders.
@@ -328,7 +295,37 @@ pub(super) struct CollectPolicy<L, M, D, W, P> {
     /// Row projection.
     projector: P,
 }
-impl<L, M, I, D, W, P, Lang> ProjectCollectService<CollectPolicy<L, M, D, W, P>, I>
+
+/// Single-pass closed collection session bound to one coordinator store and entry observer.
+pub(super) struct ProjectCollectWriter<'a, Owner, S, O> {
+    /// Owning project-collect service.
+    owner: &'a Owner,
+    /// Coordinator worker table store.
+    store: &'a mut S,
+    /// Project file observation source.
+    observe: &'a O,
+}
+
+impl<'a, Owner, S, O> ProjectCollectWriter<'a, Owner, S, O> {
+    /// Constructs a scoped closed-collection session writer.
+    pub(super) fn with(owner: &'a Owner, store: &'a mut S, observe: &'a O) -> Self {
+        Self {
+            owner,
+            store,
+            observe,
+        }
+    }
+}
+
+impl<'a, Owner, S, O> From<(&'a Owner, (&'a mut S, &'a O))>
+    for ProjectCollectWriter<'a, Owner, S, O>
+{
+    fn from((owner, (store, observe)): (&'a Owner, (&'a mut S, &'a O))) -> Self {
+        Self::with(owner, store, observe)
+    }
+}
+
+impl<L, M, I, D, W, P, Lang> ProjectCollectService<L, M, I, D, W, P>
 where
     L: Deref<Target = Lang> + Send + Sync,
     Lang: LanguagePort<Instruments = I>,
@@ -348,72 +345,22 @@ where
         projector: P,
     ) -> Self {
         Self {
-            policy: CollectPolicy {
-                language,
-                missing,
-                dictionaries,
-                writers,
-                projector,
-            },
-            binding: instruments,
+            language,
+            missing,
+            instruments,
+            dictionaries,
+            writers,
+            projector,
         }
     }
-    /// Consume the provider batch only after checking its observation receipt.
-    fn collect_validated(
-        &self,
-        result: Result<ProjectAnswer, LanguageError>,
-        observed: &ObservedEntries,
-        rows: ProjectFileRows,
-    ) -> Result<ValidatedProject, ProjectRefusal> {
-        let answer = result.map_err(|error| ProjectRefusal::from(error.to_string()))?;
-        if ReceiptCheck::from((observed, answer.observed_entries.as_slice()))
-            == ReceiptCheck::Mismatched
-        {
-            return Err(ProjectRefusal::from(MSG_RECEIPT_DIFFERS.to_owned()));
-        }
-        let collect_start = self
-            .observer()
-            .enter(CrossFilePoint::PopulationCollect.into());
-        let collector = ProjectRowCollector::from((&self.policy.projector, rows));
-        self.observer().leave(collect_start, &[]);
-        Ok(ValidatedProject { answer, collector })
-    }
-}
-impl<L, M, I, D, W, P, Lang> ProjectCollectServicePort
-    for ProjectCollectService<CollectPolicy<L, M, D, W, P>, I>
-where
-    L: Deref<Target = Lang> + Send + Sync,
-    Lang: LanguagePort<Instruments = I>,
-    M: MissingServicePort,
-    D: InternServicePort<Instruments = I>,
-    W: ProjectWritingServicePort<Kit = I>,
-    P: FormServicePort + Send + Sync,
-    I: Instruments,
-{
-    type Kit = I;
-    fn observer(&self) -> &Self::Kit {
-        &self.binding
-    }
-    type Session<'a, S: Tables + 'a, O: FileProject + 'a>
-        = ProjectCollectService<&'a Self, (&'a mut S, &'a O)>
-    where
-        Self: 'a;
-}
-impl<L, M, I, D, W, P, Lang, S: Tables, O: FileProject>
-    ProjectCollectService<&ProjectCollectService<CollectPolicy<L, M, D, W, P>, I>, (&mut S, &O)>
-where
-    L: Deref<Target = Lang> + Send + Sync,
-    Lang: LanguagePort<Instruments = I>,
-    M: MissingServicePort,
-    D: InternServicePort<Instruments = I>,
-    W: ProjectWritingServicePort<Kit = I>,
-    P: FormServicePort + Send + Sync,
-    I: Instruments,
-{
+
     /// Collects per-file notes, manifests, and missing-file refusals for a closed project read.
-    fn collect_inventory_inputs(&self, req: &ClosedCollectRequest<'_, S>) -> InventoryInputs
-where {
-        let files_start = ProjectCollectServicePort::observer(self.policy)
+    fn collect_inventory_inputs<S>(&self, req: &ClosedCollectRequest<'_, S>) -> InventoryInputs
+    where
+        S: Tables,
+    {
+        let files_start = self
+            .instruments
             .enter(CrossFilePoint::PopulationFiles.into());
         let mut notes = Vec::with_capacity(req.inputs.inventory.len());
         let mut manifests = Vec::new();
@@ -442,11 +389,7 @@ where {
                 }
                 Some(RequestFile::Absent { .. }) | None => {
                     notes.push(FileNote::Unwritten);
-                    let reason = self
-                        .policy
-                        .policy
-                        .missing
-                        .missing_contribution(req.inputs.root, inv_path);
+                    let reason = self.missing.missing_contribution(req.inputs.root, inv_path);
                     extra_refused.push(Refused {
                         path: inv_path.clone(),
                         reason,
@@ -454,7 +397,7 @@ where {
                 }
             }
         }
-        ProjectCollectServicePort::observer(self.policy).leave(
+        self.instruments.leave(
             files_start,
             &[MeasurementCount {
                 name: CrossFileCount::RowsOut.into(),
@@ -470,14 +413,18 @@ where {
         }
     }
 
-    /// Probes candidate entries and observes their live entry states for one closed collection pass.
-    fn probe_and_observe_entries(
+    /// Probes candidate project entries from the configured language adapter.
+    fn probe_entries<S>(
         &self,
         req: &ClosedCollectRequest<'_, S>,
         inv_inputs: &InventoryInputs,
         wanted: &[Relation],
-    ) -> ObservedEntries {
-        let entries_start = ProjectCollectServicePort::observer(self.policy)
+    ) -> ProjectEntries
+    where
+        S: Tables,
+    {
+        let entries_start = self
+            .instruments
             .enter(CrossFilePoint::PopulationEntries.into());
         let probe = ProjectToRead {
             root: req.inputs.root,
@@ -490,137 +437,77 @@ where {
             notes: &inv_inputs.notes,
             wanted,
         };
-        let mut entries = self.policy.policy.language.project_entries(&probe);
-        ProjectCollectServicePort::observer(self.policy).leave(
+        let entries = self.language.project_entries(&probe);
+        self.instruments.leave(
             entries_start,
             &[MeasurementCount {
                 name: CrossFileCount::RowsOut.into(),
                 value: CountAmount::from(u64::try_from(entries.0.len()).unwrap_or(u64::MAX)),
             }],
         );
-
-        let observe_start = ProjectCollectServicePort::observer(self.policy)
-            .enter(CrossFilePoint::PopulationObserve.into());
-        let observed = ObservedBatch::from((self.binding.1, &mut entries)).0;
-        ProjectCollectServicePort::observer(self.policy).leave(observe_start, &[]);
-        observed
+        entries
     }
 
-    /// Executes one closed project collection pass over the full inventory.
-    fn collect_closed_once(
-        self,
-        req: &ClosedCollectRequest<'_, S>,
-        wanted: &[Relation],
-    ) -> Result<CollectedPopulation<S::Packed>, FileRefusal> {
-        if let ProjectRoot::Refused(msg) = &req.inputs.root_check {
-            return Err(FileRefusal::Project(ProjectRefusal::from(
-                msg.as_ref().to_owned(),
-            )));
-        }
-
-        let inv_inputs = self.collect_inventory_inputs(req);
-        let observed = self.probe_and_observe_entries(req, &inv_inputs, wanted);
-
-        let numbers_start = ProjectCollectServicePort::observer(self.policy)
-            .enter(CrossFilePoint::PopulationNumbers.into());
-
-        let mut writers = W::Tables::<'_, S>::from((
-            &self.policy.policy.writers,
-            (&mut *self.binding.0, FxHashMap::default()),
-        ));
-        ProjectTablesWriterServicePort::open(&mut writers, wanted);
-        ProjectCollectServicePort::observer(self.policy).leave(
-            numbers_start,
-            &[MeasurementCount {
-                name: CrossFileCount::RowsOut.into(),
-                value: CountAmount::from(
-                    u64::try_from(req.inputs.inventory.len()).unwrap_or(u64::MAX),
-                ),
-            }],
-        );
-
-        let provider_start = ProjectCollectServicePort::observer(self.policy)
-            .enter(CrossFilePoint::PopulationProvider.into());
-        let read_req = ProjectToRead {
-            root: req.inputs.root,
-            repository: Repository::from(req.inputs),
-            search_scope: req.inputs.scope,
-            given_inventory: req.inputs.given_inventory,
-            observed_entries: &observed,
-            manifests: &inv_inputs.manifests,
-            files: req.inputs.inventory,
-            notes: &inv_inputs.notes,
-            wanted,
-        };
-        let mut symbols = Symbols::default();
-        let mut rows = ProjectFileRows::default();
-        let answer_res = self
-            .policy
-            .policy
-            .language
-            .project(&read_req, &mut symbols, &mut rows);
-        // Drop cloned notes and manifests immediately after provider resolution finishes so
-        // they never coexist with writer draining and table packing.
-        let InventoryInputs {
-            notes: inv_notes,
-            manifests: inv_manifests,
-            extra_refused,
-        } = inv_inputs;
-        drop(inv_notes);
-        drop(inv_manifests);
-        let collected = self.policy.collect_validated(answer_res, &observed, rows);
-        ProjectCollectServicePort::observer(self.policy).leave(provider_start, &[]);
-        let ValidatedProject { answer, collector } = match collected {
-            Ok(value) => value,
-            Err(reason) => {
-                writers.release(wanted);
-                return Err(FileRefusal::Project(reason));
-            }
-        };
-
-        let mut all_paths = req.inputs.inventory.to_vec();
-        all_paths.extend(answer.unlisted);
-
-        let mut words = self
-            .policy
-            .policy
-            .dictionaries
-            .layer(&FrozenDictionary::default());
-        let mut partials = Vec::new();
-        if let Err(err) =
-            writers.drain_into_writers(collector, &symbols, &all_paths, &mut words, &mut partials)
+    /// Consume the provider batch only after checking its observation receipt.
+    fn collect_validated(
+        &self,
+        result: Result<ProjectAnswer, LanguageError>,
+        observed: &ObservedEntries,
+        rows: ProjectFileRows,
+    ) -> Result<ValidatedProject, ProjectRefusal> {
+        let answer = result.map_err(|error| ProjectRefusal::from(error.to_string()))?;
+        if ReceiptCheck::from((observed, answer.observed_entries.as_slice()))
+            == ReceiptCheck::Mismatched
         {
-            writers.release(wanted);
-            return Err(err);
+            return Err(ProjectRefusal::from(MSG_RECEIPT_DIFFERS.to_owned()));
         }
-        drop(symbols);
-
-        let packed_tables = ProjectTablesWriterServicePort::pack_relations(writers, wanted)?;
-
-        let mut refused: Vec<Refused> = answer
-            .refused
-            .into_iter()
-            .map(|item| Refused {
-                path: item.path,
-                reason: item.reason,
-            })
-            .collect();
-        refused.extend(extra_refused);
-
-        Ok(CollectedPopulation {
-            tables: packed_tables,
-            words: self.policy.policy.dictionaries.freeze(words),
-            paths: all_paths,
-            partials,
-            refused,
-            consulted: answer.consulted,
-            observed: observed.as_ref().to_vec(),
-        })
+        let collect_start = self
+            .observer()
+            .enter(CrossFilePoint::PopulationCollect.into());
+        let collector = ProjectRowCollector::from((&self.projector, rows));
+        self.observer().leave(collect_start, &[]);
+        Ok(ValidatedProject { answer, collector })
     }
 }
 
+/// Merges provider and missing-inventory refusals in publication order.
+fn merge_refused(
+    answer_refused: Vec<RefusedManifest>,
+    extra_refused: Vec<Refused>,
+) -> Vec<Refused> {
+    let mut refused: Vec<Refused> = answer_refused
+        .into_iter()
+        .map(|item| Refused {
+            path: item.path,
+            reason: item.reason,
+        })
+        .collect();
+    refused.extend(extra_refused);
+    refused
+}
+
+impl<L, M, I, D, W, P, Lang> ProjectCollectServicePort for ProjectCollectService<L, M, I, D, W, P>
+where
+    L: Deref<Target = Lang> + Send + Sync,
+    Lang: LanguagePort<Instruments = I>,
+    M: MissingServicePort,
+    D: InternServicePort<Instruments = I>,
+    W: ProjectWritingServicePort<Kit = I>,
+    P: FormServicePort + Send + Sync,
+    I: Instruments,
+{
+    type Kit = I;
+    fn observer(&self) -> &Self::Kit {
+        &self.instruments
+    }
+    type Session<'a, S: Tables + 'a, O: FileProject + 'a>
+        = ProjectCollectWriter<'a, Self, S, O>
+    where
+        Self: 'a;
+}
+
 impl<L, M, I, D, W, P, Lang, S: Tables, O: FileProject> CollectSessionServicePort<S>
-    for ProjectCollectService<&ProjectCollectService<CollectPolicy<L, M, D, W, P>, I>, (&mut S, &O)>
+    for ProjectCollectWriter<'_, ProjectCollectService<L, M, I, D, W, P>, S, O>
 where
     L: Deref<Target = Lang> + Send + Sync,
     Lang: LanguagePort<Instruments = I>,
@@ -637,7 +524,7 @@ where
     ) -> Result<ActivePopulation<S::Packed>, FileRefusal> {
         let key = ClosedPopulationKey::from(req);
         if let Some(cached) = CacheEntry::from((&*retained, &key)).0 {
-            if ObservationFreshness::from((self.binding.1, cached.observed.as_slice()))
+            if ObservationFreshness::from((self.observe, cached.observed.as_slice()))
                 == ObservationFreshness::Fresh
             {
                 if let Some(promoted) = CacheEntry::from((&mut *retained, &key)).0 {
@@ -647,9 +534,98 @@ where
                 retained.remove(&key);
             }
         }
-        let collected = Arc::new(self.collect_closed_once(req, &key.wanted)?);
-        retained.extend([(key, Arc::clone(&collected))]);
-        Ok(ActivePopulation(collected))
+        let wanted = &key.wanted;
+        if let ProjectRoot::Refused(msg) = &req.inputs.root_check {
+            return Err(FileRefusal::Project(ProjectRefusal::from(
+                msg.as_ref().to_owned(),
+            )));
+        }
+
+        let inv_inputs = self.owner.collect_inventory_inputs(req);
+        let mut entries = self.owner.probe_entries(req, &inv_inputs, wanted);
+        let kit = ProjectCollectServicePort::observer(self.owner);
+        let observe_start = kit.enter(CrossFilePoint::PopulationObserve.into());
+        let observed = ObservedBatch::from((self.observe, &mut entries)).0;
+        kit.leave(observe_start, &[]);
+
+        let numbers_start = kit.enter(CrossFilePoint::PopulationNumbers.into());
+        let mut writers = W::Tables::<'_, S>::from((
+            &self.owner.writers,
+            (&mut *self.store, FxHashMap::default()),
+        ));
+        ProjectTablesWriterServicePort::open(&mut writers, wanted);
+        kit.leave(
+            numbers_start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsOut.into(),
+                value: CountAmount::from(
+                    u64::try_from(req.inputs.inventory.len()).unwrap_or(u64::MAX),
+                ),
+            }],
+        );
+
+        let provider_start = kit.enter(CrossFilePoint::PopulationProvider.into());
+        let read_req = ProjectToRead {
+            root: req.inputs.root,
+            repository: Repository::from(req.inputs),
+            search_scope: req.inputs.scope,
+            given_inventory: req.inputs.given_inventory,
+            observed_entries: &observed,
+            manifests: &inv_inputs.manifests,
+            files: req.inputs.inventory,
+            notes: &inv_inputs.notes,
+            wanted,
+        };
+        let mut symbols = Symbols::default();
+        let mut rows = ProjectFileRows::default();
+        let answer_res = self
+            .owner
+            .language
+            .project(&read_req, &mut symbols, &mut rows);
+        // Drop cloned notes and manifests immediately after provider resolution finishes so
+        // they never coexist with writer draining and table packing.
+        let InventoryInputs {
+            notes: inv_notes,
+            manifests: inv_manifests,
+            extra_refused,
+        } = inv_inputs;
+        drop(inv_notes);
+        drop(inv_manifests);
+        let validated_project = self.owner.collect_validated(answer_res, &observed, rows);
+        kit.leave(provider_start, &[]);
+        let ValidatedProject { answer, collector } = match validated_project {
+            Ok(value) => value,
+            Err(reason) => {
+                writers.release(wanted);
+                return Err(FileRefusal::Project(reason));
+            }
+        };
+
+        let mut all_paths = req.inputs.inventory.to_vec();
+        all_paths.extend(answer.unlisted.iter().cloned());
+
+        let mut words = self.owner.dictionaries.layer(&FrozenDictionary::default());
+        let mut partials = Vec::new();
+        if let Err(err) =
+            writers.drain_into_writers(collector, &symbols, &all_paths, &mut words, &mut partials)
+        {
+            writers.release(wanted);
+            return Err(err);
+        }
+        drop(symbols);
+
+        let packed_tables = ProjectTablesWriterServicePort::pack_relations(writers, wanted)?;
+        let active = ActivePopulation(Arc::new(CollectedPopulation {
+            tables: packed_tables,
+            words: self.owner.dictionaries.freeze(words),
+            paths: all_paths,
+            partials,
+            refused: merge_refused(answer.refused, extra_refused),
+            consulted: answer.consulted,
+            observed: observed.as_ref().to_vec(),
+        }));
+        retained.extend([(key, Arc::clone(&active.0))]);
+        Ok(active)
     }
 }
 
@@ -686,6 +662,7 @@ impl<'a, K: Send + Sync + 'static> From<(&'a ClosedPopulations<K>, &ClosedPopula
         )
     }
 }
+
 impl<'a, K: Send + Sync + 'static> From<(&'a mut ClosedPopulations<K>, &ClosedPopulationKey)>
     for CacheEntry<'a, K>
 {
@@ -699,6 +676,7 @@ impl<'a, K: Send + Sync + 'static> From<(&'a mut ClosedPopulations<K>, &ClosedPo
         Self(cache.entries.last().map(|entry| &entry.population))
     }
 }
+
 impl<K: Send + Sync + 'static> Extend<(ClosedPopulationKey, Arc<CollectedPopulation<K>>)>
     for ClosedPopulations<K>
 {

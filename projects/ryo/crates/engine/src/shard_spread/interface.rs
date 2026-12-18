@@ -6,7 +6,7 @@ use crate::cross_file::types::{ShardCount, ShardOrdinal};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Runs a call's cross-file shard jobs either serially or across parallel workers.
-pub trait SpreadServicePort<S>: Send + Sync
+pub trait ShardSpreadServicePort<S>: Send + Sync
 where
     S: Tables,
 {

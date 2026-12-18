@@ -5,6 +5,9 @@ use super::service::ClausesService;
 use instrumentation::Instruments;
 
 /// Construct the configured clauses pass.
-pub fn new(instruments: impl Instruments) -> impl ClausesServicePort {
+pub fn new<I>(instruments: I) -> impl ClausesServicePort<Recorder = I>
+where
+    I: Instruments,
+{
     ClausesService::new(instruments)
 }

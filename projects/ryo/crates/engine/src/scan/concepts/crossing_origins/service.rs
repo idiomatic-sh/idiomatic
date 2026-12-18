@@ -8,6 +8,8 @@ use super::types::{
 };
 use crate::scan::constants::{NODE_COL_CHILD_BYTES, NODE_COL_ID_BYTES};
 use crate::scan::types::{CarriedBlock, CarriedInput, ScanPoint};
+use core::fmt::Debug;
+use core::marker::PhantomData;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
@@ -168,11 +170,9 @@ fn column_number_from_index(idx: Count) -> Option<ColumnNumber> {
 
 /// Register the shared crossing outputs of a split binding and coordinate carry batching.
 #[derive(Debug)]
-pub(super) struct CrossingOriginsService<I, State = ()> {
-    /// Measuring adapter supplied at construction, or borrowed owner policy.
+pub(super) struct CrossingOriginsService<I> {
+    /// Measuring adapter supplied at construction.
     instruments: I,
-    /// Idle `()` on root service, or borrowed store/write buffers on a table session.
-    state: State,
 }
 
 impl<I> CrossingOriginsService<I>
@@ -181,43 +181,48 @@ where
 {
     /// Bind the recorder when the scan service is built.
     pub(super) const fn new(instruments: I) -> Self {
-        Self {
-            instruments,
-            state: (),
-        }
+        Self { instruments }
     }
 }
 
-/// Borrowed store reader and write buffer for one crossing-table operation.
-pub(super) struct CrossingTablesState<'a, W, S> {
+/// Borrowed store reader and write buffer writer for one crossing-table session.
+pub(super) struct CrossingTablesWriter<'a, Owner, W, S> {
+    /// Phantom marker tying this tables writer to its owning policy type.
+    _owner: PhantomData<&'a Owner>,
     /// Store reader for materialized crossing tables.
     reader_store: &'a S,
     /// Write buffer for filtered crossing tables and releases.
     buffers: &'a mut W,
 }
 
-impl<'a, Policy, W, S> From<(&'a Policy, &'a S, &'a mut W)>
-    for CrossingOriginsService<&'a Policy, CrossingTablesState<'a, W, S>>
-{
-    fn from((policy, reader_store, buffers): (&'a Policy, &'a S, &'a mut W)) -> Self {
+impl<'a, Owner, W, S> CrossingTablesWriter<'a, Owner, W, S> {
+    /// Binds store reader and write buffers for one crossing-table session.
+    pub(super) fn with(reader_store: &'a S, buffers: &'a mut W) -> Self {
         Self {
-            instruments: policy,
-            state: CrossingTablesState {
-                reader_store,
-                buffers,
-            },
+            _owner: PhantomData,
+            reader_store,
+            buffers,
         }
     }
 }
 
-impl<Policy, W, S> CrossingTablesServicePort<S>
-    for CrossingOriginsService<&'_ Policy, CrossingTablesState<'_, W, S>>
+impl<'a, Owner, W, S> From<(&'a Owner, &'a S, &'a mut W)>
+    for CrossingTablesWriter<'a, Owner, W, S>
+{
+    fn from((_owner, reader_store, buffers): (&'a Owner, &'a S, &'a mut W)) -> Self {
+        Self::with(reader_store, buffers)
+    }
+}
+
+impl<I, W, S> CrossingTablesServicePort<S>
+    for CrossingTablesWriter<'_, CrossingOriginsService<I>, W, S>
 where
+    I: Instruments,
     S: Tables,
     W: WorkerWriteServicePort<Store = S>,
 {
     fn table_row_count(&self, table: &S::Table) -> RowCount {
-        let reader = self.state.reader_store.read(table);
+        let reader = self.reader_store.read(table);
         reader.rows()
     }
 
@@ -230,7 +235,7 @@ where
         limit: Position,
     ) -> Vec<Position> {
         let limit_raw = u32::from(limit);
-        let reader = self.state.reader_store.read(table);
+        let reader = self.reader_store.read(table);
         let mut out = Vec::new();
         for row_idx in 0_usize..usize::from(rows) {
             let Ok(row_u32) = u32::try_from(row_idx) else {
@@ -265,7 +270,7 @@ where
             });
         }
         let total = usize::from(total_rows);
-        let reader = self.state.reader_store.read(&table);
+        let reader = self.reader_store.read(&table);
         let mut matching = Vec::new();
         for row_idx in 0_usize..total {
             let Ok(row_u32) = u32::try_from(row_idx) else {
@@ -304,9 +309,8 @@ where
         let all_cols: Vec<ColumnNumber> = (0_usize..width)
             .filter_map(|idx| column_number_from_index(Count::from(idx)))
             .collect();
-        let prepared = self.state.buffers.prepare(shape);
+        let prepared = self.buffers.prepare(shape);
         let mut writer = self
-            .state
             .buffers
             .write(&prepared, RowCount::from(matching.len()));
         writer.gather(
@@ -326,7 +330,7 @@ where
     fn release_owned(&mut self, batch: CarryBatch<S::Table>) {
         for item in batch.staged {
             if item.ownership == CarryTableOwnership::Owned {
-                self.state.buffers.release(item.table);
+                self.buffers.release(item.table);
             }
         }
     }
@@ -457,7 +461,7 @@ where
     }
 
     type Tables<'a, W, S>
-        = CrossingOriginsService<&'a Self, CrossingTablesState<'a, W, S>>
+        = CrossingTablesWriter<'a, Self, W, S>
     where
         Self: 'a,
         W: WorkerWriteServicePort<Store = S> + 'a,

@@ -1,4 +1,5 @@
 //! engine's screening workload.
+use crate::corpus::ALL_IDENTIFIERS;
 use crate::workers::Workers;
 use crate::{fake_store::Store, graph, prepare, worker};
 use instrumentation::{Instruments, Off};
@@ -49,8 +50,7 @@ use ryo_engine::screen::types::{
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
-use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort as IdentifierTest;
-use ryo_language::connection::concepts::vocabulary::types::{SegmentSeparator, Spelling, WordForm};
+use ryo_language::connection::concepts::vocabulary::types::{SegmentSeparator, Spelling};
 use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::prepare::types::BoundSource;
 use ryo_operators::prepare::types::FrontierPlace;
@@ -154,23 +154,6 @@ const SCREEN_OFFERS: [RelationOffer; 2] = [
     offer(Relation::TokenLink, Numbering::Unnumbered),
 ];
 
-/// Identifier classifier accepting every non-empty word for word-clause screening.
-pub(crate) struct AllIdentifiers;
-impl IdentifierTest for AllIdentifiers {
-    fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
-        for (text, slot) in texts.iter().zip(out.iter_mut()) {
-            *slot = if <&str>::from(*text).is_empty() {
-                WordForm::NotIdentifier
-            } else {
-                WordForm::Identifier
-            };
-        }
-    }
-}
-
-/// Static identifier classifier reference for screen preparation.
-pub(crate) static ALL_IDENTIFIERS: AllIdentifiers = AllIdentifiers;
-
 /// Select the catalog-backed policy for every screening workload.
 pub(crate) fn build_exact_service<I>(
     kit: I,
@@ -186,7 +169,7 @@ pub(crate) fn build_screen_service<I, D>(
     dictionaries: D,
     kit: I,
     exact: impl ExactServicePort + Send + Sync,
-) -> impl ScreenServicePort
+) -> impl ScreenServicePort<Recorder = I>
 where
     D: Words<Instruments = I>,
     I: Instruments,
@@ -428,10 +411,15 @@ where
 {
     let dict_svc = worker::dictionaries(Off);
     let mut dict = dict_svc.layer(&FrozenDictionary::default());
-    let _absent = dict_svc.reserve(&mut dict, TextBytes::from(b"".as_slice()));
+    let absent = dict_svc.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let pat_star_dot = dict_svc.reserve(&mut dict, TextBytes::from(b"*.target".as_slice()));
     let pat_ends_dot = dict_svc.reserve(&mut dict, TextBytes::from(b".target".as_slice()));
     let frozen = dict_svc.freeze(dict);
+    if TextBytes::from(&frozen[absent]) != TextBytes::from(b"".as_slice()) {
+        return Err(ReplayError::new(
+            "reserved empty token spelling mismatched in frozen dictionary",
+        ));
+    }
     let clause_ctx = ClauseCollectionInput {
         plan,
         symbols: &frozen,

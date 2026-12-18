@@ -17,7 +17,10 @@ use crate::project_tables::types::WitnessAvailability;
 use crate::scan::concepts::evaluation::interface::{
     EvaluationServicePort, EvaluationSessionServicePort,
 };
+use crate::scan::concepts::rule_dispatch::interface::RuleDispatchServicePort;
 use crate::scan::concepts::rule_eval::types::LentFileLoan;
+use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
+use crate::scan::concepts::upfront_fill::interface::UpfrontFillServicePort;
 use crate::scan::errors::{FileRefusal, ScanError};
 use crate::scan::interface::{CarryWriterServicePort, CrossFileSinkServicePort};
 use crate::scan::service_test::fake_store::Store;
@@ -400,14 +403,20 @@ fn make_scan_file<'a>(enabled: &'a [EnabledRule], root: &'a RootPath) -> ScanFil
 }
 
 /// One append per delivery makes duplicates and rollback visible.
-struct Append;
-impl<B, X, Pr, O, F> From<(&Self, B, X, &[Pr], &O, LentFileLoan<'_, F>)> for Append
+struct Append<P, D, U> {
+    pass: P,
+    dispatch: D,
+    upfront: U,
+}
+struct AppendSession;
+impl<P, D, U, B, X, Pr, O, F> From<(&Append<P, D, U>, B, X, &[Pr], &O, LentFileLoan<'_, F>)>
+    for AppendSession
 where
     F: FactSource,
 {
     fn from(
         (_owner, _worker, _sink, _projects, _observe, lent): (
-            &Self,
+            &Append<P, D, U>,
             B,
             X,
             &[Pr],
@@ -421,23 +430,42 @@ where
         Self
     }
 }
-impl EvaluationServicePort<TestStore, Off> for Append {
+impl<P, D, U> EvaluationServicePort<TestStore, Off> for Append<P, D, U>
+where
+    P: ScreeningPassServicePort<Off>,
+    D: RuleDispatchServicePort<TestStore> + Send + Sync,
+    U: UpfrontFillServicePort + Send + Sync,
+{
+    type Pass = P;
+    type Dispatch = D;
+    type Upfront = U;
+    fn pass(&self) -> &P {
+        &self.pass
+    }
+    fn dispatch(&self) -> &D {
+        &self.dispatch
+    }
+    fn upfront(&self) -> &U {
+        &self.upfront
+    }
     fn instruments(&self) -> &Off {
         &Off
     }
-    type Session<'a, 's, 'f, L, X, Exec, P, O, F>
-        = Self
+    type Session<'a, 's, 'f, L, X, Exec, Pr, O, F>
+        = AppendSession
     where
+        'a: 'a,
         's: 'a,
         'f: 'a,
+        Self: 'a,
         L: LocateServicePort + 'a,
         X: CrossFileSinkServicePort<TestStore, Off> + 'a,
-        P: ProjectTablesServicePort<Off> + 'a,
+        Pr: ProjectTablesServicePort<Off> + 'a,
         O: FileProject + 'a,
         Exec: RunServicePort<TestStore> + 'a,
         F: FactSource + 'f;
 }
-impl EvaluationSessionServicePort<<TestStore as Tables>::Answers> for Append {
+impl EvaluationSessionServicePort<<TestStore as Tables>::Answers> for AppendSession {
     fn evaluate_file_body(
         self,
         file: &ScanFile<'_>,
@@ -459,8 +487,45 @@ impl EvaluationSessionServicePort<<TestStore as Tables>::Answers> for Append {
     }
 }
 fn make_test_lend_svc() -> impl FileLendServicePort<TestStore, Off> {
+    let trees = fake_store::trees(Off);
+    let hosts = crate::scan::concepts::file_relations::factory::new(
+        workers::dictionaries(Off),
+        fake_store::table(Off),
+        Off,
+    );
+    let inputs = crate::scan::concepts::file_inputs::factory::new(
+        hosts.clone(),
+        trees.lookup().clone(),
+        crate::demand::factory::new(Off),
+        Off,
+    );
+    let upfront = crate::scan::concepts::upfront_fill::factory::new(inputs.clone(), Off);
+    let pass = crate::scan::concepts::screening_pass::factory::new(
+        StubScreen,
+        test_symbols(Off),
+        crate::scan::concepts::word_projection::factory::new(workers::dictionaries(Off), Off),
+        upfront.clone(),
+        Off,
+    );
+    let eval_nodes = crate::scan::concepts::rule_eval::factory::new(
+        crate::answers::factory::new(Off),
+        crate::completeness::factory::new(Off),
+        crate::scan::service_test::graph::operators(Off),
+        inputs,
+        Off,
+    );
+    let dispatch = crate::scan::concepts::rule_dispatch::factory::new(
+        eval_nodes,
+        crate::scan::concepts::outcomes::factory::new(Off),
+        crate::scan::concepts::crossing_origins::factory::new(Off),
+        Off,
+    );
     super::factory::new(
-        Append,
+        Append {
+            pass,
+            dispatch,
+            upfront,
+        },
         crate::scan::concepts::fact_access::factory::new(Off),
         test_symbols(Off),
         Off,

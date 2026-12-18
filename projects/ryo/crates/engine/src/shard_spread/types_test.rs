@@ -1,6 +1,6 @@
 //! Unit tests for `CrossFileJobs` and `JobAnswers` ordering and appending.
 
-use super::interface::{DispatchServicePort as _, SpreadServicePort};
+use super::interface::{DispatchServicePort as _, ShardSpreadServicePort};
 use super::types::{CrossFileJobs, JobAnswers, TaggedAnswer};
 use crate::cross_file::types::{CrossFileAnswer, ShardCount, ShardOrdinal};
 use crate::scan::types::RuleAnswer;
@@ -62,7 +62,7 @@ fn cross_file_jobs_exposes_counts_and_dispatches_shards() {
 
 fn check_jobs<Policy>(policy: &Policy)
 where
-    Policy: SpreadServicePort<TestStore>,
+    Policy: ShardSpreadServicePort<TestStore>,
 {
     let runner = |ordinal: ShardOrdinal, width: ShardCount| {
         let mut answers = JobAnswers::<TestAnswers>::default();

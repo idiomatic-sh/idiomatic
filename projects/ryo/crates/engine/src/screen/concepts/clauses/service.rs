@@ -65,6 +65,17 @@ pub(super) struct ClausesSessionWriter<'a, P, F> {
     buffers: &'a mut ScreenScratch,
 }
 
+impl<'a, P, F> ClausesSessionWriter<'a, P, F> {
+    /// Binds owning instrumentation, open file view, and worker scratch buffers.
+    pub(super) fn with(owner: &'a P, file: &'a F, buffers: &'a mut ScreenScratch) -> Self {
+        Self {
+            owner,
+            file,
+            buffers,
+        }
+    }
+}
+
 impl<I> Debug for ClausesService<I> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ClausesService))
@@ -100,11 +111,7 @@ where
 
 impl<'a, P, F> From<(&'a P, &'a F, &'a mut ScreenScratch)> for ClausesSessionWriter<'a, P, F> {
     fn from((owner, file, buffers): (&'a P, &'a F, &'a mut ScreenScratch)) -> Self {
-        Self {
-            owner,
-            file,
-            buffers,
-        }
+        Self::with(owner, file, buffers)
     }
 }
 impl<I, F: ScreenFileServicePort> ClausesSessionServicePort

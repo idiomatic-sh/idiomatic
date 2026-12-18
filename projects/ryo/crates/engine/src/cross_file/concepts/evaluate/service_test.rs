@@ -2,6 +2,7 @@
 //! early last-reader table release).
 use super::interface::EvaluateServicePort;
 use super::interface::{PublishServicePort as _, ShardServicePort as _};
+use super::service::EvaluateService;
 use super::types::{EvaluationServices, MemoAdmissionGate, PublishRequest};
 use crate::answers::interface::AnswersServicePort;
 use crate::answers::types::RowKeeping;
@@ -28,6 +29,7 @@ use crate::cross_file::concepts::readiness::types::LocateCache;
 use crate::cross_file::concepts::repeats::interface::RepeatsServicePort;
 use crate::cross_file::concepts::repeats::types::{EvaluatedMemo, NodeReuseMemo};
 use crate::cross_file::concepts::{framing, joined, last_reader, readiness, repeats};
+use crate::cross_file::constants::MSG_MISSING_FRONTIER;
 use crate::cross_file::errors::CrossFileError;
 use crate::cross_file::types::OwnedCutFrontier;
 use crate::cross_file::types::ProjectPopulationSlot;
@@ -40,14 +42,15 @@ use crate::rule_budget::interface::RuleBudgetServicePort;
 use crate::rule_budget::types::BudgetCheck;
 use crate::scan::types::{BindingLayout, BindingPlace, FileBytes, RuleAnswer, ScanBinding};
 use crate::scan::types::{CarriedBlock, CarriedInput};
+use crate::shard_spread::types::JobAnswers;
 use crate::source_read::interface::SourceReadServicePort;
 use crate::source_read::types::ProjectSource;
-use crate::spread::types::JobAnswers;
 use core::sync::atomic::Ordering;
+use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::types::{AntijoinArguments, OperatorCall, ProjectArguments};
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::interface::PrepareServicePort as _;
-use ryo_operators::prepare::types::{ColumnSet, LogicalProgram, SubjectScope};
+use ryo_operators::prepare::types::{ColumnSet, LogicalProgram, PreparedProgram, SubjectScope};
 use ryo_operators::steps::types::{RelationInput, StepNumber};
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
@@ -87,6 +90,7 @@ use ryo_operators::steps::types::PlanNodeId;
 use ryo_programs::bind::types::BoundEmit;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -96,6 +100,7 @@ use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::trees::interface::TreesServicePort as _;
+use std::collections::HashMap;
 use std::iter::Empty;
 use std::path::Path;
 use std::sync::atomic::AtomicUsize;
@@ -744,7 +749,7 @@ fn measurement_windows_close_cleanly_on_error_refusals() {
     let stores = Arc::new(Store::default());
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let recorder = EvalWindowRecorder::default();
-    let svc = super::service::EvaluateService::new(
+    let svc = EvaluateService::new(
         recorded_services(Arc::clone(&stores), &recorder),
         CompletenessParts {
             runner: crate::scan::service_test::worker,
@@ -767,13 +772,8 @@ fn measurement_windows_close_cleanly_on_error_refusals() {
 }
 
 fn build_error_antijoin_fixture(
-    dict: &mut ryo_symbols::intern::types::Dictionary,
-) -> (
-    Shape,
-    PlanNodeId,
-    ryo_operators::prepare::types::PreparedProgram,
-    BoundEmit,
-) {
+    dict: &mut Dictionary,
+) -> (Shape, PlanNodeId, PreparedProgram, BoundEmit) {
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("file".to_owned()),
@@ -884,7 +884,13 @@ fn check_window_balance_on_errors<E>(
     let obs = StubObs(ProjectSearchScope::default());
     let publish_res = E::Publish::from((service, (&mut buffers, &obs, &mut locate_cache)))
         .publish_emit_answer(&mut req, &mut memo);
-    assert!(publish_res.is_err(), "reversed span must fail publish");
+    let Err(FileRefusal::Answer(msg)) = publish_res else {
+        panic!("reversed span must fail publish, got {publish_res:?}");
+    };
+    assert!(
+        !msg.as_ref().is_empty(),
+        "reversed span refusal message must be non-empty"
+    );
     assert_eq!(recorder.balance("cross_file.evaluate.publish"), (1, 1));
     assert_eq!(recorder.balance("cross_file.locate"), (1, 1));
 
@@ -899,9 +905,9 @@ fn check_window_balance_on_errors<E>(
     );
 }
 
-fn build_single_rule_programs(plan: ryo_operators::prepare::types::PreparedProgram) -> Programs {
+fn build_single_rule_programs(plan: PreparedProgram) -> Programs {
     let ord = RuleOrdinal::from(0_u32);
-    let mut indices = std::collections::HashMap::new();
+    let mut indices = HashMap::new();
     let _prev = indices.insert(ord, Count::from(0_usize));
     let catalog = Plan {
         relations: Vec::new(),
@@ -961,12 +967,7 @@ fn make_missing_split_cut(shape: Shape) -> RuleCut {
 fn check_ready_window_balance_on_errors<E>(
     service: &E,
     buffers: E::Worker,
-    fixture: (
-        ryo_symbols::intern::types::Dictionary,
-        Shape,
-        PlanNodeId,
-        ryo_operators::prepare::types::PreparedProgram,
-    ),
+    fixture: (Dictionary, Shape, PlanNodeId, PreparedProgram),
     obs: &StubObs,
     locate: E::Locate,
     recorder: &EvalWindowRecorder,
@@ -1043,7 +1044,10 @@ fn check_ready_window_balance_on_errors<E>(
     };
     let frame_err = E::Ready::from((service, (&ready_missing, &retention, &mut scratch)))
         .evaluate_ready_entry(&mut memos);
-    assert!(frame_err.is_err(), "missing split frontier must refuse");
+    let Err(FileRefusal::Project(missing_msg)) = frame_err else {
+        panic!("missing split frontier must refuse with Project refusal, got {frame_err:?}");
+    };
+    assert_eq!(missing_msg.as_ref(), MSG_MISSING_FRONTIER);
     assert_eq!(recorder.balance("cross_file.evaluate.program"), (1, 1));
 
     let cut_uncut = RuleCut::ProjectOnly;
@@ -1065,10 +1069,10 @@ fn check_ready_window_balance_on_errors<E>(
     let frame_restrict_err =
         E::Ready::from((service, (&ready_uncertain, &retention, &mut scratch)))
             .evaluate_ready_entry(&mut memos);
-    assert!(
-        frame_restrict_err.is_err(),
-        "missing base input during restrict_uncertain must refuse"
-    );
+    assert!(matches!(
+        frame_restrict_err,
+        Err(FileRefusal::Operator(OperatorFault::MissingInput))
+    ));
     assert_eq!(recorder.balance("cross_file.evaluate.setup"), (1, 1));
     assert_eq!(recorder.balance("cross_file.evaluate.frame"), (1, 1));
     assert_eq!(recorder.balance("cross_file.evaluate.program"), (2, 2));

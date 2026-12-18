@@ -141,7 +141,7 @@ fn cross_file_repeat_memo_and_closed_population_hit_allocate_fewer_blocks_than_u
     let port = DemoLanguagePort::healthy();
     let svc = project_fixture::cross_file_service(
         port.clone(),
-        ryo_engine::spread::factory::new::<Store>(Off),
+        ryo_engine::shard_spread::factory::new::<Store>(Off),
         ryo_engine::rule_budget::factory::new(Off),
         Off,
     );
@@ -456,7 +456,7 @@ fn cross_file_carried_population_allocations_do_not_scale_with_row_count_across_
     let programs = build_split_select_programs();
     let svc = project_fixture::cross_file_service(
         DemoLanguagePort::healthy(),
-        ryo_engine::spread::factory::new::<Store>(Off),
+        ryo_engine::shard_spread::factory::new::<Store>(Off),
         ryo_engine::rule_budget::factory::new(Off),
         Off,
     );
@@ -554,7 +554,7 @@ fn measure_project_relation_hit_blocks(
             rows_per_file: row_count,
             ..DemoLanguagePort::healthy()
         },
-        ryo_engine::spread::factory::new::<Store>(Off),
+        ryo_engine::shard_spread::factory::new::<Store>(Off),
         ryo_engine::rule_budget::factory::new(Off),
         Off,
     );

@@ -1,4 +1,5 @@
 //! Public answer word dictionary, row-keeping policy, emit descriptor, placement, and absent-word types.
+use super::constants::CHUNK_WIDTH;
 use crate::screen::types::LocatedNodes;
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::SourcePath;
@@ -12,12 +13,41 @@ use ryo_tree::locate::types::{Line, LineColumn};
 use ryo_tree::tree_read::types::FileColumns;
 use std::sync::Arc;
 
-/// Radix shift per tree level (`2^5 = 32` slots per node).
-pub(super) const CHUNK_BITS: u32 = 5_u32;
-/// Fixed branching factor (`32`) for persistent prefix-sharing word storage.
-pub(super) const CHUNK_WIDTH: usize = 1_usize << CHUNK_BITS;
-/// Index mask (`31`) within one chunk or branch level.
-pub(super) const CHUNK_MASK: usize = CHUNK_WIDTH - 1_usize;
+/// Entry count or leading occupied slot length inside a radix-32 text chunk node.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) struct ChunkLen(usize);
+
+impl From<usize> for ChunkLen {
+    #[inline]
+    fn from(raw: usize) -> Self {
+        Self(raw)
+    }
+}
+
+impl From<ChunkLen> for usize {
+    #[inline]
+    fn from(value: ChunkLen) -> Self {
+        value.0
+    }
+}
+
+/// Bit shift of one radix-32 tree level.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) struct ChunkShift(u32);
+
+impl From<u32> for ChunkShift {
+    #[inline]
+    fn from(raw: u32) -> Self {
+        Self(raw)
+    }
+}
+
+impl From<ChunkShift> for u32 {
+    #[inline]
+    fn from(value: ChunkShift) -> Self {
+        value.0
+    }
+}
 
 /// Owned UTF-8 text of one decoded answer word.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -79,7 +109,7 @@ impl From<PathOrdinal> for u32 {
 #[derive(Clone, Debug)]
 pub(super) struct ChunkLeaf {
     /// Number of populated leading entries (`1..=32`).
-    pub(super) len: usize,
+    pub(super) len: ChunkLen,
     /// Fixed-width slot array (`None` beyond `len`).
     pub(super) items: [Option<StoredText>; CHUNK_WIDTH],
 }
@@ -88,7 +118,7 @@ pub(super) struct ChunkLeaf {
 #[derive(Clone, Debug)]
 pub(super) struct ChunkBranch {
     /// Number of populated leading children (`1..=32`).
-    pub(super) len: usize,
+    pub(super) len: ChunkLen,
     /// Child subtree slots (`None` beyond `len`).
     pub(super) children: [Option<ChunkChild>; CHUNK_WIDTH],
 }
@@ -106,9 +136,9 @@ pub(super) enum ChunkChild {
 #[derive(Clone, Debug, Default)]
 pub(super) struct PersistentTextChunks {
     /// Total number of stored entries.
-    pub(super) len: usize,
+    pub(super) len: ChunkLen,
     /// Bit shift of the root level (`0` when `len <= 32`, `+5` per additional level).
-    pub(super) shift: u32,
+    pub(super) shift: ChunkShift,
     /// Root node (`None` when `len == 0`).
     pub(super) root: Option<ChunkChild>,
 }
@@ -137,13 +167,6 @@ pub struct AnswerWordsIndex {
     pub(super) symbol_ids: FxHashMap<StoredText, TextId>,
     /// Reverse lookup from path text to compact origin ordinal.
     pub(super) path_ids: FxHashMap<StoredText, PathOrdinal>,
-}
-
-impl From<&AnswerWordsIndex> for AnswerWords {
-    #[inline]
-    fn from(index: &AnswerWordsIndex) -> Self {
-        index.words.clone()
-    }
 }
 
 impl AsRef<AnswerWords> for AnswerWordsIndex {

@@ -578,7 +578,7 @@ fn check(policy: &impl CompletenessServicePort) {
 pub(crate) fn classified(policy: impl Classifier) -> impl CompletenessServicePort {
     Selected(policy)
 }
-struct Selected<P>(P);
+pub(super) struct Selected<P>(P);
 impl<P: Classifier> Classifier for Selected<P> {
     fn sensitivity_of(&self, name: OperatorName) -> AbsenceSensitivity {
         self.0.sensitivity_of(name)

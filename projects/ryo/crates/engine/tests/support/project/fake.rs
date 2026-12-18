@@ -20,7 +20,7 @@ use ryo_engine::scan::interface::{
 };
 use ryo_engine::scan::types::ScanFile;
 use ryo_engine::scan::types::{FileAnswers, ScanResult};
-use ryo_engine::spread::interface::SpreadServicePort as CrossFileSpread;
+use ryo_engine::shard_spread::interface::ShardSpreadServicePort as CrossFileSpread;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;

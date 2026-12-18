@@ -3,8 +3,8 @@ use crate::{corpus, fake_store::Store, prepare, worker};
 use instrumentation::Off;
 use ryo_engine::answers::interface::{AnswersServicePort, AnswersSessionServicePort as _};
 use ryo_engine::answers::types::{
-    AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerPlaces, AnswerWord, AnswerWordsIndex,
-    NodeOrigin, PublishAnswers, RowKeeping,
+    AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerPlaces, AnswerText, AnswerWord,
+    AnswerWordsIndex, NodeOrigin, PublishAnswers, RowKeeping,
 };
 use ryo_language::author::types::SourcePath;
 use ryo_operators::operator_catalog::types::{OperatorCall, ProjectArguments};
@@ -136,12 +136,27 @@ impl<A: AnswersServicePort + 'static, R: RunServicePort<Store> + 'static>
         worker.seed(node, table);
         let mut words = AnswerWordsIndex::default();
         // Reserve unrelated spellings so publication must translate both source identifiers.
-        let _prior_path = service
+        let prior_path = service
             .intern_path(&mut words, SourcePath::from("before"))
             .map_err(|error| ReplayError::new(format!("path: {error:?}")))?;
-        let _prior_symbol = service
+        let prior_symbol = service
             .intern_symbol(&mut words, TextBytes::from(&b"before"[..]))
             .map_err(|error| ReplayError::new(format!("symbol: {error:?}")))?;
+        let prior_read = service.read(words.as_ref());
+        let expected_before = AnswerWord::Known(AnswerText::from("before".to_owned()));
+        if service.path(
+            &prior_read,
+            CellWord::from(u64::from(u32::from(prior_path))),
+        ) != expected_before
+            || service.text(
+                &prior_read,
+                CellWord::from(u64::from(u32::from(prior_symbol))),
+            ) != expected_before
+        {
+            return Err(ReplayError::new(
+                "reserved prior path/symbol failed round-trip lookup",
+            ));
+        }
         let bound = BoundEmit {
             node,
             subject: ColumnNumber::from(0_u32),

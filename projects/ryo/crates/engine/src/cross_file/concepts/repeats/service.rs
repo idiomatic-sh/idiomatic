@@ -116,6 +116,13 @@ pub(super) struct RepeatsReader<'a, P, W> {
     worker: &'a W,
 }
 
+impl<'a, P, W> RepeatsReader<'a, P, W> {
+    /// Binds an owning repeats policy and worker frame for evaluation memo lookups.
+    pub(super) const fn with(owner: &'a P, worker: &'a W) -> Self {
+        Self { owner, worker }
+    }
+}
+
 /// Computes the cell charge for one stored table: `rows.saturating_mul(width.max(1))`,
 /// ensuring zero-width or file-only tables still charge at least one cell per row.
 #[must_use = "Sum cell_charge across all input populations and project tables."]
@@ -224,7 +231,7 @@ where
 
 impl<'a, P, W> From<(&'a P, &'a W)> for RepeatsReader<'a, P, W> {
     fn from((owner, worker): (&'a P, &'a W)) -> Self {
-        Self { owner, worker }
+        Self::with(owner, worker)
     }
 }
 impl<Cat, I, S, W> RepeatMemoServicePort<S> for RepeatsReader<'_, RepeatsService<Cat, I>, W>
@@ -307,7 +314,8 @@ where
         for entry in bucket {
             if entry.inputs.len() != inputs.len()
                 || entry.project.len() != project.len()
-                || self.hosted_tables_match(&entry.hosted, hosted) != PopulationEquality::Same
+                || RepeatMemoServicePort::hosted_tables_match(self, &entry.hosted, hosted)
+                    != PopulationEquality::Same
             {
                 continue;
             }
@@ -363,7 +371,8 @@ where
         bucket
             .iter()
             .find(|entry| {
-                self.hosted_tables_match(&entry.hosted, expected_hosted) == PopulationEquality::Same
+                RepeatMemoServicePort::hosted_tables_match(self, &entry.hosted, expected_hosted)
+                    == PopulationEquality::Same
             })
             .map(|entry| entry.table.clone())
             .ok_or(MemoMiss::DifferentInputs)
@@ -411,7 +420,7 @@ where
             };
             let bucket = memo.rows.entry(key).or_default();
             if bucket.iter().any(|existing| {
-                self.hosted_tables_match(&existing.hosted, &stored_hosted)
+                RepeatMemoServicePort::hosted_tables_match(self, &existing.hosted, &stored_hosted)
                     == PopulationEquality::Same
             }) {
                 continue;

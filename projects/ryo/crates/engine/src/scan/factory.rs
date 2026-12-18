@@ -1,5 +1,5 @@
 //! Construct the selected scan service.
-use super::service::{ScanPolicies, ScanService};
+use super::service::ScanService;
 use crate::demand::interface::DemandServicePort;
 use crate::file_lend::interface::FileLendServicePort;
 use crate::file_visit::interface::FileVisitServicePort;
@@ -26,5 +26,5 @@ where
     Visit: FileVisitServicePort<E::Stores, Locate = E::Locate>,
     Lend: FileLendServicePort<<E::Stores as StoreFactory>::Store, E::Instruments>,
 {
-    ScanService::<ScanPolicies<E, _, _, _>, _>::new(demand, visit, lend, family, instruments)
+    ScanService::new(demand, visit, lend, family, instruments)
 }

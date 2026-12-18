@@ -41,7 +41,8 @@ use ryo_relations::description::types::RelationName;
 use ryo_relations::row_writer::types::Missing;
 use ryo_relations::terms::types::{ReasonName, UnknownName, UnknownReason};
 use ryo_symbols::intern::interface::InternServicePort;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextId};
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextId, TextLookup};
 use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
@@ -566,7 +567,7 @@ fn build_mixed_frontier_handover(b0: BindingPlace, req0: RequestPlace) -> Handov
         );
     }
     assert_eq!(
-        usize::from(handover.record_count()),
+        handover.records.len(),
         0_usize,
         "partial-free Empty frontier must not allocate a FileHandoverRecord"
     );
@@ -760,7 +761,7 @@ where
     service
         .file(&mut worker)
         .frontier(first, binding, request, CutFrontier::SyntaxRejected);
-    assert_eq!(worker.record_count(), Count::from(1_usize));
+    assert_eq!(Count::from(worker.records.len()), Count::from(1_usize));
     assert_eq!(worker.finalized, FinalizeState::Open);
     service.finalize_handover(&mut worker);
     assert_eq!(worker.finalized, FinalizeState::Finalized);
@@ -771,7 +772,7 @@ where
         request,
         CutFrontier::SyntaxRejected,
     );
-    assert_eq!(worker.record_count(), Count::from(1_usize));
+    assert_eq!(Count::from(worker.records.len()), Count::from(1_usize));
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let joined = join(service, &mut store)
         .join_handovers(Handovers(vec![worker]), SeedPrefix::Empty)
@@ -835,4 +836,141 @@ where
         dictionaries,
         crate::cross_file::concepts::packing::factory::new(Off),
     )
+}
+
+#[test]
+fn handover_keeps_nothing_of_a_silent_file() {
+    let prefix = FrozenDictionary::default();
+    let mut worker = handover(
+        &prefix,
+        AbsentWord::Missing,
+        &[],
+        &crate::cross_file::service_test::dictionaries(Off),
+    );
+    {
+        let carry_svc = transfer(crate::cross_file::service_test::dictionaries(Off));
+        let _silent = carry_svc.file(&mut worker);
+    }
+    assert_eq!(Count::from(worker.records.len()), Count::from(0_usize));
+    assert_eq!(worker.paths.len(), 0_usize);
+    assert_eq!(u64::from(TextCount::from(&worker.words)), 0_u64);
+}
+
+#[test]
+fn transfer_vocabulary_reserves_distinct_ids_for_equal_spellings_across_languages() {
+    let dict_service = crate::cross_file::service_test::dictionaries(Off);
+    let mut dict = dict_service.layer(&FrozenDictionary::default());
+    let _ordinary = dict_service.intern(&mut dict, TextBytes::from(&b"ambiguous"[..]));
+    let frozen = dict_service.freeze(dict);
+
+    let r0 = UnknownName {
+        reason: UnknownReason::from(1_u8),
+        text: ReasonName::from("ambiguous"),
+    };
+    let vocabs = [
+        TransferVocabulary {
+            language: LanguageNumber::from(0_u32),
+            reasons: std::slice::from_ref(&r0),
+        },
+        TransferVocabulary {
+            language: LanguageNumber::from(1_u32),
+            reasons: std::slice::from_ref(&r0),
+        },
+    ];
+    let worker = handover(
+        &frozen,
+        AbsentWord::Missing,
+        &vocabs,
+        &crate::cross_file::service_test::dictionaries(Off),
+    );
+    let lang0 = &worker.reserved_reasons[&LanguageNumber::from(0_u32)];
+    let lang1 = &worker.reserved_reasons[&LanguageNumber::from(1_u32)];
+    assert_ne!(lang0[0], lang1[0]);
+    assert_eq!(
+        dict_service.find(&worker.words, TextBytes::from(&b"ambiguous"[..])),
+        TextLookup::Found(TextId::from(0_u32))
+    );
+}
+
+#[test]
+fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error() {
+    let factory = Store::default();
+    let mut buf =
+        crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
+    let base_dict_service = crate::cross_file::service_test::dictionaries(Off);
+    let mut base_dict = base_dict_service.layer(&FrozenDictionary::default());
+    let absent_id = base_dict_service.reserve(&mut base_dict, TextBytes::from(&b""[..]));
+    let frozen = base_dict_service.freeze(base_dict);
+    let reason = UnknownName {
+        reason: UnknownReason::from(1_u8),
+        text: ReasonName::from("unresolved"),
+    };
+    let vocabs = [TransferVocabulary {
+        language: LanguageNumber::from(0_u32),
+        reasons: std::slice::from_ref(&reason),
+    }];
+    let shape = carry_shape();
+    let prep = buf.writes().prepare(&shape);
+    let mut wr = buf.writes().write(&prep, RowCount::from(1_usize));
+    wr.row(&[CellWord::from(0_u64), CellWord::from(0_u64)]);
+    let table = wr.finish();
+    let paths = [SourcePath::from("only.txt")];
+    let retained = [ColumnNumber::from(0_u32), ColumnNumber::from(1_u32)];
+    let dict = crate::cross_file::service_test::dictionaries(Off).layer(&frozen);
+
+    // Reserved-reason length mismatch is rejected instead of silently truncated.
+    let mut h_mismatch = handover(
+        &frozen,
+        AbsentWord::Known(absent_id),
+        &vocabs,
+        &crate::cross_file::service_test::dictionaries(Off),
+    );
+    let bad_source = CarrySource {
+        paths: &paths,
+        symbols: &dict,
+        reserved: &[],
+        absent: AbsentWord::Known(absent_id),
+        language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+    };
+    let carry_svc = transfer(crate::cross_file::service_test::dictionaries(Off));
+    let res = writer(&mut carry_svc.file(&mut h_mismatch), buf.writes()).carry(
+        bad_source,
+        FileId::from(0_u32),
+        [CarryTable {
+            block: CarriedBlock::from(0_u32),
+            table: &table,
+            retained: &retained,
+        }],
+    );
+    assert!(matches!(res, Err(TableError::UnboundWord { .. })));
+
+    // Calling file() after finalize refuses carry and commits nothing on drop.
+    let mut h_final = handover(
+        &frozen,
+        AbsentWord::Known(absent_id),
+        &[],
+        &crate::cross_file::service_test::dictionaries(Off),
+    );
+    carry_svc.finalize_handover(&mut h_final);
+    let ok_source = CarrySource {
+        paths: &paths,
+        symbols: &dict,
+        reserved: &[],
+        absent: AbsentWord::Known(absent_id),
+        language: FileLanguage::Unclaimed,
+    };
+    {
+        let mut sink = carry_svc.file(&mut h_final);
+        let err = writer(&mut sink, buf.writes()).carry(
+            ok_source,
+            FileId::from(0_u32),
+            [CarryTable {
+                block: CarriedBlock::from(0_u32),
+                table: &table,
+                retained: &retained,
+            }],
+        );
+        assert!(matches!(err, Err(TableError::UnboundFile { .. })));
+    }
+    assert_eq!(Count::from(h_final.records.len()), Count::from(0_usize));
 }

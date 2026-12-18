@@ -18,5 +18,5 @@ mod rule_budget;
 mod scan;
 #[path = "screen/contracts_suite.rs"]
 mod screen;
-#[path = "spread/contracts_suite.rs"]
-mod spread;
+#[path = "shard_spread/contracts_suite.rs"]
+mod shard_spread;

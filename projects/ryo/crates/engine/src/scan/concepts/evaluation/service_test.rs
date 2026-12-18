@@ -1,6 +1,6 @@
 //! Unit tests for `EvaluationService`, layout population, carry flushing, and lazy-fill refusal propagation.
 use super::interface::{EvaluationServicePort, EvaluationSessionServicePort};
-use super::service::EvaluationService;
+use super::service;
 use crate::answers::types::{AbsentWord, AnswerPlace, RowKeeping};
 use crate::file_visit::interface::{
     FilePreparationServicePort as _, FileVisitServicePort, LanguageGroupsServicePort as _,
@@ -31,14 +31,15 @@ use crate::scan::concepts::rule_dispatch::interface::{
     RuleDispatchServicePort, RuleTurnServicePort,
 };
 use crate::scan::concepts::rule_dispatch::types::{RuleDispatchState, RuleLoopContext};
+use crate::scan::concepts::rule_eval::interface::RuleEvalServicePort;
 use crate::scan::concepts::rule_eval::types::{LentFile, LentFileLoan};
 use crate::scan::concepts::screening_pass::interface::{
     ScreenedFileServicePort as _, ScreeningPassServicePort,
 };
 use crate::scan::concepts::screening_pass::types::{FileLend, LentWalk, ScreenedFile};
 use crate::scan::concepts::{
-    catalog_snapshot, crossing_origins, file_inputs, file_relations, screening_pass, upfront_fill,
-    word_projection,
+    catalog_snapshot, crossing_origins, file_inputs, file_relations, rule_eval, screening_pass,
+    upfront_fill, word_projection,
 };
 use crate::scan::errors::{FileRefusal, ProjectRefusal, ScanError};
 use crate::scan::service_test;
@@ -47,8 +48,8 @@ use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{
     BindingLayout, BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers,
     FileBytes, FileLanguage, FileRead, JobRules, LanguageWalkSnapshot, ManifestRole, OpenCounters,
-    ProjectNotes, RequestPlace, RuleAnswer, RuleOutcome, ScanBinding, ScanCounters, ScanFile,
-    ScanInputs, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
+    ProjectNotes, RequestPlace, RuleAnswer, RuleOutcome, ScanBinding, ScanFile, ScanInputs,
+    ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
 };
 use crate::screen::interface::{
     ScreenCleanupServicePort, ScreenFileServicePort, ScreenPreparationServicePort,
@@ -79,7 +80,6 @@ use ryo_language::connection::types::{
 use ryo_language::{Demand, RenderOutcome, RenderRequest};
 use ryo_operators::prepare::types::{HostedNumber, PreparedProgram, RuleOrdinal};
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::run::types::RunCounts;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_plan::lower::types::{BindingNumber, BindingSlice, StepNodes};
@@ -745,34 +745,35 @@ fn assert_project_table_error_resets_word_state<Eval>(
     assert_eq!(fresh_word, stale_word);
 }
 
-struct StubCarryDispatch<O> {
+struct StubCarryDispatch<O, E> {
     origins: O,
+    eval: E,
     groups: [GroupKey; 2],
     shape: Shape,
 }
 
-struct StubCarryTurn<'a, 'data, 'state, 'scan, O, Exec: RunServicePort<TestStore>> {
-    dispatch: &'a StubCarryDispatch<O>,
+struct StubCarryTurn<'a, 'data, 'state, 'scan, O, E, Exec: RunServicePort<TestStore>> {
+    dispatch: &'a StubCarryDispatch<O, E>,
     loop_ctx: &'a RuleLoopContext<'data, TestStore>,
     state: &'a mut RuleDispatchState<'state, 'scan, TestStore, Exec>,
 }
 
-impl<O: CrossingOriginsServicePort + Send + Sync> RuleDispatchServicePort<TestStore>
-    for StubCarryDispatch<O>
+impl<
+    O: CrossingOriginsServicePort + Send + Sync,
+    E: RuleEvalServicePort<TestStore, Off> + Send + Sync,
+> RuleDispatchServicePort<TestStore> for StubCarryDispatch<O, E>
 {
+    type Kit = Off;
+    type Eval = E;
     type Origins = O;
+    fn eval(&self) -> &E {
+        &self.eval
+    }
     fn origins(&self) -> &O {
         &self.origins
     }
-    fn verdict(&self, verdicts: &[Verdict], index: Count) -> Verdict {
-        verdicts
-            .get(usize::from(index))
-            .copied()
-            .unwrap_or(Verdict::Run)
-    }
-    fn record_run_counts(&self, _counts: RunCounts, _counters: &mut ScanCounters) {}
     type Turn<'a, 'data, 'f, 'state, 'scan, F, Loc, Exec>
-        = StubCarryTurn<'a, 'data, 'state, 'scan, O, Exec>
+        = StubCarryTurn<'a, 'data, 'state, 'scan, O, E, Exec>
     where
         Self: 'a,
         'data: 'a,
@@ -785,21 +786,21 @@ impl<O: CrossingOriginsServicePort + Send + Sync> RuleDispatchServicePort<TestSt
         Exec: RunServicePort<TestStore> + 'state;
 }
 
-impl<'a, 'data, 'f, 'state, 'scan, O, F, Loc, Exec>
+impl<'a, 'data, 'f, 'state, 'scan, O, E, F, Loc, Exec>
     From<(
-        &'a StubCarryDispatch<O>,
+        &'a StubCarryDispatch<O, E>,
         &'a RuleLoopContext<'data, TestStore>,
         &'a mut LentFileLoan<'f, F>,
         &'a mut RuleDispatchState<'state, 'scan, TestStore, Exec>,
         &'a mut Loc,
-    )> for StubCarryTurn<'a, 'data, 'state, 'scan, O, Exec>
+    )> for StubCarryTurn<'a, 'data, 'state, 'scan, O, E, Exec>
 where
     F: FactAccess,
     Exec: RunServicePort<TestStore>,
 {
     fn from(
         (dispatch, loop_ctx, _lent, state, _locate): (
-            &'a StubCarryDispatch<O>,
+            &'a StubCarryDispatch<O, E>,
             &'a RuleLoopContext<'data, TestStore>,
             &'a mut LentFileLoan<'f, F>,
             &'a mut RuleDispatchState<'state, 'scan, TestStore, Exec>,
@@ -814,8 +815,8 @@ where
     }
 }
 
-impl<O: CrossingOriginsServicePort, Exec: RunServicePort<TestStore>> RuleTurnServicePort
-    for StubCarryTurn<'_, '_, '_, '_, O, Exec>
+impl<O: CrossingOriginsServicePort, E, Exec: RunServicePort<TestStore>> RuleTurnServicePort
+    for StubCarryTurn<'_, '_, '_, '_, O, E, Exec>
 {
     fn evaluate_enabled_rule(self, rule_idx: Count, enabled: &EnabledRule) {
         let ordinal = usize::from(rule_idx);
@@ -866,6 +867,35 @@ impl<O: CrossingOriginsServicePort, Exec: RunServicePort<TestStore>> RuleTurnSer
             });
         }
     }
+}
+
+fn carry_failure_evaluation_svc(
+    groups: [GroupKey; 2],
+    shape: Shape,
+) -> impl EvaluationServicePort<Store, Off> {
+    super::factory::new(
+        screening_pass::factory::new(
+            EmptyScreen,
+            service_test::symbols(Off),
+            word_projection::factory::new(service_test::dictionaries(Off), Off),
+            upfront_fill::factory::new(words(), Off),
+            Off,
+        ),
+        StubCarryDispatch {
+            origins: crossing_origins::factory::new(Off),
+            eval: rule_eval::factory::new(
+                crate::answers::factory::new(Off),
+                crate::completeness::factory::new(Off),
+                service_test::graph::operators(Off),
+                words(),
+                Off,
+            ),
+            groups,
+            shape,
+        },
+        upfront_fill::factory::new(words(), Off),
+        Off,
+    )
 }
 
 #[test]
@@ -926,22 +956,7 @@ fn carry_failure_is_isolated_across_groups_via_evaluate_file_body() {
         name: ColumnName::from("n".to_owned()),
         kind: CellKind::Number,
     }]);
-    let eval_svc = super::factory::new(
-        screening_pass::factory::new(
-            EmptyScreen,
-            service_test::symbols(Off),
-            word_projection::factory::new(service_test::dictionaries(Off), Off),
-            upfront_fill::factory::new(words(), Off),
-            Off,
-        ),
-        StubCarryDispatch {
-            origins: crossing_origins::factory::new(Off),
-            groups: [key0, key1],
-            shape,
-        },
-        upfront_fill::factory::new(words(), Off),
-        Off,
-    );
+    let eval_svc = carry_failure_evaluation_svc([key0, key1], shape);
     let mut sink = RecordingSink {
         carry_failure: Some(TableError::NoSuchColumn {
             name: ColumnName::from("missing".to_owned()),
@@ -1134,7 +1149,7 @@ fn scoped_lazy_fill_failure_preserves_unrelated_syntax_rejected_and_certified_ru
     };
     let failed = FxHashMap::from_iter([(key0, vec![rel])]);
     let certified = FxHashSet::from_iter([Count::from(2_usize)]);
-    EvaluationService::<()>::check_scoped_lazy_failures(
+    service::apply_scoped_lazy_failures_for_test(
         &failed,
         FileLanguage::Unclaimed,
         &scoped,

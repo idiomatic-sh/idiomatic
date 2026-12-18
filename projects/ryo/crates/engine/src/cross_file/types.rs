@@ -111,7 +111,7 @@ pub enum CrossFileOutcome {
     ReadError,
 }
 
-/// Zero-based interleaved shard ordinal passed to [`crate::spread::types::CrossFileJobs::run_shard`].
+/// Zero-based interleaved shard ordinal passed to [`crate::shard_spread::types::CrossFileJobs::run_shard`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ShardOrdinal(u32);
 
@@ -348,18 +348,6 @@ pub struct CrossFileWorkers<A, Transfer, Collect, Frame, Shard, Readers> {
     pub evaluate: Shard,
     /// Last-reader release.
     pub last_reader: Readers,
-}
-
-/// Edge-selected services retained together for the coordinator lifetime.
-pub(super) struct CrossFileParts<W, P, D, Spread> {
-    /// Worker policies.
-    pub(super) workers: W,
-    /// Project policy.
-    pub(super) population: P,
-    /// Coordinator words.
-    pub(super) dictionaries: D,
-    /// Scheduler.
-    pub(super) spread: Spread,
 }
 /// One reader's declared unknown reasons in declaration order for seeding a worker handover.
 #[derive(Clone, Copy, Debug)]
@@ -603,4 +591,31 @@ where
 {
     /// Retained collection entries matched by [`ClosedPopulationKey`].
     pub(crate) entries: Vec<CachedPopulation<K>>,
+}
+
+/// Whether requests inside a coalesced group share the exact union or request distinct subsets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum WantedSubsets {
+    /// Every request in the group asks for the full union wanted set.
+    Shared,
+    /// At least one request asks for a strict subset of the group union.
+    Distinct,
+}
+
+/// Whether two [`ProjectAuthority`] values denote the same repository authority.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AuthorityMatch {
+    /// Both requests read the same authority.
+    Same,
+    /// Requests target distinct authorities.
+    Different,
+}
+
+/// Whether two requests share identical closed-project collection inputs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum InputMatch {
+    /// Collection inputs match exactly and can share one closed collection pass.
+    Same,
+    /// Collection inputs differ and must be collected separately.
+    Different,
 }

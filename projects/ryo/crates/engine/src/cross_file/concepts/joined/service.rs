@@ -15,43 +15,31 @@ use crate::cross_file::constants::{
     MSG_SOURCE_FRONTIER_OPEN, NULL_WORD,
 };
 use crate::cross_file::types::{CollectedPopulation, DispatchedRequest, OwnedCutFrontier};
-use crate::scan::types::BindingPlace;
-use crate::scan::types::CarriedInput;
-use std::ops::Deref;
-
 use crate::scan::constants::FILE_COLUMN_NAME;
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
-use crate::scan::types::RequestPlace;
+use crate::scan::types::{BindingPlace, CarriedInput, RequestPlace};
+use core::marker::PhantomData;
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::FilePath;
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
 use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
-use ryo_operators::file_resources::types::CapturePath;
-use ryo_operators::file_resources::types::OpenFileBytes;
-use ryo_operators::operator_catalog::errors::OperatorFault;
-use ryo_operators::operator_catalog::errors::RenderReason;
+use ryo_operators::file_resources::types::{CapturePath, OpenFileBytes};
+use ryo_operators::operator_catalog::errors::{OperatorFault, RenderReason};
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort as PlanInputs;
-use ryo_operators::prepare::types::BoundObservationPlace;
-use ryo_operators::prepare::types::Demand;
-use ryo_operators::prepare::types::FrontierPlace;
-use ryo_operators::prepare::types::HostedNumber;
-use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::{
+    BoundObservationPlace, Demand, FrontierPlace, HostedNumber, InputNumber,
+};
 use ryo_operators::relation_fill::interface::RelationFillServicePort;
 use ryo_operators::render_rows::interface::RenderRowsServicePort as RenderRows;
-use ryo_operators::render_rows::types::RenderOutcome;
-use ryo_operators::render_rows::types::RenderRequest;
+use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::run::types::AdmittedSubjects;
-use ryo_operators::run::types::FactRows;
-use ryo_operators::worker_write::interface::WorkerWriteServicePort;
-
-use ryo_operators::run::types::HeldRows;
-use ryo_operators::run::types::NativeExtent;
-use ryo_operators::run::types::RunPhase;
-use ryo_operators::run::types::TextCarriage;
-use ryo_operators::run::types::TraversalFieldWords as FieldWords;
+use ryo_operators::run::types::{
+    AdmittedSubjects, FactRows, HeldRows, NativeExtent, RunPhase, TextCarriage,
+    TraversalFieldWords as FieldWords,
+};
 use ryo_operators::steps::types::RelationInput;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_plan::partition::types::Cut;
 use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 use ryo_relations::catalog::types::Relation;
@@ -71,6 +59,7 @@ use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::FileColumns;
 use std::collections::BTreeSet;
 use std::iter::Chain;
+use std::ops::Deref;
 use std::path::Path;
 use std::slice::Iter;
 use std::sync::Arc;
@@ -212,24 +201,42 @@ where
 }
 
 /// Borrowed `PlanInputs` reader exposing joined facts, frontiers, hosted tables, and empty tree.
-pub(super) struct JoinedInputsReader<'a, S: Tables, T> {
+pub(super) struct JoinedInputsReader<'a, P, S: Tables, T> {
+    /// Owner type marker matching [`JoinedServicePort::Inputs`].
+    _owner: PhantomData<&'a P>,
     /// Borrowed phase inputs assembled for this evaluation.
     inputs: PhaseInputs<'a, S, T>,
 }
 
-/// Relation-fill session writer backed by [`JoinedInputsReader`].
-pub(super) struct JoinedFillWriter<'a, O> {
-    /// Owning phase-inputs reader.
-    owner: &'a O,
+impl<'a, P, S: Tables, T> JoinedInputsReader<'a, P, S, T> {
+    /// Constructs a phase-inputs reader scoped to `inputs`.
+    pub(super) const fn with(inputs: PhaseInputs<'a, S, T>) -> Self {
+        Self {
+            _owner: PhantomData,
+            inputs,
+        }
+    }
 }
 
 /// Supported-but-empty syntax renderer returned by [`JoinedResourcesWriter`].
 pub(super) struct JoinedRenderReader;
 
 /// Borrowed `FileResources` writer managing path lookup and shard-local dictionary interning.
-pub(super) struct JoinedResourcesWriter<'a, I> {
+pub(super) struct JoinedResourcesWriter<'a, P, I> {
+    /// Owner type marker matching [`JoinedServicePort::Resources`].
+    _owner: PhantomData<&'a P>,
     /// Borrowed phase resources for the active shard.
     resources: PhaseResources<'a, I>,
+}
+
+impl<'a, P, I> JoinedResourcesWriter<'a, P, I> {
+    /// Constructs a phase-resources writer scoped to `resources`.
+    pub(super) const fn with(resources: PhaseResources<'a, I>) -> Self {
+        Self {
+            _owner: PhantomData,
+            resources,
+        }
+    }
 }
 
 /// Borrowed worker session for synthesizing inventory tables and materializing closed project tables.
@@ -240,6 +247,13 @@ pub(super) struct JoinedSessionWriter<'a, P, W> {
     buffers: &'a mut W,
 }
 
+impl<'a, P, W> JoinedSessionWriter<'a, P, W> {
+    /// Constructs a worker table session writer for `owner` and `buffers`.
+    pub(super) const fn with(owner: &'a P, buffers: &'a mut W) -> Self {
+        Self { owner, buffers }
+    }
+}
+
 /// Borrowed frontier-joining reader binding worker buffers and live handover retention.
 pub(super) struct JoinedFrontiersReader<'a, P, W, R> {
     /// Active worker buffers receiving joined frontier populations.
@@ -247,27 +261,50 @@ pub(super) struct JoinedFrontiersReader<'a, P, W, R> {
     /// Retained packed blocks and cut frontiers from per-file scan.
     retention: &'a R,
     /// Owner type marker matching [`JoinedServicePort::Frontiers`].
-    _owner: std::marker::PhantomData<&'a P>,
+    _owner: PhantomData<&'a P>,
 }
 
-impl<'a, S, T> From<PhaseInputs<'a, S, T>> for JoinedInputsReader<'a, S, T>
+impl<'a, P, W, R> JoinedFrontiersReader<'a, P, W, R> {
+    /// Constructs a frontier reader binding `buffers` and live `retention`.
+    pub(super) const fn with(buffers: &'a mut W, retention: &'a R) -> Self {
+        Self {
+            buffers,
+            retention,
+            _owner: PhantomData,
+        }
+    }
+}
+
+impl<'a, P, S, T> From<(&'a P, PhaseInputs<'a, S, T>)> for JoinedInputsReader<'a, P, S, T>
 where
     S: Tables,
 {
-    fn from(inputs: PhaseInputs<'a, S, T>) -> Self {
-        Self { inputs }
+    fn from((_owner, inputs): (&'a P, PhaseInputs<'a, S, T>)) -> Self {
+        Self::with(inputs)
     }
 }
 
-impl<'a, O, W> From<(&'a mut O, W, &'a mut Dictionary)> for JoinedFillWriter<'a, O> {
-    fn from((inputs, _writer, _words): (&'a mut O, W, &'a mut Dictionary)) -> Self {
-        Self { owner: inputs }
-    }
-}
-
-impl<S, T: TreeLookupServicePort> PlanInputs<S> for JoinedInputsReader<'_, S, T>
+impl<P, S, T, W> From<(&mut Self, W, &mut Dictionary)> for JoinedInputsReader<'_, P, S, T>
 where
     S: Tables,
+{
+    fn from((owner, _writer, _words): (&mut Self, W, &mut Dictionary)) -> Self {
+        Self::with(PhaseInputs {
+            admitted: owner.inputs.admitted,
+            facts: owner.inputs.facts,
+            hosted: owner.inputs.hosted,
+            frontiers: owner.inputs.frontiers,
+            empty_tree: owner.inputs.empty_tree,
+            reader: owner.inputs.reader,
+        })
+    }
+}
+
+impl<C, I, D, S, T> PlanInputs<S>
+    for JoinedInputsReader<'_, JoinedService<JoinedPolicies<C, D, I>>, S, T>
+where
+    S: Tables,
+    T: TreeLookupServicePort,
 {
     type TreeReader = T;
 
@@ -283,7 +320,7 @@ where
     }
 
     type Fill<'a, W>
-        = JoinedFillWriter<'a, Self>
+        = Self
     where
         Self: 'a,
         W: WorkerWriteServicePort<Store = S> + 'a;
@@ -333,7 +370,8 @@ where
         FieldWords::Fixed(&[])
     }
 
-    fn native_extent(&self, _relation: RelationInput) -> NativeExtent {
+    fn native_extent(&self, relation: RelationInput) -> NativeExtent {
+        let _known = self.inputs.facts.contains_key(&relation);
         NativeExtent::Filled
     }
 
@@ -342,12 +380,13 @@ where
     }
 }
 
-impl<S, T> RelationFillServicePort for JoinedFillWriter<'_, JoinedInputsReader<'_, S, T>>
+impl<C, I, D, S, T> RelationFillServicePort
+    for JoinedInputsReader<'_, JoinedService<JoinedPolicies<C, D, I>>, S, T>
 where
     S: Tables,
 {
     fn fill(self, relation: RelationInput, demand: &Demand) -> Result<(), OperatorFault> {
-        if !self.owner.inputs.facts.contains_key(&relation) {
+        if !self.inputs.facts.contains_key(&relation) {
             return Err(OperatorFault::MissingInput);
         }
         match demand {
@@ -386,13 +425,15 @@ impl<I> PhaseResources<'_, I> {
     }
 }
 
-impl<'a, I> From<PhaseResources<'a, I>> for JoinedResourcesWriter<'a, I> {
-    fn from(resources: PhaseResources<'a, I>) -> Self {
-        Self { resources }
+impl<'a, O, I> From<(&'a O, PhaseResources<'a, I>)> for JoinedResourcesWriter<'a, O, I> {
+    fn from((_owner, resources): (&'a O, PhaseResources<'a, I>)) -> Self {
+        Self::with(resources)
     }
 }
 
-impl<I: InternServicePort> Resources for JoinedResourcesWriter<'_, I> {
+impl<C, I, D, X: InternServicePort> Resources
+    for JoinedResourcesWriter<'_, JoinedService<JoinedPolicies<C, D, I>>, X>
+{
     type Render<'a>
         = JoinedRenderReader
     where
@@ -455,17 +496,13 @@ pub(super) struct JoinedPolicies<Cat, D, I> {
 
 impl<'a, O, W> From<(&'a O, &'a mut W)> for JoinedSessionWriter<'a, O, W> {
     fn from((owner, buffers): (&'a O, &'a mut W)) -> Self {
-        Self { owner, buffers }
+        Self::with(owner, buffers)
     }
 }
 
 impl<'a, O, W, R> From<(&'a O, &'a mut W, &'a R)> for JoinedFrontiersReader<'a, O, W, R> {
     fn from((_owner, buffers, retention): (&'a O, &'a mut W, &'a R)) -> Self {
-        Self {
-            buffers,
-            retention,
-            _owner: std::marker::PhantomData,
-        }
+        Self::with(buffers, retention)
     }
 }
 
@@ -492,8 +529,14 @@ where
         = JoinedFrontiersReader<'a, Self, W, R>
     where
         Self: 'a;
-    type Inputs<'a, S: Tables + 'a, T: TreeLookupServicePort + 'a> = JoinedInputsReader<'a, S, T>;
-    type Resources<'a, X: InternServicePort + 'a> = JoinedResourcesWriter<'a, X>;
+    type Inputs<'a, S: Tables + 'a, T: TreeLookupServicePort + 'a>
+        = JoinedInputsReader<'a, Self, S, T>
+    where
+        Self: 'a;
+    type Resources<'a, X: InternServicePort + 'a>
+        = JoinedResourcesWriter<'a, Self, X>
+    where
+        Self: 'a;
 }
 
 impl<
@@ -715,10 +758,10 @@ where
 impl From<(CellKind, CellWord, &[Half], &[Half])> for MappedCell {
     fn from((kind, raw, file_map, word_map): (CellKind, CellWord, &[Half], &[Half])) -> Self {
         let val = u64::from(raw);
+        let null_cell = CellWord::from(NULL_WORD);
         if val == NULL_WORD {
             return Self(raw);
         }
-        let null_cell = CellWord::from(NULL_WORD);
         Self(match kind {
             CellKind::File => match usize::try_from(val) {
                 Ok(idx) => file_map.get(idx).map_or(null_cell, |&half| {

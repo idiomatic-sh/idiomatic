@@ -11,7 +11,7 @@ use crate::cross_file::concepts::readiness::types::LocateCache;
 use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, EvaluatedMemo, HostedMemoTable, NodeReuseMemo, ProjectMemoTable,
 };
-use crate::cross_file::types::{CollectedPopulation, ProjectPopulationSlot};
+use crate::cross_file::types::{ClosedRule, CollectedPopulation, ProjectPopulationSlot};
 use crate::cross_file::types::{CrossFileRequest, CrossFileRun};
 use crate::scan::types::BindingPlace;
 
@@ -19,19 +19,15 @@ use crate::scan::types::{FileBytes, RequestPlace, ScanBinding};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::types::FilePath;
 use ryo_language::author::types::SourcePath;
-use ryo_operators::prepare::types::HostedNumber;
-use ryo_operators::prepare::types::InputNumber;
-use ryo_operators::prepare::types::PreparedProgram;
-use ryo_operators::prepare::types::RuleOrdinal;
-
-use ryo_operators::steps::types::PlanNodeId;
-use ryo_operators::steps::types::RelationInput;
+use ryo_operators::prepare::types::{HostedNumber, InputNumber, PreparedProgram, RuleOrdinal};
+use ryo_operators::steps::types::{PlanNodeId, RelationInput};
 use ryo_plan::partition::types::RuleCut;
 use ryo_programs::bind::types::BoundEmit;
 use ryo_programs::load::types::Programs;
 use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 use ryo_symbols::{intern::types::Dictionary, lookup::types::FrozenDictionary};
 use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
+use ryo_tree::tree_read::types::Presence;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -42,6 +38,31 @@ pub(crate) struct RequestIndex(pub usize);
 /// Deterministic first-seen load ordinal within `CrossFileRun.requests`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct LoadIndex(pub usize);
+
+/// Pure data key identifying one load source within a call without pointer identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum LoadSourceKey {
+    /// Load ordinal declared on the canonical [`crate::scan::types::ScanBinding`].
+    BindingLoad(Count),
+    /// Fallback when a closed rule references an out-of-range binding index.
+    Unbound(RequestIndex),
+}
+
+/// One ungrouped closed-rule request entry awaiting last-reader scope assignment.
+pub(super) struct RawWorkEntry {
+    /// Deterministic answer slot index.
+    pub order: Count,
+    /// Owning request index in `CrossFileRun::requests`.
+    pub req_index: RequestIndex,
+    /// Assigned program load index.
+    pub load: LoadIndex,
+    /// Closed rule specification.
+    pub closed_rule: ClosedRule,
+    /// Whether this rule reads split-cut frontiers.
+    pub reads_frontiers: Presence,
+    /// Assigned closed project population slot.
+    pub pop_slot: ProjectPopulationSlot,
+}
 
 /// One admitted `(request, rule)` cross-file work item assigned a dense coordinator order.
 #[derive(Clone, Debug)]
@@ -87,7 +108,7 @@ pub struct WorkPlan {
     pub(crate) groups: Vec<Vec<WorkEntry>>,
 }
 
-/// Shared immutable run data borrowed by every interleaved shard during `SpreadServicePort::spread`.
+/// Shared immutable run data borrowed by every interleaved shard during `ShardSpreadServicePort::spread`.
 #[derive(Debug)]
 pub struct ShardData<'r, S, H, O>
 where
@@ -288,4 +309,54 @@ where
     pub(crate) hosted_for_memo: Vec<HostedMemoTable<S::Table>>,
     /// Resident bytes or deferred disk paths keyed by joined `FileId`.
     pub(crate) file_sources: FxHashMap<FileId, FileSource<'a>>,
+}
+
+/// Carried frontier input ordinal paired with its plan node identifier.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CarriedInputNode {
+    /// Crossing input ordinal within the split rule.
+    pub(crate) input: InputNumber,
+    /// Crossing plan node identifier.
+    pub(crate) node: PlanNodeId,
+}
+
+/// Carried input-node pairs and unique crossing node set extracted from a split rule cut.
+#[derive(Debug, Default)]
+pub(crate) struct SplitCarried {
+    /// Ordered crossing input-to-node pairs.
+    pub(crate) pairs: Vec<CarriedInputNode>,
+    /// Set of carried plan node identifiers.
+    pub(crate) nodes: FxHashSet<PlanNodeId>,
+}
+
+/// Absent file IDs and source descriptors extracted from accepted request files.
+#[derive(Debug)]
+pub(crate) struct AcceptedFileSlices<'a> {
+    /// Joined file IDs that are absent on disk.
+    pub(crate) missing_ids: BTreeSet<FileId>,
+    /// Joined file IDs mapped to resident bytes or deferred disk paths.
+    pub(crate) file_sources: FxHashMap<FileId, FileSource<'a>>,
+}
+
+/// Intermediate framed inputs assembled before constructing [`FramedEval`].
+pub(crate) struct FramedParts<'r, S>
+where
+    S: Tables,
+{
+    /// Prepared program for the current rule.
+    pub(crate) plan: &'r PreparedProgram,
+    /// Bound emit node and key columns.
+    pub(crate) emit: BoundEmit,
+    /// Crossing plan nodes whose tables were seeded into buffers.
+    pub(crate) carried_nodes: FxHashSet<PlanNodeId>,
+    /// Admitted file identifiers in canonical order.
+    pub(crate) admitted_files: Vec<FileId>,
+    /// Bound hosted supplier tables by slot.
+    pub(crate) hosted: FxHashMap<HostedNumber, S::Table>,
+    /// Joined split frontier tables by input ordinal.
+    pub(crate) frontiers: FxHashMap<InputNumber, S::Table>,
+    /// Bound facts and memo-ordered project tables.
+    pub(crate) bound_facts: BoundRequestFacts<S::Table>,
+    /// Partitioned resident and on-disk file byte sources.
+    pub(crate) file_sources: FxHashMap<FileId, FileSource<'r>>,
 }

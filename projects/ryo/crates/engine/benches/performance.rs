@@ -6,7 +6,7 @@ use crate::suites::demand::DemandReplay;
 use crate::suites::file_lend::FileLendReplay;
 use crate::suites::file_visit::FileVisitReplay;
 use crate::suites::rule_budget::RuleBudgetReplay;
-use crate::suites::spread::SpreadReplay;
+use crate::suites::shard_spread::SpreadReplay;
 use dispatch::{
     AdmitEvaluation, BindAtoms, BindClauses, CaptureCatalog, CompactWitness, CompilePattern,
     CompileRoots, EvaluateFold, FactWords, FileRelationsSnapshot, FillCatalog, FinalizeProofs,

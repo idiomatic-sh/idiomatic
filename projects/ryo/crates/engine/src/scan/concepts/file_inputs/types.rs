@@ -17,21 +17,24 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
-use ryo_table::table::types::{CellWord, ReservedWords};
+use ryo_table::table::types::{CellWord, Count, ReservedWords};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::FileColumns;
 use std::borrow::Cow;
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicBool;
 
-/// Write-once append-only node for per-file partial and failure records.
-#[derive(Debug)]
-pub(super) struct AppendNode<T> {
-    /// Stored record.
-    pub(super) item: T,
-    /// Subsequent record, if any.
-    pub(super) next: OnceCell<Box<Self>>,
+/// Contiguous per-file diagnostic log for partial reads and hard lazy-fill failures.
+#[derive(Debug, Default)]
+pub struct FactCacheLog {
+    /// Relations whose rows were read only in part in this file.
+    pub(in crate::scan::concepts) partial_relations: Vec<Relation>,
+    /// Full partial-read records accumulated for this file.
+    pub(in crate::scan::concepts) partials: Vec<PartialRead>,
+    /// Relations whose lazy first-use fill suffered a hard validation or provider failure.
+    pub(in crate::scan::concepts) lazy_failed_relations: Vec<Relation>,
+    /// Set if a lazy first-use fill failed validation or violated provider invariants.
+    pub(in crate::scan::concepts) lazy_failed: LazyFillState,
 }
 
 /// Whether a fill runs eagerly between screening passes or lazily on first use.
@@ -44,9 +47,10 @@ pub enum FillTiming {
 }
 
 /// Whether any lazy first-use fill failed or produced incomplete output on the active file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LazyFillState {
     /// Every lazy fill succeeded completely (or none ran).
+    #[default]
     Clean,
     /// At least one lazy fill failed, returned partial, or returned `NotYetRead`.
     Failed,
@@ -95,30 +99,36 @@ where
 {
     /// One slot per catalog relation ordinal.
     pub(in crate::scan::concepts) slots: Vec<OnceCell<RelationSlot<S::Table>>>,
-    /// Relations whose rows were read only in part in this file.
-    pub(super) partial_relations: OnceCell<Box<AppendNode<Relation>>>,
-    /// Full partial-read records accumulated for this file.
-    pub(super) partials: OnceCell<Box<AppendNode<PartialRead>>>,
-    /// Relations whose lazy first-use fill suffered a hard validation or provider failure.
-    pub(super) lazy_failed_relations: OnceCell<Box<AppendNode<Relation>>>,
-    /// Set if a lazy first-use fill failed validation or violated provider invariants.
-    pub(super) lazy_failed: AtomicBool,
+    /// Contiguous diagnostic log of partials and lazy fill failures.
+    pub(in crate::scan::concepts) log: FactCacheLog,
+}
+
+/// Borrowed view of worker relation slots paired with their diagnostic log for catalog filling.
+pub struct CatalogSlots<'a, S: Tables> {
+    /// Pre-sized write-once relation slots for this worker.
+    pub(in crate::scan::concepts) slots: &'a [OnceCell<RelationSlot<S::Table>>],
+    /// Contiguous partial and lazy-failure diagnostic log.
+    pub(in crate::scan::concepts) log: &'a mut FactCacheLog,
+}
+
+impl<'a, S: Tables> From<&'a mut FileFactCache<S>> for CatalogSlots<'a, S> {
+    fn from(cache: &'a mut FileFactCache<S>) -> Self {
+        Self {
+            slots: &cache.slots,
+            log: &mut cache.log,
+        }
+    }
 }
 
 /// Bundled read-only parameters for [`super::interface::CatalogFillServicePort::fill_catalog_relation`].
 #[derive(Debug)]
-pub struct CatalogFillRequest<'a, S>
-where
-    S: Tables,
-{
+pub struct CatalogFillRequest<'a> {
     /// Captured catalog metadata snapshot.
     pub catalog: &'a CatalogSnapshot,
     /// Target catalog relation.
     pub relation: Relation,
     /// Requested fill demand.
     pub demand: &'a Demand,
-    /// Shared per-file fact cache.
-    pub facts: &'a FileFactCache<S>,
     /// Whether this fill is eager or lazy.
     pub timing: FillTiming,
 }
@@ -189,8 +199,6 @@ where
     pub bound: &'a BoundPrograms,
     /// Captured static relation catalog snapshot.
     pub catalog: &'a CatalogSnapshot,
-    /// Shared per-file catalog relation cache.
-    pub cache: &'a FileFactCache<S>,
     /// Host tables populated at worker open for the active group, keyed by [`HostSource`].
     pub hosted: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
     /// Host sources bound to the active rule, resolving each [`ryo_operators::prepare::types::HostedNumber`] to its supplier.
@@ -209,15 +217,12 @@ where
     pub file_language: FileLanguage,
 }
 
-/// Worker-side resources view owning the mutable run dictionary for operator evaluation and
-/// constructing step-scoped syntax renderers.
-#[derive(Debug)]
+/// Read-only render resources view paired with a mutable run dictionary during operator evaluation.
+#[derive(Clone, Copy, Debug)]
 pub struct FileResources<'a> {
-    /// Mutable run dictionary owned/lent exclusively through `FileResourcesReader`.
-    pub symbols: &'a mut Dictionary,
     /// Run-wide repository paths for file cell path lookup and capture paths.
     pub paths: &'a [SourcePath<'a>],
-    /// Reserved absent word ID in `symbols`.
+    /// Reserved absent word ID in the active run dictionary.
     pub absent: TextId,
     /// Open file raw bytes.
     pub source: FileBytes<'a>,
@@ -228,79 +233,21 @@ pub struct FileResources<'a> {
 pub(crate) struct FailedRelations(pub Vec<Relation>);
 
 /// An unfilled slot whose declared inputs permit a worker fill.
-pub(super) struct FillTarget<'a, T> {
+pub(super) struct FillTarget {
     /// Catalog relation used to resolve demand.
     pub relation: Relation,
-    /// Slot reserved for this file’s table or refusal.
-    pub slot: &'a OnceCell<RelationSlot<T>>,
+    /// Ordinal index into [`FileFactCache::slots`] for this relation.
+    pub ordinal: Count,
 }
 
-/// Paired plan input reader and resource handle sharing one file evaluation loan.
-#[derive(Debug)]
-pub struct FileEvalParts<Plan, Resources> {
-    /// Plan input reader for operator evaluation.
-    pub plan: Plan,
-    /// Render and dictionary resources sharing the same file loan.
-    pub resources: Resources,
+impl AsRef<[CellWord]> for WordSlice {
+    fn as_ref(&self) -> &[CellWord] {
+        &self.0
+    }
 }
 
-/// Borrowed state held during a single file screening pass.
-pub(super) struct FileScreenState<'a, 'f, S, F, W>
-where
-    S: Tables,
-{
-    /// Store selected for read-only lending.
-    pub(super) reader_store: &'a S,
-    /// Write buffer borrowed for lazy first-use fills.
-    pub(super) buffers: RefCell<W>,
-    /// Immutable per-file inputs.
-    pub(super) data: FileInputs<'a, S>,
-    /// Immutable run dictionary when lazy fills are disabled.
-    pub(super) borrowed_words: Option<&'a Dictionary>,
-    /// Frozen run dictionary when reading only the base layer.
-    pub(super) frozen_words: Option<&'a FrozenDictionary>,
-    /// Mutable run dictionary for lazy fills on `&self`.
-    pub(super) mutable_words: Option<RefCell<&'a mut Dictionary>>,
-    /// Optional lent provider for lazy fills on `&self`.
-    pub(super) provider: Option<RefCell<LentProvider<'f, F>>>,
-}
-
-/// Borrowed file inputs, resources, and optional provider loan held for one rule evaluation.
-pub(super) struct FileEvalState<'a, 'f, S, F>
-where
-    S: Tables,
-{
-    /// Immutable per-file plan inputs.
-    pub(super) data: FileInputs<'a, S>,
-    /// Mutable run dictionary and path table for operator resources.
-    pub(super) resources: FileResources<'a>,
-    /// Optional language provider shared between lazy plan fills and syntax rendering.
-    pub(super) provider: Option<RefCell<LentProvider<'f, F>>>,
-}
-
-/// Scoped plan input reader state borrowed from an evaluation session.
-pub(super) struct FilePlanState<'a, 'f, S, F>
-where
-    S: Tables,
-{
-    /// Immutable per-file plan inputs.
-    pub(super) data: &'a FileInputs<'a, S>,
-    /// Shared optional language provider borrowed from the parent session.
-    pub(super) provider: Option<&'a RefCell<LentProvider<'f, F>>>,
-    /// Catalog relations demanded through `PlanInputs::fill` or `PlanInputs::facts`.
-    pub(super) demanded_catalog: OnceCell<Box<AppendNode<Relation>>>,
-}
-
-/// Scoped render and dictionary resource state borrowed from an evaluation session.
-pub(super) struct FileResourcesState<'a, 'f, F> {
-    /// Mutable run dictionary owned/lent exclusively through this handle.
-    pub(super) symbols: &'a mut Dictionary,
-    /// Run-wide repository paths for file cell path lookup and capture paths.
-    pub(super) paths: &'a [SourcePath<'a>],
-    /// Reserved absent word ID in `symbols`.
-    pub(super) absent: TextId,
-    /// Open file raw bytes.
-    pub(super) source: FileBytes<'a>,
-    /// Shared optional language provider borrowed from the parent session.
-    pub(super) provider: Option<&'a RefCell<LentProvider<'f, F>>>,
+impl<S: Tables> From<&FileFactCache<S>> for LazyFillState {
+    fn from(cache: &FileFactCache<S>) -> Self {
+        cache.log.lazy_failed
+    }
 }

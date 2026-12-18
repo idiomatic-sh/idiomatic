@@ -1,6 +1,5 @@
 //! Unit and contract tests for `RuleDispatchService` and external `RuleTurnServicePort` replacements.
 use super::interface::{RuleDispatchServicePort, RuleTurnServicePort};
-use super::service::RuleDispatchService;
 use super::types::{PopulatedLayouts, RuleDispatchState, RuleLoopContext};
 use crate::answers::interface::AnswersServicePort;
 use crate::answers::types::{AbsentWord, AnswerPlace, RowKeeping};
@@ -76,7 +75,7 @@ use ryo_programs::bind::types::{
     InputSource, RuleReads,
 };
 use ryo_programs::load::types::Programs;
-use ryo_relations::catalog::types::Relation;
+use ryo_relations::catalog::types::{NodeExtent, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{LanguageName, RelationName};
 use ryo_relations::row_writer::types::Missing;
@@ -262,27 +261,31 @@ where
     D: RuleDispatchServicePort<TestStore>,
 {
     assert_eq!(
-        dispatch.verdict(&[Verdict::Skip], Count::from(0_usize)),
+        Verdict::from((&[Verdict::Skip][..], Count::from(0_usize))),
         Verdict::Skip
     );
     assert_eq!(
-        dispatch.verdict(&[Verdict::Skip], Count::from(4_usize)),
+        Verdict::from((&[Verdict::Skip][..], Count::from(4_usize))),
         Verdict::Run
     );
-    let _origins = dispatch.origins();
-    let _before = buffers.counts();
+    assert_eq!(
+        dispatch
+            .origins()
+            .extent_limit(&FileColumns::default(), NodeExtent::Own),
+        Position::from(0_u32)
+    );
+    let before = buffers.counts();
+    assert_eq!(before.step_runs, StepCount::from(0_u64));
+    assert_eq!(before.nodes_made, StepCount::from(0_u64));
     let mut counters = ScanCounters {
         step_runs: StepCount::from(5_u64),
         nodes_made: StepCount::from(3_u64),
         ..ScanCounters::default()
     };
-    dispatch.record_run_counts(
-        RunCounts {
-            step_runs: StepCount::from(2_u64),
-            nodes_made: StepCount::from(4_u64),
-        },
-        &mut counters,
-    );
+    counters += RunCounts {
+        step_runs: StepCount::from(2_u64),
+        nodes_made: StepCount::from(4_u64),
+    };
     assert_eq!(counters.step_runs, StepCount::from(7_u64));
     assert_eq!(counters.nodes_made, StepCount::from(7_u64));
 }
@@ -465,61 +468,48 @@ fn carry_outcome_for_complete_partial_and_refused_frontiers() {
         cause: PartialCause::from("missing".to_owned()),
         lacking: Missing::Any,
     }];
+    assert_eq!(ScanOutcome::from((None, &[][..])), ScanOutcome::Complete);
     assert_eq!(
-        RuleDispatchService::<()>::check_carry_outcome(None, &[]),
-        ScanOutcome::Complete
-    );
-    assert_eq!(
-        RuleDispatchService::<()>::check_carry_outcome(None, &partials),
+        ScanOutcome::from((None, partials.as_slice())),
         ScanOutcome::Partial
     );
     assert_eq!(
-        RuleDispatchService::<()>::check_carry_outcome(
-            Some(&FileRefusal::IncompleteFill),
-            &partials
-        ),
+        ScanOutcome::from((Some(&FileRefusal::IncompleteFill), partials.as_slice())),
         ScanOutcome::Refused
     );
 }
 
 /// External [`RuleDispatchServicePort`] + [`RuleTurnServicePort`] replacement proving an
 /// independent caller implementation drives scoped turns without touching [`RuleDispatchService`].
-struct ExternalDispatch<O> {
+struct ExternalDispatch<O, E> {
     origins: O,
+    eval: E,
     turns_seen: RefCell<Vec<(Count, BindingPlace)>>,
 }
 
-struct ExternalTurn<'a, 'data, 'state, 'scan, O, Exec: RunServicePort<TestStore>> {
-    dispatch: &'a ExternalDispatch<O>,
+struct ExternalTurn<'a, 'data, 'state, 'scan, O, E, Exec: RunServicePort<TestStore>> {
+    dispatch: &'a ExternalDispatch<O, E>,
     loop_ctx: &'a RuleLoopContext<'data, TestStore>,
     state: &'a mut RuleDispatchState<'state, 'scan, TestStore, Exec>,
 }
 
-impl<O: CrossingOriginsServicePort> RuleDispatchServicePort<TestStore> for ExternalDispatch<O> {
+impl<O: CrossingOriginsServicePort, E: RuleEvalServicePort<TestStore, Off>>
+    RuleDispatchServicePort<TestStore> for ExternalDispatch<O, E>
+{
+    type Kit = Off;
+    type Eval = E;
     type Origins = O;
+
+    fn eval(&self) -> &E {
+        &self.eval
+    }
 
     fn origins(&self) -> &O {
         &self.origins
     }
 
-    fn verdict(&self, verdicts: &[Verdict], index: Count) -> Verdict {
-        verdicts
-            .get(usize::from(index))
-            .copied()
-            .unwrap_or(Verdict::Run)
-    }
-
-    fn record_run_counts(&self, counts: RunCounts, counters: &mut ScanCounters) {
-        counters.step_runs = StepCount::from(
-            u64::from(counters.step_runs).saturating_add(u64::from(counts.step_runs)),
-        );
-        counters.nodes_made = StepCount::from(
-            u64::from(counters.nodes_made).saturating_add(u64::from(counts.nodes_made)),
-        );
-    }
-
     type Turn<'a, 'data, 'f, 'state, 'scan, F, Loc, Exec>
-        = ExternalTurn<'a, 'data, 'state, 'scan, O, Exec>
+        = ExternalTurn<'a, 'data, 'state, 'scan, O, E, Exec>
     where
         Self: 'a,
         'data: 'a,
@@ -532,21 +522,21 @@ impl<O: CrossingOriginsServicePort> RuleDispatchServicePort<TestStore> for Exter
         Exec: RunServicePort<TestStore> + 'state;
 }
 
-impl<'a, 'data, 'f, 'state, 'scan, O, F, Loc, Exec>
+impl<'a, 'data, 'f, 'state, 'scan, O, E, F, Loc, Exec>
     From<(
-        &'a ExternalDispatch<O>,
+        &'a ExternalDispatch<O, E>,
         &'a RuleLoopContext<'data, TestStore>,
         &'a mut LentFileLoan<'f, F>,
         &'a mut RuleDispatchState<'state, 'scan, TestStore, Exec>,
         &'a mut Loc,
-    )> for ExternalTurn<'a, 'data, 'state, 'scan, O, Exec>
+    )> for ExternalTurn<'a, 'data, 'state, 'scan, O, E, Exec>
 where
     F: FactAccess,
     Exec: RunServicePort<TestStore>,
 {
     fn from(
         (dispatch, loop_ctx, _lent, state, _locate): (
-            &'a ExternalDispatch<O>,
+            &'a ExternalDispatch<O, E>,
             &'a RuleLoopContext<'data, TestStore>,
             &'a mut LentFileLoan<'f, F>,
             &'a mut RuleDispatchState<'state, 'scan, TestStore, Exec>,
@@ -561,7 +551,7 @@ where
     }
 }
 
-impl<O, Exec> RuleTurnServicePort for ExternalTurn<'_, '_, '_, '_, O, Exec>
+impl<O, E, Exec> RuleTurnServicePort for ExternalTurn<'_, '_, '_, '_, O, E, Exec>
 where
     Exec: RunServicePort<TestStore>,
 {
@@ -590,6 +580,7 @@ fn external_replacement_drives_scoped_dispatch_turn_contract() {
     let buffers = service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
     let external = ExternalDispatch {
         origins: crossing_origins::factory::new(Off),
+        eval: real_nodes(),
         turns_seen: RefCell::default(),
     };
     check(&external, &buffers);

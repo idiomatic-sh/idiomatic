@@ -10,14 +10,12 @@ use ryo_table::table::errors::TableError;
 use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Per-source mapper translating scan-side file and symbol IDs into a worker's [`Handover`].
-pub(crate) struct SourceNumbers<'a, S, I>
+pub(crate) struct SourceNumbers<'a, S>
 where
     S: Tables,
 {
     /// Source file paths, dictionary, reserved reasons, and absent identity.
     pub source: CarrySource<'a>,
-    /// Resolve the destination spelling.
-    pub dictionaries: &'a I,
     /// Destination worker handover owning transfer-world paths and words.
     pub handover: &'a mut Handover<S>,
     /// Per-source memoized file ID translations.
@@ -26,12 +24,10 @@ where
     pub words: FxHashMap<TextId, CellWord>,
 }
 
-impl<'a, S: Tables, I> TryFrom<(&'a I, CarrySource<'a>, &'a mut Handover<S>)>
-    for SourceNumbers<'a, S, I>
-{
+impl<'a, S: Tables> TryFrom<(CarrySource<'a>, &'a mut Handover<S>)> for SourceNumbers<'a, S> {
     type Error = TableError;
     fn try_from(
-        (dictionaries, source, handover): (&'a I, CarrySource<'a>, &'a mut Handover<S>),
+        (source, handover): (CarrySource<'a>, &'a mut Handover<S>),
     ) -> Result<Self, TableError> {
         let mut words = FxHashMap::default();
         let dst_reasons: &[TextId] = match source.language {
@@ -56,7 +52,6 @@ impl<'a, S: Tables, I> TryFrom<(&'a I, CarrySource<'a>, &'a mut Handover<S>)>
             }
         }
         Ok(Self {
-            dictionaries,
             source,
             handover,
             files: FxHashMap::default(),

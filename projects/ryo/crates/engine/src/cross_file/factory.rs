@@ -9,7 +9,7 @@ use super::concepts::project_collect::interface::ProjectCollectServicePort;
 use super::interface::CrossFileServicePort;
 use super::service::CrossFileService;
 use super::types::CrossFileWorkers;
-use crate::spread::interface::SpreadServicePort;
+use crate::shard_spread::interface::ShardSpreadServicePort;
 use core::ops::Deref;
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -38,7 +38,7 @@ where
     Shard: EvaluateServicePort<F>,
     Readers: LastReaderServicePort,
     D: InternServicePort<Instruments = I>,
-    Spread: SpreadServicePort<F::Store>,
+    Spread: ShardSpreadServicePort<F::Store>,
     I: Instruments,
 {
     CrossFileService::new(population, workers, dictionaries, spread, instruments)

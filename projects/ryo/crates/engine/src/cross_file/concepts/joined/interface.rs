@@ -44,13 +44,15 @@ pub trait JoinedServicePort: Send + Sync {
         W: RunServicePort<S> + 'a,
         R: HandoverRetentionServicePort<S> + 'a;
     /// Resolve file and frontier inputs in a worker frame.
-    type Inputs<'a, S, T>: From<PhaseInputs<'a, S, T>> + PlanInputs<S>
+    type Inputs<'a, S, T>: From<(&'a Self, PhaseInputs<'a, S, T>)> + PlanInputs<S>
     where
+        Self: 'a,
         S: Tables + 'a,
         T: TreeLookupServicePort + 'a;
     /// Access a worker's file paths and words during a joined run.
-    type Resources<'a, D>: From<PhaseResources<'a, D>> + Resources
+    type Resources<'a, D>: From<(&'a Self, PhaseResources<'a, D>)> + Resources
     where
+        Self: 'a,
         D: InternServicePort + 'a;
 }
 

@@ -1,7 +1,10 @@
 //! Bind worker state to a single file evaluation.
 use crate::file_visit::types::{FileDemand, ScanScratch};
 use crate::project_tables::interface::ProjectTablesServicePort;
+use crate::scan::concepts::rule_dispatch::interface::RuleDispatchServicePort;
 use crate::scan::concepts::rule_eval::types::LentFileLoan;
+use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
+use crate::scan::concepts::upfront_fill::interface::UpfrontFillServicePort;
 use crate::scan::interface::CrossFileSinkServicePort;
 use crate::scan::types::{FileAnswers, ScanFile, ScanResult};
 use instrumentation::Instruments;
@@ -17,6 +20,18 @@ where
     S: Tables,
     I: Instruments,
 {
+    /// Two-pass per-file screening collaborator.
+    type Pass: ScreeningPassServicePort<I>;
+    /// Per-rule dispatch policy shared with file sessions.
+    type Dispatch: RuleDispatchServicePort<S> + Send + Sync;
+    /// Upfront file-relations policy shared with file sessions.
+    type Upfront: UpfrontFillServicePort + Send + Sync;
+    /// Borrows the selected screening-pass collaborator.
+    fn pass(&self) -> &Self::Pass;
+    /// Borrows the selected rule-dispatch collaborator.
+    fn dispatch(&self) -> &Self::Dispatch;
+    /// Borrows the selected upfront-fill collaborator.
+    fn upfront(&self) -> &Self::Upfront;
     /// Measuring adapter shared across all file evaluations.
     fn instruments(&self) -> &I;
 

@@ -2,51 +2,72 @@
 use crate::{
     corpus,
     fake_store::Store,
-    programs,
+    graph, programs,
     walk::{EmptyHost, UNDECLARED_SCOPE},
+    worker,
     workers::{self, BenchMissing},
 };
-use instrumentation::Instruments;
+use instrumentation::{Instruments, Off, recording::Recorder};
 use rustc_hash::FxHashMap;
-use ryo_engine::cross_file::concepts::joined::{
-    interface::JoinedServicePort,
-    types::{PhaseInputs, PhaseResources},
+use ryo_engine::completeness;
+use ryo_engine::cross_file::concepts::{
+    carry::{self, interface::CarryServicePort},
+    evaluate::interface::EvaluateServicePort,
+    joined::{
+        interface::JoinedServicePort,
+        types::{PhaseInputs, PhaseResources},
+    },
+    packing::{
+        self,
+        interface::{CarryNumbersServicePort, PackServicePort, PackingServicePort},
+    },
+    population::{
+        self,
+        interface::{PopulationReadServicePort as _, PopulationServicePort},
+        types::{PopulationCatalog, PopulationParts, ProjectSourceParts},
+    },
+    project_collect::{self, interface::ProjectCollectServicePort},
+    project_writing::{
+        self,
+        interface::{ProjectTablesWriterServicePort, ProjectWritingServicePort},
+    },
 };
-use ryo_engine::cross_file::concepts::population::{
-    interface::{PopulationReadServicePort as _, PopulationServicePort},
-    types::{PopulationParts, ProjectSourceParts},
-};
-use ryo_engine::cross_file::concepts::{population, project_writing};
 use ryo_engine::cross_file::interface::PopulationReachServicePort as _;
 use ryo_engine::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot};
-use ryo_engine::project_tables::interface::{
-    FileTablesServicePort, ProjectTablesServicePort, WitnessServicePort,
+use ryo_engine::project_tables::{
+    interface::{FileTablesServicePort, ProjectTablesServicePort, WitnessServicePort},
+    types::{FileTablesRequest, WitnessAvailability},
 };
-use ryo_engine::project_tables::types::{FileTablesRequest, WitnessAvailability};
 use ryo_engine::scan::types::FileLanguage;
 use ryo_language::RowsServicePort as Rows;
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
-use ryo_language::author::concepts::symbol_table::types::Symbols;
-use ryo_language::author::types::{
-    ByteSlice, Bytes, FilePath, GivenProjectInventory, ProjectEntries, RootPath, SourcePath,
+use ryo_language::author::{
+    concepts::symbol_table::{interface::SymbolTableServicePort, types::Symbols},
+    types::{
+        ByteSlice, Bytes, FilePath, GivenProjectInventory, ProjectEntries, RootPath, SourcePath,
+    },
 };
-use ryo_language::connection::concepts::language_port::errors::LanguageError;
-use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
-use ryo_language::connection::concepts::language_port::types::{
-    ManifestReading, ProjectAnswer, ProjectToRead,
+use ryo_language::connection::{
+    concepts::{
+        language_port::{
+            errors::LanguageError,
+            interface::LanguagePortServicePort as LanguagePort,
+            types::{ManifestReading, ProjectAnswer, ProjectToRead},
+        },
+        project_rows::types::ProjectFileRows,
+        vocabulary::types::{LinkedNames, UnknownReasons},
+        walk_engine::interface::WalkEngineServicePort,
+    },
+    types::LanguageConnection,
 };
-use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
-use ryo_language::connection::concepts::vocabulary::types::LinkedNames;
-use ryo_language::connection::concepts::vocabulary::types::UnknownReasons;
-use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
-use ryo_language::connection::types::LanguageConnection;
-use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::{
     file_resources::interface::FileResourcesServicePort as _,
-    operator_catalog::errors::RenderContext,
+    operator_catalog::{
+        errors::RenderContext, interface::OperatorCatalogServicePort as OperatorCatalog,
+    },
     plan_inputs::interface::PlanInputsServicePort as _,
     prepare::types::{
         BoundObservationPlace, FrontierPlace, HostedNumber, InputNumber, ObservationBindingId,
+        RuleOrdinal,
     },
     render_rows::{
         interface::RenderRowsServicePort as _,
@@ -54,10 +75,13 @@ use ryo_operators::{
     },
     run::types::{HeldRows, NativeExtent, RunPhase},
     steps::types::RelationInput,
+    worker_frame::interface::WorkerFrameServicePort as _,
+    worker_write::interface::WorkerWriteServicePort as _,
 };
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::schema::WorkspaceMemberRow;
 use ryo_relations::catalog::{
-    interface::CatalogServicePort as _, schema::ModuleIdentityRow, types::Relation,
+    interface::CatalogServicePort, schema::ModuleIdentityRow, types::Relation,
 };
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::KindVocabularies;
@@ -67,13 +91,19 @@ use ryo_replay::{
 };
 use ryo_symbols::intern::{interface::InternServicePort, types::Dictionary};
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextId, TextLookup};
+use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort;
+use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellWord, NameText, Position, RowCount, RowNumber};
+use ryo_table::table::types::{CellWord, Count, NameText, Position, RowCount, RowNumber};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-use ryo_tree::{tree_read::types::FileColumns, trees::interface::TreesServicePort};
-
+use ryo_tree::{
+    tree_lookup::interface::TreeLookupServicePort as _, tree_read::types::FileColumns,
+    trees::interface::TreesServicePort,
+};
 use std::{marker::PhantomData, path::Path, sync::Arc};
 /// Corpus-backed [`LanguagePort`] emitting `WorkspaceMemberRow`s from manifest inventories.
 pub(crate) struct BenchLanguagePort<I, W, S>(
@@ -179,9 +209,9 @@ pub(crate) fn bind(
 ) {
     let clock = kit.at_batch_point("cross_file.population.file_tables");
     let workers = workers::bind(clock.clone());
-    let catalog = Arc::new(crate::graph::relations(clock.clone()));
+    let catalog = Arc::new(graph::relations(clock.clone()));
     let symbols = Arc::new(ryo_language::author::concepts::symbol_table::factory::new(
-        crate::graph::terms(clock.clone()),
+        graph::terms(clock.clone()),
         clock.clone(),
     ));
     let language = Arc::new(BenchLanguagePort(
@@ -374,105 +404,6 @@ where
     }
     Ok(out)
 }
-/// Verifies the after-last-file `PlanInputs` and `FileResources` contracts exposed by `JoinedServicePort`.
-pub(crate) fn verify_joined_phase_contract<J, D, T>(
-    _joined: &J,
-    dictionaries: &D,
-    trees: &T,
-    sample_path: &FilePath,
-) -> Result<(), ReplayError>
-where
-    J: JoinedServicePort,
-    D: InternServicePort,
-    T: TreesServicePort,
-{
-    let (facts, hosted, frontiers) = (
-        FxHashMap::default(),
-        FxHashMap::default(),
-        FxHashMap::default(),
-    );
-    let empty_tree = FileColumns::default();
-    let admitted = [CellWord::from(0_u64)];
-    let inputs = J::Inputs::<'_, Store, _>::from(PhaseInputs {
-        admitted: &admitted,
-        facts: &facts,
-        hosted: &hosted,
-        frontiers: &frontiers,
-        empty_tree: &empty_tree,
-        reader: trees.lookup(),
-    });
-    let _reader = inputs.tree_reader();
-    let phase = inputs.phase();
-    let frontier_rows = inputs.frontier(FrontierPlace {
-        rule: RuleOrdinal::from(0_u32),
-        input: InputNumber::from(0_usize),
-    });
-    let hosted_rows = inputs.hosted(HostedNumber::from(0_u32));
-    let supplied_rows = inputs.supplied(InputNumber::from(0_usize));
-    let observed_rows = inputs.observation(BoundObservationPlace {
-        rule: RuleOrdinal::from(0_u32),
-        input: ObservationBindingId::from(0_u32),
-    });
-    let extent = inputs.native_extent(RelationInput::from(0_u32));
-    if !matches!(phase, RunPhase::AfterLastFile(subjects) if subjects.0 == admitted)
-        || !matches!(frontier_rows, HeldRows::Withheld(_))
-        || !matches!(hosted_rows, HeldRows::Withheld(_))
-        || !matches!(supplied_rows, HeldRows::Withheld(_))
-        || !matches!(observed_rows, HeldRows::Withheld(_))
-        || !inputs.kind_words().is_empty()
-        || !inputs.text_kinds().is_empty()
-        || !matches!(extent, NativeExtent::Filled)
-    {
-        return Err(ReplayError::new(
-            "joined phase inputs diverged from after-last-file contract",
-        ));
-    }
-    let mut dict = dictionaries.layer(&FrozenDictionary::default());
-    let base_paths = [sample_path.clone()];
-    let absent = TextId::from(0_u32);
-    let mut resources = J::Resources::from(PhaseResources {
-        dictionaries,
-        symbols: &mut dict,
-        base_paths: &base_paths,
-        extra_paths: &[],
-        absent,
-    });
-    let captured = resources
-        .capture_path(CellWord::from(0_u64))
-        .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-    if <&[u8]>::from(TextBytes::from(&captured)) != sample_path.as_ref().as_bytes()
-        || resources.absent_word() != absent
-    {
-        return Err(ReplayError::new(
-            "joined phase resources returned wrong capture path or absent word",
-        ));
-    }
-    let probe = TextBytes::from(b"joined-probe".as_slice());
-    let interned = resources.intern_word(probe);
-    if resources.find_word(probe) != TextLookup::Found(interned) {
-        return Err(ReplayError::new(
-            "joined phase resources failed to round-trip interned word",
-        ));
-    }
-    let _symbols = resources.symbols();
-    let mut renderer = resources.renderer();
-    let ctx = RenderContext::from("expr".to_owned());
-    let req = [RenderRequest {
-        node: Position::from(0_u32),
-        context: &ctx,
-    }];
-    let outcomes = renderer
-        .render(req.into_iter())
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-    if !matches!(outcomes.as_slice(), [RenderOutcome::Unsupported(_)]) {
-        return Err(ReplayError::new(
-            "joined phase renderer must report unsupported without open syntax tree",
-        ));
-    }
-    Ok(())
-}
-
 /// Decodes one complete `ModuleIdentity` row from `actual` using `words`.
 fn decode_row(
     words: &Dictionary,
@@ -500,4 +431,365 @@ fn decode_row(
         raw(0)?,
         [spelling(1)?, spelling(2)?, spelling(3)?, spelling(4)?],
     ))
+}
+
+/// Constructs a [`PopulationServicePort`] instance for cross-file benchmarks.
+pub(crate) fn build_bench_population<L, Cat, Sym, D, I>(
+    language: Arc<L>,
+    stores: Arc<Store>,
+    catalog: Arc<Cat>,
+    symbols: Arc<Sym>,
+    dictionaries: D,
+    instruments: I,
+) -> impl PopulationServicePort<Instruments = I, Sources = ProjectSourceParts<L, Store, Cat, Sym, D>>
++ Send
++ Sync
+where
+    L: LanguagePort<Instruments = I>,
+    Cat: CatalogServicePort + Send + Sync,
+    Sym: SymbolTableServicePort + Send + Sync,
+    D: InternServicePort<Instruments = I>,
+    I: Instruments + Clone,
+{
+    population::factory::new(
+        PopulationParts {
+            description: ryo_relations::description::factory::new(instruments.clone()),
+            projector: catalog.form(),
+            sources: ProjectSourceParts {
+                language,
+                stores,
+                catalog,
+                symbols,
+                dictionaries,
+            },
+        },
+        |parts, kit| {
+            project_writing::factory::new(
+                Arc::clone(&parts.catalog),
+                Arc::clone(&parts.symbols),
+                parts.dictionaries.clone(),
+                kit,
+            )
+        },
+        instruments,
+    )
+}
+
+/// Minimal identity carry-number mapper for verifying `CarryServicePort::packing`.
+struct BenchCarryNumbers;
+impl CarryNumbersServicePort for BenchCarryNumbers {
+    fn file(&mut self, file: CellWord) -> Result<CellWord, TableError> {
+        Ok(file)
+    }
+    fn word(&mut self, word: CellWord) -> Result<CellWord, TableError> {
+        Ok(word)
+    }
+}
+
+/// Verifies `CarryServicePort::{dictionaries, packing}` over an opaque carry service.
+fn verify_carry_contracts<D, C>(carry_svc: &C, stores: &Store) -> Result<(), ReplayError>
+where
+    D: InternServicePort,
+    C: CarryServicePort<D>,
+{
+    let mut dict = CarryServicePort::dictionaries(carry_svc).layer(&FrozenDictionary::default());
+    let probe = TextBytes::from(b"carry-probe".as_slice());
+    let word = CarryServicePort::dictionaries(carry_svc).intern(&mut dict, probe);
+    if CarryServicePort::dictionaries(carry_svc).text(&dict, word) != probe {
+        return Err(ReplayError::new(
+            "CarryServicePort::dictionaries failed round-trip lookup",
+        ));
+    }
+    let mut runner = worker::runner(stores.worker(WorkerShare(Count::from(1))), Off);
+    let sample_shape = corpus::relation_shape(Relation::WorkspaceMember);
+    let sample_table = {
+        let mut writes = runner.writes();
+        let prep = writes.prepare(&sample_shape);
+        let mut sink = writes.write(&prep, RowCount::from(1_usize));
+        sink.row(&[CellWord::from(0_u64), CellWord::from(0_u64)]);
+        sink.finish()
+    };
+    let mut nums = BenchCarryNumbers;
+    let packed_block = {
+        let mut packer = <C::Packing as PackingServicePort>::Session::<'_, _, _>::from((
+            CarryServicePort::packing(carry_svc),
+            runner.writes(),
+            &mut nums,
+        ));
+        PackServicePort::pack(
+            &mut packer,
+            &sample_table,
+            CellWord::from(0_u64),
+            &[ColumnNumber::from(0_u32)],
+        )
+        .map_err(|err| ReplayError::new(format!("CarryServicePort::packing failed: {err:?}")))?
+    };
+    let reader =
+        PackTablesServicePort::packed(&stores.worker(WorkerShare(Count::from(1))), &packed_block);
+    if StoredReadServicePort::rows(&reader) != RowCount::from(1_usize) {
+        return Err(ReplayError::new(
+            "CarryServicePort::packing row count mismatch",
+        ));
+    }
+    Ok(())
+}
+
+/// Verifies `ProjectTablesWriterServicePort::{open, pack_relations}` on an opaque writer service.
+fn verify_project_writing_contracts<W>(writers: &W, stores: &Store) -> Result<(), ReplayError>
+where
+    W: ProjectWritingServicePort,
+{
+    let mut coord_store = stores.worker(WorkerShare(Count::from(2)));
+    let mut writer_session =
+        W::Tables::<'_, Store>::from((writers, (&mut coord_store, FxHashMap::default())));
+    ProjectTablesWriterServicePort::open(&mut writer_session, &[Relation::WorkspaceMember]);
+    if !ProjectTablesWriterServicePort::pack_relations(writer_session, &[Relation::WorkspaceMember])
+        .map_err(|err| ReplayError::new(format!("pack_relations failed: {err:?}")))?
+        .contains_key(&Relation::WorkspaceMember)
+    {
+        return Err(ReplayError::new(
+            "ProjectTablesWriterServicePort::pack_relations missing WorkspaceMember",
+        ));
+    }
+    Ok(())
+}
+
+/// Verifies `PopulationServicePort` accessors with a recording population service.
+fn verify_population_accessors<P, Cat, Sym, L, D>(
+    pop_svc: &P,
+    programs: &Programs,
+) -> Result<(), ReplayError>
+where
+    P: PopulationServicePort<
+            Instruments = Recorder,
+            Sources = ProjectSourceParts<L, Store, Cat, Sym, D>,
+        >,
+    Cat: CatalogServicePort,
+{
+    workers::verify_recorded_span(
+        PopulationServicePort::instruments(pop_svc),
+        instrumentation::point_literal(b"population.instruments_check"),
+        "population.instruments_check",
+        "PopulationServicePort",
+    )?;
+    if format!("{:?}", PopulationServicePort::snapshot_catalog(pop_svc))
+        == format!("{:?}", PopulationCatalog::default())
+        || PopulationServicePort::sources(pop_svc)
+            .catalog
+            .all()
+            .is_empty()
+        || PopulationServicePort::selected_project_relations(
+            pop_svc,
+            programs,
+            &[RuleOrdinal::from(2)],
+        )
+        .len()
+            != 1
+    {
+        return Err(ReplayError::new(
+            "PopulationServicePort snapshot/sources/selected_project_relations check failed",
+        ));
+    }
+    Ok(())
+}
+
+/// Verifies cross-file sub-service contracts (`carry`, `population`, `project_collect`, `project_writing`, `evaluate`).
+pub(crate) fn verify_cross_file_contracts<Cat, Op>(
+    catalog: &Arc<Cat>,
+    operators: &Arc<Op>,
+    programs: &Programs,
+) -> Result<impl EvaluateServicePort<Store, Kit = Recorder> + use<Cat, Op>, ReplayError>
+where
+    Cat: CatalogServicePort + Send + Sync + 'static,
+    Op: OperatorCatalog + Send + Sync + 'static,
+{
+    let kit = Recorder::default();
+    let workers = workers::bind(kit.clone());
+    let stores = Arc::new(Store::default());
+    let carry_svc = carry::factory::new(
+        kit.clone(),
+        workers.dictionaries.clone(),
+        packing::factory::new(kit.clone()),
+    );
+    verify_carry_contracts(&carry_svc, &stores)?;
+
+    let symbols = Arc::new(ryo_language::author::concepts::symbol_table::factory::new(
+        graph::terms(Off),
+        Off,
+    ));
+    let writers = project_writing::factory::new(
+        Arc::clone(catalog),
+        Arc::clone(&symbols),
+        workers.dictionaries.clone(),
+        kit.clone(),
+    );
+    verify_project_writing_contracts(&writers, &stores)?;
+
+    let language = Arc::new(BenchLanguagePort(
+        Vec::new(),
+        PhantomData::<Recorder>,
+        workers::empty_connections(&workers, crate::walk::corpus_numbered),
+        Arc::clone(&symbols),
+    ));
+    let pop_svc = build_bench_population(
+        Arc::clone(&language),
+        Arc::clone(&stores),
+        Arc::clone(catalog),
+        Arc::clone(&symbols),
+        workers.dictionaries.clone(),
+        kit.clone(),
+    );
+    verify_population_accessors(&pop_svc, programs)?;
+    let collector = project_collect::factory::new(
+        language,
+        BenchMissing,
+        kit.clone(),
+        workers.dictionaries.clone(),
+        writers,
+        catalog.form(),
+    );
+    workers::verify_recorded_span(
+        ProjectCollectServicePort::observer(&collector),
+        instrumentation::point_literal(b"workers.project_collect_check"),
+        "workers.project_collect_check",
+        "ProjectCollectServicePort",
+    )?;
+    let evaluate = workers::build_bench_evaluate(
+        &workers,
+        stores,
+        catalog,
+        operators,
+        completeness::factory::new(kit),
+        workers.trees.clone(),
+        workers.dictionaries.clone(),
+    );
+    workers::verify_recorded_span(
+        EvaluateServicePort::observer(&evaluate),
+        instrumentation::point_literal(b"workers.evaluate_observer_check"),
+        "workers.evaluate_observer_check",
+        "EvaluateServicePort",
+    )?;
+    Ok(evaluate)
+}
+
+/// Verifies `JoinedServicePort::{Inputs, Resources}` after-last-file contracts.
+pub(crate) fn verify_joined_phase_contract<J, D, T>(
+    joined: &J,
+    dictionaries: &D,
+    trees: &T,
+    sample_path: &FilePath,
+) -> Result<(), ReplayError>
+where
+    J: JoinedServicePort,
+    D: InternServicePort,
+    T: TreesServicePort,
+{
+    let (empty_tree, admitted) = (FileColumns::default(), [CellWord::from(0_u64)]);
+    let (facts, hosted, frontiers) = Default::default();
+    let inputs = J::Inputs::<'_, Store, _>::from((
+        joined,
+        PhaseInputs {
+            admitted: &admitted,
+            facts: &facts,
+            hosted: &hosted,
+            frontiers: &frontiers,
+            empty_tree: &empty_tree,
+            reader: trees.lookup(),
+        },
+    ));
+    if inputs.tree_reader().kinds(&empty_tree).next().is_some() {
+        return Err(ReplayError::new(
+            "joined phase empty tree_reader reported unexpected kinds",
+        ));
+    }
+    let phase = inputs.phase();
+    let frontier = inputs.frontier(FrontierPlace {
+        rule: RuleOrdinal::from(0_u32),
+        input: InputNumber::from(0_usize),
+    });
+    let hosted_rows = inputs.hosted(HostedNumber::from(0_u32));
+    let supplied = inputs.supplied(InputNumber::from(0_usize));
+    let observation = inputs.observation(BoundObservationPlace {
+        rule: RuleOrdinal::from(0_u32),
+        input: ObservationBindingId::from(0_u32),
+    });
+    let native_extent = inputs.native_extent(RelationInput::from(0_u32));
+    if !matches!(phase, RunPhase::AfterLastFile(subjects) if subjects.0 == admitted)
+        || !matches!(frontier, HeldRows::Withheld(_))
+        || !matches!(hosted_rows, HeldRows::Withheld(_))
+        || !matches!(supplied, HeldRows::Withheld(_))
+        || !matches!(observation, HeldRows::Withheld(_))
+        || !inputs.kind_words().is_empty()
+        || !inputs.text_kinds().is_empty()
+        || !matches!(native_extent, NativeExtent::Filled)
+    {
+        return Err(ReplayError::new(
+            "joined phase inputs diverged from after-last-file contract",
+        ));
+    }
+    verify_joined_phase_resources(joined, dictionaries, sample_path)
+}
+
+/// Verifies `JoinedServicePort::Resources` capture path, word interning, and empty renderer contract.
+fn verify_joined_phase_resources<J, D>(
+    joined: &J,
+    dictionaries: &D,
+    sample_path: &FilePath,
+) -> Result<(), ReplayError>
+where
+    J: JoinedServicePort,
+    D: InternServicePort,
+{
+    let mut dict = dictionaries.layer(&FrozenDictionary::default());
+    let base_paths = [sample_path.clone()];
+    let absent = TextId::from(0_u32);
+    let mut resources = J::Resources::from((
+        joined,
+        PhaseResources {
+            dictionaries,
+            symbols: &mut dict,
+            base_paths: &base_paths,
+            extra_paths: &[],
+            absent,
+        },
+    ));
+    let captured = resources
+        .capture_path(CellWord::from(0_u64))
+        .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+    if <&[u8]>::from(TextBytes::from(&captured)) != sample_path.as_ref().as_bytes()
+        || resources.absent_word() != absent
+    {
+        return Err(ReplayError::new(
+            "joined phase resources returned wrong capture path or absent word",
+        ));
+    }
+    let probe = TextBytes::from(b"joined-probe".as_slice());
+    let interned = resources.intern_word(probe);
+    if resources.find_word(probe) != TextLookup::Found(interned) {
+        return Err(ReplayError::new(
+            "joined phase resources failed to round-trip interned word",
+        ));
+    }
+    let symbols = resources.symbols();
+    if dictionaries.text(symbols, interned) != probe {
+        return Err(ReplayError::new(
+            "joined phase resources symbols() did not expose interned word",
+        ));
+    }
+    let mut renderer = resources.renderer();
+    let ctx = RenderContext::from("expr".to_owned());
+    let req = [RenderRequest {
+        node: Position::from(0_u32),
+        context: &ctx,
+    }];
+    let outcomes = renderer
+        .render(req.into_iter())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+    if !matches!(outcomes.as_slice(), [RenderOutcome::Unsupported(_)]) {
+        return Err(ReplayError::new(
+            "joined phase renderer must report unsupported without open syntax tree",
+        ));
+    }
+    Ok(())
 }

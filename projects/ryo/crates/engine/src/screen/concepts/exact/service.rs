@@ -1,6 +1,6 @@
 // ignore: idiomatic.arch/file-length - Cohesive exact-certificate derivation, column provenance tracing, and rule clause extraction service.
 //! Exact-certificate derivation and catalog-backed column provenance analysis.
-use super::constants::{INLINE_EXACT_COLUMNS, INLINE_WORD_CLASSIFY_CAP};
+use super::constants::{EMPTY_NAME, INLINE_EXACT_COLUMNS, INLINE_WORD_CLASSIFY_CAP};
 use super::interface::{
     BindingRequirementsServicePort, ColumnAnalysisServicePort, ExactRowsServicePort,
     ExactServicePort, ProjectExactServicePort, RelationFactsServicePort, SourceMetadataServicePort,
@@ -33,9 +33,13 @@ use crate::screen::concepts::compile::types::{
 use crate::screen::concepts::rule_clauses::interface::{
     RuleClauseDeriveServicePort, RuleClausesServicePort, WordClausesServicePort,
 };
-use crate::screen::constants::{REQUIREMENT_LANGUAGE_SLOTS, REQUIREMENT_PAGE_RULES};
+use crate::screen::constants::{
+    OVERFLOW_RADIX_BITS, OVERFLOW_RADIX_MASK, OVERFLOW_RADIX_SLOTS, REQUIREMENT_LANGUAGE_SLOTS,
+    REQUIREMENT_PAGE_RULES, REQUIREMENT_RULE_PAGES,
+};
 use crate::screen::types::{
-    RawRuleRequirements, RuleCacheSlot, ScreenCount, ScreenPoint, ScreenRequirements, ScreenTarget,
+    OverflowRuleMap, OverflowTargetMap, RawRuleRequirements, RuleCacheSlot, ScreenCount,
+    ScreenPoint, ScreenRequirements, ScreenTarget,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -75,7 +79,7 @@ use ryo_table::table::types::{CellKind, ColumnName, Count, NameText};
 use ryo_tree::tree_read::types::Presence;
 use std::array;
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 
 /// Physical column index of `id` in `TreeForm::Elements` (`id, kind, text, file, span`).
 const TREE_ID_COLUMN: u32 = 0_u32;
@@ -211,14 +215,21 @@ impl<P> Debug for ExactService<P> {
 /// Session reader binding an [`ExactService`] owner to a language word classifier.
 pub(super) struct ExactRequirementsReader<'a, P, W> {
     /// Borrowed exact analyzer owner.
-    owner: &'a ExactService<P>,
+    owner: &'a P,
     /// Target language identifier classifier.
     classifier: &'a W,
 }
 
-impl<'a, P, W> From<(&'a ExactService<P>, &'a W)> for ExactRequirementsReader<'a, P, W> {
-    fn from((owner, classifier): (&'a ExactService<P>, &'a W)) -> Self {
+impl<'a, P, W> ExactRequirementsReader<'a, P, W> {
+    /// Binds an exact analyzer owner and language identifier classifier.
+    pub(super) fn with(owner: &'a P, classifier: &'a W) -> Self {
         Self { owner, classifier }
+    }
+}
+
+impl<'a, P, W> From<(&'a P, &'a W)> for ExactRequirementsReader<'a, P, W> {
+    fn from((owner, classifier): (&'a P, &'a W)) -> Self {
+        Self::with(owner, classifier)
     }
 }
 
@@ -810,13 +821,16 @@ fn build_filtered_requirements(
     }
     let mut kept_words = ClauseList::default();
     for clause in &raw.unfiltered.words.items {
-        let all_allowed = clause.0.iter().all(|word| {
-            raw.candidate_words
-                .binary_search(word)
-                .ok()
-                .and_then(|idx| forms.get(idx))
-                .is_some_and(|&form| form == WordForm::Identifier)
-        });
+        let all_allowed =
+            clause
+                .0
+                .iter()
+                .all(|word| match raw.candidate_words.binary_search(word) {
+                    Ok(idx) => forms
+                        .get(idx)
+                        .is_some_and(|&form| form == WordForm::Identifier),
+                    Err(_) => false,
+                });
         if all_allowed {
             kept_words &= clause.clone();
         }
@@ -829,71 +843,81 @@ fn build_filtered_requirements(
     })
 }
 
-/// Borrowed or shared handle to one rule's dense or overflow cache slot.
-enum RuleSlotRef<'a> {
-    /// Slot located inside one lazily initialized [`RuleCachePage`].
-    Dense(&'a RuleCacheSlot),
-    /// Slot stored in [`ScreenRequirements::overflow`] for high ordinals.
-    Overflow(Arc<RuleCacheSlot>),
-}
-
-impl RuleSlotRef<'_> {
-    /// Borrows the underlying [`RuleCacheSlot`].
-    fn slot(&self) -> &RuleCacheSlot {
-        match self {
-            Self::Dense(slot) => slot,
-            Self::Overflow(slot) => slot,
-        }
+/// Indexes a 16-way wait-free radix node without slice indexing or panics.
+fn radix_slot<T>(slots: &[OnceLock<T>; OVERFLOW_RADIX_SLOTS], nibble: Count) -> &OnceLock<T> {
+    let [
+        s0,
+        s1,
+        s2,
+        s3,
+        s4,
+        s5,
+        s6,
+        s7,
+        s8,
+        s9,
+        s10,
+        s11,
+        s12,
+        s13,
+        s14,
+        s15,
+    ] = slots;
+    match usize::from(nibble) {
+        0_usize => s0,
+        1_usize => s1,
+        2_usize => s2,
+        3_usize => s3,
+        4_usize => s4,
+        5_usize => s5,
+        6_usize => s6,
+        7_usize => s7,
+        8_usize => s8,
+        9_usize => s9,
+        10_usize => s10,
+        11_usize => s11,
+        12_usize => s12,
+        13_usize => s13,
+        14_usize => s14,
+        _ => s15,
     }
 }
 
-/// Borrowed or shared handle to the write-once raw requirement cell for one target.
-enum TargetCellRef<'a> {
-    /// Dense slot inside [`RuleCacheSlot::unclaimed`] or [`RuleCacheSlot::languages`].
-    Dense(&'a OnceLock<Arc<RawRuleRequirements>>),
-    /// Shared sparse slot inside [`RuleCacheSlot::extra_languages`].
-    Overflow(Arc<OnceLock<Arc<RawRuleRequirements>>>),
-}
-
-impl TargetCellRef<'_> {
-    /// Borrows the underlying [`OnceLock`] cell.
-    fn cell(&self) -> &OnceLock<Arc<RawRuleRequirements>> {
-        match self {
-            Self::Dense(cell) => cell,
-            Self::Overflow(cell) => cell,
-        }
-    }
-}
-
-/// Returns the dense paged slot (or sparse synchronized overflow slot) for `rule`.
-fn rule_cache_slot(cache: &ScreenRequirements, rule: RuleOrdinal) -> RuleSlotRef<'_> {
+/// Returns the dense paged slot (or wait-free radix overflow slot) for `rule`.
+fn rule_cache_slot(cache: &ScreenRequirements, rule: RuleOrdinal) -> &RuleCacheSlot {
     let rule_idx = usize::try_from(u32::from(rule)).unwrap_or(usize::MAX);
     let page_idx = rule_idx / REQUIREMENT_PAGE_RULES;
     let slot_idx = rule_idx % REQUIREMENT_PAGE_RULES;
     if let Some(page_cell) = cache.pages.get(page_idx) {
         let page = page_cell.get_or_init(|| Box::new(array::from_fn(|_| RuleCacheSlot::default())));
         if let Some(slot) = page.get(slot_idx) {
-            return RuleSlotRef::Dense(slot);
+            return slot;
         }
     }
-    let overflow = cache
+    let mut key = u32::from(rule).saturating_sub(
+        u32::try_from(REQUIREMENT_RULE_PAGES * REQUIREMENT_PAGE_RULES).unwrap_or(u32::MAX),
+    );
+    let mut node = cache
         .overflow
-        .get_or_init(|| Box::new(Mutex::new(FxHashMap::default())));
-    let slot = {
-        let mut guard = overflow.lock().unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(
-            guard
-                .entry(rule)
-                .or_insert_with(|| Arc::new(RuleCacheSlot::default())),
-        )
-    };
-    RuleSlotRef::Overflow(slot)
+        .get_or_init(|| Box::new(OverflowRuleMap::default()));
+    loop {
+        let nibble = Count::from(usize::try_from(key & OVERFLOW_RADIX_MASK).unwrap_or(0_usize));
+        key >>= OVERFLOW_RADIX_BITS;
+        if key == 0_u32 {
+            return radix_slot(&node.direct, nibble)
+                .get_or_init(|| Box::new(RuleCacheSlot::default()));
+        }
+        node = radix_slot(&node.next, nibble).get_or_init(|| Box::new(OverflowRuleMap::default()));
+    }
 }
 
 /// Returns the write-once raw requirement cell inside `slot` for `target`.
-fn raw_target_cell<'a>(slot: &'a RuleCacheSlot, target: ScreenTarget<'_>) -> TargetCellRef<'a> {
+fn raw_target_cell<'a>(
+    slot: &'a RuleCacheSlot,
+    target: ScreenTarget<'_>,
+) -> &'a OnceLock<Arc<RawRuleRequirements>> {
     let ScreenTarget::Claimed(lang) = target else {
-        return TargetCellRef::Dense(&slot.unclaimed);
+        return &slot.unclaimed;
     };
     let lang_idx = usize::try_from(u32::from(lang.language)).unwrap_or(usize::MAX);
     if lang_idx < REQUIREMENT_LANGUAGE_SLOTS {
@@ -901,21 +925,23 @@ fn raw_target_cell<'a>(slot: &'a RuleCacheSlot, target: ScreenTarget<'_>) -> Tar
             .languages
             .get_or_init(|| Box::new(array::from_fn(|_| OnceLock::new())));
         if let Some(cell) = dense.get(lang_idx) {
-            return TargetCellRef::Dense(cell);
+            return cell;
         }
     }
-    let overflow = slot
+    let mut key = u32::from(lang.language)
+        .saturating_sub(u32::try_from(REQUIREMENT_LANGUAGE_SLOTS).unwrap_or(u32::MAX));
+    let mut node = slot
         .extra_languages
-        .get_or_init(|| Box::new(Mutex::new(FxHashMap::default())));
-    let cell = {
-        let mut guard = overflow.lock().unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(
-            guard
-                .entry(lang.language)
-                .or_insert_with(|| Arc::new(OnceLock::new())),
-        )
-    };
-    TargetCellRef::Overflow(cell)
+        .get_or_init(|| Box::new(OverflowTargetMap::default()));
+    loop {
+        let nibble = Count::from(usize::try_from(key & OVERFLOW_RADIX_MASK).unwrap_or(0_usize));
+        key >>= OVERFLOW_RADIX_BITS;
+        if key == 0_u32 {
+            return radix_slot(&node.direct, nibble);
+        }
+        node =
+            radix_slot(&node.next, nibble).get_or_init(|| Box::new(OverflowTargetMap::default()));
+    }
 }
 
 /// Builds one wildcard-free prefixed shape clause (`k:<kind>` or `f:<field>`) from `literals`.
@@ -1187,7 +1213,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> RuleClausesServicePort
     for ExactService<ExactPolicies<Cat, Op, I>>
 {
     type Clauses<'a, W>
-        = ExactRequirementsReader<'a, ExactPolicies<Cat, Op, I>, W>
+        = ExactRequirementsReader<'a, Self, W>
     where
         Self: 'a,
         W: SourceWordsServicePort + 'a;
@@ -1204,9 +1230,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> RuleClausesServicePort
     }
 }
 
-impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments, W: SourceWordsServicePort>
-    ExactRequirementsReader<'_, ExactPolicies<Cat, Op, I>, W>
-{
+impl<P, W: SourceWordsServicePort> ExactRequirementsReader<'_, P, W> {
     /// Filters the cached raw word clauses for one rule using this reader's bound classifier.
     fn filter_word_clauses(&self, raw: &RawRuleRequirements) -> Arc<RuleRequirements> {
         let words = &raw.candidate_words;
@@ -1215,7 +1239,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments, W: SourceWordsServicePor
         }
         let word_count = words.len();
         if word_count <= INLINE_WORD_CLASSIFY_CAP {
-            let mut names = [NameText::from(""); INLINE_WORD_CLASSIFY_CAP];
+            let mut names = [NameText::from(EMPTY_NAME); INLINE_WORD_CLASSIFY_CAP];
             let mut forms = [WordForm::NotIdentifier; INLINE_WORD_CLASSIFY_CAP];
             for (slot, word) in names.iter_mut().zip(words.iter()) {
                 *slot = NameText::from(word.0.as_ref());
@@ -1238,7 +1262,8 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments, W: SourceWordsServicePor
 }
 
 impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments, W: SourceWordsServicePort>
-    RuleClauseDeriveServicePort for ExactRequirementsReader<'_, ExactPolicies<Cat, Op, I>, W>
+    RuleClauseDeriveServicePort
+    for ExactRequirementsReader<'_, ExactService<ExactPolicies<Cat, Op, I>>, W>
 {
     fn cached_rule_requirements(
         &self,
@@ -1247,10 +1272,10 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments, W: SourceWordsServicePor
         rule: RuleOrdinal,
         target: ScreenTarget<'_>,
     ) -> CachedRequirementLookup {
-        let slot_ref = rule_cache_slot(cache, rule);
-        let cell_ref = raw_target_cell(slot_ref.slot(), target);
+        let slot = rule_cache_slot(cache, rule);
+        let cell = raw_target_cell(slot, target);
         let mut inserted = InsertionState::Reused;
-        let raw = cell_ref.cell().get_or_init(|| {
+        let raw = cell.get_or_init(|| {
             inserted = InsertionState::Inserted;
             Arc::new(
                 self.owner
@@ -1265,7 +1290,8 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments, W: SourceWordsServicePor
 }
 
 impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments, W: SourceWordsServicePort>
-    BindingRequirementsServicePort for ExactRequirementsReader<'_, ExactPolicies<Cat, Op, I>, W>
+    BindingRequirementsServicePort
+    for ExactRequirementsReader<'_, ExactService<ExactPolicies<Cat, Op, I>>, W>
 {
     /// Derives and caches unbound prerequisite clauses for all admitted bindings.
     fn derive_binding_requirements(
@@ -1690,7 +1716,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactServicePort
     for ExactService<ExactPolicies<Cat, Op, I>>
 {
     type Requirements<'a, W>
-        = ExactRequirementsReader<'a, ExactPolicies<Cat, Op, I>, W>
+        = ExactRequirementsReader<'a, Self, W>
     where
         Self: 'a,
         W: SourceWordsServicePort + 'a;

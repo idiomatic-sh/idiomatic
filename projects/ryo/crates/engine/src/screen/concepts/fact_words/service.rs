@@ -3,21 +3,19 @@ use super::types::{
     CachedFactReader, FactWordTarget, NodeDomainPredicate, ProjectedFactKey, ScanPolicy, SeenMark,
 };
 use crate::screen::concepts::compile::types::{
-    FactColumnFilter, FactScalarTest, FactSlot, FlagTarget, PatternSlot, Polarity, ScreenDomain,
-    WitnessProgram,
+    FactColumnFilter, FactScalarTest, FactSlot, PatternSlot, Polarity, ScreenDomain, WitnessProgram,
 };
 use crate::screen::concepts::fact_words::interface::{
     FactWordsServicePort, FactWordsSessionServicePort,
 };
 use crate::screen::concepts::probe::types::{CompiledWordMatcher, LastWordHit, PatternCheck};
 use crate::screen::concepts::witness_run::constants::{
-    BITS_PER_WORD, LITERAL_LIST_END, MAX_FACT_BITMASK_KEY, MAX_FACT_WORD_BITSET_ID, TAG_CACHE_MASK,
+    LITERAL_LIST_END, MAX_FACT_BITMASK_KEY, TAG_CACHE_MASK,
 };
-use crate::screen::concepts::witness_run::types::RemainingWords;
 use crate::screen::concepts::witness_run::types::{
-    BitWord, DomainMemoAnswer, FactColumnIndex, FactColumnKey, FactColumnWords, FactSlotStatus,
-    IndexedWord, NeedMemoAnswer, PosLink, PreparedTagProbe, SlotVerdict, TagSlotTable, TaggedSlot,
-    WitnessBitMask, WitnessEvalState,
+    DomainMemoAnswer, FactColumnIndex, FactColumnKey, FactColumnWords, FactSlotStatus, IndexedWord,
+    NeedMemoAnswer, PosLink, PreparedTagProbe, RemainingWords, SlotVerdict, TagSlotTable,
+    TaggedSlot, WitnessBitMask, WitnessEvalState,
 };
 use crate::screen::concepts::word_patterns::interface::WordPatternsServicePort;
 use crate::screen::concepts::word_patterns::types::{CompiledOutcome, PatternMatch};
@@ -25,105 +23,19 @@ use crate::screen::interface::ScreenFileServicePort;
 use crate::screen::types::{
     Facts, PositionWords, ProjectionCoverage, RowsKnown, ScreenCount, ScreenPoint, ScreenWord,
 };
-
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
-use ryo_operators::compare::types::Comparator;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellKind, CellWord, Count, DirectSlice, Position, RowNumber};
+use ryo_table::table::types::{CellWord, Count, DirectSlice, Position};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_tree::tree_read::types::Presence;
 use std::collections::hash_map::Entry;
-/// Convert an offset to a representable table row.
-fn row_number(idx: Count) -> Option<RowNumber> {
-    let Ok(val) = u32::try_from(usize::from(idx)) else {
-        return None;
-    };
-    Some(RowNumber::from(val))
-}
 
-/// Compare a decoded scalar.
-fn fact_scalar_holds(cell: CellWord, test: FactScalarTest) -> Presence {
-    let raw = u64::from(cell);
-    if raw == u64::MAX {
-        return Presence::Absent;
-    }
-    let matched = match test {
-        FactScalarTest::Number { comparator, value } => {
-            let lhs = raw.cast_signed();
-            let rhs = i64::from(value);
-            match comparator {
-                Comparator::Equal => lhs == rhs,
-                Comparator::NotEqual => lhs != rhs,
-                Comparator::Less => lhs < rhs,
-                Comparator::LessOrEqual => lhs <= rhs,
-                Comparator::Greater => lhs > rhs,
-                Comparator::GreaterOrEqual => lhs >= rhs,
-            }
-        }
-        FactScalarTest::Flag(FlagTarget::True) => raw == 1_u64,
-        FactScalarTest::Flag(FlagTarget::False) => raw == 0_u64,
-    };
-    if matched {
-        Presence::Present
-    } else {
-        Presence::Absent
-    }
-}
-
-/// Check that the column supports this predicate.
-const fn scalar_kind_matches(kind: CellKind, test: FactScalarTest) -> Presence {
-    let matched = match test {
-        FactScalarTest::Number { .. } => matches!(kind, CellKind::Number),
-        FactScalarTest::Flag(_) => matches!(kind, CellKind::Flag),
-    };
-    if matched {
-        Presence::Present
-    } else {
-        Presence::Absent
-    }
-}
-
-/// Record a fresh word for the current column.
-fn mark_seen_word(seen: &mut Vec<BitWord>, unique: &mut Vec<TextId>, word: TextId) -> SeenMark {
-    let raw_u32 = u32::from(word);
-    if raw_u32 >= MAX_FACT_WORD_BITSET_ID {
-        return SeenMark::OutOfRange;
-    }
-    let Ok(raw) = usize::try_from(raw_u32) else {
-        return SeenMark::OutOfRange;
-    };
-    let block = raw / BITS_PER_WORD;
-    if seen.len() <= block {
-        seen.resize(block + 1_usize, BitWord(0_u64));
-    }
-    let bit = 1_u64 << (raw % BITS_PER_WORD);
-    if let Some(entry) = seen.get_mut(block) {
-        if (entry.0 & bit) != 0_u64 {
-            return SeenMark::Duplicate;
-        }
-        entry.0 |= bit;
-        unique.push(word);
-        return SeenMark::Fresh;
-    }
-    SeenMark::OutOfRange
-}
-
-/// Release touched bits.
-fn clear_seen_words(seen: &mut [BitWord], unique: &[TextId]) {
-    for &word in unique {
-        let Ok(raw) = usize::try_from(u32::from(word)) else {
-            continue;
-        };
-        if let Some(slot) = seen.get_mut(raw / BITS_PER_WORD) {
-            slot.0 = 0_u64;
-        }
-    }
-}
+mod words;
 
 /// Compiled pattern policy and recorder for fact-backed witness evaluation.
 pub(super) struct FactWordsService<P, I> {
@@ -140,7 +52,12 @@ pub(super) struct FactWordsReader<'a, P, F> {
     /// Bound file projection.
     file: &'a F,
 }
-
+impl<'a, P, F> FactWordsReader<'a, P, F> {
+    /// Binds comparator owner and open file projection.
+    pub(super) fn with(owner: &'a P, file: &'a F) -> Self {
+        Self { owner, file }
+    }
+}
 impl<P: WordPatternsServicePort, I: Instruments> FactWordsService<P, I> {
     /// Bind the pattern policy and recorder.
     pub(super) fn new(patterns: P, instruments: I) -> Self {
@@ -167,11 +84,13 @@ impl<P: WordPatternsServicePort, I: Instruments> FactWordsServicePort for FactWo
 }
 impl<'a, W, F> From<(&'a W, &'a F)> for FactWordsReader<'a, W, F> {
     fn from((owner, file): (&'a W, &'a F)) -> Self {
-        Self { owner, file }
+        Self::with(owner, file)
     }
 }
-impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
-    FactWordsReader<'_, FactWordsService<P, I>, F>
+impl<Owner, F> FactWordsReader<'_, Owner, F>
+where
+    Owner: FactWordsServicePort,
+    F: ScreenFileServicePort,
 {
     /// Resolve known emptiness before requesting a reader.
     fn fact_reader(&self, relation: Relation) -> CachedFactReader<F::Reader<'_>> {
@@ -233,29 +152,29 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
                 if u32::try_from(row_count).is_err() {
                     return DomainMemoAnswer::Unconstrained;
                 }
-                let key_cursor = reader.column(key_col);
-                let val_cursor = reader.column(filter.column);
+                let (key_cursor, val_cursor) =
+                    (reader.column(key_col), reader.column(filter.column));
                 let mut built = FactColumnIndex {
                     heads: FxHashMap::default(),
                     previous: Vec::with_capacity(row_count),
                     positions: Vec::with_capacity(row_count),
                 };
-                let push_row = |col_idx: &mut FactColumnIndex,
-                                key_word: CellWord,
-                                val_word: CellWord| {
-                    let stored = match u32::try_from(u64::from(key_word)) {
-                        Ok(pos_u32) if pos_u32 < MAX_FACT_BITMASK_KEY => Position::from(pos_u32),
-                        Ok(_) | Err(_) => Position::from(MAX_FACT_BITMASK_KEY),
+                let push_row =
+                    |col_idx: &mut FactColumnIndex, key_word: CellWord, val_word: CellWord| {
+                        let stored = Position::from(
+                            u32::try_from(u64::from(key_word))
+                                .unwrap_or(MAX_FACT_BITMASK_KEY)
+                                .min(MAX_FACT_BITMASK_KEY),
+                        );
+                        let idx_u32 =
+                            u32::try_from(col_idx.positions.len()).unwrap_or(LITERAL_LIST_END);
+                        let prev = col_idx
+                            .heads
+                            .insert(IndexedWord(u64::from(val_word)), PosLink(idx_u32))
+                            .unwrap_or(end);
+                        col_idx.previous.push(prev);
+                        col_idx.positions.push(stored);
                     };
-                    let idx_u32 =
-                        u32::try_from(col_idx.positions.len()).unwrap_or(LITERAL_LIST_END);
-                    let prev = col_idx
-                        .heads
-                        .insert(IndexedWord(u64::from(val_word)), PosLink(idx_u32))
-                        .unwrap_or(end);
-                    col_idx.previous.push(prev);
-                    col_idx.positions.push(stored);
-                };
                 match (key_cursor.direct_slice(), val_cursor.direct_slice()) {
                     (DirectSlice::Contiguous(keys), DirectSlice::Contiguous(vals)) => {
                         if keys.len() < row_count || vals.len() < row_count {
@@ -267,7 +186,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
                     }
                     (DirectSlice::Contiguous(_) | DirectSlice::Translated, _) => {
                         for row_idx in 0_usize..row_count {
-                            let Some(row) = row_number(Count::from(row_idx)) else {
+                            let Some(row) = words::row_number(Count::from(row_idx)) else {
                                 return DomainMemoAnswer::Unconstrained;
                             };
                             push_row(&mut built, key_cursor.at(row), val_cursor.at(row));
@@ -338,7 +257,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
             NodeDomainPredicate::All => None,
             NodeDomainPredicate::Pattern(column, _, _) => Some(reader.column(column)),
             NodeDomainPredicate::Scalar(column, scalar) => {
-                if scalar_kind_matches(reader.kind(column), scalar) == Presence::Absent {
+                if words::scalar_kind_matches(reader.kind(column), scalar) == Presence::Absent {
                     return DomainMemoAnswer::Unconstrained;
                 }
                 Some(reader.column(column))
@@ -349,39 +268,39 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
         let mut mask = WitnessBitMask::default();
         let mut last: Option<LastWordHit> = None;
         for idx in 0..usize::from(reader.rows()) {
-            let Some(row) = row_number(Count::from(idx)) else {
+            let Some(row) = words::row_number(Count::from(idx)) else {
                 return DomainMemoAnswer::Unconstrained;
             };
             if let Some(values) = &values {
                 let cell = values.at(row);
-                if let Some(matcher) = matcher {
-                    let Ok(raw) = u32::try_from(u64::from(cell)) else {
-                        return DomainMemoAnswer::Unconstrained;
-                    };
-                    let word = TextId::from(raw);
-                    let hit = match last {
-                        Some(prev) if prev.word == word => prev.hit,
-                        Some(_) | None => {
-                            let hit = self.match_compiled_word_in_cache(
-                                matcher,
-                                word,
-                                &mut eval.tag_cache,
-                            );
-                            last = Some(LastWordHit { word, hit });
-                            hit
+                match matcher {
+                    Some(matcher) => {
+                        let Ok(raw) = u32::try_from(u64::from(cell)) else {
+                            return DomainMemoAnswer::Unconstrained;
+                        };
+                        let word = TextId::from(raw);
+                        let hit = match last {
+                            Some(prev) if prev.word == word => prev.hit,
+                            Some(_) | None => {
+                                let hit =
+                                    self.match_word_in_cache(matcher, word, &mut eval.tag_cache);
+                                last = Some(LastWordHit { word, hit });
+                                hit
+                            }
+                        };
+                        match hit {
+                            PatternMatch::Unknown => return DomainMemoAnswer::Unconstrained,
+                            PatternMatch::Misses => continue,
+                            PatternMatch::Matches => {}
                         }
-                    };
-                    match hit {
-                        PatternMatch::Unknown => return DomainMemoAnswer::Unconstrained,
-                        PatternMatch::Misses => continue,
-                        PatternMatch::Matches => {}
                     }
-                } else if let NodeDomainPredicate::Scalar(_, scalar) = test
-                    && fact_scalar_holds(cell, scalar) == Presence::Absent
-                {
-                    continue;
-                } else {
-                    // A matching scalar contributes its node key below.
+                    None => {
+                        if let NodeDomainPredicate::Scalar(_, scalar) = test
+                            && words::fact_scalar_holds(cell, scalar) == Presence::Absent
+                        {
+                            continue;
+                        }
+                    }
                 }
             }
             let key = match direct {
@@ -406,7 +325,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
         tag_cache: &mut TagSlotTable,
     ) -> NeedMemoAnswer {
         for &word in words {
-            if self.match_compiled_word_in_cache(matcher, word, tag_cache) != PatternMatch::Misses {
+            if self.match_word_in_cache(matcher, word, tag_cache) != PatternMatch::Misses {
                 return NeedMemoAnswer::MayHold;
             }
         }
@@ -442,7 +361,11 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
                         }
                         last = Some(word);
                     } else {
-                        match mark_seen_word(&mut cache.seen, &mut cache.unique_scratch, word) {
+                        match words::mark_seen_word(
+                            &mut cache.seen,
+                            &mut cache.unique_scratch,
+                            word,
+                        ) {
                             SeenMark::Duplicate => return false,
                             SeenMark::Fresh => {}
                             SeenMark::OutOfRange => uncacheable = true,
@@ -451,11 +374,11 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
                     if found {
                         return false;
                     }
-                    self.match_compiled_word_in_cache(matcher, word, &mut eval.tag_cache)
+                    self.match_word_in_cache(matcher, word, &mut eval.tag_cache)
                 }
                 ScreenWord::Text(raw) => {
                     uncacheable = true;
-                    self.owner.patterns.match_bytes_direct(
+                    self.owner.patterns().match_bytes_direct(
                         target.program,
                         target.pattern,
                         raw,
@@ -478,7 +401,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
                         let cell = match words {
                             DirectSlice::Contiguous(slice) => slice.get(idx).copied(),
                             DirectSlice::Translated => {
-                                row_number(Count::from(idx)).map(|row| cursor.at(row))
+                                words::row_number(Count::from(idx)).map(|row| cursor.at(row))
                             }
                         };
                         let Some(Ok(raw)) = cell.map(|value| u32::try_from(u64::from(value)))
@@ -490,7 +413,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
                 }
             },
         };
-        clear_seen_words(&mut cache.seen, &cache.unique_scratch);
+        words::clear_seen_words(&mut cache.seen, &cache.unique_scratch);
         if mode != ScanPolicy::Direct {
             let state = if malformed {
                 FactColumnWords::AlwaysMayHold
@@ -559,15 +482,12 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
         };
         self.scan_words(target, cache_key, collect_full, matcher, eval)
     }
-}
-impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
-    FactWordsSessionServicePort for FactWordsReader<'_, FactWordsService<P, I>, F>
-{
-    fn match_compiled_word_in_cache(
+
+    /// Look up or test `word` in the worker's 4096-slot tagged cache.
+    fn match_word_in_cache(
         &self,
         matcher: CompiledWordMatcher<'_>,
         word: TextId,
-
         tag_cache: &mut TagSlotTable,
     ) -> PatternMatch {
         let prepared = matcher.prepared;
@@ -589,7 +509,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
                 let bytes = self.file.word_text(word);
                 let computed = match self
                     .owner
-                    .patterns
+                    .patterns()
                     .test_pattern(matcher.pattern, TextBytes::from(bytes.as_ref()))
                 {
                     PatternMatch::Matches => SlotVerdict::Matches,
@@ -611,6 +531,18 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
             (SlotVerdict::Matches, Polarity::Positive) => PatternMatch::Matches,
             (SlotVerdict::Misses, Polarity::Positive) => PatternMatch::Misses,
         }
+    }
+}
+impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
+    FactWordsSessionServicePort for FactWordsReader<'_, FactWordsService<P, I>, F>
+{
+    fn match_compiled_word_in_cache(
+        &self,
+        matcher: CompiledWordMatcher<'_>,
+        word: TextId,
+        tag_cache: &mut TagSlotTable,
+    ) -> PatternMatch {
+        self.match_word_in_cache(matcher, word, tag_cache)
     }
     fn probe_fact_exists(
         &self,
@@ -664,7 +596,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
             CachedFactReader::Unknown => return NeedMemoAnswer::MayHold,
             CachedFactReader::Rows(reader) => reader,
         };
-        if scalar_kind_matches(reader.kind(column), test) == Presence::Absent {
+        if words::scalar_kind_matches(reader.kind(column), test) == Presence::Absent {
             return NeedMemoAnswer::MayHold;
         }
         let cursor = reader.column(column);
@@ -672,9 +604,11 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
         for idx in 0..usize::from(reader.rows()) {
             let cell = match words {
                 DirectSlice::Contiguous(slice) => slice.get(idx).copied(),
-                DirectSlice::Translated => row_number(Count::from(idx)).map(|row| cursor.at(row)),
+                DirectSlice::Translated => {
+                    words::row_number(Count::from(idx)).map(|row| cursor.at(row))
+                }
             };
-            if cell.is_none_or(|cell| fact_scalar_holds(cell, test) == Presence::Present) {
+            if cell.is_none_or(|cell| words::fact_scalar_holds(cell, test) == Presence::Present) {
                 return NeedMemoAnswer::MayHold;
             }
         }
@@ -755,7 +689,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
         let tag_cache = &mut eval.tag_cache;
         let distinct = &mut eval.distinct_words;
         for &word in &distinct.unique {
-            if self.match_compiled_word_in_cache(matcher, word, tag_cache) != PatternMatch::Misses {
+            if self.match_word_in_cache(matcher, word, tag_cache) != PatternMatch::Misses {
                 return NeedMemoAnswer::MayHold;
             }
         }
@@ -763,7 +697,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
             scan: distinct,
             column: words,
         }) {
-            if self.match_compiled_word_in_cache(matcher, word, tag_cache) != PatternMatch::Misses {
+            if self.match_word_in_cache(matcher, word, tag_cache) != PatternMatch::Misses {
                 return NeedMemoAnswer::MayHold;
             }
         }

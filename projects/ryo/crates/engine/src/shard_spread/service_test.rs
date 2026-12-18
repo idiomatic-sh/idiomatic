@@ -1,5 +1,5 @@
 //! Unit tests for `SerialSpread` instrumentation and error propagation.
-use super::interface::{DispatchServicePort as _, SpreadServicePort};
+use super::interface::{DispatchServicePort as _, ShardSpreadServicePort};
 use super::types::{CrossFileJobs, JobAnswers, TaggedAnswer};
 use crate::cross_file::errors::CrossFileError;
 use crate::cross_file::types::{CrossFileAnswer, CrossFilePoint, ShardCount, ShardOrdinal};
@@ -65,7 +65,7 @@ fn serial_spread_runs_single_shard_and_balances_points() {
 
 fn check<Policy>(spread: &Policy)
 where
-    Policy: SpreadServicePort<TestStore>,
+    Policy: ShardSpreadServicePort<TestStore>,
 {
     let runner = |ordinal: ShardOrdinal, width: ShardCount| {
         assert_eq!(ordinal, ShardOrdinal::from(0_u32));
@@ -101,7 +101,7 @@ fn serial_spread_propagates_worker_failure() {
 }
 fn check_failure<Policy>(spread: &Policy)
 where
-    Policy: SpreadServicePort<TestStore>,
+    Policy: ShardSpreadServicePort<TestStore>,
 {
     let runner = |_ordinal: ShardOrdinal,
                   _width: ShardCount|

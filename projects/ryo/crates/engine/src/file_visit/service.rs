@@ -19,7 +19,9 @@ use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort;
 use crate::scan::concepts::file_relations::interface::SharedHostServicePort as _;
-use crate::scan::concepts::file_relations::types::{CatalogSnapshot, WordTranslationCache};
+use crate::scan::concepts::file_relations::types::{
+    CatalogSnapshot, PackedHostTable, WordTranslationCache,
+};
 use crate::scan::concepts::upfront_fill::interface::UpfrontFillServicePort;
 use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::types::BindingPlace;
@@ -288,22 +290,9 @@ struct PreparedGroupWithHosts<P> {
     hosts: Option<Arc<GroupSharedHosts<P>>>,
 }
 
-/// Retained policies and worker resources owned by [`FileVisitService`].
-pub(super) struct FileVisitPolicies<
-    St,
-    B,
-    Sc,
-    L,
-    Cat,
-    T,
-    D,
-    Tab,
-    I,
-    Hosts,
-    Open,
-    Indexing,
-    Register,
-> {
+/// Constructed sub-service owning call-preparation and worker-opening collaborators.
+pub(super) struct FileVisitService<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>
+{
     /// Table store factory creating per-worker stores.
     stores: St,
     /// Program binder run per compatible load and target during `share`.
@@ -332,32 +321,17 @@ pub(super) struct FileVisitPolicies<
     instruments: I,
 }
 
-/// Constructed sub-service owning call-preparation and worker-opening collaborators,
-/// or a bound call-preparation / lazy language-group opening session.
-pub(super) struct FileVisitService<P, State = ()> {
-    /// Owned collaborator policies (root) or borrowed policy reference (session).
-    policies: P,
-    /// Idle `()` on root service, or active preparation / worker-opening state.
-    state: State,
-}
-
-impl<P, State> Debug for FileVisitService<P, State> {
+impl<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register> Debug
+    for FileVisitService<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>
+{
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(FileVisitService))
             .finish_non_exhaustive()
     }
 }
 
-impl<P> AsRef<P> for FileVisitService<P> {
-    fn as_ref(&self) -> &P {
-        &self.policies
-    }
-}
-
 impl<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>
-    FileVisitService<
-        FileVisitPolicies<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>,
-    >
+    FileVisitService<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>
 where
     St: StoreFactory,
     B: BindServicePort,
@@ -396,22 +370,19 @@ where
         instruments: I,
     ) -> Self {
         Self {
-            policies: FileVisitPolicies {
-                stores,
-                bind,
-                prepare_screens,
-                locate,
-                catalog,
-                upfront,
-                registrar,
-                terms,
-                dictionaries,
-                hosts,
-                table,
-                open_worker,
-                instruments,
-            },
-            state: (),
+            stores,
+            bind,
+            prepare_screens,
+            locate,
+            catalog,
+            upfront,
+            registrar,
+            terms,
+            dictionaries,
+            hosts,
+            table,
+            open_worker,
+            instruments,
         }
     }
 }
@@ -737,8 +708,11 @@ fn pack_release_schedule(
     }
 }
 
-/// Borrowed call preparation state pairing host suppliers and source-word classifiers.
-pub(super) struct PreparationState<'p, H, W> {
+/// Borrowed call preparation reader binding a [`FileVisitService`] owner, host suppliers,
+/// and source-word classifiers.
+pub(super) struct PreparationReader<'a, 'p, Owner, H, W> {
+    /// Owning file-visit policy service.
+    owner: &'a Owner,
     /// Host table suppliers bound for this preparation pass.
     hosted: &'p [H],
     /// Per-language source-word classifiers indexed by `LanguageNumber`.
@@ -747,37 +721,68 @@ pub(super) struct PreparationState<'p, H, W> {
     unclaimed_words: &'p W,
 }
 
-impl<'a, 'p, H, W, V, P> From<(&'a V, &'p [H], &'p [W], &'p W)>
-    for FileVisitService<&'a P, PreparationState<'p, H, W>>
+/// Borrowed worker-core writer binding a [`FileVisitService`] owner to a `ScanScratchCore` for
+/// lazy per-language group opening.
+pub(super) struct LanguageOpenerWriter<'a, 's, Owner, St, L, Exec>
 where
-    V: AsRef<P>,
+    St: StoreFactory,
+    Exec: RunServicePort<St::Store>,
 {
-    fn from(
-        (visit, hosted, source_words, unclaimed_words): (&'a V, &'p [H], &'p [W], &'p W),
+    /// Owning file-visit policy service.
+    owner: &'a Owner,
+    /// Worker scratch core to populate lazily per visited language.
+    core: &'a mut ScanScratchCore<'s, St::Store, L, Exec>,
+}
+
+impl<'a, 'p, Owner, H, W> PreparationReader<'a, 'p, Owner, H, W> {
+    /// Binds owning file-visit service, host suppliers, and source-word classifiers for `share`.
+    pub(super) fn with(
+        owner: &'a Owner,
+        hosted: &'p [H],
+        source_words: &'p [W],
+        unclaimed_words: &'p W,
     ) -> Self {
         Self {
-            policies: visit.as_ref(),
-            state: PreparationState {
-                hosted,
-                source_words,
-                unclaimed_words,
-            },
+            owner,
+            hosted,
+            source_words,
+            unclaimed_words,
         }
     }
 }
 
-impl<'a, 's, V, P, S, L, Exec> From<(&'a V, &'a mut ScanScratchCore<'s, S, L, Exec>)>
-    for FileVisitService<&'a P, &'a mut ScanScratchCore<'s, S, L, Exec>>
-where
-    V: AsRef<P>,
-    S: Tables,
-    Exec: RunServicePort<S>,
+impl<'a, 'p, Owner, H, W> From<(&'a Owner, &'p [H], &'p [W], &'p W)>
+    for PreparationReader<'a, 'p, Owner, H, W>
 {
-    fn from((visit, core): (&'a V, &'a mut ScanScratchCore<'s, S, L, Exec>)) -> Self {
-        Self {
-            policies: visit.as_ref(),
-            state: core,
-        }
+    fn from(
+        (owner, hosted, source_words, unclaimed_words): (&'a Owner, &'p [H], &'p [W], &'p W),
+    ) -> Self {
+        Self::with(owner, hosted, source_words, unclaimed_words)
+    }
+}
+
+impl<'a, 's, Owner, St, L, Exec> LanguageOpenerWriter<'a, 's, Owner, St, L, Exec>
+where
+    St: StoreFactory,
+    Exec: RunServicePort<St::Store>,
+{
+    /// Binds owning file-visit service and worker scratch core for lazy group opening.
+    pub(super) fn with(
+        owner: &'a Owner,
+        core: &'a mut ScanScratchCore<'s, St::Store, L, Exec>,
+    ) -> Self {
+        Self { owner, core }
+    }
+}
+
+impl<'a, 's, Owner, St, L, Exec> From<(&'a Owner, &'a mut ScanScratchCore<'s, St::Store, L, Exec>)>
+    for LanguageOpenerWriter<'a, 's, Owner, St, L, Exec>
+where
+    St: StoreFactory,
+    Exec: RunServicePort<St::Store>,
+{
+    fn from((owner, core): (&'a Owner, &'a mut ScanScratchCore<'s, St::Store, L, Exec>)) -> Self {
+        Self::with(owner, core)
     }
 }
 
@@ -815,8 +820,8 @@ fn collect_ungrouped_host_sources(
     ungrouped_sources
 }
 
-/// Prepared target groups and aggregate setup counters produced during call sharing.
-struct PreparedTargetSet<P> {
+/// Accumulates prepared target groups, cut bindings, and open counters across `(load, language)`.
+struct PreparedTargetAccumulator<P> {
     /// Prepared immutable groups keyed by `(load, language)`.
     groups: BTreeMap<GroupKey, PreparedGroup>,
     /// Declared target languages.
@@ -825,33 +830,41 @@ struct PreparedTargetSet<P> {
     cut_bindings: FxHashSet<BindingPlace>,
     /// Per-group once-materialized shared host tables.
     host_groups: BTreeMap<GroupKey, Arc<GroupSharedHosts<P>>>,
-    /// Aggregate open counters reported after `share`.
-    open_counters: OpenCounters,
+    /// Aggregate requirement bindings count.
+    total_bindings: Count,
+    /// Aggregate requirement programs count.
+    total_programs: Count,
+    /// Aggregate certified roots count.
+    total_bound_proofs: Count,
 }
 
-impl<
-    'p,
-    H: HostTablesServicePort + 'p,
-    W: SourceWordsServicePort + 'p,
-    St,
-    B,
-    Sc,
-    L,
-    Cat,
-    T,
-    D,
-    Tab,
-    I,
-    Hosts,
-    Open,
-    Indexing,
-    Register,
-    Exec,
->
-    FileVisitService<
-        &'_ FileVisitPolicies<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>,
-        PreparationState<'p, H, W>,
-    >
+/// Inserts a prepared group and optional shared host tables into `accum`.
+fn record_prepared_group<P>(
+    accum: &mut PreparedTargetAccumulator<P>,
+    key: GroupKey,
+    prepared: PreparedGroupWithHosts<P>,
+) {
+    accum.total_bindings = Count::from(
+        usize::from(accum.total_bindings) + usize::from(prepared.group.requirement_bindings),
+    );
+    accum.total_programs = Count::from(
+        usize::from(accum.total_programs) + usize::from(prepared.group.requirement_programs),
+    );
+    accum.total_bound_proofs = Count::from(
+        usize::from(accum.total_bound_proofs)
+            + usize::from(ScreenPlan::from(&prepared.group.screens).certified_roots),
+    );
+    accum
+        .cut_bindings
+        .extend(prepared.group.cut_places.iter().copied());
+    let _old = accum.groups.insert(key, prepared.group);
+    if let Some(tables) = prepared.hosts {
+        let _old_hosts = accum.host_groups.insert(key, tables);
+    }
+}
+
+impl<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>
+    FileVisitService<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>
 where
     St: StoreFactory + Send + Sync,
     B: BindServicePort + Send + Sync,
@@ -865,12 +878,10 @@ where
     Indexing: UpfrontFillServicePort + Send + Sync,
     Register: CrossingOriginsServicePort + Send + Sync,
     I: Instruments,
-    Open: Fn(St::Store) -> Exec + Send + Sync,
-    Exec: RunServicePort<St::Store>,
 {
     /// Reserves unknown reasons, captures walk coverage/expansions, and interns static kind/field
     /// vocabularies for one target language.
-    fn prepare_target_vocab(
+    fn prepare_target_vocab<'p>(
         &self,
         language: FileLanguage,
         languages: &'p [ScanLanguage<'p>],
@@ -898,7 +909,6 @@ where
         for reason in vocabulary.unknowns {
             let spelling: &str = reason.text.into();
             let id = self
-                .policies
                 .dictionaries
                 .reserve(dict, TextBytes::from(spelling.as_bytes()));
             reserved_ids.push(id);
@@ -908,8 +918,7 @@ where
             .kinds
             .iter()
             .map(|name| {
-                self.policies
-                    .dictionaries
+                self.dictionaries
                     .intern(dict, TextBytes::from(<&str>::from(*name).as_bytes()))
             })
             .collect();
@@ -918,8 +927,7 @@ where
             .fields
             .iter()
             .map(|name| {
-                self.policies
-                    .dictionaries
+                self.dictionaries
                     .intern(dict, TextBytes::from(<&str>::from(*name).as_bytes()))
             })
             .collect();
@@ -936,7 +944,7 @@ where
 
     /// Seeds the dictionary, binds admitted rules, and populates walk input relations for one
     /// `(load, target)` group prior to screen preparation.
-    fn bind_group(
+    fn bind_group<'p>(
         &self,
         key: GroupKey,
         places: &[BindingPlace],
@@ -951,11 +959,11 @@ where
             }
             _ => (ProgramSymbolsView::from(load.programs).0, None),
         };
-        let mut dict = self.policies.dictionaries.seeded(seed_dict);
+        let mut dict = self.dictionaries.seeded(seed_dict);
         let absent = AbsentWord::Known(ProgramAbsentWordView::from(load.programs).0);
         let mut vocab = self.prepare_target_vocab(key.language, inputs.languages, &mut dict);
 
-        let bound = self.policies.bind.bind(
+        let bound = self.bind.bind(
             load.programs,
             BindRequest {
                 language: vocab.bind_lang,
@@ -1003,11 +1011,8 @@ where
                             Ok(RuleCut::Split(_))
                         ) {
                             let _inserted = cut_places.insert(place);
-                            self.policies.registrar.register(
-                                &mut crossings,
-                                &stage.bound,
-                                binding_num,
-                            );
+                            self.registrar
+                                .register(&mut crossings, &stage.bound, binding_num);
                         }
                     }
                     Err(rule_refusal) => {
@@ -1017,7 +1022,8 @@ where
                 }
             }
         }
-        let upfront_index = self.policies.upfront.build(
+        let upfront_index = UpfrontFillServicePort::build(
+            &self.upfront,
             catalog,
             &stage.vocab.walk,
             &stage.bound,
@@ -1030,7 +1036,7 @@ where
             &stage.vocab.reserved_ids,
             &mut stage.dict,
         );
-        let frozen_dict = self.policies.dictionaries.freeze(stage.dict);
+        let frozen_dict = self.dictionaries.freeze(stage.dict);
         PreparedGroupWithHosts {
             group: PreparedGroup {
                 bound: stage.bound,
@@ -1078,10 +1084,8 @@ where
                 }
                 InputSource::Filled(_) | InputSource::Named(_) | InputSource::Hosted(_) => {}
                 InputSource::Project(name) => {
-                    if let RelationLookup::Found(rel) = self
-                        .policies
-                        .catalog
-                        .relation_named(NameRef::from(name.as_ref()))
+                    if let RelationLookup::Found(rel) =
+                        self.catalog.relation_named(NameRef::from(name.as_ref()))
                     {
                         let _proj = walk.project_supplied.insert(rel);
                     }
@@ -1133,18 +1137,18 @@ where
             AbsentWord::Known(id) => CellWord::from(u64::from(u32::from(id))),
             AbsentWord::Missing => CellWord::from(0_u64),
         };
-        let mut reserved = self.policies.table.reserved_words(absent_cell);
-        self.policies.table.reserve(
+        let mut reserved = self.table.reserved_words(absent_cell);
+        self.table.reserve(
             &mut reserved,
             CellWord::from(u64::from(u32::from(Symbol::NO_SYMBOL))),
             absent_cell,
         );
-        for declared in self.policies.terms.declared_terms() {
-            let run_id = self.policies.dictionaries.intern(
+        for declared in self.terms.declared_terms() {
+            let run_id = self.dictionaries.intern(
                 dict,
                 TextBytes::from(<&str>::from(declared.text).as_bytes()),
             );
-            self.policies.table.reserve(
+            self.table.reserve(
                 &mut reserved,
                 CellWord::from(u64::from(u32::from(declared.symbol))),
                 CellWord::from(u64::from(u32::from(run_id))),
@@ -1152,8 +1156,8 @@ where
         }
         for (idx, &run_id) in reserved_ids.iter().enumerate() {
             let reason = UnknownReason::from(u8::try_from(idx).unwrap_or(u8::MAX));
-            let sym = self.policies.terms.unknown_symbol(reason);
-            self.policies.table.reserve(
+            let sym = self.terms.unknown_symbol(reason);
+            self.table.reserve(
                 &mut reserved,
                 CellWord::from(u64::from(u32::from(sym))),
                 CellWord::from(u64::from(u32::from(run_id))),
@@ -1161,98 +1165,110 @@ where
         }
         reserved
     }
+}
 
-    /// Binds, screens, and finalizes every `(load, language)` target group in `inputs`.
-    fn prepare_target_groups(
-        &self,
-        inputs: &ScanInputs<'p>,
-        snapshot: &CatalogSnapshot,
-        shared_by_load: &BTreeMap<Count, LoadSharedHosts<<St::Store as PackTables>::Packed>>,
-    ) -> PreparedTargetSet<<St::Store as PackTables>::Packed> {
-        let mut groups = BTreeMap::new();
-        let mut target_languages = FxHashSet::default();
-        let mut cut_bindings = FxHashSet::default();
-        let mut host_groups = BTreeMap::new();
-        let mut total_bindings = 0_usize;
-        let mut total_programs = 0_usize;
-        let mut total_bound_proofs = 0_usize;
-
-        for target in inputs.targets {
-            let _inserted = target_languages.insert(target.language);
-            let mut by_load: BTreeMap<Count, Vec<BindingPlace>> = BTreeMap::new();
-            for &place in target.bindings {
-                let idx = usize::from(place.0);
-                if let Some(binding) = inputs.bindings.get(idx) {
-                    by_load.entry(binding.load).or_default().push(place);
-                }
-            }
-            for (load, places) in by_load {
-                let key = GroupKey {
-                    load,
-                    language: target.language,
-                };
-                let bind_start = self.policies.instruments.enter(ScanPoint::ScanBind.into());
-                let prepared = if let Some(load_entry) = inputs.loads.get(usize::from(key.load))
-                    && let Some(mut stage) =
-                        self.bind_group(key, &places, inputs, shared_by_load.get(&load))
-                {
-                    let word_classifier = match key.language {
-                        FileLanguage::Claimed(lang_num) => self
-                            .state
-                            .source_words
-                            .get(usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX))
-                            .unwrap_or(self.state.unclaimed_words),
-                        FileLanguage::Unclaimed => self.state.unclaimed_words,
-                    };
-                    let screens =
-                        Sc::Preparation::from((&self.policies.prepare_screens, word_classifier))
-                            .prepare_screens(
-                                load_entry.programs,
-                                load_entry.requirements,
-                                &stage.bound,
-                                &stage.collected.admitted_rules,
-                                stage.vocab.screen_target,
-                                &mut stage.dict,
-                            );
-                    Some(self.finalize_group(&places, snapshot, stage, screens))
-                } else {
-                    None
-                };
-                self.policies.instruments.leave(bind_start, &[]);
-                if let Some(PreparedGroupWithHosts {
-                    group,
-                    hosts: shared_hosts,
-                }) = prepared
-                {
-                    total_bindings += usize::from(group.requirement_bindings);
-                    total_programs += usize::from(group.requirement_programs);
-                    total_bound_proofs +=
-                        usize::from(ScreenPlan::from(&group.screens).certified_roots);
-                    cut_bindings.extend(group.cut_places.iter().copied());
-                    let _old = groups.insert(key, group);
-                    if let Some(tables) = shared_hosts {
-                        let _old_hosts = host_groups.insert(key, tables);
-                    }
-                }
-            }
-        }
-        mark_unadmitted_cut_bindings(
-            Count::from(inputs.bindings.len()),
-            &groups,
-            &mut cut_bindings,
-        );
-        PreparedTargetSet {
-            groups,
-            target_languages,
-            cut_bindings,
-            host_groups,
-            open_counters: OpenCounters {
-                requirement_bindings: Count::from(total_bindings),
-                requirement_programs: Count::from(total_programs),
-                bound_proofs: Count::from(total_bound_proofs),
-            },
+/// Groups one target's binding places by load ordinal while preserving binding order.
+fn group_target_places_by_load(
+    bindings: &[ScanBinding],
+    target_bindings: &[BindingPlace],
+) -> BTreeMap<Count, Vec<BindingPlace>> {
+    let mut by_load: BTreeMap<Count, Vec<BindingPlace>> = BTreeMap::new();
+    for &place in target_bindings {
+        if let Some(binding) = bindings.get(usize::from(place.0)) {
+            by_load.entry(binding.load).or_default().push(place);
         }
     }
+    by_load
+}
+
+/// Selects the per-language source-word classifier or the unclaimed fallback.
+fn word_classifier_for_language<'p, W>(
+    language: FileLanguage,
+    source_words: &'p [W],
+    unclaimed_words: &'p W,
+) -> &'p W {
+    match language {
+        FileLanguage::Claimed(lang_num) => source_words
+            .get(usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX))
+            .unwrap_or(unclaimed_words),
+        FileLanguage::Unclaimed => unclaimed_words,
+    }
+}
+
+/// Records only failed host table population results into the ungrouped refusal map.
+fn record_ungrouped_refusals<T>(
+    extra: BTreeMap<HostSource, Result<T, FileRefusal>>,
+    ungrouped_refusals: &mut BTreeMap<HostSource, FileRefusal>,
+) {
+    for (src, res) in extra {
+        if let Err(err) = res {
+            let _entry = ungrouped_refusals.entry(src).or_insert(err);
+        }
+    }
+}
+
+/// Packages finalized group outputs and host refusals into the shared frozen scan snapshot.
+fn finish_shared_scan<P>(
+    inputs: ScanInputs<'_>,
+    snapshot: CatalogSnapshot,
+    accum: PreparedTargetAccumulator<P>,
+    ungrouped_refusals: BTreeMap<HostSource, FileRefusal>,
+) -> SharedScan<'_, P> {
+    let vocabularies = inputs
+        .languages
+        .iter()
+        .map(|lang| lang.vocabulary)
+        .collect();
+    SharedScan {
+        frozen: FrozenScan {
+            bindings: inputs.bindings,
+            vocabularies,
+            paths: inputs.paths,
+            catalog: snapshot,
+            groups: accum.groups,
+            target_languages: accum.target_languages,
+            cut_bindings: accum.cut_bindings,
+            open_counters: OpenCounters {
+                requirement_bindings: accum.total_bindings,
+                requirement_programs: accum.total_programs,
+                bound_proofs: accum.total_bound_proofs,
+            },
+        },
+        host_tables: SharedHostTables {
+            groups: accum.host_groups,
+            ungrouped_refusals,
+        },
+    }
+}
+
+/// Stores packed host tables for `load_ord` and records all seen sources in `filled_sources`.
+fn record_load_shared_hosts<P>(
+    shared_by_load: &mut BTreeMap<Count, LoadSharedHosts<P>>,
+    filled_sources: &mut FxHashSet<HostSource>,
+    load_ord: Count,
+    packed: BTreeMap<HostSource, Result<PackedHostTable<P>, FileRefusal>>,
+    dictionary: FrozenDictionary,
+) {
+    let mapped = packed
+        .into_iter()
+        .map(|(src, res)| {
+            let _seen = filled_sources.insert(src);
+            (
+                src,
+                res.map(|entry| SharedHostTable {
+                    shape: entry.shape,
+                    packed: entry.packed,
+                }),
+            )
+        })
+        .collect();
+    let _prev = shared_by_load.insert(
+        load_ord,
+        LoadSharedHosts {
+            dictionary,
+            tables: Arc::new(GroupSharedHosts(mapped)),
+        },
+    );
 }
 
 impl<
@@ -1272,11 +1288,13 @@ impl<
     Open,
     Indexing,
     Register,
-    Exec,
 > FilePreparationServicePort<'p, St, H, W>
-    for FileVisitService<
-        &'_ FileVisitPolicies<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>,
-        PreparationState<'p, H, W>,
+    for PreparationReader<
+        '_,
+        'p,
+        FileVisitService<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>,
+        H,
+        W,
     >
 where
     St: StoreFactory + Send + Sync,
@@ -1291,16 +1309,14 @@ where
     Indexing: UpfrontFillServicePort + Send + Sync,
     Register: CrossingOriginsServicePort + Send + Sync,
     I: Instruments,
-    Open: Fn(St::Store) -> Exec + Send + Sync,
-    Exec: RunServicePort<St::Store>,
 {
     fn share_with_hosts(
         self,
         inputs: ScanInputs<'p>,
     ) -> SharedScan<'p, <St::Store as PackTables>::Packed> {
-        let policies = self.policies;
-        let share_start = policies.instruments.enter(ScanPoint::Share.into());
-        let snapshot = policies.catalog.capture();
+        let owner = self.owner;
+        let share_start = owner.instruments.enter(ScanPoint::Share.into());
+        let snapshot = owner.catalog.capture();
         let mut share_store: Option<St::Store> = None;
         let mut filled_sources: FxHashSet<HostSource> = FxHashSet::default();
         let mut shared_by_load = BTreeMap::new();
@@ -1308,82 +1324,99 @@ where
             let Some(load) = inputs.loads.get(usize::from(load_ord)) else {
                 continue;
             };
-            let store = share_store
-                .get_or_insert_with(|| policies.stores.worker(WorkerShare(Count::from(1))));
-            let mut load_dict = policies
+            let store =
+                share_store.get_or_insert_with(|| owner.stores.worker(WorkerShare(Count::from(1))));
+            let mut load_dict = owner
                 .dictionaries
                 .seeded(ProgramSymbolsView::from(load.programs).0);
-            let packed = Hosts::Shared::from((&policies.hosts, &mut *store, self.state.hosted))
+            let packed = Hosts::Shared::from((&owner.hosts, &mut *store, self.hosted))
                 .fill_shared_host_tables(&sources, &mut load_dict);
-            let mapped = packed
-                .into_iter()
-                .map(|(src, res)| {
-                    let _seen = filled_sources.insert(src);
-                    (
-                        src,
-                        res.map(|entry| SharedHostTable {
-                            shape: entry.shape,
-                            packed: entry.packed,
-                        }),
-                    )
-                })
-                .collect();
-            let frozen_host_dict = policies.dictionaries.freeze(load_dict);
-            let _prev = shared_by_load.insert(
+            let frozen_host_dict = owner.dictionaries.freeze(load_dict);
+            record_load_shared_hosts(
+                &mut shared_by_load,
+                &mut filled_sources,
                 load_ord,
-                LoadSharedHosts {
-                    dictionary: frozen_host_dict,
-                    tables: Arc::new(GroupSharedHosts(mapped)),
-                },
+                packed,
+                frozen_host_dict,
             );
         }
-        let prepared = self.prepare_target_groups(&inputs, &snapshot, &shared_by_load);
+        let mut accum = PreparedTargetAccumulator {
+            groups: BTreeMap::new(),
+            target_languages: FxHashSet::default(),
+            cut_bindings: FxHashSet::default(),
+            host_groups: BTreeMap::new(),
+            total_bindings: Count::from(0_usize),
+            total_programs: Count::from(0_usize),
+            total_bound_proofs: Count::from(0_usize),
+        };
+        for target in inputs.targets {
+            let _inserted = accum.target_languages.insert(target.language);
+            let by_load = group_target_places_by_load(inputs.bindings, target.bindings);
+            for (load, places) in by_load {
+                let key = GroupKey {
+                    load,
+                    language: target.language,
+                };
+                let bind_start = owner.instruments.enter(ScanPoint::ScanBind.into());
+                let prepared = if let Some(load_entry) = inputs.loads.get(usize::from(key.load))
+                    && let Some(mut stage) =
+                        owner.bind_group(key, &places, &inputs, shared_by_load.get(&load))
+                {
+                    let word_classifier = word_classifier_for_language(
+                        key.language,
+                        self.source_words,
+                        self.unclaimed_words,
+                    );
+                    let screens = Sc::Preparation::from((&owner.prepare_screens, word_classifier))
+                        .prepare_screens(
+                            load_entry.programs,
+                            load_entry.requirements,
+                            &stage.bound,
+                            &stage.collected.admitted_rules,
+                            stage.vocab.screen_target,
+                            &mut stage.dict,
+                        );
+                    Some(owner.finalize_group(&places, &snapshot, stage, screens))
+                } else {
+                    None
+                };
+                owner.instruments.leave(bind_start, &[]);
+                if let Some(group) = prepared {
+                    record_prepared_group(&mut accum, key, group);
+                }
+            }
+        }
+        mark_unadmitted_cut_bindings(
+            Count::from(inputs.bindings.len()),
+            &accum.groups,
+            &mut accum.cut_bindings,
+        );
         drop(shared_by_load);
         let ungrouped_sources = collect_ungrouped_host_sources(&inputs, &filled_sources);
         let mut ungrouped_refusals = BTreeMap::new();
         if !ungrouped_sources.is_empty() {
-            let store = share_store
-                .get_or_insert_with(|| policies.stores.worker(WorkerShare(Count::from(1))));
-            let mut scratch_dict = policies.dictionaries.layer(&FrozenDictionary::default());
-            let extra = Hosts::Shared::from((&policies.hosts, &mut *store, self.state.hosted))
+            let store =
+                share_store.get_or_insert_with(|| owner.stores.worker(WorkerShare(Count::from(1))));
+            let mut scratch_dict = owner.dictionaries.layer(&FrozenDictionary::default());
+            let extra = Hosts::Shared::from((&owner.hosts, &mut *store, self.hosted))
                 .fill_shared_host_tables(&ungrouped_sources, &mut scratch_dict);
-            for (src, res) in extra {
-                if let Err(err) = res {
-                    let _entry = ungrouped_refusals.entry(src).or_insert(err);
-                }
-            }
+            record_ungrouped_refusals(extra, &mut ungrouped_refusals);
         }
 
-        let vocabularies = inputs
-            .languages
-            .iter()
-            .map(|lang| lang.vocabulary)
-            .collect();
-        policies.instruments.leave(share_start, &[]);
-        SharedScan {
-            frozen: FrozenScan {
-                bindings: inputs.bindings,
-                vocabularies,
-                paths: inputs.paths,
-                catalog: snapshot,
-                groups: prepared.groups,
-                target_languages: prepared.target_languages,
-                cut_bindings: prepared.cut_bindings,
-                open_counters: prepared.open_counters,
-            },
-            host_tables: SharedHostTables {
-                groups: prepared.host_groups,
-                ungrouped_refusals,
-            },
-        }
+        owner.instruments.leave(share_start, &[]);
+        finish_shared_scan(inputs, snapshot, accum, ungrouped_refusals)
     }
 }
 
 impl<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register, Exec>
     LanguageGroupsServicePort
-    for FileVisitService<
-        &'_ FileVisitPolicies<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>,
-        &'_ mut ScanScratchCore<'_, St::Store, L, Exec>,
+    for LanguageOpenerWriter<
+        '_,
+        '_,
+        FileVisitService<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>,
+        St,
+        L,
+        Exec,
     >
 where
     St: StoreFactory + Send + Sync,
@@ -1402,14 +1435,14 @@ where
     Exec: RunServicePort<St::Store>,
 {
     fn ensure_language_groups_opened(&mut self, language: FileLanguage) {
-        let Some(opener) = self.state.lazy_opener.as_mut() else {
+        let Some(opener) = self.core.lazy_opener.as_mut() else {
             return;
         };
         if !opener.opened_languages.insert(language) {
             return;
         }
         let matching_keys: Vec<GroupKey> = self
-            .state
+            .core
             .shared
             .groups
             .keys()
@@ -1417,11 +1450,11 @@ where
             .filter(|key| key.language == language)
             .collect();
         for key in matching_keys {
-            let Some(group) = self.state.shared.groups.get(&key) else {
+            let Some(group) = self.core.shared.groups.get(&key) else {
                 continue;
             };
-            let buffers = (self.policies.open_worker)(self.policies.stores.worker(opener.share));
-            let dictionary = self.policies.dictionaries.layer(&group.dictionary);
+            let buffers = (self.owner.open_worker)(self.owner.stores.worker(opener.share));
+            let dictionary = self.owner.dictionaries.layer(&group.dictionary);
             let reserved = group.reserved.clone();
             if let Some(group_sources) = opener.host_sources_by_load.get(&key.load)
                 && !group_sources.is_empty()
@@ -1434,12 +1467,9 @@ where
                     };
                     let res = match entry {
                         Ok(shared_table) => {
-                            let prepared = self
-                                .state
-                                .host_buffers
-                                .writes()
-                                .prepare(&shared_table.shape);
-                            self.state
+                            let prepared =
+                                self.core.host_buffers.writes().prepare(&shared_table.shape);
+                            self.core
                                 .host_buffers
                                 .writes()
                                 .population(&prepared, &[&shared_table.packed])
@@ -1450,10 +1480,10 @@ where
                     let _old = tables.insert(src, res);
                 }
                 if !tables.is_empty() {
-                    let _old_tables = self.state.group_host_tables.insert(key, tables);
+                    let _old_tables = self.core.group_host_tables.insert(key, tables);
                 }
             }
-            let _old = self.state.groups.insert(
+            let _old = self.core.groups.insert(
                 key,
                 GroupWorkerState {
                     buffers,
@@ -1468,17 +1498,15 @@ where
                 },
             );
         }
-        if self.state.groups.len() == self.state.shared.groups.len() {
-            self.state.lazy_opener = None;
+        if self.core.groups.len() == self.core.shared.groups.len() {
+            self.core.lazy_opener = None;
         }
     }
 }
 
 impl<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register, Exec>
     FileVisitServicePort<St>
-    for FileVisitService<
-        FileVisitPolicies<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>,
-    >
+    for FileVisitService<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>
 where
     St: StoreFactory + Send + Sync,
     B: BindServicePort + Send + Sync,
@@ -1496,23 +1524,17 @@ where
     Exec: RunServicePort<St::Store>,
 {
     type Preparation<'a, 'p, H, W>
-        = FileVisitService<
-        &'a FileVisitPolicies<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>,
-        PreparationState<'p, H, W>,
-    >
+        = PreparationReader<'a, 'p, Self, H, W>
     where
         Self: 'a,
         H: HostTablesServicePort + 'p,
         W: SourceWordsServicePort + 'p;
     type LanguageOpener<'a, 's>
-        = FileVisitService<
-        &'a FileVisitPolicies<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>,
-        &'a mut ScanScratchCore<'s, St::Store, L, Exec>,
-    >
+        = LanguageOpenerWriter<'a, 's, Self, St, L, Exec>
     where
         's: 'a,
         Self: 'a,
-        St::Store: 'a,
+        St: 'a,
         L: 'a,
         Exec: 'a;
     type Worker = Exec;
@@ -1527,28 +1549,22 @@ where
         'p: 's,
     {
         let frozen = &shared.frozen;
-        let seed_start = self
-            .policies
-            .instruments
-            .enter(ScanPoint::OpenSeeded.into());
+        let seed_start = self.instruments.enter(ScanPoint::OpenSeeded.into());
         let rel_count = Count::from(frozen.catalog.all.len());
-        self.policies.instruments.leave(seed_start, &[]);
+        self.instruments.leave(seed_start, &[]);
 
-        let host_start = self
-            .policies
-            .instruments
-            .enter(ScanPoint::OpenHostTables.into());
-        let host_buffers = (self.policies.open_worker)(self.policies.stores.worker(share));
+        let host_start = self.instruments.enter(ScanPoint::OpenHostTables.into());
+        let host_buffers = (self.open_worker)(self.stores.worker(share));
         let JobHostMetadata {
             host_sources_by_load,
             host_refusals,
         } = collect_job_host_metadata(frozen, &shared.host_tables, rules);
-        self.policies.instruments.leave(host_start, &[]);
+        self.instruments.leave(host_start, &[]);
 
-        let tree_start = self.policies.instruments.enter(ScanPoint::OpenTree.into());
-        let reader_store = self.policies.stores.worker(share);
+        let tree_start = self.instruments.enter(ScanPoint::OpenTree.into());
+        let reader_store = self.stores.worker(share);
         let empty_tree = FileColumns::default();
-        self.policies.instruments.leave(tree_start, &[]);
+        self.instruments.leave(tree_start, &[]);
 
         let lazy_opener = if frozen.groups.is_empty() {
             None
@@ -1565,7 +1581,7 @@ where
         ScanScratchCore {
             shared: frozen,
             locator: WorkerLocator {
-                locator: self.policies.locate.clone(),
+                locator: self.locate.clone(),
             },
             reader_store,
             host_buffers,

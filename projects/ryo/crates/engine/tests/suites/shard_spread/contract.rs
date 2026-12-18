@@ -2,9 +2,9 @@
 use crate::fake_store::Store;
 use crate::recorder::PointLog;
 use ryo_engine::cross_file::errors::CrossFileError;
-use ryo_engine::spread::{
+use ryo_engine::shard_spread::{
     factory,
-    interface::{DispatchServicePort as _, SpreadServicePort},
+    interface::{DispatchServicePort as _, ShardSpreadServicePort},
     types::{CrossFileJobs, JobAnswers},
 };
 use ryo_table::table::types::Count;
@@ -20,7 +20,7 @@ fn public_contract() {
 }
 fn exercise<S>(service: &S)
 where
-    S: SpreadServicePort<Store>,
+    S: ShardSpreadServicePort<Store>,
 {
     assert_eq!(u32::from(service.width()), 1);
     let jobs = CrossFileJobs {

@@ -8,6 +8,8 @@ use ryo_language::KindBits;
 use ryo_language::NameText;
 use ryo_language::Offset;
 use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort as IdentifierTest;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{Capture, Counterexample, OperationId, OracleChecks, ReplayError};
@@ -335,3 +337,20 @@ pub(crate) fn select_file(
     }
     Err(ReplayError::new("capture lacks the selected file branch"))
 }
+
+/// Identifier classifier accepting every non-empty word for word-clause screening.
+pub(crate) struct AllIdentifiers;
+impl IdentifierTest for AllIdentifiers {
+    fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (text, slot) in texts.iter().zip(out.iter_mut()) {
+            *slot = if <&str>::from(*text).is_empty() {
+                WordForm::NotIdentifier
+            } else {
+                WordForm::Identifier
+            };
+        }
+    }
+}
+
+/// Static identifier classifier reference for screen preparation.
+pub(crate) static ALL_IDENTIFIERS: AllIdentifiers = AllIdentifiers;

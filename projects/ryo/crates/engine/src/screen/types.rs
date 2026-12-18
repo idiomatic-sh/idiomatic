@@ -1,7 +1,8 @@
 //! Public data types, immutable shared `Screens`, `ScreenRequirements`, and worker `ScreenScratch`.
 
 use super::constants::{
-    REQUIREMENT_LANGUAGE_SLOTS, REQUIREMENT_PAGE_RULES, REQUIREMENT_RULE_PAGES,
+    OVERFLOW_RADIX_SLOTS, REQUIREMENT_LANGUAGE_SLOTS, REQUIREMENT_PAGE_RULES,
+    REQUIREMENT_RULE_PAGES,
 };
 use crate::screen::concepts::clauses::types::{
     ClauseSpelling, ClauseTable, FileClauseState, RuleRequirements,
@@ -9,14 +10,9 @@ use crate::screen::concepts::clauses::types::{
 use crate::screen::concepts::compile::types::{RootIndex, WitnessProgram};
 use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::witness_run::types::{BitWord, WitnessBitMask, WitnessEvalState};
-use std::iter::Enumerate;
-use std::iter::Zip;
-use std::slice::Iter;
-
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::vocabulary::types::DeclaredColumn;
-use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::bind::types::TreeNeed;
 use ryo_relations::catalog::types::{Expansions, Relation};
@@ -24,7 +20,12 @@ use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::Presence;
 use std::cell::Ref;
-use std::sync::{Arc, Mutex, OnceLock, atomic::AtomicU64};
+use std::iter::Enumerate;
+use std::iter::Zip;
+use std::slice::Iter;
+use std::sync::{Arc, OnceLock};
+
+mod conversions;
 
 /// Closed vocabulary of screen measuring points mapped to `instrumentation::PointName`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -281,9 +282,14 @@ pub(crate) struct RawRuleRequirements {
     pub candidate_words: Box<[ClauseSpelling]>,
 }
 
-/// Synchronized sparse map of overflow target cells for one rule slot.
-pub(crate) type OverflowTargetMap =
-    Mutex<FxHashMap<LanguageNumber, Arc<OnceLock<Arc<RawRuleRequirements>>>>>;
+/// Wait-free radix-16 overflow trie mapping high `LanguageNumber` values to target cells.
+#[derive(Debug, Default)]
+pub(crate) struct OverflowTargetMap {
+    /// Terminal write-once raw requirement cells at this radix depth.
+    pub direct: [OnceLock<Arc<RawRuleRequirements>>; OVERFLOW_RADIX_SLOTS],
+    /// Lazily initialized next-nibble branch nodes (at most 8 levels deep for `u32`).
+    pub next: [OnceLock<Box<OverflowTargetMap>>; OVERFLOW_RADIX_SLOTS],
+}
 
 /// Dense per-target `OnceLock` cells for one rule ordinal inside [`ScreenRequirements`].
 #[derive(Debug, Default)]
@@ -293,26 +299,32 @@ pub(crate) struct RuleCacheSlot {
     /// Lazily allocated dense per-language `OnceLock` slots covering the first
     /// [`REQUIREMENT_LANGUAGE_SLOTS`] claimed languages.
     pub languages: OnceLock<Box<[OnceLock<Arc<RawRuleRequirements>>; REQUIREMENT_LANGUAGE_SLOTS]>>,
-    /// Sparse mutex-guarded overflow table for `LanguageNumber` values beyond [`REQUIREMENT_LANGUAGE_SLOTS`].
+    /// Sparse wait-free overflow trie for `LanguageNumber` values beyond [`REQUIREMENT_LANGUAGE_SLOTS`].
     pub extra_languages: OnceLock<Box<OverflowTargetMap>>,
 }
 
 /// One page of [`REQUIREMENT_PAGE_RULES`] dense [`RuleCacheSlot`] entries inside [`ScreenRequirements`].
 pub(crate) type RuleCachePage = [RuleCacheSlot; REQUIREMENT_PAGE_RULES];
 
-/// Synchronized sparse map of overflow rule slots for ordinals beyond the paged directory.
-pub(crate) type OverflowRuleMap = Mutex<FxHashMap<RuleOrdinal, Arc<RuleCacheSlot>>>;
+/// Wait-free radix-16 overflow trie mapping high `RuleOrdinal` values to [`RuleCacheSlot`]s.
+#[derive(Debug, Default)]
+pub(crate) struct OverflowRuleMap {
+    /// Terminal write-once rule cache slots at this radix depth.
+    pub direct: [OnceLock<Box<RuleCacheSlot>>; OVERFLOW_RADIX_SLOTS],
+    /// Lazily initialized next-nibble branch nodes (at most 8 levels deep for `u32`).
+    pub next: [OnceLock<Box<OverflowRuleMap>>; OVERFLOW_RADIX_SLOTS],
+}
 
 /// Per-program requirement cache belonging to one loaded `Programs`, shared by every worker.
 ///
-/// Uses lazily allocated dense [`RuleCachePage`]s and per-target [`OnceLock`] cells so cold misses
+/// Uses lazily allocated dense [`RuleCachePage`]s and wait-free per-target [`OnceLock`] cells so cold misses
 /// derive each `(rule, target)` graph once across concurrent callers with constant drop depth and
 /// zero linear bucket scans.
 #[derive(Debug)]
 pub struct ScreenRequirements {
     /// Paged dense `OnceLock`-initialized rule slot blocks for O(1) lookup by `RuleOrdinal`.
     pub(crate) pages: Box<[OnceLock<Box<RuleCachePage>>; REQUIREMENT_RULE_PAGES]>,
-    /// Mutex-guarded overflow table for rule ordinals at or above [`REQUIREMENT_RULE_PAGES`] * [`REQUIREMENT_PAGE_RULES`].
+    /// Wait-free overflow trie for rule ordinals at or above [`REQUIREMENT_RULE_PAGES`] * [`REQUIREMENT_PAGE_RULES`].
     pub(crate) overflow: OnceLock<Box<OverflowRuleMap>>,
 }
 
@@ -432,24 +444,4 @@ pub struct RootColumnsIter<'a> {
     pub(super) program: &'a WitnessProgram,
     /// Remaining roots in emit order.
     pub(super) roots: Iter<'a, RootIndex>,
-}
-
-/// Injected collaborator bundle and salted scope counter retained by `ScreenService`.
-pub(super) struct ScreenPolicies<P, D, C, W, Compiler, Certificates, I> {
-    /// Cost-ordering strategy for witness programs.
-    pub(super) price: P,
-    /// Literal clause binder.
-    pub(super) binder: D,
-    /// Contents-pass strategy.
-    pub(super) clauses: C,
-    /// Checks-pass strategy.
-    pub(super) witness_run: W,
-    /// Constructed witness and requirement compiler owning comparison, exact analysis and relation description.
-    pub(super) compiler: Compiler,
-    /// Finalizes and counts the exact root proofs.
-    pub(super) certificates: Certificates,
-    /// Measuring adapter.
-    pub(super) instruments: I,
-    /// Per-instance salted monotonic scope counter tagging each prepared `Screens` for worker caches.
-    pub(super) next_scope: AtomicU64,
 }

@@ -188,7 +188,7 @@ fn build_split_entry(
         ws_in,
         corpus::relation_shape(Relation::WorkspaceMember),
     );
-    let _n0 = logical.node(
+    let n0 = logical.node(
         &mut log,
         LogicalNode {
             call: base_l,
@@ -204,6 +204,7 @@ fn build_split_entry(
             scope: StepScope::CrossFile,
         },
     );
+    assert_ne!(n0, n1, "distinct logical nodes must receive distinct ids");
     let join_in = [front_in, PlanInput::Node(n1)];
     let n2 = logical.node(
         &mut log,

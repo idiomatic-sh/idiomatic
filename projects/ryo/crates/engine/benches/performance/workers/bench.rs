@@ -3,9 +3,11 @@ use crate::corpus::{self, FixtureFile};
 use crate::fake_store::{self, Store, TestTable};
 use crate::walk::EmptyHost;
 use crate::{graph, worker};
-use instrumentation::{Instruments, Off};
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments, Off, PointName};
 use ryo_engine::answers;
-use ryo_engine::answers::types::RowKeeping;
+use ryo_engine::answers::interface::AnswersServicePort;
+use ryo_engine::answers::types::{AnswerWord, AnswerWords, RowKeeping};
 use ryo_engine::completeness;
 use ryo_engine::completeness::interface::CompletenessServicePort as EngineCompleteness;
 use ryo_engine::completeness::types::CompletenessParts;
@@ -14,13 +16,12 @@ use ryo_engine::cross_file::concepts::evaluate::interface::EvaluateServicePort;
 use ryo_engine::cross_file::concepts::evaluate::types::EvaluationServices;
 use ryo_engine::cross_file::concepts::framing;
 use ryo_engine::cross_file::concepts::framing::interface::FramingServicePort;
-use ryo_engine::cross_file::concepts::population;
-use ryo_engine::cross_file::concepts::population::interface::PopulationServicePort;
-use ryo_engine::cross_file::concepts::population::types::{PopulationParts, ProjectSourceParts};
-use ryo_engine::cross_file::concepts::{joined, last_reader, project_writing, readiness, repeats};
+use ryo_engine::cross_file::concepts::{joined, last_reader, readiness, repeats};
 use ryo_engine::demand;
+use ryo_engine::demand::interface::DemandServicePort;
 use ryo_engine::file_visit::types::GroupKey;
 use ryo_engine::missing::interface::MissingServicePort as MissingContribution;
+use ryo_engine::scan::concepts::catalog_snapshot::{self, interface::CatalogSnapshotServicePort};
 use ryo_engine::scan::concepts::crossing_origins;
 use ryo_engine::scan::concepts::crossing_origins::interface::{
     CrossingOriginsServicePort, CrossingTablesServicePort,
@@ -36,6 +37,7 @@ use ryo_engine::scan::concepts::file_inputs;
 use ryo_engine::scan::concepts::file_inputs::interface::FileInputsServicePort;
 use ryo_engine::scan::concepts::file_inputs::types::WordSlice;
 use ryo_engine::scan::concepts::file_relations;
+use ryo_engine::scan::concepts::file_relations::interface::FileRelationsServicePort;
 use ryo_engine::scan::concepts::outcomes;
 use ryo_engine::scan::concepts::outcomes::interface::OutcomesServicePort;
 use ryo_engine::scan::concepts::outcomes::types::CutCarry;
@@ -53,27 +55,25 @@ use ryo_engine::scan::concepts::upfront_fill::interface::UpfrontFillServicePort;
 use ryo_engine::scan::concepts::word_projection;
 use ryo_engine::scan::concepts::word_projection::interface::WordProjectionServicePort;
 use ryo_engine::scan::types::{
-    BindingPlace, CarriedBlock, CarriedInput, EnabledRule, FileBytes, FileLanguage, RequestPlace,
-    ScanCounters, SyntaxGate,
+    BindingPlace, CarriedBlock, CarriedInput, EnabledRule, FileBytes, FileLanguage,
+    LanguageWalkSnapshot, RequestPlace, ScanCounters, SyntaxGate,
 };
-use ryo_engine::screen::interface::ScreenServicePort;
-use ryo_engine::screen::types::{NonAsciiBareWord, Verdict};
+use ryo_engine::screen::interface::{ScreenPreparationServicePort as _, ScreenServicePort};
+use ryo_engine::screen::types::{NonAsciiBareWord, ScreenPlan, ScreenRequirements, ScreenTarget};
 use ryo_engine::source_read::interface::SourceReadServicePort as CrossFileSource;
 use ryo_engine::source_read::types::ProjectSource;
 use ryo_language::NameText;
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{
     ByteSlice, EntryObservation, FilePath, ObservedEntries, ObservedEntryState, ProjectSearchScope,
     RootPath, SourcePath, ToolMessage,
 };
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
-use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
 use ryo_operators::prefix::interface::PrefixServicePort;
-use ryo_operators::prepare::types::RuleOrdinal;
-use ryo_operators::run::types::{RunCounts, StepCount};
+use ryo_operators::prepare::types::{Demand, RuleOrdinal};
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
@@ -86,6 +86,7 @@ use ryo_relations::catalog::types::{NodeExtent, Relation};
 use ryo_replay::ReplayError;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::types::{CellWord, Count, Position, RowCount};
@@ -93,7 +94,7 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
-use ryo_tree::tree_read::types::FileColumns;
+use ryo_tree::tree_read::types::{FileColumns, Presence};
 use ryo_tree::trees::interface::TreesServicePort;
 use std::collections::HashMap;
 use std::path::Path;
@@ -248,12 +249,7 @@ where
         let mut write_buf = runner.writes();
         let prepared = write_buf.prepare(&fn_shape);
         let mut row_sink = write_buf.write(&prepared, RowCount::from(1_usize));
-        row_sink.row(&[
-            CellWord::from(2_u64),
-            CellWord::from(0_u64),
-            CellWord::from(0_u64),
-            CellWord::from(0_u64),
-        ]);
+        row_sink.row(&[2_u64, 0, 0, 0].map(CellWord::from));
         row_sink.finish()
     };
     let CrossingFilterOutcome::Matched(entry) = ({
@@ -294,7 +290,7 @@ where
     let mut batch = CarryBatch::default();
     let mut next_block = CarriedBlock::from(0_u32);
     let retained = [id_col];
-    let _staged = O::stage_entry(
+    let staged = O::stage_entry(
         origins,
         &mut batch,
         StageCarry {
@@ -307,11 +303,9 @@ where
         },
         &mut next_block,
     );
-    if O::population(origins, &batch) != BatchPopulation::NonEmpty
-        || !matches!(
-            O::shared_input(origins, &batch, out_id),
-            SharedCarry::Recorded(CarriedInput::Block(_))
-        )
+    if !matches!(staged, CarriedInput::Block(_))
+        || O::population(origins, &batch) != BatchPopulation::NonEmpty
+        || O::shared_input(origins, &batch, out_id) != SharedCarry::Recorded(staged)
     {
         return Err(ReplayError::new(
             "stage_entry failed to record shared block",
@@ -323,16 +317,46 @@ where
     Ok(())
 }
 
-/// Verifies `word_projection` and `screening_pass` service port contracts with `Off`.
-fn build_and_verify_pass<W, T, Sc>(
+/// Exercises `ScreenServicePort::Preparation::prepare_screens` against `screen`.
+fn check_screen_preparation<Sc>(
+    screen: &Sc,
+    programs: &Programs,
+    bound: &BoundPrograms,
+    words: &mut Dictionary,
+) -> Result<(), ReplayError>
+where
+    Sc: ScreenServicePort,
+{
+    let prepared_screens = Sc::Preparation::from((screen, &corpus::ALL_IDENTIFIERS))
+        .prepare_screens(
+            programs,
+            &ScreenRequirements::for_programs(programs),
+            bound,
+            &[],
+            ScreenTarget::Unclaimed,
+            words,
+        );
+    if ScreenPlan::from(&prepared_screens).requirement_programs != Count::from(0_usize) {
+        return Err(ReplayError::new(
+            "prepare_screens on empty admitted list inserted unexpected requirements",
+        ));
+    }
+    Ok(())
+}
+
+/// Verifies `word_projection` and `screening_pass` service port contracts with `kit` instruments.
+fn build_and_verify_pass<W, T, Sc, Kit>(
     dict_svc: &W,
     trees: &T,
     screen_svc: Sc,
+    programs: &Programs,
+    bound: &BoundPrograms,
     words: &mut Dictionary,
+    kit: Kit,
 ) -> Result<
     (
-        impl ScreeningPassServicePort<Off>,
-        impl UpfrontFillServicePort + Send + Sync + Clone,
+        impl ScreeningPassServicePort<Kit>,
+        impl UpfrontFillServicePort<Instruments = Kit> + Send + Sync + Clone,
         impl FileInputsServicePort + Clone + Send + Sync,
     ),
     ReplayError,
@@ -341,6 +365,7 @@ where
     W: InternServicePort<Instruments = Off> + Clone,
     T: TreesServicePort,
     Sc: ScreenServicePort + Send + Sync,
+    Kit: Instruments + Clone,
 {
     let projection = word_projection::factory::new(dict_svc.clone(), Off);
     let mut field_buf = WordSlice::default();
@@ -356,15 +381,13 @@ where
             "refresh_file_fields failed to project fields",
         ));
     }
-    let table_svc = fake_store::table(Off);
-    let relations = file_relations::factory::new(dict_svc.clone(), table_svc, Off);
     let inputs_svc = file_inputs::factory::new(
-        relations,
+        file_relations::factory::new(dict_svc.clone(), fake_store::table(Off), Off),
         trees.lookup().clone(),
         demand::factory::new(Off),
         Off,
     );
-    let upfront = upfront_fill::factory::new(inputs_svc.clone(), Off);
+    let upfront = upfront_fill::factory::new(inputs_svc.clone(), kit.clone());
     let symbols_svc =
         ryo_language::author::concepts::symbol_table::factory::new(graph::terms(Off), Off);
     let pass = screening_pass::factory::new(
@@ -372,16 +395,29 @@ where
         ryo_language::author::concepts::symbol_table::factory::new(graph::terms(Off), Off),
         projection,
         upfront.clone(),
-        Off,
+        kit,
     );
-    let _screen = ScreeningPassServicePort::screen(&pass);
+    let words_check = UpfrontFillServicePort::words(ScreeningPassServicePort::upfront(&pass));
+    let reserved_empty = dict_svc.reserve(words, TextBytes::from(b"".as_slice()));
+    if FileRelationsServicePort::dictionaries(words_check.relations()).text(&*words, reserved_empty)
+        != TextBytes::from(b"".as_slice())
+    {
+        return Err(ReplayError::new(
+            "upfront words relation dictionary reserve mismatch",
+        ));
+    }
+    check_screen_preparation(
+        ScreeningPassServicePort::screen(&pass),
+        programs,
+        bound,
+        words,
+    )?;
     let mut syms = Symbols::default();
     let sym = symbols_svc.intern_derived(
         &mut syms,
         ByteSlice::from(b"".as_slice()),
         NameText::from("target"),
     );
-    let _reserved = dict_svc.reserve(words, TextBytes::from(b"".as_slice()));
     let (mut cache, mut out) = (Vec::new(), Vec::new());
     if ScreeningPassServicePort::project_position_words(
         &pass,
@@ -402,8 +438,219 @@ where
     Ok((pass, upfront, inputs_svc))
 }
 
+/// Verifies `outcomes` and `rule_eval` service port contracts, returning them for dispatch checks.
+fn verify_outcomes_and_rule_eval<W>(
+    inputs_svc: W,
+    bound: &BoundPrograms,
+    tree_cols: &FileColumns,
+) -> Result<
+    (
+        impl OutcomesServicePort,
+        impl RuleEvalServicePort<Store, Off>,
+    ),
+    ReplayError,
+>
+where
+    W: FileInputsServicePort + Send + Sync,
+{
+    let outcomes = outcomes::factory::new(Off);
+    let enabled = EnabledRule {
+        binding: BindingPlace(Count::from(0_usize)),
+        syntax: SyntaxGate::AnySyntax,
+        rows: RowKeeping::EveryRow,
+        request: RequestPlace::from(0_u32),
+    };
+    let enabled_second = EnabledRule {
+        request: RequestPlace::from(1_u32),
+        ..enabled
+    };
+    let (mut queued, mut counters) = (Vec::new(), ScanCounters::default());
+    OutcomesServicePort::witness_empty_request(&outcomes, &enabled, &mut queued);
+    let empty_partials = OutcomesServicePort::finish_cut_rule_frontier(
+        &outcomes,
+        &enabled_second,
+        GroupKey {
+            load: Count::from(0_usize),
+            language: FileLanguage::Unclaimed,
+        },
+        CutCarry::Empty,
+        Vec::new(),
+        &mut queued,
+        &mut counters,
+    )
+    .map_err(|err| ReplayError::new(format!("outcomes frontier check failed: {err:?}")))?;
+    if !empty_partials.is_empty() || queued.len() != 2 {
+        return Err(ReplayError::new(
+            "outcomes frontier queueing count mismatched",
+        ));
+    }
+    let rule_eval = rule_eval::factory::new::<Store, _>(
+        answers::factory::new(Off),
+        completeness::factory::new(Off),
+        graph::operators(Off),
+        inputs_svc,
+        Off,
+    );
+    let publisher = RuleEvalServicePort::publisher(&rule_eval);
+    let empty_words = AnswerWords::default();
+    let word_read = AnswersServicePort::read(publisher, &empty_words);
+    if AnswersServicePort::text(publisher, &word_read, CellWord::from(0_u64)) != AnswerWord::Unknown
+    {
+        return Err(ReplayError::new(
+            "RuleEvalServicePort::publisher read empty AnswerWords text must be Unknown",
+        ));
+    }
+    let classifier = RuleEvalServicePort::classifier(&rule_eval);
+    if !EngineCompleteness::collect_rule_partials(
+        classifier,
+        bound,
+        BindingNumber(Count::from(0_usize)),
+        &[],
+        core::iter::empty(),
+    )
+    .is_empty()
+    {
+        return Err(ReplayError::new(
+            "RuleEvalServicePort::classifier expected empty partials",
+        ));
+    }
+    if RuleEvalServicePort::child_rows(&rule_eval, tree_cols, Position::from(0_u32)).count() != 1 {
+        return Err(ReplayError::new("child_rows failed on parent node 0"));
+    }
+    Ok((outcomes, rule_eval))
+}
+
+/// Verifies `upfront_fill`, `file_inputs`, `screening_pass`, `rule_dispatch`, and `evaluation`.
+fn verify_dispatch_and_eval_contracts<Sp, U, W, C>(
+    pass: Sp,
+    upfront: U,
+    inputs_svc: W,
+    origins: C,
+    bound: &BoundPrograms,
+    tree_cols: &FileColumns,
+    eval_kit: Recorder,
+) -> Result<(), ReplayError>
+where
+    Sp: ScreeningPassServicePort<Recorder> + Send + Sync,
+    U: UpfrontFillServicePort<Instruments = Recorder> + Send + Sync,
+    W: FileInputsServicePort + Send + Sync,
+    C: CrossingOriginsServicePort + Send + Sync,
+{
+    let (outcomes, rule_eval) = verify_outcomes_and_rule_eval(inputs_svc, bound, tree_cols)?;
+    let snapshot = CatalogSnapshotServicePort::capture(&catalog_snapshot::factory::new(
+        graph::relations(Off),
+        Off,
+    ));
+    let upfront_index = UpfrontFillServicePort::build(
+        &upfront,
+        &snapshot,
+        &LanguageWalkSnapshot::default(),
+        bound,
+        Count::from(3_usize),
+    );
+    if !format!("{upfront_index:?}").contains("Built") {
+        return Err(ReplayError::new("upfront fill index was not Built"));
+    }
+    let upfront_words = UpfrontFillServicePort::words(ScreeningPassServicePort::upfront(&pass));
+    if DemandServicePort::demand_covers(upfront_words.demands(), &Demand::Exists, &Demand::Exists)
+        != Presence::Present
+    {
+        return Err(ReplayError::new(
+            "upfront words demands failed coverage check",
+        ));
+    }
+    let rule_dispatch = rule_dispatch::factory::new(rule_eval, outcomes, origins, Off);
+    if RuleDispatchServicePort::origins(&rule_dispatch)
+        .extent_limit(&FileColumns::default(), NodeExtent::Own)
+        != Position::from(0_u32)
+        || RuleDispatchServicePort::eval(&rule_dispatch)
+            .child_rows(tree_cols, Position::from(0_u32))
+            .count()
+            != 1
+    {
+        return Err(ReplayError::new(
+            "RuleDispatchServicePort origins/eval check mismatched",
+        ));
+    }
+    let inputs_rec_svc = file_inputs::factory::new(
+        file_relations::factory::new(worker::dictionaries(Off), fake_store::table(Off), Off),
+        fake_store::trees(Off).lookup().clone(),
+        demand::factory::new(Off),
+        Recorder::default(),
+    );
+    verify_recorded_span(
+        FileInputsServicePort::instruments(&inputs_rec_svc),
+        instrumentation::point_literal(b"workers.file_inputs_check"),
+        "workers.file_inputs_check",
+        "FileInputsServicePort",
+    )?;
+    verify_recorded_span(
+        ScreeningPassServicePort::instruments(&pass),
+        instrumentation::point_literal(b"workers.screening_pass_check"),
+        "workers.screening_pass_check",
+        "ScreeningPassServicePort",
+    )?;
+    let eval_svc = evaluation::factory::new(pass, rule_dispatch, upfront, eval_kit);
+    if RuleDispatchServicePort::origins(EvaluationServicePort::dispatch(&eval_svc))
+        .extent_limit(&FileColumns::default(), NodeExtent::Own)
+        != Position::from(0_u32)
+        || DemandServicePort::demand_covers(
+            UpfrontFillServicePort::words(EvaluationServicePort::upfront(&eval_svc)).demands(),
+            &Demand::Exists,
+            &Demand::Exists,
+        ) != Presence::Present
+    {
+        return Err(ReplayError::new(
+            "EvaluationServicePort dispatch/upfront accessor check failed",
+        ));
+    }
+    verify_recorded_span(
+        ScreeningPassServicePort::instruments(EvaluationServicePort::pass(&eval_svc)),
+        instrumentation::point_literal(b"workers.eval_pass_accessor_check"),
+        "workers.eval_pass_accessor_check",
+        "EvaluationServicePort::pass",
+    )?;
+    verify_recorded_span(
+        EvaluationServicePort::instruments(&eval_svc),
+        instrumentation::point_literal(b"workers.eval_check"),
+        "workers.eval_check",
+        "EvaluationServicePort",
+    )
+}
+
+/// Verifies that recording `point` on `kit` increments its thread call count by 1.
+pub(crate) fn verify_recorded_span(
+    kit: &Recorder,
+    point: PointName,
+    point_name: &str,
+    label: &str,
+) -> Result<(), ReplayError> {
+    let calls_of = |rec: &Recorder| {
+        rec.snapshot()
+            .ok()
+            .and_then(|snap| {
+                snap.threads
+                    .values()
+                    .next()
+                    .and_then(|thread| thread.points.get(point_name))
+                    .map(|stats| stats.calls)
+            })
+            .unwrap_or(0)
+    };
+    let before = calls_of(kit);
+    let tok = kit.enter(point);
+    kit.leave(tok, &[]);
+    let after = calls_of(kit);
+    if after != before.saturating_add(1) {
+        return Err(ReplayError::new(format!(
+            "{label} instruments failed to record span {point_name}"
+        )));
+    }
+    Ok(())
+}
+
 /// Verifies `word_projection`, `screening_pass`, `outcomes`, `crossing_origins`, `rule_eval`,
-/// `rule_dispatch`, and `evaluation` service port contracts with `Off` instruments.
+/// `rule_dispatch`, and `evaluation` service port contracts.
 pub(crate) fn verify_scan_contracts<B, Sc>(
     programs: &Programs,
     linked: &LinkedLanguage,
@@ -420,7 +667,9 @@ where
     let fixture = corpus::synthetic_file(0_u32, "target");
     let writer = tree.writer(Count::from(64));
     corpus::write_file_tree(writer, &fixture.events);
-    let _done = writer.finished();
+    if writer.finished().kind_codes().is_empty() {
+        return Err(ReplayError::new("synthetic file tree without kind codes"));
+    }
     let tree_cols = tree.as_ref();
 
     let mut words = dict_svc.seeded(ProgramSymbolsView::from(programs).0);
@@ -442,123 +691,19 @@ where
 
     let origins = crossing_origins::factory::new(Off);
     verify_crossing_contracts(&origins, &bound, tree_cols)?;
-    let (pass, upfront, inputs_svc) =
-        build_and_verify_pass(&dict_svc, &trees, screen_svc, &mut words)?;
+    let eval_kit = Recorder::default();
+    let (pass, upfront, inputs_svc) = build_and_verify_pass(
+        &dict_svc,
+        &trees,
+        screen_svc,
+        programs,
+        &bound,
+        &mut words,
+        eval_kit.clone(),
+    )?;
 
-    let outcomes = outcomes::factory::new(Off);
-    let enabled = EnabledRule {
-        binding: BindingPlace(Count::from(0_usize)),
-        syntax: SyntaxGate::AnySyntax,
-        rows: RowKeeping::EveryRow,
-        request: RequestPlace::from(0_u32),
-    };
-    let enabled_second = EnabledRule {
-        request: RequestPlace::from(1_u32),
-        ..enabled
-    };
-    let (mut queued, mut counters) = (Vec::new(), ScanCounters::default());
-    OutcomesServicePort::witness_empty_request(&outcomes, &enabled, &mut queued);
-    let _empty = OutcomesServicePort::finish_cut_rule_frontier(
-        &outcomes,
-        &enabled_second,
-        GroupKey {
-            load: Count::from(0_usize),
-            language: FileLanguage::Unclaimed,
-        },
-        CutCarry::Empty,
-        Vec::new(),
-        &mut queued,
-        &mut counters,
-    )
-    .map_err(|err| ReplayError::new(format!("outcomes frontier check failed: {err:?}")))?;
-    if queued.len() != 2 {
-        return Err(ReplayError::new(
-            "outcomes frontier queueing count mismatched",
-        ));
-    }
-
-    let rule_eval = rule_eval::factory::new::<Store, _>(
-        answers::factory::new(Off),
-        completeness::factory::new(Off),
-        graph::operators(Off),
-        inputs_svc,
-        Off,
-    );
-    let _pub = RuleEvalServicePort::publisher(&rule_eval);
-    let _cls = RuleEvalServicePort::classifier(&rule_eval);
-    if RuleEvalServicePort::child_rows(&rule_eval, tree_cols, Position::from(0_u32)).count() != 1 {
-        return Err(ReplayError::new("child_rows failed on parent node 0"));
-    }
-
-    let rule_dispatch = rule_dispatch::factory::new(rule_eval, outcomes, origins, Off);
-    let _ori = RuleDispatchServicePort::origins(&rule_dispatch);
-    if RuleDispatchServicePort::verdict(&rule_dispatch, &[Verdict::Skip], Count::from(0_usize))
-        != Verdict::Skip
-        || RuleDispatchServicePort::verdict(&rule_dispatch, &[Verdict::Skip], Count::from(1_usize))
-            != Verdict::Run
-    {
-        return Err(ReplayError::new(
-            "RuleDispatchServicePort::verdict out-of-range fallback failed",
-        ));
-    }
-    RuleDispatchServicePort::record_run_counts(
-        &rule_dispatch,
-        RunCounts {
-            step_runs: StepCount::from(1_u64),
-            nodes_made: StepCount::from(2_u64),
-        },
-        &mut counters,
-    );
-    if counters.step_runs != StepCount::from(1_u64) {
-        return Err(ReplayError::new(
-            "record_run_counts did not accumulate counts",
-        ));
-    }
-
-    let eval_svc = evaluation::factory::new(pass, rule_dispatch, upfront, Off);
-    let _inst = EvaluationServicePort::instruments(&eval_svc);
-    Ok(())
-}
-
-/// Constructs a [`PopulationServicePort`] instance for cross-file benchmarks.
-pub(crate) fn build_bench_population<L, Cat, Sym, D, I>(
-    language: Arc<L>,
-    stores: Arc<Store>,
-    catalog: Arc<Cat>,
-    symbols: Arc<Sym>,
-    dictionaries: D,
-    instruments: I,
-) -> impl PopulationServicePort<Instruments = I, Sources = ProjectSourceParts<L, Store, Cat, Sym, D>>
-+ Send
-+ Sync
-where
-    L: LanguagePort<Instruments = I>,
-    Cat: CatalogServicePort + Send + Sync,
-    Sym: SymbolTableServicePort + Send + Sync,
-    D: InternServicePort<Instruments = I>,
-    I: Instruments + Clone,
-{
-    population::factory::new(
-        PopulationParts {
-            description: ryo_relations::description::factory::new(instruments.clone()),
-            projector: catalog.form(),
-            sources: ProjectSourceParts {
-                language,
-                stores,
-                catalog,
-                symbols,
-                dictionaries,
-            },
-        },
-        |parts, kit| {
-            project_writing::factory::new(
-                Arc::clone(&parts.catalog),
-                Arc::clone(&parts.symbols),
-                parts.dictionaries.clone(),
-                kit,
-            )
-        },
-        instruments,
+    verify_dispatch_and_eval_contracts(
+        pass, upfront, inputs_svc, origins, &bound, tree_cols, eval_kit,
     )
 }
 

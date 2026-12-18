@@ -74,6 +74,17 @@ pub(super) struct ProbeSessionWriter<'a, P, F> {
     buffers: &'a mut ScreenScratch,
 }
 
+impl<'a, P, F> ProbeSessionWriter<'a, P, F> {
+    /// Binds owning instrumentation, open file view, and worker scratch buffers.
+    pub(super) fn with(owner: &'a P, file: &'a F, buffers: &'a mut ScreenScratch) -> Self {
+        Self {
+            owner,
+            file,
+            buffers,
+        }
+    }
+}
+
 impl<I> Debug for ProbeService<I> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ProbeService))
@@ -106,11 +117,7 @@ impl<I: Instruments> ProbeServicePort for ProbeService<I> {
 
 impl<'a, P, F> From<(&'a P, &'a F, &'a mut ScreenScratch)> for ProbeSessionWriter<'a, P, F> {
     fn from((owner, file, buffers): (&'a P, &'a F, &'a mut ScreenScratch)) -> Self {
-        Self {
-            owner,
-            file,
-            buffers,
-        }
+        Self::with(owner, file, buffers)
     }
 }
 impl<I, F: ScreenFileServicePort> ProbeSessionServicePort

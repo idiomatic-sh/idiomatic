@@ -30,7 +30,7 @@ fn phase_inputs_and_resources_expose_admitted_and_empty_render() {
         Off,
     ));
 }
-fn check_inputs<J>(_: &J)
+fn check_inputs<J>(service: &J)
 where
     J: JoinedServicePort,
 {
@@ -48,7 +48,7 @@ where
         frontiers: &frontiers,
         empty_tree: &empty_tree,
     };
-    let inputs = J::Inputs::from(inputs);
+    let inputs = J::Inputs::from((service, inputs));
     assert!(matches!(inputs.phase(), RunPhase::AfterLastFile(subjects) if subjects.0 == admitted));
     assert!(matches!(
         inputs.frontier(FrontierPlace {
@@ -68,6 +68,6 @@ where
         absent: TextId::from(0_u32),
     };
     assert_eq!(res.base_paths.len(), 1_usize);
-    let mut res = J::Resources::from(res);
+    let mut res = J::Resources::from((service, res));
     let _render = res.renderer();
 }

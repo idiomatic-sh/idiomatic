@@ -1,6 +1,6 @@
 //! Unit tests for `ScreeningPassService`, lend completeness, projections, and lazy checks views.
 use super::interface::{ScreenedFileServicePort as _, ScreeningPassServicePort};
-use super::service::ScreeningPassService;
+use super::service;
 use super::types::{
     FieldVocabulary, FileLend, GroupViewInputs, LentWalk, ScreenedFile, ScreenedRule,
     WordProjectionMode, WordProjectionRequest,
@@ -84,6 +84,7 @@ use ryo_operators::run::interface::RunServicePort;
 use ryo_programs::bind::types::BoundParts;
 use ryo_programs::load::types::ProgramParts;
 use ryo_symbols::lookup::types::TextCount;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::SyntaxCompleteness;
@@ -387,7 +388,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
     );
     let (notes, fields, mut symbols) =
         (Bytes::default(), FieldNames(Vec::new()), Symbols::default());
-    let mut num_file = NumberedFile {
+    let num_file = NumberedFile {
         tree: tree.as_ref(),
         words: &[],
         fields: &fields,
@@ -400,8 +401,18 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         named_words: &mut named_words,
         notes: &notes,
     };
-    let mut lend = FileLend::Lent(LentWalk::from((&mut num_file, &mut facts, &mut symbols)));
-    let lend_state = ScreeningPassService::lend_completeness_for_test(match &lend {
+    let mut lend = FileLend::Lent(LentWalk {
+        tree: num_file.tree,
+        words: num_file.words,
+        fact_words: num_file.fact_words,
+        named_words: num_file.named_words,
+        fields: num_file.fields,
+        completeness: num_file.completeness,
+        notes: num_file.notes,
+        facts: &mut facts,
+        symbols: &mut symbols,
+    });
+    let lend_state = service::lend_completeness(match &lend {
         FileLend::Lent(walk) => Some(walk.completeness),
         FileLend::NotLent => None,
     });
@@ -417,12 +428,12 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         catalog: &snapshot,
         field_words: &[],
         vocab: FieldVocabulary::Fixed,
-        reader_store: &reader_store,
         hosted: &hosted,
         file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
     };
     let lazy_rows = lazy_rows(
         &words(),
+        &reader_store,
         &view_inputs,
         &lang,
         &mut lend,
@@ -546,17 +557,19 @@ where
     );
 }
 
-fn lazy_rows<W, F>(
+fn lazy_rows<W, F, S>(
     policy: &W,
-    view_inputs: &GroupViewInputs<'_, Store>,
+    reader_store: &S,
+    view_inputs: &GroupViewInputs<'_, S::Table>,
     language_name: &LanguageName,
     lend: &mut FileLend<'_, '_, F>,
-    worker_group: &mut GroupWorkerState<Store, impl RunServicePort<Store>>,
+    worker_group: &mut GroupWorkerState<S, impl RunServicePort<S>>,
     rel: Relation,
 ) -> RowCount
 where
     W: FileInputsServicePort,
     F: FactAccess,
+    S: WorkerTablesServicePort,
 {
     let FileLend::Lent(num_file) = lend else {
         panic!("Expected a file")
@@ -576,9 +589,10 @@ where
     });
     let view = W::Screen::from((
         policy,
-        view_inputs.reader_store,
+        reader_store,
         worker_group.buffers.writes(),
-        FileInputs::from((view_inputs, num_file.tree, &worker_group.fact_cache)),
+        FileInputs::from((view_inputs, num_file.tree)),
+        &mut worker_group.fact_cache,
         RunWordsView::Mutable(&mut worker_group.dictionary),
         provider,
     ));
@@ -762,7 +776,7 @@ fn subject() -> impl ScreeningPassServicePort<Off> {
 
 #[test]
 fn not_lent_produces_complete_lend_state() {
-    let state = ScreeningPassService::lend_completeness_for_test(None);
+    let state = service::lend_completeness(None);
     assert_eq!(state.parse, ParseRecovery::Whole);
     assert_eq!(state.completeness.kinds, ProjectionCoverage::Complete);
 }
@@ -771,7 +785,7 @@ fn not_lent_produces_complete_lend_state() {
 fn is_normalizable_bare_word_ignores_comments_and_strings_but_flags_identifiers() {
     for safe in ["", "eval", "# \u{00e9}tude", "\"\u{00e9}tude\""] {
         assert_eq!(
-            ScreeningPassService::is_normalizable_bare_word_for_test(NameText::from(safe)),
+            service::is_normalizable_bare_word(NameText::from(safe)),
             NonAsciiBareWord::Absent,
             "token {safe:?} must not trigger NonAsciiBareWord"
         );
@@ -782,7 +796,7 @@ fn is_normalizable_bare_word_ignores_comments_and_strings_but_flags_identifiers(
         "\u{00e4}\\u0062",
     ] {
         assert_eq!(
-            ScreeningPassService::is_normalizable_bare_word_for_test(NameText::from(risky)),
+            service::is_normalizable_bare_word(NameText::from(risky)),
             NonAsciiBareWord::Present,
             "token {risky:?} must trigger NonAsciiBareWord"
         );

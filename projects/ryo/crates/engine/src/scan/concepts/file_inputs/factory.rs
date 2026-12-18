@@ -11,7 +11,7 @@ pub fn new<R, L, D, I>(
     lookup: L,
     demands: D,
     instruments: I,
-) -> impl FileInputsServicePort<Relations = R, Lookup = L> + Clone
+) -> impl FileInputsServicePort<Relations = R, Lookup = L, Instruments = I> + Clone
 where
     R: FileRelationsServicePort + Clone,
     L: TreeLookupServicePort,

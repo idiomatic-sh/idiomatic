@@ -32,6 +32,16 @@ pub(super) struct PackingWriter<'a, P, W, N> {
     /// Numbering translator for this source.
     numbers: &'a mut N,
 }
+impl<'a, P, W, N> PackingWriter<'a, P, W, N> {
+    /// Bind the owning packing policy, worker writer, and source number translator.
+    pub(super) const fn with(policy: &'a P, store: W, numbers: &'a mut N) -> Self {
+        Self {
+            policy,
+            store,
+            numbers,
+        }
+    }
+}
 impl<I: Instruments> PackingServicePort for PackingService<I> {
     type Kit = I;
     fn packing_observer(&self) -> &Self::Kit {
@@ -46,11 +56,7 @@ impl<I: Instruments> PackingServicePort for PackingService<I> {
 }
 impl<'a, P, W, N> From<(&'a P, W, &'a mut N)> for PackingWriter<'a, P, W, N> {
     fn from((policy, store, numbers): (&'a P, W, &'a mut N)) -> Self {
-        Self {
-            policy,
-            store,
-            numbers,
-        }
+        Self::with(policy, store, numbers)
     }
 }
 impl<S: Tables, I: Instruments, W: WorkerWriteServicePort<Store = S>, N: CarryNumbersServicePort>

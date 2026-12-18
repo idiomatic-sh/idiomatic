@@ -5,24 +5,22 @@ use super::interface::{
 };
 use super::schema::{InventoryNumbers, RenumberedHostCell, RulePlan};
 use super::types::{
-    BoundRequestFacts, CacheAdmission, FactBindInput, FileSource, FrameEntryInput, FramedEval,
-    HostBindRequest, LoadIndex, RequestIndex, ShardHostKey, ShardProjectKey, ShardScratch,
-    ShardTableCache, WorkEntry, WorkGroupKey, WorkPlan,
+    BoundRequestFacts, CacheAdmission, CarriedInputNode, FactBindInput, FrameEntryInput,
+    FramedEval, FramedParts, HostBindRequest, LoadIndex, LoadSourceKey, RawWorkEntry, RequestIndex,
+    ShardHostKey, ShardProjectKey, ShardScratch, ShardTableCache, SplitCarried, WorkPlan,
 };
 use crate::cross_file::concepts::joined::interface::{
     JoinedFrontiersServicePort as _, JoinedServicePort, JoinedSessionServicePort as _,
 };
-use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
+use crate::cross_file::concepts::joined::types::{JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::last_reader::interface::{
     HandoverRetentionServicePort, LastReaderServicePort,
 };
 use crate::cross_file::concepts::last_reader::types::{ReaderItem, RepeatEligibility};
 use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
-use crate::cross_file::concepts::repeats::types::{
-    CarriedMemoTable, HostedMemoTable, ProjectMemoTable,
-};
+use crate::cross_file::concepts::repeats::types::ProjectMemoTable;
 use crate::cross_file::{
-    constants::{MAX_SHARD_CACHED_CELLS, MAX_SHARD_CACHED_TABLES},
+    constants::MAX_SHARD_CACHED_TABLES,
     schema::CrossFileCount,
     types::{CrossFilePoint, CrossFileRun, ProjectPopulationSlot, RequestFile},
 };
@@ -30,14 +28,13 @@ use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::scan::{
     concepts::file_relations::interface::{FileRelationsServicePort, HostFillServicePort as _},
     errors::{FileRefusal, ProjectRefusal},
-    types::ScanBinding,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
-use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::author::types::{FilePath, SourcePath};
+use rustc_hash::FxHashMap;
+use ryo_language::author::types::FilePath;
 use ryo_operators::{
     operator_catalog::errors::OperatorFault,
-    prepare::types::{HostedNumber, InputNumber, RuleOrdinal},
+    prepare::types::{HostedNumber, RuleOrdinal},
     run::interface::RunServicePort,
     steps::types::{PlanNodeId, RelationInput},
     worker_write::interface::WorkerWriteServicePort as _,
@@ -66,140 +63,14 @@ use ryo_table::{
     table_fill::interface::TableFillServicePort as _,
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use ryo_tree::tree_read::types::Presence;
 use std::ops::Deref;
 use std::sync::Arc;
 
-impl<S> ShardTableCache<S>
-where
-    S: Tables,
-{
-    /// Charges `cells` against the shard cache budget if it fits within [`MAX_SHARD_CACHED_CELLS`].
-    fn try_reserve_cells(&mut self, cells: Count) -> CacheAdmission {
-        let Some(next) = usize::from(self.cached_cells).checked_add(usize::from(cells)) else {
-            return CacheAdmission::OverBudget;
-        };
-        if next > MAX_SHARD_CACHED_CELLS {
-            return CacheAdmission::OverBudget;
-        }
-        self.cached_cells = Count::from(next);
-        CacheAdmission::Admitted
-    }
-}
+mod memo;
 
-/// Pure data key identifying one load source within a call without pointer identity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum LoadSourceKey {
-    /// Load ordinal declared on the canonical [`ScanBinding`].
-    BindingLoad(Count),
-    /// Fallback when a closed rule references an out-of-range binding index.
-    Unbound(RequestIndex),
-}
-
-/// Absent file IDs and source descriptors extracted from accepted request files.
-struct AcceptedFileSlices<'a> {
-    /// Joined file IDs that are absent on disk.
-    missing_ids: BTreeSet<FileId>,
-    /// Joined file IDs mapped to resident bytes or deferred disk paths.
-    file_sources: FxHashMap<FileId, FileSource<'a>>,
-}
-
-/// Filters out syntax-rejected request files when `skipped` is non-empty.
-fn filter_skipped_files<'a>(
-    files: &[RequestFile<'a>],
-    skipped: &[FilePath],
-) -> Vec<RequestFile<'a>> {
-    files
-        .iter()
-        .filter(|&req_file| {
-            skipped
-                .binary_search_by(|skip| skip.as_ref().cmp(SourcePath::from(req_file).as_ref()))
-                .is_err()
-        })
-        .cloned()
-        .collect()
-}
-
-/// Extracts absent file IDs and source descriptors from accepted request files.
-fn partition_accepted_files<'a>(
-    accepted: &[RequestFile<'a>],
-    admitted_files: &[FileId],
-) -> AcceptedFileSlices<'a> {
-    let mut missing_ids = BTreeSet::new();
-    let mut file_sources: FxHashMap<FileId, FileSource<'a>> = FxHashMap::default();
-    for (req_file, &joined_id) in accepted.iter().zip(admitted_files.iter()) {
-        match req_file {
-            RequestFile::Absent { .. } => {
-                let _ins = missing_ids.insert(joined_id);
-            }
-            RequestFile::Read { bytes, .. } => {
-                let _prev = file_sources.insert(joined_id, FileSource::Resident(*bytes));
-            }
-            RequestFile::OnDisk { path, .. } => {
-                let _prev = file_sources.insert(joined_id, FileSource::OnDisk(*path));
-            }
-            RequestFile::Unread { .. } => {}
-        }
-    }
-    AcceptedFileSlices {
-        missing_ids,
-        file_sources,
-    }
-}
-
-/// Collects bound host tables in sorted `HostedNumber` order for repeat and node-reuse memos.
-fn collect_hosted_for_memo<T>(
-    binding: &ScanBinding,
-    hosted: &FxHashMap<HostedNumber, T>,
-) -> Vec<HostedMemoTable<T>>
-where
-    T: Clone,
-{
-    let mut out: Vec<HostedMemoTable<T>> = Vec::with_capacity(hosted.len());
-    for &source in &binding.hosted {
-        if out.iter().any(|item| item.number == source.table) {
-            continue;
-        }
-        if let Some(table) = hosted.get(&source.table) {
-            out.push(HostedMemoTable {
-                number: source.table,
-                table: table.clone(),
-            });
-        }
-    }
-    out.sort_by_key(|item| item.number);
-    out
-}
-
-/// Collects joined frontier tables in sorted `InputNumber` order for repeat memo comparison.
-fn collect_carried_for_memo<T>(frontiers: &FxHashMap<InputNumber, T>) -> Vec<CarriedMemoTable<T>>
-where
-    T: Clone,
-{
-    let mut out: Vec<CarriedMemoTable<T>> = frontiers
-        .iter()
-        .map(|(&input, table)| CarriedMemoTable {
-            input,
-            table: table.clone(),
-        })
-        .collect();
-    out.sort_by_key(|item| item.input);
-    out
-}
-/// Framing policy or a single worker pass.
-pub(super) struct FramingService<P, B> {
-    /// Selected dependency set or the parent policy.
-    policy: P,
-    /// Active recorder or the bound worker.
-    binding: B,
-}
-impl<P, B> From<(P, B)> for FramingService<P, B> {
-    fn from((policy, binding): (P, B)) -> Self {
-        Self { policy, binding }
-    }
-}
-/// Collaborators selected for framing.
-pub(super) struct FramingParts<C, J, V, R, D> {
+/// Framing collaborator bundle and instrumentation retained for the coordinator lifetime.
+pub(super) struct FramingService<C, J, V, R, I, D> {
     /// Shared relation catalog metadata.
     catalog: C,
     /// Joined project table materialization sub-service.
@@ -210,8 +81,167 @@ pub(super) struct FramingParts<C, J, V, R, D> {
     readiness: V,
     /// Last-reader reference counting sub-service.
     last_reader: R,
+    /// Active measurement observer for framing phases.
+    instruments: I,
 }
-impl<K, C, J, V, R, I, D> FramingService<FramingParts<C, J, V, R, D>, I>
+
+/// Host-table binding pass bound to one worker's run buffers and host request.
+pub(super) struct BoundHostsWriter<'a, Owner, W, H> {
+    /// Owning framing service.
+    owner: &'a Owner,
+    /// Worker execution buffers for table preparation and filling.
+    buffers: &'a mut W,
+    /// Host binding request for the current rule entry.
+    req: &'a HostBindRequest<'a, H>,
+}
+
+/// Fact-table binding and cache release pass bound to one worker's buffers and shard cache.
+pub(super) struct BoundFactsWriter<'a, Owner, W, S: Tables> {
+    /// Owning framing service.
+    owner: &'a Owner,
+    /// Worker execution buffers for table preparation and lookup.
+    buffers: &'a mut W,
+    /// Shard-local table cache storing materialized host and project tables.
+    table_cache: &'a mut ShardTableCache<S>,
+}
+
+/// Ready-entry framing pass binding shard scratch, entry input, and retention tracker.
+pub(super) struct FrameEntryWriter<'a, 'r, 'p, Owner, S: Tables, W, H, O, L, I, HRet> {
+    /// Owning framing service.
+    owner: &'a Owner,
+    /// Shard-local execution scratch and table cache.
+    scratch: &'a mut ShardScratch<'p, S, L, I, W>,
+    /// Framed entry request metadata and joined handovers.
+    input: &'a FrameEntryInput<'r, S, H, O>,
+    /// Last-reader handover retention tracker for building joined frontiers.
+    retention: &'a HRet,
+}
+
+/// Step transition pairing an updated framing writer with its intermediate output.
+struct FrameStep<Writer, Out> {
+    /// Framing writer carried to the next step.
+    next: Writer,
+    /// Intermediate value produced by the step.
+    value: Out,
+}
+
+impl<'a, Owner, W, H> BoundHostsWriter<'a, Owner, W, H> {
+    /// Binds owning framing service, worker buffers, and host bind request.
+    pub(super) const fn with(
+        owner: &'a Owner,
+        buffers: &'a mut W,
+        req: &'a HostBindRequest<'a, H>,
+    ) -> Self {
+        Self {
+            owner,
+            buffers,
+            req,
+        }
+    }
+}
+
+impl<'a, Owner, W, S: Tables> BoundFactsWriter<'a, Owner, W, S> {
+    /// Binds owning framing service, worker buffers, and shard table cache.
+    pub(super) const fn with(
+        owner: &'a Owner,
+        buffers: &'a mut W,
+        table_cache: &'a mut ShardTableCache<S>,
+    ) -> Self {
+        Self {
+            owner,
+            buffers,
+            table_cache,
+        }
+    }
+}
+
+impl<'a, 'r, 'p, Owner, S: Tables, W, H, O, L, I, HRet>
+    FrameEntryWriter<'a, 'r, 'p, Owner, S, W, H, O, L, I, HRet>
+{
+    /// Binds owning framing service, shard scratch, entry input, and handover retention.
+    pub(super) const fn with(
+        owner: &'a Owner,
+        scratch: &'a mut ShardScratch<'p, S, L, I, W>,
+        input: &'a FrameEntryInput<'r, S, H, O>,
+        retention: &'a HRet,
+    ) -> Self {
+        Self {
+            owner,
+            scratch,
+            input,
+            retention,
+        }
+    }
+}
+
+impl<'a, Owner, W, H> From<(&'a Owner, (&'a mut W, &'a HostBindRequest<'a, H>))>
+    for BoundHostsWriter<'a, Owner, W, H>
+{
+    fn from((owner, (buffers, req)): (&'a Owner, (&'a mut W, &'a HostBindRequest<'a, H>))) -> Self {
+        Self::with(owner, buffers, req)
+    }
+}
+
+impl<'a, Owner, W, S: Tables> From<(&'a Owner, (&'a mut W, &'a mut ShardTableCache<S>))>
+    for BoundFactsWriter<'a, Owner, W, S>
+{
+    fn from(
+        (owner, (buffers, table_cache)): (&'a Owner, (&'a mut W, &'a mut ShardTableCache<S>)),
+    ) -> Self {
+        Self::with(owner, buffers, table_cache)
+    }
+}
+
+impl<'a, 'r, 'p, Owner, S: Tables, W, H, O, L, I, HRet>
+    From<(
+        &'a Owner,
+        (
+            &'a mut ShardScratch<'p, S, L, I, W>,
+            &'a FrameEntryInput<'r, S, H, O>,
+            &'a HRet,
+        ),
+    )> for FrameEntryWriter<'a, 'r, 'p, Owner, S, W, H, O, L, I, HRet>
+{
+    fn from(
+        (owner, (scratch, input, retention)): (
+            &'a Owner,
+            (
+                &'a mut ShardScratch<'p, S, L, I, W>,
+                &'a FrameEntryInput<'r, S, H, O>,
+                &'a HRet,
+            ),
+        ),
+    ) -> Self {
+        Self::with(owner, scratch, input, retention)
+    }
+}
+
+impl<C, J, V, R, I: Instruments, D> FramingService<C, J, V, R, I, D> {
+    /// Number one inventory and report the resolved path count, including cache hits.
+    fn number_inventory(
+        &self,
+        inventory: &[FilePath],
+        paths: &mut ShardPaths<'_>,
+        scope: Count,
+        retained: &mut FxHashMap<Count, Arc<[FileId]>>,
+    ) -> Result<InventoryNumbers, FileRefusal> {
+        let num_start = self.instruments.enter(CrossFilePoint::JoinedNumber.into());
+        let inv_result = InventoryNumbers::try_from((inventory, paths, scope, retained));
+        let inv_count = inv_result
+            .as_ref()
+            .map_or(0_usize, |numbers| numbers.0.len());
+        self.instruments.leave(
+            num_start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsIn.into(),
+                value: CountAmount::from(u64::try_from(inv_count).unwrap_or(u64::MAX)),
+            }],
+        );
+        inv_result
+    }
+}
+
+impl<K, C, J, V, R, I, D> FramingService<C, J, V, R, I, D>
 where
     C: Deref<Target = K> + Send + Sync,
     K: Catalog,
@@ -221,96 +251,7 @@ where
     I: Instruments + Clone,
     D: FileRelationsServicePort + Send + Sync,
 {
-    /// Number one inventory and report the resolved path count, including cache hits.
-    fn number_inventory(
-        &self,
-        inventory: &[FilePath],
-        paths: &mut ShardPaths<'_>,
-        scope: Count,
-        retained: &mut FxHashMap<Count, Arc<[FileId]>>,
-    ) -> Result<InventoryNumbers, FileRefusal> {
-        let num_start = self.binding.enter(CrossFilePoint::JoinedNumber.into());
-        let inv_result = InventoryNumbers::try_from((inventory, paths, scope, retained));
-        let inv_count = inv_result
-            .as_ref()
-            .map_or(0_usize, |numbers| numbers.0.len());
-        self.binding.leave(
-            num_start,
-            &[MeasurementCount {
-                name: CrossFileCount::RowsIn.into(),
-                value: CountAmount::from(u64::try_from(inv_count).unwrap_or(u64::MAX)),
-            }],
-        );
-        inv_result
-    }
-    /// Completes closed-plan validation, frontier seeding, and fact binding inside `EvaluateSetup`.
-    fn assemble_framed_eval<'r, S, W, H, O, L>(
-        &self,
-        scratch: &mut ShardScratch<'_, S, L, I, W>,
-        input: &FrameEntryInput<'r, S, H, O>,
-        accepted: &[RequestFile<'r>],
-        prepared: PreparedFramedInputs<S>,
-    ) -> Result<FramedEval<'r, S>, FileRefusal>
-    where
-        S: Tables,
-        W: RunServicePort<S>,
-        H: HostTables,
-    {
-        let RulePlan { plan, emit } = RulePlan::try_from((input.req.programs, input.entry.rule))?;
-        let mut carried_nodes = FxHashSet::default();
-        if let RuleCut::Split(split_cut) = input.cut {
-            for (cross_idx, crossing) in split_cut.crossing.iter().enumerate() {
-                let node =
-                    PlanNodeId::from(u32::try_from(usize::from(crossing.step)).unwrap_or(u32::MAX));
-                let _ins = carried_nodes.insert(node);
-                if let Some(table) = prepared.frontiers.get(&InputNumber::from(cross_idx)) {
-                    scratch.buffers.seed(node, table.clone());
-                }
-            }
-        }
-        let carried_vec: Vec<PlanNodeId> = carried_nodes.iter().copied().collect();
-        scratch.buffers.protect(&carried_vec);
-        self.policy.readiness.validate_closed_plan(
-            plan,
-            emit.node,
-            &carried_nodes,
-            input.incomplete,
-        )?;
-        let carried_for_memo = collect_carried_for_memo(&prepared.frontiers);
-        let hosted_for_memo = collect_hosted_for_memo(input.binding, &prepared.hosted);
-        let accepted_slices = partition_accepted_files(accepted, &prepared.admitted_files);
-        let population_slot = match input.entry.project_slot {
-            ProjectPopulationSlot::Active(slot) => Some(slot),
-            ProjectPopulationSlot::None | ProjectPopulationSlot::Refused(_) => None,
-        };
-        let fact_input = FactBindInput {
-            programs: input.req.programs,
-            rule: input.entry.rule,
-            admitted_files: &prepared.admitted_files,
-            missing_ids: &accepted_slices.missing_ids,
-            inventory_state: InventoryPresence::from(input.req.inputs.inventory),
-            population_slot,
-            population: input.population,
-        };
-        let bound_facts =
-            FramingService::from((self, (&mut scratch.buffers, &mut scratch.table_cache)))
-                .bind_request_facts(&fact_input, &mut scratch.paths, &mut scratch.words)?;
-        Ok(FramedEval {
-            plan,
-            emit,
-            carried_nodes,
-            admitted_files: prepared.admitted_files,
-            hosted: prepared.hosted,
-            frontiers: prepared.frontiers,
-            facts: bound_facts.facts,
-            project_for_memo: bound_facts.project_for_memo,
-            carried_for_memo,
-            hosted_for_memo,
-            file_sources: accepted_slices.file_sources,
-        })
-    }
-
-    /// Constructs a framing service owning `catalog`, `operators`, and `instruments`.
+    /// Constructs a framing service owning `catalog`, `joined`, `readiness`, `last_reader`, `hosts`, and `instruments`.
     pub(super) fn new(
         catalog: C,
         joined: J,
@@ -320,18 +261,17 @@ where
         instruments: I,
     ) -> Self {
         Self {
-            policy: FramingParts {
-                catalog,
-                joined,
-                hosts,
-                readiness,
-                last_reader,
-            },
-            binding: instruments,
+            catalog,
+            joined,
+            hosts,
+            readiness,
+            last_reader,
+            instruments,
         }
     }
 }
-impl<K, C, J, V, R, I, D> FramingServicePort<I> for FramingService<FramingParts<C, J, V, R, D>, I>
+
+impl<K, C, J, V, R, I, D> FramingServicePort<I> for FramingService<C, J, V, R, I, D>
 where
     C: Deref<Target = K> + Send + Sync,
     K: Catalog,
@@ -342,28 +282,24 @@ where
     D: FileRelationsServicePort + Send + Sync,
 {
     type Joined = J;
+    fn joined(&self) -> &Self::Joined {
+        &self.joined
+    }
     type Hosts<'a, S, W, H>
-        = FramingService<&'a Self, (&'a mut W, &'a HostBindRequest<'a, H>)>
+        = BoundHostsWriter<'a, Self, W, H>
     where
         Self: 'a,
         S: Tables + 'a,
         W: RunServicePort<S> + 'a,
         H: HostTables + 'a;
     type Facts<'a, S, W>
-        = FramingService<&'a Self, (&'a mut W, &'a mut ShardTableCache<S>)>
+        = BoundFactsWriter<'a, Self, W, S>
     where
         Self: 'a,
         S: Tables + 'a,
         W: RunServicePort<S> + 'a;
     type Frame<'a, 'r, 'p, S, W, H, O, L, HRet>
-        = FramingService<
-        &'a Self,
-        (
-            &'a mut ShardScratch<'p, S, L, I, W>,
-            &'a FrameEntryInput<'r, S, H, O>,
-            &'a HRet,
-        ),
-    >
+        = FrameEntryWriter<'a, 'r, 'p, Self, S, W, H, O, L, I, HRet>
     where
         Self: 'a,
         'r: 'a,
@@ -383,10 +319,9 @@ where
         };
         for base in bases {
             if let RelationLookup::Found(rel) = self
-                .policy
                 .catalog
                 .relation_named(NameRef::from(base.name.as_ref()))
-                && self.policy.catalog.scope_of(rel) == RowScope::Project
+                && self.catalog.scope_of(rel) == RowScope::Project
                 && !rels.contains(&rel)
             {
                 rels.push(rel);
@@ -394,6 +329,7 @@ where
         }
         rels
     }
+
     fn plan_work_groups<S, H, O>(
         &self,
         run: &CrossFileRun<'_, H, O>,
@@ -410,13 +346,8 @@ where
         let mut next_load = 0_usize;
 
         for (req_idx, req) in run.requests.iter().enumerate() {
-            request_paths.push(
-                req.files
-                    .iter()
-                    .map(|req_file| FilePath::from(SourcePath::from(req_file).as_ref().to_owned()))
-                    .collect(),
-            );
-            request_file_ids.push(req.files.iter().map(AsRef::as_ref).copied().collect());
+            request_paths.push(memo::request_paths(req.files));
+            request_file_ids.push(memo::request_file_ids(req.files));
             for closed_rule in req.rules {
                 let load_key = run
                     .bindings
@@ -430,10 +361,14 @@ where
                     assigned
                 });
                 let order = Count::from(raw_entries.len());
-                let reads_frontiers = matches!(
+                let reads_frontiers = if matches!(
                     ProgramCutView::from((req.programs, closed_rule.rule)).0,
                     Ok(RuleCut::Split(_))
-                );
+                ) {
+                    Presence::Present
+                } else {
+                    Presence::Absent
+                };
                 let pop_slot = if self
                     .project_relations_for_rule(req.programs, closed_rule.rule)
                     .is_empty()
@@ -445,29 +380,33 @@ where
                         .cloned()
                         .unwrap_or(ProjectPopulationSlot::None)
                 };
-                raw_entries.push((
+                raw_entries.push(RawWorkEntry {
                     order,
-                    req_idx,
+                    req_index: RequestIndex(req_idx),
                     load,
-                    *closed_rule,
+                    closed_rule: *closed_rule,
                     reads_frontiers,
                     pop_slot,
-                ));
+                });
             }
         }
 
         let reader_items: Vec<ReaderItem<'_>> = raw_entries
             .iter()
-            .filter_map(|&(_, req_idx, _, closed_rule, reads_frontiers, _)| {
-                let req = run.requests.get(req_idx)?;
-                let files = request_paths.get(req_idx).map_or(&[][..], Vec::as_slice);
-                let frontier_files = if reads_frontiers {
-                    request_file_ids.get(req_idx).map_or(&[][..], Vec::as_slice)
+            .filter_map(|raw| {
+                let req = run.requests.get(raw.req_index.0)?;
+                let files = request_paths
+                    .get(raw.req_index.0)
+                    .map_or(&[][..], Vec::as_slice);
+                let frontier_files = if raw.reads_frontiers == Presence::Present {
+                    request_file_ids
+                        .get(raw.req_index.0)
+                        .map_or(&[][..], Vec::as_slice)
                 } else {
                     &[]
                 };
                 Some(ReaderItem {
-                    binding: closed_rule.binding,
+                    binding: raw.closed_rule.binding,
                     request: req.request,
                     inventory: req.inputs.inventory,
                     files,
@@ -475,43 +414,21 @@ where
                 })
             })
             .collect();
-        let tracker = self.policy.last_reader.count_readers(&reader_items, joined);
-
-        let mut grouped_map: BTreeMap<WorkGroupKey, Vec<WorkEntry>> = BTreeMap::new();
-        for (idx, (order, req_idx, load, closed_rule, _reads_frontiers, project_slot)) in
-            raw_entries.into_iter().enumerate()
-        {
-            if let (Some(req), Some(&scope)) = (run.requests.get(req_idx), tracker.scopes.get(idx))
-            {
-                let key = WorkGroupKey {
-                    load,
-                    rule: closed_rule.rule,
-                    binding: closed_rule.binding,
-                };
-                grouped_map.entry(key).or_default().push(WorkEntry {
-                    order,
-                    request_index: RequestIndex(req_idx),
-                    request: req.request,
-                    binding: closed_rule.binding,
-                    rule: closed_rule.rule,
-                    rows: closed_rule.rows,
-                    scope,
-                    repeat: RepeatEligibility::from((&tracker, scope)),
-                    project_slot,
-                });
-            }
-        }
-        WorkPlan {
-            tracker,
-            groups: grouped_map.into_values().collect(),
-        }
+        let tracker = self.last_reader.count_readers(&reader_items, joined);
+        let request_places: Vec<_> = run.requests.iter().map(|req| req.request).collect();
+        let repeat_flags: Vec<_> = tracker
+            .scopes
+            .iter()
+            .map(|&scope| RepeatEligibility::from((&tracker, scope)))
+            .collect();
+        let groups =
+            memo::group_work_plan(&request_places, raw_entries, &tracker.scopes, &repeat_flags);
+        WorkPlan { tracker, groups }
     }
 }
+
 impl<'a, C, J, V, R, I, D, W, H, S> BoundHostsServicePort<S>
-    for FramingService<
-        &'a FramingService<FramingParts<C, J, V, R, D>, I>,
-        (&'a mut W, &'a HostBindRequest<'a, H>),
-    >
+    for BoundHostsWriter<'a, FramingService<C, J, V, R, I, D>, W, H>
 where
     I: Instruments + Clone,
     D: FileRelationsServicePort + Send + Sync,
@@ -524,10 +441,11 @@ where
         words: &mut Dictionary,
         table_cache: &mut ShardTableCache<S>,
     ) -> Result<FxHashMap<HostedNumber, S::Table>, FileRefusal> {
-        let service = self.policy;
-        let (buffers, req) = self.binding;
-        let start = service
-            .binding
+        let owner = self.owner;
+        let buffers = self.buffers;
+        let req = self.req;
+        let start = owner
+            .instruments
             .enter(CrossFilePoint::EvaluateBindHosted.into());
         let mut bound = FxHashMap::default();
         for &source in &req.binding.hosted {
@@ -546,25 +464,25 @@ where
             let supplier_idx = usize::from(source.supplier);
             let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
             let Some(host) = req.hosted_suppliers.get(supplier_idx) else {
-                service.binding.leave(start, &[]);
+                owner.instruments.leave(start, &[]);
                 return Err(FileRefusal::Operator(OperatorFault::MissingInput));
             };
             let Some(shape) = host.shapes().get(table_idx) else {
-                service.binding.leave(start, &[]);
+                owner.instruments.leave(start, &[]);
                 return Err(FileRefusal::Operator(OperatorFault::MissingInput));
             };
             let prepared = buffers.writes().prepare(shape);
             let mut filler = buffers.writes().write_filled(&prepared);
-            if let Err(err) = D::Host::from((&service.policy.hosts, &mut filler))
+            if let Err(err) = D::Host::from((&owner.hosts, &mut filler))
                 .fill_host(host.columns(source.table), words)
             {
-                service.binding.leave(start, &[]);
+                owner.instruments.leave(start, &[]);
                 return Err(err);
             }
             let validated = match FillWriterServicePort::filled(filler) {
                 Ok(filled_table) => filled_table,
                 Err(err) => {
-                    service.binding.leave(start, &[]);
+                    owner.instruments.leave(start, &[]);
                     return Err(FileRefusal::Table(err));
                 }
             };
@@ -600,16 +518,13 @@ where
             })() {
                 Ok(table) => table,
                 Err(err) => {
-                    service.binding.leave(start, &[]);
+                    owner.instruments.leave(start, &[]);
                     return Err(err);
                 }
             };
             let table_cells = {
                 let reader = buffers.as_ref().read(&table);
-                Count::from(
-                    usize::from(reader.rows())
-                        .saturating_mul(usize::from(reader.width()).max(1_usize)),
-                )
+                memo::table_cell_count(reader.rows(), reader.width())
             };
             if table_cache.host_tables.len() < MAX_SHARD_CACHED_TABLES
                 && table_cache.try_reserve_cells(table_cells) == CacheAdmission::Admitted
@@ -618,15 +533,13 @@ where
             }
             let _prev = bound.insert(source.table, table);
         }
-        service.binding.leave(start, &[]);
+        owner.instruments.leave(start, &[]);
         Ok(bound)
     }
 }
+
 impl<'a, K, C, J, V, R, I, D, W, S> BoundFactsServicePort<S>
-    for FramingService<
-        &'a FramingService<FramingParts<C, J, V, R, D>, I>,
-        (&'a mut W, &'a mut ShardTableCache<S>),
-    >
+    for BoundFactsWriter<'a, FramingService<C, J, V, R, I, D>, W, S>
 where
     C: Deref<Target = K> + Send + Sync,
     K: Catalog,
@@ -639,27 +552,28 @@ where
     W: RunServicePort<S> + 'a,
 {
     fn release_cached_tables(self) {
-        let (buffers, cache) = self.binding;
-        let retired = std::mem::take(cache);
+        let retired = std::mem::take(self.table_cache);
         for table in retired
             .host_tables
             .into_values()
             .chain(retired.project_tables.into_values())
         {
-            buffers.writes().release(table);
+            self.buffers.writes().release(table);
         }
     }
+
     fn bind_request_facts(
         self,
         input: &FactBindInput<'_, S>,
         shard_paths: &mut ShardPaths<'_>,
         words: &mut Dictionary,
     ) -> Result<BoundRequestFacts<S::Table>, FileRefusal> {
-        let service = self.policy;
-        let (buffers, table_cache) = self.binding;
+        let owner = self.owner;
+        let buffers = self.buffers;
+        let table_cache = self.table_cache;
         let mut facts: FxHashMap<RelationInput, S::Table> = FxHashMap::default();
         let mut project_for_memo: Vec<ProjectMemoTable<S::Table>> = Vec::new();
-        let fs_name: &str = service.policy.catalog.name(FilesystemFile::RELATION).into();
+        let fs_name: &str = owner.catalog.name(FilesystemFile::RELATION).into();
         for base in ProgramBasesView::from((input.programs, input.rule))
             .0
             .map_err(|error| FileRefusal::Project(ProjectRefusal::from(error.to_string())))?
@@ -669,21 +583,19 @@ where
                 continue;
             }
             if base.name.as_ref() == fs_name {
-                let inv_table =
-                    J::Session::<'_, S, _>::from((&service.policy.joined, &mut *buffers))
-                        .build_inventory_table(
-                            input.admitted_files,
-                            input.missing_ids,
-                            input.inventory_state,
-                        )?;
+                let inv_table = J::Session::<'_, S, _>::from((&owner.joined, &mut *buffers))
+                    .build_inventory_table(
+                        input.admitted_files,
+                        input.missing_ids,
+                        input.inventory_state,
+                    )?;
                 let _prev = facts.insert(rel_input, inv_table);
                 continue;
             }
-            if let RelationLookup::Found(rel) = service
-                .policy
+            if let RelationLookup::Found(rel) = owner
                 .catalog
                 .relation_named(NameRef::from(base.name.as_ref()))
-                && service.policy.catalog.scope_of(rel) == RowScope::Project
+                && owner.catalog.scope_of(rel) == RowScope::Project
                 && let Some(pop) = input.population
                 && let Some(packed) = pop.tables.get(&rel)
             {
@@ -698,14 +610,10 @@ where
                 {
                     cached.clone()
                 } else {
-                    let built =
-                        J::Session::<'_, S, _>::from((&service.policy.joined, &mut *buffers))
-                            .materialize_project_table(rel, pop, packed, shard_paths, words)?;
+                    let built = J::Session::<'_, S, _>::from((&owner.joined, &mut *buffers))
+                        .materialize_project_table(rel, pop, packed, shard_paths, words)?;
                     let packed = PackTablesServicePort::packed(buffers.as_ref(), packed);
-                    let cells = Count::from(
-                        usize::from(packed.rows())
-                            .saturating_mul(usize::from(packed.width()).max(1_usize)),
-                    );
+                    let cells = memo::table_cell_count(packed.rows(), packed.width());
                     if let Some(key) = cache_key
                         && table_cache.project_tables.len() < MAX_SHARD_CACHED_TABLES
                         && table_cache.try_reserve_cells(cells) == CacheAdmission::Admitted
@@ -727,15 +635,50 @@ where
         })
     }
 }
+
+impl<'a, 'r, 'p, Owner, S, W, H, O, L, I, HRet>
+    FrameEntryWriter<'a, 'r, 'p, Owner, S, W, H, O, L, I, HRet>
+where
+    Owner: FramingServicePort<I>,
+    'r: 'a,
+    'p: 'a,
+    S: Tables + 'r,
+    W: RunServicePort<S> + 'a,
+    H: HostTables + 'r,
+    O: 'r,
+    L: 'a,
+    HRet: HandoverRetentionServicePort<S> + 'a,
+    I: Instruments + 'a,
+{
+    /// Binds host tables for one request via [`FramingServicePort::Hosts`].
+    fn bind_hosts_step(
+        self,
+        inv_numbers: &[FileId],
+    ) -> Result<FrameStep<Self, FxHashMap<HostedNumber, S::Table>>, FileRefusal> {
+        let host_req = memo::host_bind_request(self.input, inv_numbers);
+        let hosted = Owner::Hosts::from((self.owner, (&mut self.scratch.buffers, &host_req)))
+            .bind_request_hosts_cached(&mut self.scratch.words, &mut self.scratch.table_cache)?;
+        Ok(FrameStep {
+            next: self,
+            value: hosted,
+        })
+    }
+
+    /// Binds fact tables for one request via [`FramingServicePort::Facts`].
+    fn bind_facts_step(
+        self,
+        fact_input: &FactBindInput<'_, S>,
+    ) -> Result<BoundRequestFacts<S::Table>, FileRefusal> {
+        Owner::Facts::from((
+            self.owner,
+            (&mut self.scratch.buffers, &mut self.scratch.table_cache),
+        ))
+        .bind_request_facts(fact_input, &mut self.scratch.paths, &mut self.scratch.words)
+    }
+}
+
 impl<'a, 'r, 'p, K, C, J, V, R, I, D, W, H, O, L, S, HRet> FrameEntryServicePort<'r, S>
-    for FramingService<
-        &'a FramingService<FramingParts<C, J, V, R, D>, I>,
-        (
-            &'a mut ShardScratch<'p, S, L, I, W>,
-            &'a FrameEntryInput<'r, S, H, O>,
-            &'a HRet,
-        ),
-    >
+    for FrameEntryWriter<'a, 'r, 'p, FramingService<C, J, V, R, I, D>, S, W, H, O, L, I, HRet>
 where
     C: Deref<Target = K> + Send + Sync,
     K: Catalog,
@@ -752,44 +695,36 @@ where
     O: 'r,
     L: 'a,
     HRet: HandoverRetentionServicePort<S> + 'a,
-    I: 'a,
+    I: Instruments + 'a,
 {
-    fn frame_ready_entry(self) -> Result<FramedEval<'r, S>, FileRefusal> {
-        let service = self.policy;
-        let (scratch, input, retention) = self.binding;
-        let InventoryNumbers(inv_numbers) = service.number_inventory(
-            input.req.inputs.inventory,
-            &mut scratch.paths,
-            input.entry.scope.inventory,
-            &mut scratch.table_cache.inventory_numbers,
+    fn frame_ready_entry(mut self) -> Result<FramedEval<'r, S>, FileRefusal> {
+        let owner = self.owner;
+        let InventoryNumbers(inv_numbers) = owner.number_inventory(
+            self.input.req.inputs.inventory,
+            &mut self.scratch.paths,
+            self.input.entry.scope.inventory,
+            &mut self.scratch.table_cache.inventory_numbers,
         )?;
-        let filtered_accepted: Vec<RequestFile<'r>>;
-        let accepted: &[RequestFile<'r>] = if input.skipped.is_empty() {
-            input.req.files
-        } else {
-            filtered_accepted = filter_skipped_files(input.req.files, input.skipped);
-            &filtered_accepted
-        };
-        let admitted_files = service.policy.readiness.resolve_admitted_paths(
+        let filtered = memo::filter_skipped_opt(self.input.req.files, self.input.skipped);
+        let accepted: &[RequestFile<'r>] = filtered.as_deref().unwrap_or(self.input.req.files);
+        let admitted_files = owner.readiness.resolve_admitted_paths(
             accepted,
-            input.req.inputs.inventory,
+            self.input.req.inputs.inventory,
             &inv_numbers,
         )?;
-        let host_req = HostBindRequest {
-            request_index: input.entry.request_index,
-            binding: input.binding,
-            hosted_suppliers: input.req.hosted,
-            inv_numbers: &inv_numbers,
-        };
-        let hosted = FramingService::from((service, (&mut scratch.buffers, &host_req)))
-            .bind_request_hosts_cached(&mut scratch.words, &mut scratch.table_cache)?;
+        let FrameStep {
+            next,
+            value: hosted,
+        } = self.bind_hosts_step(&inv_numbers)?;
+        self = next;
+        let input = self.input;
         let frontiers = match input.cut {
             RuleCut::Split(split_cut) => {
                 let file_ids: Vec<FileId> = accepted.iter().map(AsRef::as_ref).copied().collect();
                 J::Frontiers::<'_, S, _, _>::from((
-                    &service.policy.joined,
-                    &mut scratch.buffers,
-                    retention,
+                    &owner.joined,
+                    &mut self.scratch.buffers,
+                    self.retention,
                 ))
                 .build_joined_frontiers(
                     split_cut,
@@ -802,28 +737,55 @@ where
             RuleCut::FileLocal | RuleCut::ProjectOnly => FxHashMap::default(),
         };
 
-        let setup_start = service.binding.enter(CrossFilePoint::EvaluateSetup.into());
-        let outcome = service.assemble_framed_eval(
-            scratch,
-            input,
-            accepted,
-            PreparedFramedInputs {
-                admitted_files,
-                hosted,
-                frontiers,
-            },
-        );
-        service.binding.leave(setup_start, &[]);
+        let setup_start = owner
+            .instruments
+            .enter(CrossFilePoint::EvaluateSetup.into());
+        let outcome = (|| -> Result<FramedEval<'r, S>, FileRefusal> {
+            let RulePlan { plan, emit } =
+                RulePlan::try_from((input.req.programs, input.entry.rule))?;
+            let SplitCarried {
+                pairs: carried_pairs,
+                nodes: carried_nodes,
+            } = match input.cut {
+                RuleCut::Split(split_cut) => memo::collect_split_carried(split_cut),
+                RuleCut::FileLocal | RuleCut::ProjectOnly => SplitCarried::default(),
+            };
+            for CarriedInputNode {
+                input: input_num,
+                node,
+            } in carried_pairs
+            {
+                if let Some(table) = frontiers.get(&input_num) {
+                    self.scratch.buffers.seed(node, table.clone());
+                }
+            }
+            let carried_vec: Vec<PlanNodeId> = carried_nodes.iter().copied().collect();
+            self.scratch.buffers.protect(&carried_vec);
+            owner.readiness.validate_closed_plan(
+                plan,
+                emit.node,
+                &carried_nodes,
+                input.incomplete,
+            )?;
+            let accepted_slices = memo::partition_accepted_files(accepted, &admitted_files);
+            let fact_input =
+                memo::build_fact_bind_input(input, &admitted_files, &accepted_slices.missing_ids);
+            let bound_facts = self.bind_facts_step(&fact_input)?;
+            Ok(memo::build_framed_eval(
+                FramedParts {
+                    plan,
+                    emit,
+                    carried_nodes,
+                    admitted_files,
+                    hosted,
+                    frontiers,
+                    bound_facts,
+                    file_sources: accepted_slices.file_sources,
+                },
+                input.binding,
+            ))
+        })();
+        owner.instruments.leave(setup_start, &[]);
         outcome
     }
-}
-
-/// Intermediate inputs built before the `EvaluateSetup` closed-plan stage.
-struct PreparedFramedInputs<S: Tables> {
-    /// Sorted inventory ordinals admitted for the request.
-    admitted_files: Vec<FileId>,
-    /// Bound hosted supplier tables by logical input slot.
-    hosted: FxHashMap<HostedNumber, S::Table>,
-    /// Joined frontier tables keyed by split crossing slot.
-    frontiers: FxHashMap<InputNumber, S::Table>,
 }

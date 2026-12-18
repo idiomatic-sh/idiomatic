@@ -31,6 +31,8 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 pub trait FramingServicePort<I: Instruments>: Send + Sync {
     /// Selected table and operator input bindings.
     type Joined: JoinedServicePort;
+    /// Borrow the joined table synthesis policy.
+    fn joined(&self) -> &Self::Joined;
     /// Collects project-scope catalog relations read by `rule` in `programs`.
     fn project_relations_for_rule(&self, programs: &Programs, rule: RuleOrdinal) -> Vec<Relation>;
     /// Gathers flat work entries, counts frontier/block readers, and groups deterministically by

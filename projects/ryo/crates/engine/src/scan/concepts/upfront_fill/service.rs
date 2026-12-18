@@ -1,5 +1,5 @@
 //! Up-front relation collection and filling executed between `Screen::contents` and `Screen::checks`.
-use super::interface::{GroupFillServicePort, GroupSyncServicePort, UpfrontFillServicePort};
+use super::interface::{GroupFillServicePort, GroupSyncServicePort};
 use super::types::{FillStage, UpfrontFillContext};
 use crate::project_tables::interface::WitnessServicePort;
 use crate::scan::concepts::catalog_snapshot::types::CapturedName;
@@ -11,6 +11,7 @@ use crate::scan::concepts::file_inputs::types::FailedRelations;
 use crate::scan::concepts::file_relations::interface::{
     FileRelationsServicePort, GroupCopyServicePort as _, RelationWriteServicePort as _,
 };
+use crate::scan::concepts::upfront_fill::interface::UpfrontFillServicePort;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_programs::bind::types::BoundGateReadsView;
@@ -237,40 +238,6 @@ pub(super) struct UpfrontFillService<W, I> {
     instruments: I,
 }
 impl<W, I: Instruments> UpfrontFillService<W, I> {
-    /// Returns `Presence::Present` iff `peer_slot` can safely be copied into `target_key`'s group
-    /// without under-filling any column required by `target_key`.
-    fn peer_slot_covers_target<T>(
-        &self,
-        catalog: &CatalogSnapshot,
-        groups: &BTreeMap<GroupKey, PreparedGroup>,
-        target_key: GroupKey,
-        peer_key: GroupKey,
-        rel: Relation,
-        peer_slot: &RelationSlot<T>,
-    ) -> Presence
-    where
-        W: FileInputsServicePort,
-    {
-        if !matches!(peer_slot, RelationSlot::Table(_)) {
-            return Presence::Present;
-        }
-        let Some(target_group) = groups.get(&target_key) else {
-            return Presence::Present;
-        };
-        let Some(peer_group) = groups.get(&peer_key) else {
-            return Presence::Absent;
-        };
-        let needed = self
-            .catalog
-            .demands()
-            .group_whole_demand(&target_group.bound, (catalog, rel).into());
-        let filled = self
-            .catalog
-            .demands()
-            .group_whole_demand(&peer_group.bound, (catalog, rel).into());
-        self.catalog.demands().demand_covers(&filled, &needed)
-    }
-
     /// Keep the selected collaborators for this worker’s lifetime.
     pub(super) const fn new(words: W, instruments: I) -> Self {
         Self {
@@ -445,33 +412,54 @@ where
         Self::with(policy, ctx, projects, worker_group, lend)
     }
 }
+impl<Policy: UpfrontFillServicePort, S: Tables, R: RunServicePort<S>>
+    GroupSyncWriter<'_, '_, Policy, S, R>
+{
+    /// Returns `Presence::Present` iff `peer_slot` can safely be copied into `target_key`'s group
+    /// without under-filling any column required by `target_key`.
+    fn peer_slot_covers_target<T>(
+        &self,
+        catalog: &CatalogSnapshot,
+        groups: &BTreeMap<GroupKey, PreparedGroup>,
+        target_key: GroupKey,
+        peer_key: GroupKey,
+        rel: Relation,
+        peer_slot: &RelationSlot<T>,
+    ) -> Presence {
+        if !matches!(peer_slot, RelationSlot::Table(_)) {
+            return Presence::Present;
+        }
+        let Some(target_group) = groups.get(&target_key) else {
+            return Presence::Present;
+        };
+        let Some(peer_group) = groups.get(&peer_key) else {
+            return Presence::Absent;
+        };
+        let demands = self.policy.words().demands();
+        let needed = demands.group_whole_demand(&target_group.bound, (catalog, rel).into());
+        let filled = demands.group_whole_demand(&peer_group.bound, (catalog, rel).into());
+        demands.demand_covers(&filled, &needed)
+    }
+}
+
 impl<W: FileInputsServicePort, I: Instruments, S: Tables, R: RunServicePort<S>> GroupSyncServicePort
     for GroupSyncWriter<'_, '_, UpfrontFillService<W, I>, S, R>
 {
     fn sync_group_fact_cache(self, target_key: GroupKey) {
-        let Self {
-            policy,
-            shared,
-            reader_store,
-            groups,
-        } = self;
-        let Some(mut target) = groups.remove(&target_key) else {
+        let Some(mut target) = self.groups.remove(&target_key) else {
             return;
         };
-        let (catalog, prepared_groups) = (&shared.catalog, &shared.groups);
+        let catalog = &self.shared.catalog;
+        let prepared_groups = &self.shared.groups;
         let dst_absent = absent_word(prepared_groups, target_key);
         let empty_shape = Shape::from(Vec::new());
-
         for &rel in catalog.all {
-            let ord = CatalogView::from((catalog, rel)).number;
-            let slot = usize::from(ord);
-            let Some(destination) = target.fact_cache.slots.get(slot) else {
-                continue;
-            };
-            if destination.get().is_some() {
-                continue;
+            let slot = usize::from(CatalogView::from((catalog, rel)).number);
+            match target.fact_cache.slots.get(slot) {
+                Some(existing) if existing.get().is_none() => {}
+                _ => continue,
             }
-            for (&peer_key, peer) in groups.iter() {
+            for (&peer_key, peer) in self.groups.iter() {
                 if peer_key.language != target_key.language {
                     continue;
                 }
@@ -479,7 +467,7 @@ impl<W: FileInputsServicePort, I: Instruments, S: Tables, R: RunServicePort<S>> 
                 else {
                     continue;
                 };
-                if policy.peer_slot_covers_target(
+                if self.peer_slot_covers_target(
                     catalog,
                     prepared_groups,
                     target_key,
@@ -496,15 +484,15 @@ impl<W: FileInputsServicePort, I: Instruments, S: Tables, R: RunServicePort<S>> 
                 let src_absent = absent_word(prepared_groups, peer_key);
                 if RelationCoverage::from((&peer.fact_cache, rel)) == RelationCoverage::Partial {
                     let mut rel_partials = Vec::new();
-                    let _added = policy.catalog.extend_partials_for(
+                    let _added = self.policy.words().extend_partials_for(
                         &peer.fact_cache,
                         rel,
                         &mut rel_partials,
                     );
                     for partial in rel_partials {
-                        policy
-                            .catalog
-                            .record_partial(&target.fact_cache, rel, partial);
+                        self.policy
+                            .words()
+                            .record_partial(&mut target.fact_cache, rel, partial);
                     }
                 }
                 let copied = match peer_slot {
@@ -517,9 +505,9 @@ impl<W: FileInputsServicePort, I: Instruments, S: Tables, R: RunServicePort<S>> 
                             dst_absent,
                         };
                         let tbl = <W::Relations as FileRelationsServicePort>::Copy::from((
-                            policy.catalog.relations(),
+                            self.policy.words().relations(),
                             &mut target.buffers.writes(),
-                            reader_store,
+                            self.reader_store,
                         ))
                         .copy_table_across_groups(&copy, &mut target.dictionary);
                         if CatalogView::from((catalog, rel)).engine_kind
@@ -540,16 +528,20 @@ impl<W: FileInputsServicePort, I: Instruments, S: Tables, R: RunServicePort<S>> 
                     }
                     RelationSlot::Refused(err) => {
                         if FailedRelations::from(&peer.fact_cache).0.contains(&rel) {
-                            policy.catalog.record_lazy_failure(&target.fact_cache, rel);
+                            self.policy
+                                .words()
+                                .record_lazy_failure(&mut target.fact_cache, rel);
                         }
                         RelationSlot::Refused(err.clone())
                     }
                 };
-                let _set = destination.set(copied);
+                if let Some(destination) = target.fact_cache.slots.get(slot) {
+                    let _set = destination.set(copied);
+                }
                 break;
             }
         }
-        let _old = groups.insert(target_key, target);
+        let _old = self.groups.insert(target_key, target);
     }
 }
 impl<
@@ -646,7 +638,7 @@ impl<
         if let EngineFillPartial::Partial(part) = res.partial {
             policy
                 .words()
-                .record_partial(&worker_group.fact_cache, rel, part);
+                .record_partial(&mut worker_group.fact_cache, rel, part);
         }
         if let Some(cell) = worker_group.fact_cache.slots.get(usize::from(ord)) {
             let _set = cell.set(RelationSlot::Table(res.table));
@@ -700,7 +692,8 @@ impl<
             }
             return;
         }
-        let upfront = self.policy.collect_upfront_relations(
+        let upfront = UpfrontFillServicePort::collect_upfront_relations(
+            self.policy,
             ctx.catalog,
             ctx.group,
             ctx.binding_nums,
@@ -748,7 +741,6 @@ impl<
                     catalog: ctx.catalog,
                     relation: rel,
                     demand: &demand,
-                    facts: &worker_group.fact_cache,
                     timing: FillTiming::Eager,
                 };
                 let _res = W::Fill::from((
@@ -756,7 +748,11 @@ impl<
                     &mut worker_group.buffers.writes(),
                     &mut provider,
                 ))
-                .fill_catalog_relation(&fill_req, &mut worker_group.dictionary);
+                .fill_catalog_relation(
+                    &fill_req,
+                    (&mut worker_group.fact_cache).into(),
+                    &mut worker_group.dictionary,
+                );
             }
         }
     }

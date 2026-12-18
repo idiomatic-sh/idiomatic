@@ -18,5 +18,5 @@ mod rule_budget;
 mod scan;
 #[path = "screen/allocations_suite.rs"]
 mod screen;
-#[path = "spread/allocations_suite.rs"]
-mod spread;
+#[path = "shard_spread/allocations_suite.rs"]
+mod shard_spread;

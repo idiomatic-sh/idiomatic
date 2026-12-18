@@ -85,3 +85,12 @@ pub(crate) const REQUIREMENT_RULE_PAGES: usize = 64_usize;
 
 /// Inline per-rule target language slots before falling back to sparse overflow storage.
 pub(crate) const REQUIREMENT_LANGUAGE_SLOTS: usize = 16_usize;
+
+/// Radix fan-out per node in wait-free requirement overflow tries (`2^4 = 16`).
+pub(crate) const OVERFLOW_RADIX_SLOTS: usize = 16_usize;
+
+/// Bit shift per radix nibble in wait-free requirement overflow tries.
+pub(crate) const OVERFLOW_RADIX_BITS: u32 = 4_u32;
+
+/// Low-nibble mask selecting one slot inside a radix-16 overflow node.
+pub(crate) const OVERFLOW_RADIX_MASK: u32 = 0xF_u32;

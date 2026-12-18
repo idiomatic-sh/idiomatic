@@ -7,10 +7,13 @@ use crate::screen::concepts::probe::interface::ProbeServicePort;
 use instrumentation::Instruments;
 
 /// Construct the configured witness pass.
-pub fn new(
+pub fn new<I>(
     guards: impl ProbeServicePort,
     words: impl FactWordsServicePort,
-    instruments: impl Instruments,
-) -> impl WitnessRunServicePort {
+    instruments: I,
+) -> impl WitnessRunServicePort<Recorder = I>
+where
+    I: Instruments,
+{
     WitnessRunService::new(guards, words, instruments)
 }

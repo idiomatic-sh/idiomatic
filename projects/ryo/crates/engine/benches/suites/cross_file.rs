@@ -7,25 +7,32 @@ use crate::walk::{EmptyHost, UNDECLARED_SCOPE};
 use crate::workers::{self, BenchMissing, Workers};
 use crate::{corpus, programs};
 use divan::Bencher;
-use instrumentation::{Instruments, Off};
-use rustc_hash::FxHashMap;
+use instrumentation::{Instruments, Off, recording::Recorder};
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_engine::answers::interface::AnswersServicePort as _;
 use ryo_engine::answers::types::{AnswerWord, RowKeeping};
 use ryo_engine::completeness::interface::CompletenessServicePort as EngineCompleteness;
-use ryo_engine::cross_file::concepts::evaluate::interface::EvaluateServicePort;
-use ryo_engine::cross_file::concepts::joined::types::FrontierSlotKey;
-use ryo_engine::cross_file::concepts::last_reader::interface::{
-    HandoverRetentionServicePort, LastReaderServicePort,
+use ryo_engine::cross_file::concepts::carry::{
+    interface::{CarryServicePort, JoinServicePort as _},
+    types::SeedPrefix,
 };
-use ryo_engine::cross_file::concepts::last_reader::types::{ReaderTracker, RetainedSlot};
-use ryo_engine::cross_file::concepts::population::interface::PopulationReadServicePort as _;
-use ryo_engine::cross_file::concepts::population::interface::PopulationServicePort;
+use ryo_engine::cross_file::concepts::evaluate::interface::EvaluateServicePort;
+use ryo_engine::cross_file::concepts::framing::interface::FramingServicePort;
+use ryo_engine::cross_file::concepts::joined::types::{FrontierSlotKey, JoinedHandovers};
+use ryo_engine::cross_file::concepts::last_reader::{
+    interface::{HandoverRetentionServicePort, LastReaderServicePort},
+    types::{ReaderTracker, RetainedSlot},
+};
+use ryo_engine::cross_file::concepts::population::interface::{
+    PopulationReadServicePort as _, PopulationServicePort,
+};
+use ryo_engine::cross_file::concepts::readiness::interface::ReadinessServicePort as _;
+use ryo_engine::cross_file::concepts::repeats::interface::RepeatsServicePort;
 use ryo_engine::cross_file::concepts::{
     carry, joined, last_reader, packing, project_collect, project_writing,
 };
-use ryo_engine::cross_file::interface::CrossFileServicePort;
 use ryo_engine::cross_file::interface::{
-    CrossFileSessionServicePort as _, PopulationReachServicePort as _,
+    CrossFileServicePort, CrossFileSessionServicePort, PopulationReachServicePort as _,
     ProjectSessionServicePort as _,
 };
 use ryo_engine::cross_file::types::{
@@ -33,6 +40,7 @@ use ryo_engine::cross_file::types::{
     CrossFileWorkers, Handovers, OwnedCutFrontier, ProjectAuthority, ProjectInputs, ProjectReach,
     ProjectRoot, RequestFile,
 };
+use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_engine::scan::types::{
     BindingLayout, BindingPlace, FileBytes, RequestPlace, RuleAnswer, ScanBinding,
 };
@@ -43,7 +51,7 @@ use ryo_operators::{
         interface::OperatorCatalogServicePort as OperatorCatalog, types::OperatorName,
     },
     prefix::interface::PrefixServicePort,
-    prepare::types::{PreparedNode, RuleOrdinal},
+    prepare::types::{PreparedNode, PreparedProgram, RuleOrdinal},
     steps::types::PlanNodeId,
 };
 use ryo_plan::lower::types::BindingSlice;
@@ -54,6 +62,7 @@ use ryo_relations::{
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as Words;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextCount};
 use ryo_table::{
     stored_read::interface::StoredReadServicePort as _,
     table::{
@@ -61,9 +70,13 @@ use ryo_table::{
         schema::ColumnNumber,
         types::{Count, RowNumber},
     },
+    tables::{interface::TablesServicePort as _, types::WorkerShare},
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
-use ryo_tree::{tree_read::types::Presence, trees::interface::TreesServicePort};
+use ryo_tree::{
+    tree_lookup::interface::TreeLookupServicePort as _, tree_read::types::Presence,
+    trees::interface::TreesServicePort,
+};
 use std::{hint, marker::PhantomData, sync::Arc};
 
 /// Worker store type used by cross-file benchmarks.
@@ -111,23 +124,19 @@ fn verify_join<const REQUESTS: usize>(
         || answers.rules.len() != REQUESTS
         || answers.dependencies.len() != REQUESTS
     {
-        return Err(ReplayError::new(
-            "missing requests or unexpected unread files",
-        ));
+        return Err(ReplayError::new("missing requests or unread files"));
     }
     for ((answer, deps), ordinal) in answers.rules.iter().zip(&answers.dependencies).zip(0_u32..) {
-        let request = RequestPlace::from(ordinal);
-        if answer.request != request
+        let req = RequestPlace::from(ordinal);
+        if answer.request != req
             || answer.rule != RuleOrdinal::from(2)
             || !answer.skipped.is_empty()
             || !answer.partial.is_empty()
-            || deps.request != request
+            || deps.request != req
             || !deps.consulted.is_empty()
             || !deps.observed.is_empty()
         {
-            return Err(ReplayError::new(format!(
-                "unexpected evidence for request {ordinal}"
-            )));
+            return Err(ReplayError::new(format!("unexpected evidence {ordinal}")));
         }
         let RuleAnswer::Rows {
             rows,
@@ -135,9 +144,7 @@ fn verify_join<const REQUESTS: usize>(
             words,
         } = &answer.answer
         else {
-            return Err(ReplayError::new(format!(
-                "missing join for request {ordinal}"
-            )));
+            return Err(ReplayError::new(format!("missing join {ordinal}")));
         };
         let decoder = ryo_engine::answers::factory::new(Off);
         let dictionary = decoder.read(words);
@@ -151,20 +158,17 @@ fn verify_join<const REQUESTS: usize>(
                     })
             })
         {
-            return Err(ReplayError::new(format!(
-                "wrong joined payload for request {ordinal}"
-            )));
+            return Err(ReplayError::new(format!("wrong joined payload {ordinal}")));
         }
     }
     Ok(())
 }
 
-/// Identify the captured join step for the coordinator preflight and the classifier replay.
-pub(super) fn closed_emit(
+/// Resolves the compiled plan and emit node identifier for `rule`.
+fn rule_emit_node(
     programs: &Programs,
-    operators: &impl OperatorCatalog,
-) -> Result<OperatorName, ReplayError> {
-    let rule = RuleOrdinal::from(2);
+    rule: RuleOrdinal,
+) -> Result<(&PreparedProgram, PlanNodeId), ReplayError> {
     let plan = ProgramPlanView::from((programs, rule))
         .0
         .map_err(|error| ReplayError::new(error.to_string()))?;
@@ -173,16 +177,20 @@ pub(super) fn closed_emit(
         .map_err(|error| ReplayError::new(error.to_string()))?
         .step;
     let index = u32::try_from(usize::from(step))
-        .map_err(|error| ReplayError::new(format!("closed emit step overflow: {error}")))?;
-    let call = PreparedNode::from((plan, PlanNodeId::from(index))).call;
-    let name = operators.name(call);
-    if name == OperatorName::Select {
-        Ok(name)
-    } else {
-        Err(ReplayError::new(
-            "expected a two-source select in the closed rule",
-        ))
-    }
+        .map_err(|error| ReplayError::new(format!("emit step overflow: {error}")))?;
+    Ok((plan, PlanNodeId::from(index)))
+}
+
+/// Identify the captured join step for the coordinator preflight and the classifier replay.
+pub(super) fn closed_emit(
+    programs: &Programs,
+    operators: &impl OperatorCatalog,
+) -> Result<OperatorName, ReplayError> {
+    let (plan, emit_node) = rule_emit_node(programs, RuleOrdinal::from(2))?;
+    let name = operators.name(PreparedNode::from((plan, emit_node)).call);
+    (name == OperatorName::Select)
+        .then_some(name)
+        .ok_or_else(|| ReplayError::new("expected a two-source select in the closed rule"))
 }
 
 /// The fixture joins positive evidence. No missing input may turn it into a negative test.
@@ -190,12 +198,9 @@ fn check_completeness(
     policy: &impl CompletenessServicePort,
     name: OperatorName,
 ) -> Result<(), ReplayError> {
-    if policy.sensitivity_of(name) != AbsenceSensitivity::Monotonic {
-        return Err(ReplayError::new(
-            "the closed join must use a monotonic two-source select",
-        ));
-    }
-    Ok(())
+    (policy.sensitivity_of(name) == AbsenceSensitivity::Monotonic)
+        .then_some(())
+        .ok_or_else(|| ReplayError::new("closed join must use a monotonic two-source select"))
 }
 
 /// Check the selected builder against the captured reach before timing the coordinator.
@@ -210,28 +215,26 @@ where
 {
     if builder.supports_in_visit(inventory, &[Relation::WorkspaceMember]) != Presence::Absent {
         return Err(ReplayError::new(
-            "the corpus port has no per-file language connections",
+            "no per-file language connections expected",
         ));
     }
     let rule = RuleOrdinal::from(2);
+    let inputs = ProjectInputs {
+        root: &RootPath::from("/repo".to_owned()),
+        authority: ProjectAuthority::Given,
+        root_check: ProjectRoot::Usable,
+        inventory,
+        scope: &UNDECLARED_SCOPE,
+        given_inventory: &GivenProjectInventory::default(),
+    };
     let population = P::Session::from((builder, &BenchMissing)).build_project_population(
         programs,
         &[rule],
-        &ProjectInputs {
-            root: &RootPath::from("/repo".to_owned()),
-            authority: ProjectAuthority::Given,
-            root_check: ProjectRoot::Usable,
-            inventory,
-            scope: &UNDECLARED_SCOPE,
-            given_inventory: &GivenProjectInventory::default(),
-        },
+        &inputs,
     );
-    if u64::from(population.per_file(rule) == ProjectReach::WholeProject) != whole {
-        return Err(ReplayError::new(
-            "project builder disagrees with the captured reach",
-        ));
-    }
-    Ok(())
+    (u64::from(population.per_file(rule) == ProjectReach::WholeProject) == whole)
+        .then_some(())
+        .ok_or_else(|| ReplayError::new("project builder disagrees with the captured reach"))
 }
 
 /// Reusable corpus inputs. Each measured pass scans fresh worker handovers.
@@ -268,7 +271,7 @@ type VerifiedState<I, D, O, T, A, Prefix, S> =
 fn check_bench_contracts<I, D, O, T, A, Prefix, Cat, Op, Cls>(
     workers: &Workers<I, D, O, T, A, Prefix>,
     catalog: &Arc<Cat>,
-    operators: &Op,
+    operators: &Arc<Op>,
     programs: &Programs,
     sample_path: Option<&FilePath>,
     classifier: &Cls,
@@ -280,11 +283,11 @@ where
     T: TreesServicePort,
     A: TableServicePort + 'static,
     Prefix: PrefixServicePort + 'static,
-    Cat: CatalogServicePort + Send + Sync,
-    Op: OperatorCatalog,
+    Cat: CatalogServicePort + Send + Sync + 'static,
+    Op: OperatorCatalog + Send + Sync + 'static,
     Cls: EngineCompleteness,
 {
-    check_completeness(classifier, closed_emit(programs, operators)?)?;
+    check_completeness(classifier, closed_emit(programs, operators.as_ref())?)?;
     if let Some(path) = sample_path {
         let joined_check = joined::factory::new(
             Arc::clone(catalog),
@@ -299,7 +302,107 @@ where
         )?;
     }
     check_handover_retention(&last_reader::factory::new(Off))?;
-    Ok(())
+    let evaluate = bench_population::verify_cross_file_contracts(catalog, operators, programs)?;
+    verify_evaluate_accessors(&evaluate, workers, programs, sample_path)
+}
+
+/// Joins an empty handover list via `CarryServicePort::Join` and checks `CarryServicePort::instruments`.
+fn join_empty_handovers<D, C>(
+    svc: &C,
+    store: &mut BenchStore,
+) -> Result<JoinedHandovers<BenchStore>, ReplayError>
+where
+    D: Words<Instruments = Recorder>,
+    C: CarryServicePort<D>,
+{
+    workers::verify_recorded_span(
+        CarryServicePort::instruments(svc),
+        instrumentation::point_literal(b"carry.instruments_check"),
+        "carry.instruments_check",
+        "CarryServicePort",
+    )?;
+    C::Join::from((svc, store))
+        .join_handovers(Handovers(Vec::new()), SeedPrefix::Empty)
+        .map_err(|err| ReplayError::new(format!("empty join failed: {err:?}")))
+}
+
+/// Verifies `EvaluateServicePort` accessors and helper entry points.
+fn verify_evaluate_accessors<E, I, D, O, T, A, Prefix>(
+    evaluate: &E,
+    workers: &Workers<I, D, O, T, A, Prefix>,
+    programs: &Programs,
+    sample_path: Option<&FilePath>,
+) -> Result<(), ReplayError>
+where
+    E: EvaluateServicePort<BenchStore, Kit = Recorder>,
+    I: Instruments + Clone,
+    D: Words<Instruments = I>,
+    O: Words<Instruments = Off>,
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
+    Prefix: PrefixServicePort + 'static,
+{
+    let (framing, rule) = (EvaluateServicePort::framing(evaluate), RuleOrdinal::from(2));
+    if let Some(path) = sample_path {
+        bench_population::verify_joined_phase_contract(
+            FramingServicePort::joined(framing),
+            &workers.dictionaries,
+            &workers.trees,
+            path,
+        )?;
+    }
+    let (plan, emit_node) = rule_emit_node(programs, rule)?;
+    let reusable = RepeatsServicePort::compute_reusable_nodes(
+        EvaluateServicePort::repeats(evaluate),
+        programs,
+        rule,
+        plan,
+        emit_node,
+        &FxHashSet::default(),
+    );
+    if FramingServicePort::project_relations_for_rule(framing, programs, rule).is_empty()
+        || !reusable.is_empty()
+    {
+        return Err(ReplayError::new(
+            "EvaluateServicePort framing/repeats failed",
+        ));
+    }
+    check_completeness(
+        EvaluateServicePort::classifier(evaluate),
+        closed_emit(programs, EvaluateServicePort::operators(evaluate))?,
+    )?;
+    let (tree_svc, share) = (
+        EvaluateServicePort::trees(evaluate),
+        WorkerShare(Count::from(1)),
+    );
+    let (empty_tree, frozen_empty) = (tree_svc.empty(), FrozenDictionary::default());
+    let dict = EvaluateServicePort::dictionaries(evaluate).layer(&frozen_empty);
+    let carry_rec = Recorder::default();
+    let carry_svc = carry::factory::new(
+        carry_rec.clone(),
+        crate::worker::dictionaries(carry_rec),
+        packing::factory::new(Off),
+    );
+    let mut coord = Store::default().worker(share);
+    let joined_empty = join_empty_handovers(&carry_svc, &mut coord)?;
+    let scratch = EvaluateServicePort::open_scratch(evaluate, share, &joined_empty, &frozen_empty);
+    let budget_ok = EvaluateServicePort::check_budget(evaluate)
+        .map_err(|err| ReplayError::new(format!("EvaluateServicePort::check_budget: {err:?}")))?;
+    let admitted = EvaluateServicePort::readiness(evaluate)
+        .resolve_admitted_paths(&[], &[], &[])
+        .map_err(|err| ReplayError::new(format!("EvaluateServicePort::readiness: {err:?}")))?;
+    let no_kind = tree_svc
+        .lookup()
+        .kinds(empty_tree.as_ref())
+        .next()
+        .is_none();
+    let ok = no_kind
+        && u64::from(TextCount::from(&dict)) == 0
+        && format!("{scratch:?}").contains("host_tables: 0")
+        && budget_ok == BudgetCheck::Fits
+        && admitted.is_empty();
+    ok.then_some(())
+        .ok_or_else(|| ReplayError::new("EvaluateServicePort accessor contract check failed"))
 }
 
 /// Verifies `HandoverRetentionServicePort::frontier` and `release_all` cleanup behavior.
@@ -313,27 +416,24 @@ where
         request: RequestPlace::from(0_u32),
     };
     let mut frontiers = FxHashMap::default();
-    let _prev = frontiers.insert(
-        key,
-        Arc::new(OwnedCutFrontier::Empty {
-            partial: Box::new([]),
-        }),
-    );
-    let retention = R::Retention::<'_, BenchStore>::from((
+    let empty = Arc::new(OwnedCutFrontier::Empty {
+        partial: Box::new([]),
+    });
+    if frontiers.insert(key, empty).is_some() {
+        return Err(ReplayError::new("unexpected duplicate test frontier entry"));
+    }
+    let ret = R::Retention::<'_, BenchStore>::from((
         last_reader,
         ReaderTracker::default(),
         FxHashMap::default(),
         frontiers,
     ));
-    let live = HandoverRetentionServicePort::frontier(&retention, key);
-    HandoverRetentionServicePort::release_all(&retention);
-    let released = HandoverRetentionServicePort::frontier(&retention, key);
-    if !matches!(live, RetainedSlot::Live(_)) || !matches!(released, RetainedSlot::Released) {
-        return Err(ReplayError::new(
-            "handover retention frontier did not transition from live to released on release_all",
-        ));
-    }
-    Ok(())
+    let live = HandoverRetentionServicePort::frontier(&ret, key);
+    HandoverRetentionServicePort::release_all(&ret);
+    let released = HandoverRetentionServicePort::frontier(&ret, key);
+    (matches!(live, RetainedSlot::Live(_)) && matches!(released, RetainedSlot::Released))
+        .then_some(())
+        .ok_or_else(|| ReplayError::new("handover retention release failed"))
 }
 
 /// Builds a [`CrossFilePrepared`] harness from decoded corpus files, memberships, and kit.
@@ -371,8 +471,10 @@ where
         .iter()
         .map(|file| FilePath::from(file.path.clone()))
         .collect();
-    let stores = Arc::new(Store::default());
-    let catalog = Arc::new(crate::graph::relations(instruments.clone()));
+    let (stores, catalog) = (
+        Arc::new(Store::default()),
+        Arc::new(crate::graph::relations(instruments.clone())),
+    );
     let symbols = Arc::new(ryo_language::author::concepts::symbol_table::factory::new(
         crate::graph::terms(instruments.clone()),
         instruments.clone(),
@@ -397,7 +499,7 @@ where
         writers,
         catalog.form(),
     );
-    let population = workers::build_bench_population(
+    let population = bench_population::build_bench_population(
         language,
         Arc::clone(&stores),
         Arc::clone(&catalog),
@@ -411,7 +513,7 @@ where
     check_bench_contracts(
         &workers,
         &catalog,
-        operators.as_ref(),
+        &operators,
         &programs,
         inv.first(),
         &classifier,
@@ -425,7 +527,6 @@ where
         trees.clone(),
         dictionaries.clone(),
     );
-    let _observer = EvaluateServicePort::observer(&evaluate);
     let svc = ryo_engine::cross_file::factory::new(
         population,
         CrossFileWorkers {
@@ -441,7 +542,7 @@ where
             last_reader: last_reader::factory::new(instruments.clone()),
         },
         dictionaries,
-        ryo_engine::spread::factory::new(instruments.clone()),
+        ryo_engine::shard_spread::factory::new(instruments.clone()),
         instruments,
     );
     Ok(CrossFilePrepared {
@@ -544,9 +645,12 @@ where
         bindings: &bindings,
         registered_work: Count::from(REQUESTS),
     };
-    let answers = S::Session::from((&state.service, run))
-        .cross_file(Handovers(handovers), &mut retained)
-        .map_err(|error| ReplayError::new(format!("cross-file evaluation failed: {error}")))?;
+    let answers = CrossFileSessionServicePort::cross_file(
+        S::Session::from((&state.service, run)),
+        Handovers(handovers),
+        &mut retained,
+    )
+    .map_err(|error| ReplayError::new(format!("cross-file evaluation failed: {error}")))?;
     let joined: u64 = answers
         .rules
         .iter()
@@ -605,12 +709,12 @@ where
     I: Instruments,
 {
     let kit = workers::bind(kit);
-    move |fixture: EngineFixture| {
+    move |fix: EngineFixture| {
         build_cross_file_state(
-            &fixture.present_word,
-            fixture.files,
-            fixture.memberships,
-            fixture.expected[15],
+            &fix.present_word,
+            fix.files,
+            fix.memberships,
+            fix.expected[15],
             kit,
         )
     }
@@ -636,25 +740,17 @@ where
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture = corpus::decode_capture(capture)?;
         corpus::check_ops(capture, <Self as ReplayCase<I, Setup>>::OPERATION, 2)?;
-        let exp = fixture.expected;
-        let rows = joined_rows(&fixture)?;
+        let (exp, rows) = (fixture.expected, joined_rows(&fixture)?);
         let prepared = kit.prepare(fixture)?;
+        let counts = if REQUESTS == 1 {
+            let n = u64::try_from(rows.len()).map_err(|err| ReplayError::new(err.to_string()))?;
+            [1, n, 1, exp[15]]
+        } else {
+            [exp[12], exp[13], exp[14], exp[15]]
+        };
         Ok(Preparation {
             prepared,
-            expected: ProjectionAnswers {
-                counts: if REQUESTS == 1 {
-                    [
-                        1,
-                        u64::try_from(rows.len())
-                            .map_err(|err| ReplayError::new(err.to_string()))?,
-                        1,
-                        exp[15],
-                    ]
-                } else {
-                    [exp[12], exp[13], exp[14], exp[15]]
-                },
-                rows,
-            },
+            expected: ProjectionAnswers { counts, rows },
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -670,42 +766,29 @@ where
             "cross-file-dependencies",
             "cross-file-reach-whole",
         ];
-        let actual = match actual {
-            Ok(observation) => observation,
-            Err(error) => {
-                checks.check("cross-file-joined-answers", Err(error));
-                return;
+        match actual {
+            Ok(obs) => {
+                corpus::check_all(checks, &NAMES, &expected.counts, &obs.0);
+                let res = verify_join::<REQUESTS>(&expected.rows, &obs.1);
+                checks.check("cross-file-joined-answers", res);
             }
-        };
-        corpus::check_all(checks, &NAMES, &expected.counts, &actual.0);
-        checks.check(
-            "cross-file-joined-answers",
-            verify_join::<REQUESTS>(&expected.rows, &actual.1),
-        );
+            Err(error) => checks.check("cross-file-joined-answers", Err(error)),
+        }
     }
 }
 
 /// Time the same worker scans, handover receipt and evaluation as the component replay.
 pub(crate) fn receive_and_evaluate(bencher: Bencher<'_, '_>, count: u32) {
-    let files: Vec<FixtureFile> = (0_u32..count)
-        .map(|idx| corpus::synthetic_file(idx, "target"))
+    let files = (0_u32..count)
+        .map(|i| corpus::synthetic_file(i, "target"))
         .collect();
-    let memberships: Vec<(u32, u32)> = (0_u32..count).map(|idx| (0_u32, idx)).collect();
+    let memberships = (0_u32..count).map(|i| (0_u32, i)).collect();
     let state = build_cross_file_state("target", files, memberships, 1_u64, workers::bind(Off));
-    assert!(
-        state.is_ok(),
-        "synthetic project setup failed: {:?}",
-        state.as_ref().err()
-    );
+    assert!(state.is_ok(), "setup failed: {:?}", state.as_ref().err());
     if let Ok(state) = state {
         bencher.bench_local(|| {
-            let result = run_cross_file_pass::<_, _, _, _, _, _, _, 2>(&state);
-            assert!(
-                result.is_ok(),
-                "cross-file sample failed: {:?}",
-                result.as_ref().err()
-            );
-            let _observed = hint::black_box(result);
+            let res = hint::black_box(run_cross_file_pass::<_, _, _, _, _, _, _, 2>(&state));
+            assert!(res.is_ok(), "sample failed: {:?}", res.as_ref().err());
         });
     }
 }

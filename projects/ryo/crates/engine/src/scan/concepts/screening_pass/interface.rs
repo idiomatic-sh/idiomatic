@@ -1,9 +1,9 @@
 //! Screen a borrowed file against worker-bound policies.
 use super::types::{FileLend, ScreenedFile, WordProjectionRequest};
-
 use crate::file_visit::types::ScanScratch;
 use crate::project_tables::interface::ProjectTablesServicePort;
-
+use crate::scan::concepts::upfront_fill::interface::UpfrontFillServicePort;
+use crate::scan::concepts::word_projection::interface::WordProjectionServicePort;
 use crate::scan::types::ScanFile;
 use crate::screen::interface::ScreenServicePort;
 use crate::screen::types::NonAsciiBareWord;
@@ -23,8 +23,18 @@ use ryo_tree::locate::interface::LocateServicePort as Locate;
 pub trait ScreeningPassServicePort<Kit: Instruments>: Send + Sync {
     /// Selected screening policy for scratch cleanup.
     type Screen: ScreenServicePort;
+    /// Word projection and rule grouping policy.
+    type Projection: WordProjectionServicePort + Send + Sync;
+    /// Pre-checks upfront relation indexing and filling policy.
+    type Upfront: UpfrontFillServicePort<Instruments = Kit> + Send + Sync;
     /// Share this worker policy with evaluation.
     fn screen(&self) -> &Self::Screen;
+    /// Borrow the selected grouping and field projection policy.
+    fn projection(&self) -> &Self::Projection;
+    /// Borrow the selected upfront-fill policy.
+    fn upfront(&self) -> &Self::Upfront;
+    /// Borrow the worker recorder for screening phase spans.
+    fn instruments(&self) -> &Kit;
     /// Borrowed worker for the active file.
     type File<'a, 's, 'f, 'l, 't, S, L, P, F, R>: From<(
             &'a Self,

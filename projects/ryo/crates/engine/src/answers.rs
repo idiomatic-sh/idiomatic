@@ -1,5 +1,6 @@
 //! Per-file and cross-file answer publication, shared answer word dictionary, and certified location emission.
 
+mod constants;
 pub mod factory;
 pub mod interface;
 mod service;

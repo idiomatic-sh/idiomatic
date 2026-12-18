@@ -40,7 +40,7 @@ fn word_slice_and_fact_cache_lifecycle() {
         .expect("slot 0")
         .set(RelationSlot::Absent(empty));
     super::service_test::catalog_fixture()
-        .record_lazy_failure(&cache, service_test::catalog(Off).all()[0]);
+        .record_lazy_failure(&mut cache, service_test::catalog(Off).all()[0]);
     assert_eq!(LazyFillState::from(&cache), LazyFillState::Failed);
     super::service_test::reset(
         &super::service_test::catalog_fixture(),

@@ -19,4 +19,4 @@ pub(crate) mod scan;
 /// Two-pass screen replay and synthetic growth benchmark.
 pub(crate) mod screen;
 /// Interleaved cross-file shard spreading replay.
-pub(crate) mod spread;
+pub(crate) mod shard_spread;

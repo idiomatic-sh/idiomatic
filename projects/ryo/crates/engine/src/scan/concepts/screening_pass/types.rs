@@ -1,25 +1,24 @@
 //! Public `ScreenedFile`, `ScreenedRule`, `FileLend`, and internal screening-pass state types.
-use crate::file_visit::types::{GroupKey, PreparedGroup, ScanScratch};
+use crate::file_visit::types::{GroupKey, PreparedGroup};
+use crate::scan::concepts::file_inputs::types::{ProviderLoan, RunWordsView};
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::upfront_fill::types::GroupRuleEntry;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::{FileBytes, FileLanguage, HostSource, ScanFile};
 use crate::screen::types::{Completeness, ParseRecovery, PositionWords, Verdict};
-use ryo_operators::run::interface::RunServicePort;
-use ryo_plan::lower::types::BindingNumber;
 
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::Bytes;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use ryo_language::connection::types::FileCompleteness;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::CellWord;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::FileColumns;
 use std::collections::BTreeMap;
 
@@ -129,10 +128,7 @@ pub(crate) struct GroupScreenContext<'a> {
 }
 
 /// Static per-group projection inputs shared between `contents` and `checks` passes.
-pub(crate) struct GroupViewInputs<'a, S>
-where
-    S: Tables,
-{
+pub(crate) struct GroupViewInputs<'a, T> {
     /// Language used to resolve lazy facts.
     pub language_name: &'a LanguageName,
     /// Visited file ID.
@@ -153,10 +149,8 @@ where
     pub field_words: &'a [CellWord],
     /// Whether field words are fixed or per-file.
     pub vocab: FieldVocabulary,
-    /// Lightweight store handle.
-    pub reader_store: &'a S,
     /// Host tables keyed by [`HostSource`].
-    pub hosted: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
+    pub hosted: &'a BTreeMap<HostSource, Result<T, FileRefusal>>,
     /// Language classification of the visited file.
     pub file_language: FileLanguage,
 }
@@ -179,7 +173,7 @@ pub(crate) struct GroupProjectionState {
     pub word_state: WordProjectionState,
 }
 
-/// The same dense rule order is used from initial screening through tail fill.
+/// Borrowed file inputs and verdict slots passed to a group's screening passes.
 pub(super) struct GroupScreenRequest<'a> {
     /// Group under consideration.
     pub key: GroupKey,
@@ -195,18 +189,12 @@ pub(super) struct GroupScreenRequest<'a> {
     pub projection: GroupProjectionState,
 }
 
-/// Borrowed file, project tables, language lend, and worker scratch for one screening pass.
-pub(super) struct FileScreeningState<'a, 's, 'f, 'l, 't, S, L, P, F, R, Kit>
-where
-    S: Tables,
-    R: RunServicePort<S>,
-{
-    /// File whose enabled rules are being screened.
-    pub(super) file: &'a ScanFile<'f>,
-    /// Suppliers in project layout order.
-    pub(super) projects: &'a [P],
-    /// Optional file model borrowed for screening.
-    pub(super) lend: FileLend<'l, 't, F>,
-    /// Contents and checks scratch owned by the active worker.
-    pub(super) scratch: &'a mut ScanScratch<'s, S, L, (), Kit, R>,
+/// Lent tree, run dictionary view, and provider loan extracted for checks screening.
+pub(super) struct CheckFileLoan<'l, F> {
+    /// Active syntax tree (`empty_tree` when no file was lent).
+    pub tree: &'l FileColumns,
+    /// Borrowed or mutable run dictionary view.
+    pub words: RunWordsView<'l>,
+    /// Lazy fact provider loan (or `Absent`).
+    pub provider: ProviderLoan<'l, F>,
 }

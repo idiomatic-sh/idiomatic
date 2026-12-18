@@ -65,9 +65,9 @@ pub trait NoLendServicePort<A> {
     ) -> ScanResult;
 }
 
-/// Process the claimed file with the bound reader.
+/// Evaluate a file through its bound reader.
 pub trait ReaderLendServicePort<A> {
-    /// Visit one file, rejecting missing or duplicate deliveries.
+    /// Deliver the file through its reader and evaluate the returned model.
     fn visit_with_reader(
         self,
         file: &ScanFile<'_>,

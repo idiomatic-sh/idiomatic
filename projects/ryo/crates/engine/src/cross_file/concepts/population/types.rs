@@ -100,12 +100,57 @@ where
     pub(crate) visit_relations: Vec<Relation>,
 }
 
+/// Staged project-population build passed to [`super::interface::PopulationServicePort::finish_population`].
+pub enum PopulationStaging<K>
+where
+    K: Send + Sync + 'static,
+{
+    /// Built per-file slices and visit relations ready to freeze.
+    Built(PopulationBuild<K>),
+    /// Root check refused before building any relation sets.
+    Refused,
+}
+
 /// Ordered, deduplicated project-scope catalog relations read by one selected rule.
-pub(crate) struct RuleProjectRelations {
+#[derive(Debug)]
+pub struct RuleProjectRelations {
     /// Selected rule ordinal.
     pub rule: RuleOrdinal,
     /// Project-scope catalog relations read by `rule`.
     pub relations: Vec<Relation>,
+}
+
+/// Cached reach decision for one ordered project-relation set during population building.
+#[derive(Debug)]
+pub(crate) struct CachedSetReach {
+    /// Ordered project-scope relations evaluated together.
+    pub relations: Vec<Relation>,
+    /// Computed project reach verdict for `relations`.
+    pub reach: ProjectReach,
+}
+
+/// Project-scope relations partitioned into in-visit note readers and precollected kept sets.
+pub(crate) struct PartitionedRelations {
+    /// Relations requiring per-file parser notes during visits.
+    pub in_visit: Vec<Relation>,
+    /// Relations eligible for precollection and per-file slicing.
+    pub kept: Vec<Relation>,
+}
+
+/// One in-visit relation and its schema column kinds queued into [`PopulationBuild`].
+pub(crate) struct InVisitPart {
+    /// Target in-visit catalog relation.
+    pub relation: Relation,
+    /// Schema column kinds of `relation`.
+    pub kinds: &'static [CellKind],
+}
+
+/// One precollected per-file relation slice and its schema column kinds queued into [`PopulationBuild`].
+pub(crate) struct PrecollectedPart<K> {
+    /// Pre-sliced packed blocks keyed by file path.
+    pub slice: RelationFileSlice<K>,
+    /// Schema column kinds of `slice.relation`.
+    pub kinds: &'static [CellKind],
 }
 
 /// Per-file packed relation blocks for one catalog relation.
@@ -135,16 +180,10 @@ where
 pub(crate) struct VisitDrainTarget<'a> {
     /// Snapshot of catalog relation names and column kinds.
     pub catalog: &'a PopulationCatalog,
-    /// Language symbol table decoding staged symbol cells.
-    pub symbols: &'a Symbols,
     /// File index in the project inventory.
     pub inventory_at: FileId,
-    /// Target file identifier in the active scan.
-    pub target_file: FileId,
     /// Requested in-visit relations in order.
     pub visit_rels: &'a [Relation],
-    /// Destination fill indices parallel to `visit_rels`.
-    pub visit_indices: &'a [Count],
 }
 
 /// Collected closed project population slots, active handles, dependencies, and unread files.

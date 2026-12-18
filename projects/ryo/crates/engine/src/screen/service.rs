@@ -1,4 +1,3 @@
-// ignore: idiomatic.arch/file-length - Cohesive screening facade and view-conversion layer combining ScreenService preparation/session/cleanup ports with ScreenPlan, ScreenDemand, LocatedNodesIter, NodeSetIter, and RootColumnsIter.
 //! Owner-side screen preparation and two-pass per-file screening service.
 use super::concepts::{
     clause_binding::interface::ClauseBindingServicePort,
@@ -8,7 +7,9 @@ use super::concepts::{
     },
     compile::{
         interface::CompileServicePort,
-        types::{CompileTarget, FactAvailability, ScopeTag, TargetOffer, WitnessProgram},
+        types::{
+            CompileTarget, FactAvailability, RootIndex, ScopeTag, TargetOffer, WitnessProgram,
+        },
     },
     cost::interface::CostServicePort,
     exact::{
@@ -43,10 +44,10 @@ use super::interface::{
 use super::types::{
     Availability, LocatedNodes, LocatedNodesIter, NodeSet, NodeSetIter, NonAsciiBareWord,
     Occupancy, RootColumnsIter, ScreenCount, ScreenDemand, ScreenOutcome, ScreenPlan, ScreenPoint,
-    ScreenPolicies, ScreenRequirements, ScreenResults, ScreenScratch, ScreenTarget, ScreenText,
-    Screens, Verdict,
+    ScreenRequirements, ScreenScratch, ScreenTarget, ScreenText, Screens, Verdict,
 };
 use core::fmt::{Debug, Formatter, Result as FmtResult};
+use core::marker::PhantomData;
 use core::ops::Index;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
@@ -70,13 +71,29 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-/// Constructed [`ScreenServicePort`] service owning screening policies.
-pub(super) struct ScreenService<P> {
-    /// Retained collaborators and scope counter.
-    policies: P,
+/// Constructed [`ScreenServicePort`] service owning screening collaborators and scope counter.
+pub(super) struct ScreenService<P, D, C, W, Compiler, Certificates, I> {
+    /// Cost-ordering strategy for witness programs.
+    price: P,
+    /// Literal clause binder.
+    binder: D,
+    /// Contents-pass strategy.
+    clauses: C,
+    /// Checks-pass strategy.
+    witness_run: W,
+    /// Witness and requirement compiler owning comparison, exact analysis, and relation description.
+    compiler: Compiler,
+    /// Finalizes and counts the exact root proofs.
+    certificates: Certificates,
+    /// Measuring adapter.
+    instruments: I,
+    /// Per-instance salted monotonic scope counter tagging each prepared `Screens` for worker caches.
+    next_scope: AtomicU64,
 }
 
-impl<P> Debug for ScreenService<P> {
+impl<P, D, C, W, Compiler, Certificates, I> Debug
+    for ScreenService<P, D, C, W, Compiler, Certificates, I>
+{
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ScreenService))
             .finish_non_exhaustive()
@@ -91,6 +108,13 @@ pub(super) struct ScreenPrepReader<'a, P, Cl> {
     classifier: &'a Cl,
 }
 
+impl<'a, P, Cl> ScreenPrepReader<'a, P, Cl> {
+    /// Binds a screen owner and language classifier for shared preparation.
+    pub(super) fn with(owner: &'a P, classifier: &'a Cl) -> Self {
+        Self { owner, classifier }
+    }
+}
+
 /// Borrowed per-file screening writer binding a [`ScreenService`] owner, file, and worker scratch.
 pub(super) struct ScreenSessionWriter<'a, P, F> {
     /// Borrowed owner service.
@@ -101,14 +125,42 @@ pub(super) struct ScreenSessionWriter<'a, P, F> {
     buffers: &'a mut ScreenScratch,
 }
 
-/// File-end cleanup writer borrowing exclusive worker scratch buffers.
-pub(super) struct ScreenCleanupWriter<'a> {
+impl<'a, P, F> ScreenSessionWriter<'a, P, F> {
+    /// Binds a screen owner, borrowed file, and mutable worker scratch buffers.
+    pub(super) fn with(owner: &'a P, file: &'a F, buffers: &'a mut ScreenScratch) -> Self {
+        Self {
+            owner,
+            file,
+            buffers,
+        }
+    }
+}
+
+/// File-end cleanup writer binding exclusive worker scratch buffers.
+pub(super) struct ScreenCleanupWriter<'a, Owner> {
+    /// Owning screen service marker.
+    _owner: PhantomData<&'a Owner>,
     /// Exclusive worker buffers.
     buffers: &'a mut ScreenScratch,
 }
 
-impl<P, D, C, W, Compiler, Certificates, I>
-    ScreenService<ScreenPolicies<P, D, C, W, Compiler, Certificates, I>>
+impl<'a, Owner> ScreenCleanupWriter<'a, Owner> {
+    /// Binds exclusive worker scratch buffers for file-end cleanup.
+    pub(super) fn with(buffers: &'a mut ScreenScratch) -> Self {
+        Self {
+            _owner: PhantomData,
+            buffers,
+        }
+    }
+}
+
+impl<'a, Owner> From<(&'a Owner, &'a mut ScreenScratch)> for ScreenCleanupWriter<'a, Owner> {
+    fn from((_owner, buffers): (&'a Owner, &'a mut ScreenScratch)) -> Self {
+        Self::with(buffers)
+    }
+}
+
+impl<P, D, C, W, Compiler, Certificates, I> ScreenService<P, D, C, W, Compiler, Certificates, I>
 where
     P: CostServicePort,
     D: ClauseBindingServicePort,
@@ -133,70 +185,36 @@ where
         let high_prefix = (salt_hash & u64::from(u32::MAX - 1_u32)) << 32_u32;
         let initial_scope = high_prefix | 1_u64;
         Self {
-            policies: ScreenPolicies {
-                price,
-                binder,
-                clauses,
-                witness_run,
-                compiler,
-                certificates,
-                instruments,
-                next_scope: AtomicU64::new(initial_scope),
-            },
+            price,
+            binder,
+            clauses,
+            witness_run,
+            compiler,
+            certificates,
+            instruments,
+            next_scope: AtomicU64::new(initial_scope),
         }
     }
 }
 
 impl<'a, P, Cl> From<(&'a P, &'a Cl)> for ScreenPrepReader<'a, P, Cl> {
     fn from((owner, classifier): (&'a P, &'a Cl)) -> Self {
-        Self { owner, classifier }
+        Self::with(owner, classifier)
     }
 }
 
 impl<'a, P, F> From<(&'a P, &'a F, &'a mut ScreenScratch)> for ScreenSessionWriter<'a, P, F> {
     fn from((owner, file, buffers): (&'a P, &'a F, &'a mut ScreenScratch)) -> Self {
-        Self {
-            owner,
-            file,
-            buffers,
-        }
+        Self::with(owner, file, buffers)
     }
 }
 
-impl<'a, O> From<(&'a O, &'a mut ScreenScratch)> for ScreenCleanupWriter<'a> {
-    fn from((_owner, buffers): (&'a O, &'a mut ScreenScratch)) -> Self {
-        Self { buffers }
+/// Builds one measurement count entry for `name` and `value`.
+fn count_entry(name: ScreenCount, value: Count) -> MeasurementCount {
+    MeasurementCount {
+        name: name.into(),
+        value: CountAmount::from(u64::try_from(usize::from(value)).unwrap_or(u64::MAX)),
     }
-}
-
-/// Builds a single `rows_in` count array for instrumentation.
-fn in_count(input: Count) -> [MeasurementCount; 1] {
-    [MeasurementCount {
-        name: ScreenCount::RowsIn.into(),
-        value: CountAmount::from(u64::try_from(usize::from(input)).unwrap_or(u64::MAX)),
-    }]
-}
-
-/// Builds a single `rows_out` count array for instrumentation.
-fn out_count(output: Count) -> [MeasurementCount; 1] {
-    [MeasurementCount {
-        name: ScreenCount::RowsOut.into(),
-        value: CountAmount::from(u64::try_from(usize::from(output)).unwrap_or(u64::MAX)),
-    }]
-}
-
-/// Builds a two-element `rows_in` / `rows_out` count array for instrumentation.
-fn io_counts(input: Count, output: Count) -> [MeasurementCount; 2] {
-    [
-        MeasurementCount {
-            name: ScreenCount::RowsIn.into(),
-            value: CountAmount::from(u64::try_from(usize::from(input)).unwrap_or(u64::MAX)),
-        },
-        MeasurementCount {
-            name: ScreenCount::RowsOut.into(),
-            value: CountAmount::from(u64::try_from(usize::from(output)).unwrap_or(u64::MAX)),
-        },
-    ]
 }
 
 /// Collects per-binding tree needs combining `gate_tree`, clause needs, and exact-certificate word demand.
@@ -212,52 +230,42 @@ fn collect_binding_tree_needs(
         let Ok(gate) = BoundGateReadsView::from((bound, item.binding)).0 else {
             continue;
         };
-        let mut need_fields = false;
-        let mut need_render = false;
-        let mut need_words = false;
-        let mut record = |need: TreeNeed| match need {
-            TreeNeed::Fields => need_fields = true,
-            TreeNeed::Render => need_render = true,
-            TreeNeed::Words => need_words = true,
-        };
-        for &need in gate.gate_tree {
-            record(need);
-        }
-        if let Some(extra) = extra_tree_needs.get(&item.binding) {
-            for &need in extra {
-                record(need);
+        let mut flags = [false; 3];
+        for &need in gate
+            .gate_tree
+            .iter()
+            .chain(extra_tree_needs.get(&item.binding).into_iter().flatten())
+        {
+            match need {
+                TreeNeed::Fields => flags[0] = true,
+                TreeNeed::Render => flags[1] = true,
+                TreeNeed::Words => flags[2] = true,
             }
         }
-        if !need_words
+        if !flags[2]
             && program.by_binding.get(&item.binding).is_some_and(|plan| {
-                plan.roots.iter().any(|root_idx| {
+                plan.roots.iter().any(|root| {
                     program
                         .exact
-                        .binary_search_by_key(root_idx, |cert| cert.root)
+                        .binary_search_by_key(root, |cert| cert.root)
                         .is_ok()
                 })
             })
         {
-            need_words = true;
+            flags[2] = true;
         }
-        let count = usize::from(need_fields) + usize::from(need_render) + usize::from(need_words);
-        let mut merged = Vec::with_capacity(count);
-        if need_fields {
-            merged.push(TreeNeed::Fields);
-        }
-        if need_render {
-            merged.push(TreeNeed::Render);
-        }
-        if need_words {
-            merged.push(TreeNeed::Words);
-        }
-        let _old = tree_needs.insert(item.binding, merged.into_boxed_slice());
+        let merged: Box<[TreeNeed]> = [TreeNeed::Fields, TreeNeed::Render, TreeNeed::Words]
+            .into_iter()
+            .zip(flags)
+            .filter_map(|(need, active)| active.then_some(need))
+            .collect();
+        let _old = tree_needs.insert(item.binding, merged);
     }
     tree_needs
 }
 
 impl<P, D, C, W, Compiler, Certificates, I> ScreenServicePort
-    for ScreenService<ScreenPolicies<P, D, C, W, Compiler, Certificates, I>>
+    for ScreenService<P, D, C, W, Compiler, Certificates, I>
 where
     P: CostServicePort,
     D: ClauseBindingServicePort,
@@ -269,7 +277,7 @@ where
 {
     type Recorder = I;
     fn instruments(&self) -> &I {
-        &self.policies.instruments
+        &self.instruments
     }
     type Preparation<'a, Cl>
         = ScreenPrepReader<'a, Self, Cl>
@@ -282,17 +290,13 @@ where
         Self: 'a,
         F: ScreenFileServicePort + 'a;
     type Cleanup<'a>
-        = ScreenCleanupWriter<'a>
+        = ScreenCleanupWriter<'a, Self>
     where
         Self: 'a;
 }
 
 impl<P, D, C, W, Compiler, Certificates, I, Cl> ScreenPreparationServicePort
-    for ScreenPrepReader<
-        '_,
-        ScreenService<ScreenPolicies<P, D, C, W, Compiler, Certificates, I>>,
-        Cl,
-    >
+    for ScreenPrepReader<'_, ScreenService<P, D, C, W, Compiler, Certificates, I>, Cl>
 where
     P: CostServicePort,
     D: ClauseBindingServicePort,
@@ -312,17 +316,18 @@ where
         target: ScreenTarget<'_>,
         words: &mut Dictionary,
     ) -> Screens {
-        let policies = &self.owner.policies;
-        let start = policies
-            .instruments
-            .enter(ScreenPoint::PrepareScreens.into());
+        let owner = self.owner;
+        let start = owner.instruments.enter(ScreenPoint::PrepareScreens.into());
         if admitted.is_empty() {
-            let counts = io_counts(Count::from(0_usize), Count::from(0_usize));
-            policies.instruments.leave(start, &counts);
+            let counts = [
+                count_entry(ScreenCount::RowsIn, Count::from(0_usize)),
+                count_entry(ScreenCount::RowsOut, Count::from(0_usize)),
+            ];
+            owner.instruments.leave(start, &counts);
             return Screens::empty();
         }
 
-        let live_start = policies.instruments.enter(ScreenPoint::PrepareLive.into());
+        let live_start = owner.instruments.enter(ScreenPoint::PrepareLive.into());
         let mut distinct_rules = BTreeSet::new();
         let mut witness_bindings = Vec::new();
         let mut clause_bindings = Vec::new();
@@ -338,38 +343,44 @@ where
             }
         }
         let compile_target = build_compile_target(target);
-        let live_counts = in_count(Count::from(witness_bindings.len()));
-        policies.instruments.leave(live_start, &live_counts);
+        let live_counts = [count_entry(
+            ScreenCount::RowsIn,
+            Count::from(witness_bindings.len()),
+        )];
+        owner.instruments.leave(live_start, &live_counts);
         if witness_bindings.is_empty() {
-            let counts = io_counts(Count::from(admitted.len()), Count::from(0_usize));
-            policies.instruments.leave(start, &counts);
+            let counts = [
+                count_entry(ScreenCount::RowsIn, Count::from(admitted.len())),
+                count_entry(ScreenCount::RowsOut, Count::from(0_usize)),
+            ];
+            owner.instruments.leave(start, &counts);
             return Screens::empty();
         }
 
-        let raw_scope = policies.next_scope.fetch_add(1_u64, Ordering::Relaxed);
+        let raw_scope = owner.next_scope.fetch_add(1_u64, Ordering::Relaxed);
         let scope_tag = ScopeTag(raw_scope);
-        let mut program = policies.compiler.compile_witness_roots(
+        let mut program = owner.compiler.compile_witness_roots(
             programs,
             bound,
             &witness_bindings,
             &compile_target,
             scope_tag,
         );
-        policies.certificates.finalize(&mut program.exact);
+        owner.certificates.finalize(&mut program.exact);
 
-        policies.price.arrange(&mut program);
+        owner.price.arrange(&mut program);
 
-        let derived = Compiler::Requirements::from((&policies.compiler, self.classifier))
+        let derived = Compiler::Requirements::from((&owner.compiler, self.classifier))
             .derive_binding_requirements(programs, requirements, bound, &clause_bindings, target);
 
-        let prepared_clauses = policies
+        let prepared_clauses = owner
             .binder
             .bind_clause_atoms(&derived, bound, target, words, &program);
 
-        let rows_start = policies
+        let rows_start = owner
             .instruments
             .enter(ScreenPoint::PrepareRowsAndSkips.into());
-        let asked_first = policies
+        let asked_first = owner
             .compiler
             .collect_asked_first(&program, bound, &witness_bindings);
         let tree_needs = collect_binding_tree_needs(
@@ -378,17 +389,20 @@ where
             &witness_bindings,
             &prepared_clauses.extra_tree_needs,
         );
-        let word_intern_bindings = policies
+        let word_intern_bindings = owner
             .certificates
             .collect_word_intern_bindings(&program, &witness_bindings);
-        let rows_counts = out_count(Count::from(program.roots.len()));
-        policies.instruments.leave(rows_start, &rows_counts);
+        let rows_counts = [count_entry(
+            ScreenCount::RowsOut,
+            Count::from(program.roots.len()),
+        )];
+        owner.instruments.leave(rows_start, &rows_counts);
 
-        let counts = io_counts(
-            Count::from(admitted.len()),
-            Count::from(witness_bindings.len()),
-        );
-        policies.instruments.leave(start, &counts);
+        let counts = [
+            count_entry(ScreenCount::RowsIn, Count::from(admitted.len())),
+            count_entry(ScreenCount::RowsOut, Count::from(witness_bindings.len())),
+        ];
+        owner.instruments.leave(start, &counts);
         Screens {
             program,
             clauses: prepared_clauses.table,
@@ -401,11 +415,7 @@ where
 }
 
 impl<P, D, C, W, Compiler, Certificates, I, F: ScreenFileServicePort> ScreenSessionServicePort
-    for ScreenSessionWriter<
-        '_,
-        ScreenService<ScreenPolicies<P, D, C, W, Compiler, Certificates, I>>,
-        F,
-    >
+    for ScreenSessionWriter<'_, ScreenService<P, D, C, W, Compiler, Certificates, I>, F>
 where
     P: CostServicePort,
     D: ClauseBindingServicePort,
@@ -421,67 +431,71 @@ where
         bindings: &[BindingNumber],
         verdicts: &mut [Verdict],
     ) {
-        C::Session::from((&self.owner.policies.clauses, self.file, &mut *self.buffers))
+        C::Session::from((&self.owner.clauses, self.file, &mut *self.buffers))
             .contents(screens, bindings, verdicts);
     }
 
     fn checks(&mut self, screens: &Screens, bindings: &[BindingNumber], verdicts: &mut [Verdict]) {
-        W::Session::from((
-            &self.owner.policies.witness_run,
-            self.file,
-            &mut *self.buffers,
-        ))
-        .checks(screens, bindings, verdicts);
+        W::Session::from((&self.owner.witness_run, self.file, &mut *self.buffers))
+            .checks(screens, bindings, verdicts);
     }
 }
 
 /// Converts a public [`ScreenTarget`] into the compiler's internal [`CompileTarget`].
 fn build_compile_target(target: ScreenTarget<'_>) -> CompileTarget {
-    match target {
-        ScreenTarget::Unclaimed => CompileTarget {
+    let ScreenTarget::Claimed(lang) = target else {
+        return CompileTarget {
             offers: FxHashMap::default(),
             kinds: FxHashMap::default(),
             fields: FxHashMap::default(),
-        },
-        ScreenTarget::Claimed(lang) => {
-            let mut offers = FxHashMap::default();
-            for entry in lang.relations {
-                let available = match entry.offered.available {
-                    Availability::Available => FactAvailability::Available,
-                    Availability::Unavailable => FactAvailability::Unavailable,
-                };
-                let _old = offers.insert(
-                    entry.relation,
-                    TargetOffer {
-                        available,
-                        expands: entry.offered.expands,
-                        absent: entry.offered.absent,
-                    },
-                );
+        };
+    };
+    let offers = lang
+        .relations
+        .iter()
+        .map(|entry| {
+            let available = match entry.offered.available {
+                Availability::Available => FactAvailability::Available,
+                Availability::Unavailable => FactAvailability::Unavailable,
+            };
+            (
+                entry.relation,
+                TargetOffer {
+                    available,
+                    expands: entry.offered.expands,
+                    absent: entry.offered.absent,
+                },
+            )
+        })
+        .collect();
+    let kinds = lang
+        .kinds
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, &name)| match u16::try_from(idx) {
+            Ok(code) => Some((
+                PatternText(Box::from(<&str>::from(name))),
+                KindBits::from(code),
+            )),
+            Err(_) => None,
+        })
+        .collect();
+    let fields = lang
+        .fields
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, &name)| {
+            let spelling: &str = name.into();
+            match (!spelling.is_empty(), u16::try_from(idx)) {
+                (true, Ok(code)) => Some((PatternText(Box::from(spelling)), FieldCode::from(code))),
+                _ => None,
             }
-            let mut kinds = FxHashMap::default();
-            for (idx, &name) in lang.kinds.iter().enumerate() {
-                if let Ok(code) = u16::try_from(idx) {
-                    let spelling: &str = name.into();
-                    let _old = kinds.insert(PatternText(Box::from(spelling)), KindBits::from(code));
-                }
-            }
-            let mut fields = FxHashMap::default();
-            for (idx, &name) in lang.fields.iter().enumerate() {
-                if let Ok(code) = u16::try_from(idx) {
-                    let spelling: &str = name.into();
-                    if !spelling.is_empty() {
-                        let _old =
-                            fields.insert(PatternText(Box::from(spelling)), FieldCode::from(code));
-                    }
-                }
-            }
-            CompileTarget {
-                offers,
-                kinds,
-                fields,
-            }
-        }
+        })
+        .collect();
+    CompileTarget {
+        offers,
+        kinds,
+        fields,
     }
 }
 
@@ -519,7 +533,17 @@ impl Screens {
     }
 }
 
-impl ScreenCleanupServicePort for ScreenCleanupWriter<'_> {
+/// Clears `vec`/`map`/`set` and shrinks its retained capacity down to `cap`.
+macro_rules! clear_cap {
+    ($col:expr, $cap:expr) => {{
+        $col.clear();
+        $col.shrink_to($cap);
+    }};
+}
+
+impl<P, D, C, W, Compiler, Certificates, I> ScreenCleanupServicePort
+    for ScreenCleanupWriter<'_, ScreenService<P, D, C, W, Compiler, Certificates, I>>
+{
     fn clear_ephemeral_words(&mut self, base_count: TextCount) {
         let limit = u64::from(base_count);
         for slot in &mut self.buffers.eval.tag_cache.slots {
@@ -531,131 +555,86 @@ impl ScreenCleanupServicePort for ScreenCleanupWriter<'_> {
 
     fn end_file_and_shrink(&mut self) {
         let buffers = &mut *self.buffers;
-        let clauses = &mut buffers.clauses;
-        clauses.present_fields.clear();
-        clauses.present_fields.shrink_to(SOFT_CAP_CLAUSE_SCRATCH);
-        clauses.deferred_excluded.clear();
-        clauses.deferred_excluded.shrink_to(SOFT_CAP_CLAUSE_SCRATCH);
+        clear_cap!(buffers.clauses.present_fields, SOFT_CAP_CLAUSE_SCRATCH);
+        clear_cap!(buffers.clauses.deferred_excluded, SOFT_CAP_CLAUSE_SCRATCH);
         let eval = &mut buffers.eval;
-        eval.fact_index.columns.clear();
-        eval.fact_index.columns.shrink_to(SOFT_CAP_FACT_COLUMNS);
-        let words = &mut eval.fact_words;
-        words.columns.clear();
-        words.columns.shrink_to(SOFT_CAP_FACT_COLUMNS);
-        words.unique_scratch.clear();
-        words.unique_scratch.shrink_to(SOFT_CAP_DISTINCT_UNIQUE);
+        clear_cap!(eval.fact_index.columns, SOFT_CAP_FACT_COLUMNS);
+        clear_cap!(eval.fact_words.columns, SOFT_CAP_FACT_COLUMNS);
+        clear_cap!(eval.fact_words.unique_scratch, SOFT_CAP_DISTINCT_UNIQUE);
         // Truncate before shrinking. The bitset length can exceed the retention cap.
-        if words.seen.capacity() > SOFT_CAP_DISTINCT_SEEN_WORDS {
-            words.seen.clear();
-            words.seen.shrink_to(SOFT_CAP_DISTINCT_SEEN_WORDS);
+        if eval.fact_words.seen.capacity() > SOFT_CAP_DISTINCT_SEEN_WORDS {
+            clear_cap!(eval.fact_words.seen, SOFT_CAP_DISTINCT_SEEN_WORDS);
         }
-        let literals = &mut eval.literal_positions;
-        literals.heads.clear();
-        literals.heads.shrink_to(SOFT_CAP_LITERAL_HEADS);
-        literals.previous.clear();
-        literals.previous.shrink_to(SOFT_CAP_LITERAL_PREVIOUS);
-        literals.scanned_delta = Count::from(0_usize);
-        let distinct = &mut eval.distinct_words;
-        distinct.unique.clear();
-        distinct.unique.shrink_to(SOFT_CAP_DISTINCT_UNIQUE);
-        distinct.seen.clear();
-        distinct.seen.shrink_to(SOFT_CAP_DISTINCT_SEEN_WORDS);
-        distinct.cursor = Count::from(0_usize);
+        clear_cap!(eval.literal_positions.heads, SOFT_CAP_LITERAL_HEADS);
+        clear_cap!(eval.literal_positions.previous, SOFT_CAP_LITERAL_PREVIOUS);
+        eval.literal_positions.scanned_delta = Count::from(0_usize);
+        clear_cap!(eval.distinct_words.unique, SOFT_CAP_DISTINCT_UNIQUE);
+        clear_cap!(eval.distinct_words.seen, SOFT_CAP_DISTINCT_SEEN_WORDS);
+        eval.distinct_words.cursor = Count::from(0_usize);
         eval.domain_answers.clear();
-        eval.active_bindings.clear();
-        eval.active_bindings.shrink_to(SOFT_CAP_ACTIVE_BINDINGS);
-        buffers.absent.clear();
-        buffers.absent.shrink_to(SOFT_CAP_VERDICT_MAPS);
-        buffers.exact.clear();
-        buffers.exact.shrink_to(SOFT_CAP_VERDICT_MAPS);
-        buffers.symbol_word_cache.clear();
-        buffers
-            .symbol_word_cache
-            .shrink_to(SOFT_CAP_LITERAL_PREVIOUS);
+        clear_cap!(eval.active_bindings, SOFT_CAP_ACTIVE_BINDINGS);
+        clear_cap!(buffers.absent, SOFT_CAP_VERDICT_MAPS);
+        clear_cap!(buffers.exact, SOFT_CAP_VERDICT_MAPS);
+        clear_cap!(buffers.symbol_word_cache, SOFT_CAP_LITERAL_PREVIOUS);
         buffers.non_ascii_bare_word = NonAsciiBareWord::Absent;
     }
 }
 
-impl From<ScreenPoint> for PointName {
-    fn from(value: ScreenPoint) -> Self {
-        match value {
-            ScreenPoint::PrepareScreens => {
-                const { instrumentation::point_literal(POINT_PREPARE_SCREENS) }
-            }
-            ScreenPoint::PrepareLive => {
-                const { instrumentation::point_literal(POINT_PREPARE_LIVE) }
-            }
-            ScreenPoint::PrepareProof => {
-                const { instrumentation::point_literal(POINT_PREPARE_PROOF) }
-            }
-            ScreenPoint::PrepareRowsAndSkips => {
-                const { instrumentation::point_literal(POINT_PREPARE_ROWS_AND_SKIPS) }
-            }
-            ScreenPoint::PrepareRoots => {
-                const { instrumentation::point_literal(POINT_PREPARE_ROOTS) }
-            }
-            ScreenPoint::PrepareCompact => {
-                const { instrumentation::point_literal(POINT_PREPARE_COMPACT) }
-            }
-            ScreenPoint::PreparePattern => {
-                const { instrumentation::point_literal(POINT_PREPARE_PATTERN) }
-            }
-            ScreenPoint::PrepareArrange => {
-                const { instrumentation::point_literal(POINT_PREPARE_ARRANGE) }
-            }
-            ScreenPoint::PrepareBindClauses => {
-                const { instrumentation::point_literal(POINT_PREPARE_BIND_CLAUSES) }
-            }
-            ScreenPoint::PrepareBindAtoms => {
-                const { instrumentation::point_literal(POINT_PREPARE_BIND_ATOMS) }
-            }
-            ScreenPoint::ScreenContents => {
-                const { instrumentation::point_literal(POINT_SCREEN_CONTENTS) }
-            }
-            ScreenPoint::ContentsPopulate => {
-                const { instrumentation::point_literal(POINT_CONTENTS_POPULATE) }
-            }
-            ScreenPoint::ScreenChecks => {
-                const { instrumentation::point_literal(POINT_SCREEN_CHECKS) }
-            }
-            ScreenPoint::ChecksFactWords => {
-                const { instrumentation::point_literal(POINT_CHECKS_FACT_WORDS) }
-            }
-            ScreenPoint::ChecksRowGuards => {
-                const { instrumentation::point_literal(POINT_CHECKS_ROW_GUARDS) }
-            }
-            ScreenPoint::ChecksWitness => {
-                const { instrumentation::point_literal(POINT_CHECKS_WITNESS) }
-            }
-            ScreenPoint::ChecksExact => {
-                const { instrumentation::point_literal(POINT_CHECKS_EXACT) }
+/// Maps static screen instrumentation enums onto literal wire identifiers.
+macro_rules! wire_name_map {
+    ($enum_ty:ty => $target_ty:ty : $ctor:ident { $( $variant:ident => $wire:ident ),* $(,)? }) => {
+        impl From<$enum_ty> for $target_ty {
+            fn from(value: $enum_ty) -> Self {
+                match value {
+                    $(
+                        <$enum_ty>::$variant => const { instrumentation::$ctor($wire) },
+                    )*
+                }
             }
         }
-    }
+    };
 }
 
-impl From<ScreenCount> for CountName {
-    fn from(value: ScreenCount) -> Self {
-        match value {
-            ScreenCount::RowsIn => const { instrumentation::count_literal(COUNT_ROWS_IN) },
-            ScreenCount::RowsOut => const { instrumentation::count_literal(COUNT_ROWS_OUT) },
-        }
-    }
-}
+wire_name_map!(ScreenPoint => PointName : point_literal {
+    PrepareScreens => POINT_PREPARE_SCREENS,
+    PrepareLive => POINT_PREPARE_LIVE,
+    PrepareProof => POINT_PREPARE_PROOF,
+    PrepareRowsAndSkips => POINT_PREPARE_ROWS_AND_SKIPS,
+    PrepareRoots => POINT_PREPARE_ROOTS,
+    PrepareCompact => POINT_PREPARE_COMPACT,
+    PreparePattern => POINT_PREPARE_PATTERN,
+    PrepareArrange => POINT_PREPARE_ARRANGE,
+    PrepareBindClauses => POINT_PREPARE_BIND_CLAUSES,
+    PrepareBindAtoms => POINT_PREPARE_BIND_ATOMS,
+    ScreenContents => POINT_SCREEN_CONTENTS,
+    ContentsPopulate => POINT_CONTENTS_POPULATE,
+    ScreenChecks => POINT_SCREEN_CHECKS,
+    ChecksFactWords => POINT_CHECKS_FACT_WORDS,
+    ChecksRowGuards => POINT_CHECKS_ROW_GUARDS,
+    ChecksWitness => POINT_CHECKS_WITNESS,
+    ChecksExact => POINT_CHECKS_EXACT,
+});
 
-impl From<ScreenOutcome> for OutcomeName {
-    fn from(value: ScreenOutcome) -> Self {
-        match value {
-            ScreenOutcome::Run => const { instrumentation::outcome_literal(OUTCOME_RUN) },
-            ScreenOutcome::Absent => const { instrumentation::outcome_literal(OUTCOME_ABSENT) },
-            ScreenOutcome::Skip => const { instrumentation::outcome_literal(OUTCOME_SKIP) },
-            ScreenOutcome::ExactCandidate => {
-                const { instrumentation::outcome_literal(OUTCOME_EXACT_CANDIDATE) }
-            }
-            ScreenOutcome::DeferredEmpty => {
-                const { instrumentation::outcome_literal(OUTCOME_DEFERRED_EMPTY) }
-            }
-        }
+wire_name_map!(ScreenCount => CountName : count_literal {
+    RowsIn => COUNT_ROWS_IN,
+    RowsOut => COUNT_ROWS_OUT,
+});
+
+wire_name_map!(ScreenOutcome => OutcomeName : outcome_literal {
+    Run => OUTCOME_RUN,
+    Absent => OUTCOME_ABSENT,
+    Skip => OUTCOME_SKIP,
+    ExactCandidate => OUTCOME_EXACT_CANDIDATE,
+    DeferredEmpty => OUTCOME_DEFERRED_EMPTY,
+});
+
+impl From<(&[Verdict], Count)> for Verdict {
+    #[inline]
+    fn from((verdicts, index): (&[Verdict], Count)) -> Self {
+        verdicts
+            .get(usize::from(index))
+            .copied()
+            .unwrap_or(Self::Run)
     }
 }
 
@@ -668,43 +647,39 @@ impl<'a> From<&'a Screens> for ScreenPlan<'a> {
         }
     }
 }
+
 impl<'a> From<(&'a Screens, BindingNumber)> for ScreenDemand<'a> {
     fn from((screens, binding): (&'a Screens, BindingNumber)) -> Self {
+        let has_word_clauses = if screens
+            .clauses
+            .by_binding
+            .get(&binding)
+            .is_some_and(|plan| !plan.word_clauses.is_empty())
+        {
+            Presence::Present
+        } else {
+            Presence::Absent
+        };
+        let needs_word_interning = if screens.word_intern_bindings.contains(&binding) {
+            Presence::Present
+        } else {
+            Presence::Absent
+        };
         Self {
             tree_needs: screens.tree_needs.get(&binding).map_or(&[], |list| list),
-            has_word_clauses: if screens
-                .clauses
-                .by_binding
-                .get(&binding)
-                .is_some_and(|plan| !plan.word_clauses.is_empty())
-            {
-                Presence::Present
-            } else {
-                Presence::Absent
-            },
-            needs_word_interning: if screens.word_intern_bindings.contains(&binding) {
-                Presence::Present
-            } else {
-                Presence::Absent
-            },
+            has_word_clauses,
+            needs_word_interning,
         }
     }
 }
-impl From<&ScreenScratch> for ScreenResults {
-    fn from(state: &ScreenScratch) -> Self {
-        Self {
-            literal_positions: state.eval.literal_positions.scanned_delta,
-            distinct_pairs: state.eval.distinct_pairs,
-        }
-    }
-}
+
 impl Index<BindingNumber> for ScreenScratch {
     type Output = [Presence];
     fn index(&self, index: BindingNumber) -> &Self::Output {
-        let binding = index;
-        self.absent.get(&binding).map_or(&[], Vec::as_slice)
+        self.absent.get(&index).map_or(&[], Vec::as_slice)
     }
 }
+
 impl<'a> From<(&'a ScreenScratch, &'a Screens, BindingNumber)> for LocatedNodesIter<'a> {
     fn from((state, screens, binding): (&'a ScreenScratch, &'a Screens, BindingNumber)) -> Self {
         let masks = state.exact.get(&binding).map_or(&[][..], Vec::as_slice);
@@ -719,35 +694,27 @@ impl<'a> From<(&'a ScreenScratch, &'a Screens, BindingNumber)> for LocatedNodesI
         }
     }
 }
+
+/// Looks up an exact location certificate in sorted `program.exact` by `root`.
+fn find_cert(program: &WitnessProgram, root: RootIndex) -> Option<&[LocationColumn]> {
+    let Ok(index) = program.exact.binary_search_by_key(&root, |cert| cert.root) else {
+        return None;
+    };
+    Some(&program.exact.get(index)?.columns)
+}
+
 impl<'a> Iterator for LocatedNodesIter<'a> {
     type Item = LocatedNodes<'a>;
     fn next(&mut self) -> Option<Self::Item> {
-        self.roots.find_map(|(root, mask)| {
-            let Ok(index) = self
-                .program
-                .exact
-                .binary_search_by_key(root, |cert| cert.root)
-            else {
-                return None;
-            };
-            let cert = self.program.exact.get(index)?;
+        self.roots.find_map(|(&root, mask)| {
             Some(LocatedNodes {
-                columns: &cert.columns,
+                columns: find_cert(self.program, root)?,
                 nodes: NodeSet::from_words(&mask.words),
             })
         })
     }
 }
-impl<'a> From<LocatedNodes<'a>> for &'a [LocationColumn] {
-    fn from(located: LocatedNodes<'a>) -> Self {
-        located.columns
-    }
-}
-impl<'a> From<LocatedNodes<'a>> for NodeSet<'a> {
-    fn from(located: LocatedNodes<'a>) -> Self {
-        located.nodes
-    }
-}
+
 impl From<&NodeSet<'_>> for Occupancy {
     fn from(nodes: &NodeSet<'_>) -> Self {
         if nodes.words.iter().any(|word| word.0 != 0_u64) {
@@ -757,6 +724,7 @@ impl From<&NodeSet<'_>> for Occupancy {
         }
     }
 }
+
 impl<'a> IntoIterator for NodeSet<'a> {
     type IntoIter = NodeSetIter<'a>;
     type Item = Position;
@@ -768,6 +736,7 @@ impl<'a> IntoIterator for NodeSet<'a> {
         }
     }
 }
+
 impl Iterator for NodeSetIter<'_> {
     type Item = Position;
     fn next(&mut self) -> Option<Self::Item> {
@@ -805,23 +774,12 @@ impl<'a> From<(&'a Screens, BindingNumber)> for RootColumnsIter<'a> {
         }
     }
 }
+
 impl<'a> Iterator for RootColumnsIter<'a> {
     type Item = Proof<&'a [LocationColumn]>;
+
     fn next(&mut self) -> Option<Self::Item> {
-        let root = self.roots.next()?;
-        Some(
-            match self
-                .program
-                .exact
-                .binary_search_by_key(root, |cert| cert.root)
-            {
-                Ok(index) => self
-                    .program
-                    .exact
-                    .get(index)
-                    .map_or(Proof::Unproven, |cert| Proof::Proven(&cert.columns)),
-                Err(_) => Proof::Unproven,
-            },
-        )
+        let &root = self.roots.next()?;
+        Some(find_cert(self.program, root).map_or(Proof::Unproven, Proof::Proven))
     }
 }

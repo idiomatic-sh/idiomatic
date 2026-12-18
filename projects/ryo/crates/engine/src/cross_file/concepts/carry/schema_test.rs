@@ -26,7 +26,7 @@ fn unknown_reserved_slot_rejected_before_numbering() {
         language: FileLanguage::Unclaimed,
     };
     assert_eq!(
-        SourceNumbers::try_from((&dictionaries, source, &mut output)).err(),
+        SourceNumbers::try_from((source, &mut output)).err(),
         Some(TableError::UnboundWord {
             word: CellWord::from(7_u64)
         })

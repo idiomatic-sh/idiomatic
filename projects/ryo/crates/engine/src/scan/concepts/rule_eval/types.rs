@@ -1,24 +1,24 @@
 //! Per-rule evaluation context, lent numbered file bundle, and local emit request types.
 
-use crate::answers::types::{AnswerWordsIndex, RowKeeping};
-use crate::file_visit::types::{GroupWorkerState, PreparedGroup};
-use crate::scan::concepts::file_inputs::types::{
-    FileFactCache, FileInputs, FileResources, ProviderLoan,
-};
+use crate::answers::types::RowKeeping;
+use crate::file_visit::types::PreparedGroup;
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, ExtentBounds, NamedEntry};
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::{FileBytes, FileLanguage, HostSource, LanguageWalkSnapshot};
+use rustc_hash::FxHashSet;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{Bytes, SourcePath};
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use ryo_language::connection::types::FileCompleteness;
-use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::steps::types::PlanNodeId;
 use ryo_programs::bind::types::BoundEmit;
-use ryo_relations::{cells::types::FileId, description::types::LanguageName, terms::types::Symbol};
+use ryo_relations::{
+    catalog::types::Relation,
+    cells::types::FileId,
+    description::types::{LanguageName, RelationName},
+    terms::types::Symbol,
+};
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::RowCount;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::{tree_read::types::FileColumns, tree_read::types::Presence};
 use std::collections::BTreeMap;
 
@@ -119,75 +119,22 @@ pub struct LocalEmitTarget<'a> {
     pub rows: RowKeeping,
 }
 
-/// Worker buffers borrowed exclusively for one node execution.
-pub(super) struct NodeWorkerState<'a, 'f, S, F, Loc, Exec>
-where
-    S: Tables,
-    Exec: RunServicePort<S>,
-{
-    /// Active rule's immutable file inputs.
-    pub(super) ctx: &'a NodeEvalContext<'a, S, S::Table>,
-    /// Worker group buffers, caches, and word maps.
-    pub(super) worker_group: &'a mut GroupWorkerState<S, Exec>,
-    /// Provider loan for lazy fills and syntax rendering.
-    pub(super) lent: &'a mut LentFileLoan<'f, F>,
-    /// Worker span locator callback.
-    pub(super) locate: &'a mut Loc,
+/// Indexed catalog and named partial relations gathered for incomplete-read traversal.
+pub(super) struct PartialSets {
+    /// Catalog relations marked partial.
+    pub(super) catalog: FxHashSet<Relation>,
+    /// Named relations marked partial.
+    pub(super) named: FxHashSet<RelationName>,
 }
 
-/// Whether the node frame finishes by materializing a cut table or publishing a local emit.
-pub(super) enum CompletionTarget<'a> {
-    /// Materialize the cut crossing step `node`.
-    Cut(PlanNodeId),
-    /// Publish the local emit target using stored bound and word state.
-    Local {
-        /// Bound emit descriptor.
-        emit_desc: &'a BoundEmit,
-        /// Row deduplication mode.
-        rows: RowKeeping,
-    },
-}
-
-/// Prepared inputs, resources, and completion target for one live operator frame execution.
-pub(super) struct RuleFrameState<'a, 'f, S, F, Loc, Exec>
-where
-    S: Tables,
-{
-    /// Borrowed node evaluation context.
-    pub(super) ctx: &'a NodeEvalContext<'a, S, S::Table>,
-    /// File-local operator memo and table storage.
-    pub(super) buffers: &'a mut Exec,
-    /// Answer words map updated during local emit publication.
-    pub(super) answer_words: &'a mut AnswerWordsIndex,
-    /// Shared per-file catalog fact cache.
-    pub(super) fact_cache: &'a FileFactCache<S>,
-    /// Current file's plan inputs.
-    pub(super) inputs: FileInputs<'a, S>,
-    /// Render resources borrowing the same facts as `inputs`.
-    pub(super) resources: FileResources<'a>,
-    /// Borrowed language provider loan for lazy fills and rendering.
-    pub(super) provider: ProviderLoan<'f, F>,
-    /// Worker span locator callback.
-    pub(super) locate: &'a mut Loc,
-    /// Output sink selecting cut materialization vs local emit publication.
-    pub(super) target: CompletionTarget<'a>,
-}
-
-/// Active stable frame paired with the locator and output target to finish one execution.
-pub(super) struct FinishState<'a, S, Run, Loc>
-where
-    S: Tables,
-{
-    /// Borrowed node evaluation context.
-    pub(super) ctx: &'a NodeEvalContext<'a, S, S::Table>,
-    /// Active normal or restricted operator frame.
-    pub(super) frame: &'a mut Run,
-    /// Run dictionary lent from the split evaluation session.
-    pub(super) dictionary: &'a Dictionary,
-    /// Answer words map updated during local emit publication.
-    pub(super) answer_words: &'a mut AnswerWordsIndex,
-    /// Worker span locator callback.
-    pub(super) locate: &'a mut Loc,
-    /// Output sink selecting cut materialization vs local emit publication.
-    pub(super) target: CompletionTarget<'a>,
+/// Shared catalog, file, syntax, and partial-set inputs for [`crate::completeness::types::IncompleteRead`] scanning.
+pub(super) struct IncompleteContext<'a> {
+    /// Static catalog snapshot.
+    pub(super) catalog: &'a CatalogSnapshot,
+    /// Currently evaluated file id.
+    pub(super) file: FileId,
+    /// Whether syntax recovery left the file incomplete.
+    pub(super) syntax_rejected: Presence,
+    /// Indexed catalog and named partial relations.
+    pub(super) sets: &'a PartialSets,
 }

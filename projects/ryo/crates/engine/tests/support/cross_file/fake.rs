@@ -33,10 +33,10 @@ use ryo_engine::scan::types::ScanTarget;
 use ryo_engine::scan::types::SelectionNumber;
 use ryo_engine::scan::types::SyntaxGate;
 use ryo_engine::screen::types::ScreenRequirements;
-use ryo_engine::spread::interface::DispatchServicePort;
-use ryo_engine::spread::interface::SpreadServicePort as CrossFileSpread;
-use ryo_engine::spread::types::CrossFileJobs;
-use ryo_engine::spread::types::JobAnswers;
+use ryo_engine::shard_spread::interface::DispatchServicePort;
+use ryo_engine::shard_spread::interface::ShardSpreadServicePort as CrossFileSpread;
+use ryo_engine::shard_spread::types::CrossFileJobs;
+use ryo_engine::shard_spread::types::JobAnswers;
 use ryo_programs::load::types::{ProgramAbsentWordView, ProgramSymbolsView};
 
 use crate::walk_fixture::DemoFileProject;
