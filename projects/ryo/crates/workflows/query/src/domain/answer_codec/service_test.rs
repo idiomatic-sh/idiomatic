@@ -1,8 +1,7 @@
 //! Unit tests for pure cached answer framing and deterministic key derivation.
 use super::constants::CODEC_HEADER;
 use super::errors::AnswerCodecError;
-use super::service;
-use super::service::{ScopeHasher, derive_scope_key};
+use super::interface::AnswerCodecServicePort;
 use super::types::{
     ContentDigest, DiscriminantTag, EncodedSlice, ExecutableFlagTag, FileKeySeed, FileModeBits,
     ReadStateTag, ScopeKeySeed, ScopeLanguageSeed, ScopePayload, SeedText, UnreadRecord,
@@ -13,8 +12,9 @@ use crate::domain::decode::types::{
     SkipReason, Skipped, Slot, Unknown, UnknownExplanation,
 };
 use instrumentation::Off;
-use ryo_language::{EntryObservation, FilePath, ObservedEntryState};
-use ryo_plan::lower::types::{RuleId, WrittenText};
+use ryo_language::author::types::{EntryObservation, FilePath, ObservedEntryState};
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::schema::RuleId;
 use ryo_relations::cells::types::NodeId;
 use ryo_table::table::types::{ByteSpan, ColumnName, Offset};
 use ryo_tree::locate::types::{Line, LineColumn, Place};
@@ -24,8 +24,8 @@ fn rule_id(name: &str) -> RuleId {
     RuleId::try_from(WrittenText::from(name.to_owned())).expect("rule id must be valid")
 }
 
-#[test]
-fn round_trips_complete_scope_payload() {
+/// Shared contract checker exercising payload framing and validation.
+fn check(codec: &impl AnswerCodecServicePort) {
     let payload = ScopePayload {
         emitted_rows: vec![EmittedRow {
             rule: rule_id("rule_a"),
@@ -93,15 +93,15 @@ fn round_trips_complete_scope_payload() {
         ],
     };
 
-    let bytes = service::encode_payload(&payload);
-    let decoded = service::decode_payload(EncodedSlice(&bytes.0));
+    let bytes = codec.encode_payload(&payload);
+    let decoded = codec.decode_payload(EncodedSlice(&bytes.0));
     assert_eq!(decoded, Ok(payload), "payload must round-trip identically");
 
     // Trailing leftover bytes must be rejected.
     let mut with_trailing = bytes.0.clone();
     with_trailing.push(0_u8);
     assert_eq!(
-        service::decode_payload(EncodedSlice(&with_trailing)),
+        codec.decode_payload(EncodedSlice(&with_trailing)),
         Err(AnswerCodecError::TrailingBytes),
         "trailing bytes after final field must be rejected"
     );
@@ -110,7 +110,7 @@ fn round_trips_complete_scope_payload() {
     let mut bad_magic = bytes.0.clone();
     bad_magic[0] = b'X';
     assert_eq!(
-        service::decode_payload(EncodedSlice(&bad_magic)),
+        codec.decode_payload(EncodedSlice(&bad_magic)),
         Err(AnswerCodecError::InvalidHeader),
         "wrong magic header must be rejected"
     );
@@ -120,16 +120,23 @@ fn round_trips_complete_scope_payload() {
     bad_revision[CODEC_HEADER.len() - 1_usize] =
         CODEC_HEADER[CODEC_HEADER.len() - 1_usize].wrapping_add(1_u8);
     assert_eq!(
-        service::decode_payload(EncodedSlice(&bad_revision)),
+        codec.decode_payload(EncodedSlice(&bad_revision)),
         Err(AnswerCodecError::InvalidHeader),
         "mismatched header revision byte must be rejected"
     );
 }
 
 #[test]
+fn round_trips_complete_scope_payload() {
+    let codec = super::factory::new(Off);
+    check(&codec);
+}
+
+#[test]
 fn rejects_truncated_invalid_tag_invalid_utf8_and_invalid_rule_id() {
+    let codec = super::factory::new(Off);
     assert_eq!(
-        service::decode_payload(EncodedSlice(&[])),
+        codec.decode_payload(EncodedSlice(&[])),
         Err(AnswerCodecError::Truncated),
         "empty buffer is truncated"
     );
@@ -144,7 +151,7 @@ fn rejects_truncated_invalid_tag_invalid_utf8_and_invalid_rule_id() {
     bad_tag.push(99_u8);
     assert!(
         matches!(
-            service::decode_payload(EncodedSlice(&bad_tag)),
+            codec.decode_payload(EncodedSlice(&bad_tag)),
             Err(AnswerCodecError::InvalidTag {
                 tag: DiscriminantTag(99_u8)
             })
@@ -159,7 +166,7 @@ fn rejects_truncated_invalid_tag_invalid_utf8_and_invalid_rule_id() {
     bad_utf8.extend_from_slice(&[0xff_u8, 0xfe_u8]);
     assert!(
         matches!(
-            service::decode_payload(EncodedSlice(&bad_utf8)),
+            codec.decode_payload(EncodedSlice(&bad_utf8)),
             Err(AnswerCodecError::InvalidUtf8)
         ),
         "invalid UTF-8 must return AnswerCodecError::InvalidUtf8"
@@ -171,7 +178,7 @@ fn rejects_truncated_invalid_tag_invalid_utf8_and_invalid_rule_id() {
     bad_rule.extend_from_slice(&0_u64.to_le_bytes());
     assert!(
         matches!(
-            service::decode_payload(EncodedSlice(&bad_rule)),
+            codec.decode_payload(EncodedSlice(&bad_rule)),
             Err(AnswerCodecError::InvalidRuleId)
         ),
         "blank rule id must return AnswerCodecError::InvalidRuleId"
@@ -180,15 +187,16 @@ fn rejects_truncated_invalid_tag_invalid_utf8_and_invalid_rule_id() {
 
 #[test]
 fn scope_and_file_keys_change_on_single_byte_mode_state_hosted_or_project_edit() {
+    let codec = super::factory::new(Off);
     let base_file = FileKeySeed {
         path: FilePath::from("a.txt".to_owned()),
         mode: FileModeBits::from(0o644_u32),
         executable: ExecutableFlagTag::from(0_u8),
         read_state: ReadStateTag::from(0_u8),
-        content: service::digest_bytes(EncodedSlice(b"hello")),
+        content: codec.digest_bytes(EncodedSlice(b"hello")),
     };
     let edited_file = FileKeySeed {
-        content: service::digest_bytes(EncodedSlice(b"hello!")),
+        content: codec.digest_bytes(EncodedSlice(b"hello!")),
         ..base_file.clone()
     };
     let mode_file = FileKeySeed {
@@ -206,18 +214,18 @@ fn scope_and_file_keys_change_on_single_byte_mode_state_hosted_or_project_edit()
     };
 
     assert_ne!(
-        service::derive_file_key(&base_file),
-        service::derive_file_key(&edited_file),
+        codec.derive_file_key(&base_file),
+        codec.derive_file_key(&edited_file),
         "content edit must change file key"
     );
     assert_ne!(
-        service::derive_file_key(&base_file),
-        service::derive_file_key(&mode_file),
+        codec.derive_file_key(&base_file),
+        codec.derive_file_key(&mode_file),
         "permission edit must change file key"
     );
     assert_ne!(
-        service::derive_file_key(&missing_file),
-        service::derive_file_key(&too_large_file),
+        codec.derive_file_key(&missing_file),
+        codec.derive_file_key(&too_large_file),
         "distinct read-failure kinds must produce distinct file keys"
     );
 
@@ -231,8 +239,8 @@ fn scope_and_file_keys_change_on_single_byte_mode_state_hosted_or_project_edit()
         root: SeedText::from("/repo"),
         rules: Vec::new(),
         globs: vec![SeedText::from("**/*")],
-        hosted: vec![service::digest_bytes(EncodedSlice(b"owners:alice"))],
-        project_digest: service::digest_bytes(EncodedSlice(b"project-a")),
+        hosted: vec![codec.digest_bytes(EncodedSlice(b"owners:alice"))],
+        project_digest: codec.digest_bytes(EncodedSlice(b"project-a")),
         files: vec![base_file],
     };
     let seed_b = ScopeKeySeed {
@@ -240,15 +248,20 @@ fn scope_and_file_keys_change_on_single_byte_mode_state_hosted_or_project_edit()
         ..seed_a.clone()
     };
     let seed_hosted = ScopeKeySeed {
-        hosted: vec![service::digest_bytes(EncodedSlice(b"owners:bob"))],
+        hosted: vec![codec.digest_bytes(EncodedSlice(b"owners:bob"))],
         ..seed_a.clone()
     };
     let seed_project = ScopeKeySeed {
         project_digest: ContentDigest([0xAA_u8; 32]),
         ..seed_a.clone()
     };
-    let key_a = ScopeHasher::new(Off).derive_scope_key(&seed_a);
-    let file_key_a = service::derive_file_key(&seed_a.files[0]);
+    let key_a = codec.derive_scope_key(&seed_a);
+    assert_eq!(
+        key_a,
+        codec.hash_scope_seed(&seed_a),
+        "measured and unmeasured scope seed hashing must produce identical keys"
+    );
+    let file_key_a = codec.derive_file_key(&seed_a.files[0]);
     assert_eq!(
         file_key_a.0,
         [
@@ -267,17 +280,17 @@ fn scope_and_file_keys_change_on_single_byte_mode_state_hosted_or_project_edit()
     );
     assert_ne!(
         key_a,
-        derive_scope_key(&seed_b),
+        codec.derive_scope_key(&seed_b),
         "single-file content edit invalidates scope key"
     );
     assert_ne!(
         key_a,
-        derive_scope_key(&seed_hosted),
+        codec.derive_scope_key(&seed_hosted),
         "hosted relation row edit invalidates scope key"
     );
     assert_ne!(
         key_a,
-        derive_scope_key(&seed_project),
+        codec.derive_scope_key(&seed_project),
         "project authority edit invalidates scope key"
     );
 }

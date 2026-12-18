@@ -18,15 +18,15 @@ pub(crate) const SCOPE_KEY_DOMAIN: &[u8] = b"scope-key";
 /// Domain-separation label embedded into in-session admission keys.
 pub(crate) const ADMISSION_KEY_DOMAIN: &[u8] = b"admission-key";
 
-/// Discriminant tags for [`ryo_language::ObservedEntryState`].
+/// Discriminant tags for [`ryo_language::author::types::ObservedEntryState`].
 pub(crate) const TAG_OBSERVED_FILE: u8 = 0_u8;
-/// Discriminant tag for [`ryo_language::ObservedEntryState::Directory`].
+/// Discriminant tag for [`ryo_language::author::types::ObservedEntryState::Directory`].
 pub(crate) const TAG_OBSERVED_DIRECTORY: u8 = 1_u8;
-/// Discriminant tag for [`ryo_language::ObservedEntryState::Other`].
+/// Discriminant tag for [`ryo_language::author::types::ObservedEntryState::Other`].
 pub(crate) const TAG_OBSERVED_OTHER: u8 = 2_u8;
-/// Discriminant tag for [`ryo_language::ObservedEntryState::Missing`].
+/// Discriminant tag for [`ryo_language::author::types::ObservedEntryState::Missing`].
 pub(crate) const TAG_OBSERVED_MISSING: u8 = 3_u8;
-/// Discriminant tag for [`ryo_language::ObservedEntryState::Unknown`].
+/// Discriminant tag for [`ryo_language::author::types::ObservedEntryState::Unknown`].
 pub(crate) const TAG_OBSERVED_UNKNOWN: u8 = 4_u8;
 
 /// Discriminant tag for [`crate::domain::decode::types::Slot::Nothing`].

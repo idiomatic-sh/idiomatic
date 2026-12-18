@@ -1,30 +1,31 @@
 //! Unit tests for file routing, overlay merging, shard packing, and pure `HostTables`.
-use super::concepts::engine_plan::service as engine_plan;
-use super::concepts::engine_plan::service::slice_candidate_ordinals;
-use super::service;
-use super::service::{OverlayMerger, file_weight};
+use super::concepts::engine_plan::factory as engine_plan_factory;
+use super::concepts::engine_plan::interface::EnginePlanServicePort as _;
+use super::interface::RouteServicePort;
 use super::types::{
     BindingCount, ByteLength, FileIndex, OverlayEntry, RouteFile, ShardBudget, ShardWeight,
     SourceText,
 };
+use crate::domain::admit::factory as admit_factory;
 use crate::domain::admit::types::{HostCell, HostNumber, HostRelation, HostRow, HostText};
 use instrumentation::Off;
-use ryo_engine::{BindingLayout, ExecutablePermission, HostTables as _, HostValue, ProjectReach};
-use ryo_language::FilePath;
-use ryo_operators::{
-    HostedNumber, OperatorCall, PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal,
-    StepNumber, StepScope,
-};
-use ryo_plan::lower::types::{
-    BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule, RelationSource, RuleEmit,
-};
+use ryo_engine::answers::types::RowKeeping;
+use ryo_engine::cross_file::types::ProjectReach;
+use ryo_engine::host_tables::interface::HostTablesServicePort as _;
+use ryo_engine::host_tables::types::HostValue;
+use ryo_engine::scan::types::{BindingLayout, ExecutablePermission};
+use ryo_language::author::types::FilePath;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::{HostedNumber, PreparedProgram, RuleOrdinal, StepScope};
+use ryo_operators::steps::types::{PlanNodeId, RelationInput, StepNumber};
+use ryo_plan::expansion::types::{EmitSubject, PlanEmit, PlanRelation, RelationSource, RuleEmit};
+use ryo_plan::lower::types::{BindingSlice, Plan, PlannedRule};
 use ryo_plan::partition::types::{Cut, FileSlice, RuleCut, RuleSlice};
-use ryo_programs::{
+use ryo_programs::load::types::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
-    ProgramBase, Programs, RuleCoverage,
+    ProgramBase, ProgramParts, Programs, RuleCoverage,
 };
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{
@@ -39,27 +40,52 @@ use std::collections::{BTreeMap, HashMap};
 #[path = "../../../tests/support/tables/fake.rs"]
 pub(crate) mod fake_store;
 
-#[test]
-fn file_weight_clamps_zeros_and_saturates_overflow() {
+/// Builds a canonical relation catalog for unit test schemas.
+fn test_catalog() -> impl CatalogServicePort {
+    let description = ryo_relations::description::factory::new(Off);
+    let terms = ryo_relations::terms::factory::new(
+        Off,
+        ryo_relations::terms::collections::vocabularies::declaration_kind::factory::new(Off),
+        ryo_relations::terms::collections::vocabularies::parameter_kind::factory::new(Off),
+        ryo_relations::terms::collections::vocabularies::value_kind::factory::new(Off),
+        ryo_relations::terms::collections::vocabularies::mapping_kind::factory::new(Off),
+        ryo_relations::terms::collections::vocabularies::dependency_kind::factory::new(Off),
+        ryo_relations::terms::collections::vocabularies::dependency_origin::factory::new(Off),
+    );
+    let cells = ryo_relations::cells::factory::new(Off);
+    let writer = ryo_relations::row_writer::factory::new(Off);
+    let form = ryo_relations::form::factory::new(cells.clone(), writer.clone(), Off);
+    ryo_relations::factory::new(description, terms, cells, writer, form, Off)
+}
+
+/// Shared contract checker exercising file weights, overlays, shard packing, and host tables.
+fn check(route: &impl RouteServicePort) {
     assert_eq!(
-        file_weight(ByteLength::from(0_u64), BindingCount::from(0_usize)),
+        route.file_weight(ByteLength::from(0_u64), BindingCount::from(0_usize)),
         ShardWeight::from(1_u64),
         "zeros clamp to one"
     );
     assert_eq!(
-        file_weight(ByteLength::from(100_u64), BindingCount::from(3_usize)),
+        route.file_weight(ByteLength::from(100_u64), BindingCount::from(3_usize)),
         ShardWeight::from(300_u64),
         "length times distinct bindings"
     );
     assert_eq!(
-        file_weight(ByteLength::from(u64::MAX), BindingCount::from(2_usize)),
+        route.file_weight(ByteLength::from(u64::MAX), BindingCount::from(2_usize)),
         ShardWeight::from(u64::MAX),
         "multiplication saturates cleanly"
     );
 }
 
 #[test]
+fn file_weight_clamps_zeros_and_saturates_overflow() {
+    let route = super::factory::new(Off);
+    check(&route);
+}
+
+#[test]
 fn merges_overlays_preserving_base_order_and_last_writer_wins() {
+    let route = super::factory::new(Off);
     let base = vec![
         FilePath::from("a.txt".to_owned()),
         FilePath::from("b.txt".to_owned()),
@@ -82,7 +108,7 @@ fn merges_overlays_preserving_base_order_and_last_writer_wins() {
         permission: ExecutablePermission::Executable,
     }];
 
-    let merged = OverlayMerger::new(Off).merge_overlays(&base, &given, &beside);
+    let merged = route.merge_overlays(&base, &given, &beside);
     assert_eq!(
         merged.paths,
         vec![
@@ -104,6 +130,7 @@ fn merges_overlays_preserving_base_order_and_last_writer_wins() {
 
 #[test]
 fn packs_shards_by_descending_weight_into_least_loaded_bins() {
+    let route = super::factory::new(Off);
     let files = vec![
         RouteFile {
             index: FileIndex::from(0_usize),
@@ -126,7 +153,7 @@ fn packs_shards_by_descending_weight_into_least_loaded_bins() {
             distinct_bindings: BindingCount::from(1_usize),
         },
     ];
-    let shards = service::pack_shards(&files, ShardBudget::from(2_usize));
+    let shards = route.pack_shards(&files, ShardBudget::from(2_usize));
     assert_eq!(shards.len(), 2_usize, "two workers produce two shards");
     assert_eq!(
         shards
@@ -152,9 +179,10 @@ fn packs_shards_by_descending_weight_into_least_loaded_bins() {
 
 #[test]
 fn request_hosts_fills_file_number_and_text_columns() {
+    let route = super::factory::new(Off);
     let mut path_index = BTreeMap::new();
     let _prev = path_index.insert(FilePath::from("x.txt".to_owned()), FileId::from(4_u32));
-    let hosts = service::build_request_hosts(
+    let hosts = route.build_request_hosts(
         vec![HostRelation {
             name: HostRelationName::from("meta".to_owned()),
             columns: vec![
@@ -225,13 +253,14 @@ fn request_hosts_fills_file_number_and_text_columns() {
 }
 
 fn build_proved_sliceable_programs() -> Programs {
+    let catalog = test_catalog();
     let shape = Shape::from(
-        CatalogService
+        catalog
             .columns(Relation::ModuleIdentity)
             .iter()
             .map(|&col| ShapeColumn {
-                name: ColumnName::from(<&str>::from(CatalogService.column_name(col)).to_owned()),
-                kind: CatalogService.kind(col),
+                name: ColumnName::from(<&str>::from(catalog.column_name(col)).to_owned()),
+                kind: catalog.kind(col),
             })
             .collect::<Vec<_>>(),
     );
@@ -294,30 +323,35 @@ fn build_proved_sliceable_programs() -> Programs {
             ],
         }),
     };
-    ryo_programs::programs(
-        FrozenDictionary::default(),
-        TextId::from(0_u32),
-        vec![plan],
-        vec![entry],
-    )
+    Programs::from(ProgramParts {
+        symbols: FrozenDictionary::default(),
+        absent: TextId::from(0_u32),
+        catalogs: vec![plan],
+        rules: vec![entry],
+    })
 }
 
 #[test]
 fn build_slot_plan_binds_proved_per_file_rule_as_file_slice_with_zero_closed_rules() {
+    let engine_plan = engine_plan_factory::new(
+        test_catalog(),
+        ryo_relations::description::factory::new(Off),
+        admit_factory::new(Off),
+        super::factory::new(Off),
+        Off,
+    );
     let loaded = build_proved_sliceable_programs();
-    let paths = [FilePath::from("pkg/mod.ext".to_owned())];
     assert_eq!(
-        slice_candidate_ordinals(Count::from(1_usize), &loaded),
+        engine_plan.slice_candidate_ordinals(Count::from(1_usize), &loaded),
         vec![RuleOrdinal::from(0_u32)],
         "LayoutUse::Proved cross-file rule with PerFile FileSlice coverage must be a slice candidate"
     );
 
-    let per_file_plan = engine_plan::build_slot_plan(
-        &paths,
-        Vec::new(),
+    let per_file_plan = engine_plan.build_slot_plan_with_keeping(
         Count::from(1_usize),
         &loaded,
         &[ProjectReach::PerFile],
+        RowKeeping::OnePerKey,
     );
     assert!(
         per_file_plan.closed_rules.is_empty(),
@@ -332,12 +366,11 @@ fn build_slot_plan_binds_proved_per_file_rule_as_file_slice_with_zero_closed_rul
         BindingLayout::Selected(Count::from(0_usize))
     );
 
-    let whole_plan = engine_plan::build_slot_plan(
-        &paths,
-        Vec::new(),
+    let whole_plan = engine_plan.build_slot_plan_with_keeping(
         Count::from(1_usize),
         &loaded,
         &[ProjectReach::WholeProject],
+        RowKeeping::OnePerKey,
     );
     assert_eq!(
         whole_plan.closed_rules.len(),

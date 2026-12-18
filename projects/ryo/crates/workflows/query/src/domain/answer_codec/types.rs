@@ -3,7 +3,7 @@ use super::constants::{CONTENT_DIGEST_BYTES, DIGEST_KEY_BYTES};
 use crate::domain::decode::types::{EmittedRow, Skipped, Unknown};
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::PointName;
-use ryo_language::{EntryObservation, FilePath};
+use ryo_language::author::types::{EntryObservation, FilePath};
 
 /// One-byte discriminant tag read or written in a framed answer payload.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -89,7 +89,7 @@ impl From<u8> for ReadStateTag {
     }
 }
 
-/// Owned framed payload bytes produced by [`super::service::encode_payload`].
+/// Owned framed payload bytes produced by [`super::interface::AnswerCodecServicePort::encode_payload`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EncodedPayload(pub Vec<u8>);
 

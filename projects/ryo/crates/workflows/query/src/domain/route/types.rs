@@ -1,11 +1,8 @@
-//! Plain data types for file overlays, shard routing, and pure host table fills.
-use crate::domain::admit::types::HostRelation;
+//! Plain data types for file overlays and shard routing.
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::PointName;
-use ryo_engine::ExecutablePermission;
-use ryo_language::FilePath;
-use ryo_relations::cells::types::FileId;
-use ryo_table::table::schema::Shape;
+use ryo_engine::scan::types::ExecutablePermission;
+use ryo_language::author::types::FilePath;
 use std::collections::BTreeMap;
 
 /// Owned UTF-8 source text supplied in memory for a case or overlay file.
@@ -118,7 +115,8 @@ impl From<ShardWeight> for u64 {
     }
 }
 
-/// Target maximum number of worker shards packed by [`super::service::pack_shards`].
+/// Target maximum number of worker shards packed by
+/// [`super::interface::RouteServicePort::pack_shards`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ShardBudget(pub usize);
 
@@ -174,17 +172,6 @@ pub struct Shard {
     pub files: Vec<FileIndex>,
     /// Cumulative shard weight.
     pub total_weight: ShardWeight,
-}
-
-/// Pure `ryo_engine::HostTables` adapter backing one request's validated host relations.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RequestHosts {
-    /// Precomputed table shapes matching `relations` in order.
-    pub shapes: Vec<Shape>,
-    /// Validated host relations supplying rows.
-    pub relations: Vec<HostRelation>,
-    /// Map from repository-relative path to call-local [`FileId`].
-    pub path_index: BTreeMap<FilePath, FileId>,
 }
 
 /// Closed vocabulary for route measurements.

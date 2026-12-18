@@ -2,13 +2,16 @@
 use super::constants::{FLAG_LOWERED_TEXT, FLAG_RAISED_TEXT};
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::PointName;
-use ryo_language::{FilePath, LanguageNumber};
-use ryo_operators::{ParameterName, RuleOrdinal};
-use ryo_plan::lower::types::RuleId;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_operators::operands::types::ParameterName;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_plan::lower::schema::RuleId;
 use ryo_relations::description::types::{
     HostKind, HostRelationName, HostedColumn, HostedRelation, LanguageName,
 };
-use ryo_ryoql::{ObservationName, RyoQlQuery};
+use ryo_ryoql::query_tokens::types::ObservationName;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use ryo_table::table::types::ColumnName;
 use std::collections::BTreeMap;
 
@@ -446,7 +449,7 @@ pub enum ResolvedSourceLanguage {
     Fixed(LanguageNumber),
 }
 
-/// Classification of a load-time [`ryo_programs::RuleRefusal`] for error mapping.
+/// Classification of a load-time [`ryo_programs::load::errors::RuleRefusal`] for error mapping.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RefusalDisposition {
     /// Rule lacked a required parameter (`MissingParameter`).

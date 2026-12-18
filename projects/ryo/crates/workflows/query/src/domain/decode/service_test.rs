@@ -1,15 +1,17 @@
 //! Unit tests for pure answer decoding and tabular `rows` projection.
-use super::service;
-use super::service::RowProjector;
+use super::interface::{DecodeServicePort, DecodeTableServicePort as _};
 use super::types::{
     Cell, CellNode, CellNumber, CellSymbol, EmittedColumn, EmittedRow, NodeFile, QueryPlurality,
     RowKey, RowLimit, Slot,
 };
 use crate::domain::admit::types::FlagState;
 use instrumentation::Off;
-use ryo_engine::AnswerWords;
-use ryo_operators::StepNumber;
-use ryo_plan::lower::types::{EmitSubject, PlanEmit, RuleId, WrittenText};
+use ryo_engine::answers::factory as answers_factory;
+use ryo_engine::answers::types::AnswerWords;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::types::{EmitSubject, PlanEmit};
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::schema::RuleId;
 use ryo_relations::cells::types::NodeId;
 use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -56,8 +58,8 @@ fn rule_id(name: &str) -> RuleId {
     RuleId::try_from(WrittenText::from(name.to_owned())).expect("rule id must be valid")
 }
 
-#[test]
-fn decodes_stored_answers_with_trailing_coordinates_and_null_cells() {
+/// Shared contract checker exercising stored answer decoding and row projection.
+fn check<D: DecodeServicePort>(decode: &D) {
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("num".to_owned()),
@@ -93,8 +95,12 @@ fn decodes_stored_answers_with_trailing_coordinates_and_null_cells() {
         ],
     };
 
-    let decoded =
-        service::decode_answers(&rule_id("r1"), &emit, &shape, &table, &AnswerWords::new());
+    let decoded = D::Table::from((decode, &table)).decode_answers(
+        &rule_id("r1"),
+        &emit,
+        &shape,
+        &AnswerWords::default(),
+    );
     assert_eq!(decoded.len(), 2_usize, "two answer rows decoded");
     assert_eq!(
         decoded.first().map(|row| (&row.subject, row.place)),
@@ -145,81 +151,92 @@ fn decodes_stored_answers_with_trailing_coordinates_and_null_cells() {
 }
 
 #[test]
+fn decodes_stored_answers_with_trailing_coordinates_and_null_cells() {
+    let decode = super::factory::new(answers_factory::new(Off), Off);
+    check(&decode);
+}
+
+#[test]
 fn decodes_negative_one_number_distinct_from_null_sentinels() {
-    let shape = Shape::from(vec![
-        ShapeColumn {
-            name: ColumnName::from("num".to_owned()),
-            kind: CellKind::Number,
-        },
-        ShapeColumn {
-            name: ColumnName::from("file".to_owned()),
-            kind: CellKind::File,
-        },
-        ShapeColumn {
-            name: ColumnName::from("sym".to_owned()),
-            kind: CellKind::Symbol,
-        },
-        ShapeColumn {
-            name: ColumnName::from("span".to_owned()),
-            kind: CellKind::Span,
-        },
-    ]);
-    let emit = PlanEmit {
-        step: StepNumber::from(0_usize),
-        subject: EmitSubject::from("num".to_owned()),
-        key: vec![ColumnName::from("num".to_owned())],
-        subject_column: ColumnNumber::from(0_u32),
-    };
-    let table = MockAnswers {
-        kinds: vec![
-            CellKind::Number,
-            CellKind::File,
-            CellKind::Symbol,
-            CellKind::Span,
-            CellKind::Number,
-            CellKind::Number,
-        ],
-        rows: vec![vec![
-            (-1_i64).cast_unsigned(),
-            u64::from(u32::MAX),
-            u64::from(u32::MAX),
-            u64::MAX,
-            1_u64,
-            1_u64,
-        ]],
-    };
-    let decoded = service::decode_answers(
-        &rule_id("r_neg"),
-        &emit,
-        &shape,
-        &table,
-        &AnswerWords::new(),
-    );
-    let row = decoded.first().expect("one decoded row");
-    assert_eq!(
-        row.subject,
-        Slot::Value(Cell::Number(CellNumber::from(-1_i64))),
-        "integer -1 must never decode as Slot::Nothing"
-    );
-    assert_eq!(
-        row.columns.get(1_usize).map(|col| &col.value),
-        Some(&Slot::Nothing),
-        "NO_FILE sentinel decodes as Nothing"
-    );
-    assert_eq!(
-        row.columns.get(2_usize).map(|col| &col.value),
-        Some(&Slot::Nothing),
-        "NO_SYMBOL sentinel decodes as Nothing"
-    );
-    assert_eq!(
-        row.columns.get(3_usize).map(|col| &col.value),
-        Some(&Slot::Nothing),
-        "ryo_table::table::types::ByteSpan::NO_SPAN sentinel decodes as Nothing"
-    );
+    fn verify<D: DecodeServicePort>(decode: &D) {
+        let shape = Shape::from(vec![
+            ShapeColumn {
+                name: ColumnName::from("num".to_owned()),
+                kind: CellKind::Number,
+            },
+            ShapeColumn {
+                name: ColumnName::from("file".to_owned()),
+                kind: CellKind::File,
+            },
+            ShapeColumn {
+                name: ColumnName::from("sym".to_owned()),
+                kind: CellKind::Symbol,
+            },
+            ShapeColumn {
+                name: ColumnName::from("span".to_owned()),
+                kind: CellKind::Span,
+            },
+        ]);
+        let emit = PlanEmit {
+            step: StepNumber::from(0_usize),
+            subject: EmitSubject::from("num".to_owned()),
+            key: vec![ColumnName::from("num".to_owned())],
+            subject_column: ColumnNumber::from(0_u32),
+        };
+        let table = MockAnswers {
+            kinds: vec![
+                CellKind::Number,
+                CellKind::File,
+                CellKind::Symbol,
+                CellKind::Span,
+                CellKind::Number,
+                CellKind::Number,
+            ],
+            rows: vec![vec![
+                (-1_i64).cast_unsigned(),
+                u64::from(u32::MAX),
+                u64::from(u32::MAX),
+                u64::MAX,
+                1_u64,
+                1_u64,
+            ]],
+        };
+        let decoded = D::Table::from((decode, &table)).decode_answers(
+            &rule_id("r_neg"),
+            &emit,
+            &shape,
+            &AnswerWords::default(),
+        );
+        let row = decoded.first().expect("one decoded row");
+        assert_eq!(
+            row.subject,
+            Slot::Value(Cell::Number(CellNumber::from(-1_i64))),
+            "integer -1 must never decode as Slot::Nothing"
+        );
+        assert_eq!(
+            row.columns.get(1_usize).map(|col| &col.value),
+            Some(&Slot::Nothing),
+            "NO_FILE sentinel decodes as Nothing"
+        );
+        assert_eq!(
+            row.columns.get(2_usize).map(|col| &col.value),
+            Some(&Slot::Nothing),
+            "NO_SYMBOL sentinel decodes as Nothing"
+        );
+        assert_eq!(
+            row.columns.get(3_usize).map(|col| &col.value),
+            Some(&Slot::Nothing),
+            "ryo_table::table::types::ByteSpan::NO_SPAN sentinel decodes as Nothing"
+        );
+    }
+
+    let decode = super::factory::new(answers_factory::new(Off), Off);
+    verify(&decode);
 }
 
 #[test]
 fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
+    let decode = super::factory::new(answers_factory::new(Off), Off);
     let headings = vec![
         vec![
             ColumnName::from("path".to_owned()),
@@ -262,7 +279,7 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
         },
     ];
 
-    let table = RowProjector::new(Off).project_rows(
+    let table = decode.project_rows(
         &headings,
         &emitted,
         RowLimit::from(1_usize),
@@ -299,7 +316,7 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
         "missing name cell fills with Slot::Nothing"
     );
 
-    let empty_one = RowProjector::new(Off).project_rows(
+    let empty_one = decode.project_rows(
         &[vec![ColumnName::from("path".to_owned())]],
         &[],
         RowLimit::default(),
@@ -318,39 +335,49 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
 
 #[test]
 fn decodes_node_cells_with_typed_node_id_and_unknown_file_state() {
-    let shape = Shape::from(vec![ShapeColumn {
-        name: ColumnName::from("node".to_owned()),
-        kind: CellKind::Node,
-    }]);
-    let emit = PlanEmit {
-        step: StepNumber::from(0_usize),
-        subject: EmitSubject::from("node".to_owned()),
-        key: vec![ColumnName::from("node".to_owned())],
-        subject_column: ColumnNumber::from(0_u32),
-    };
-    let words = AnswerWords::new();
-    let unknown_node = (0x0000_0000_0000_00ff_u64 << 32_u32) | 9_u64;
-    let table = MockAnswers {
-        kinds: vec![CellKind::Node, CellKind::Number, CellKind::Number],
-        rows: vec![
-            vec![unknown_node, 2_u64, 1_u64],
-            vec![u64::MAX, 0_u64, 0_u64],
-        ],
-    };
+    fn verify<D: DecodeServicePort>(decode: &D) {
+        let shape = Shape::from(vec![ShapeColumn {
+            name: ColumnName::from("node".to_owned()),
+            kind: CellKind::Node,
+        }]);
+        let emit = PlanEmit {
+            step: StepNumber::from(0_usize),
+            subject: EmitSubject::from("node".to_owned()),
+            key: vec![ColumnName::from("node".to_owned())],
+            subject_column: ColumnNumber::from(0_u32),
+        };
+        let words = AnswerWords::default();
+        let unknown_node = (0x0000_0000_0000_00ff_u64 << 32_u32) | 9_u64;
+        let table = MockAnswers {
+            kinds: vec![CellKind::Node, CellKind::Number, CellKind::Number],
+            rows: vec![
+                vec![unknown_node, 2_u64, 1_u64],
+                vec![u64::MAX, 0_u64, 0_u64],
+            ],
+        };
 
-    let decoded = service::decode_answers(&rule_id("r_node"), &emit, &shape, &table, &words);
-    assert_eq!(decoded.len(), 2_usize);
-    assert_eq!(
-        decoded.first().map(|row| &row.subject),
-        Some(&Slot::Value(Cell::Node(CellNode {
-            id: NodeId::from(unknown_node),
-            file: NodeFile::Unknown,
-        }))),
-        "node cell preserves typed Cell::Node with Unknown file state"
-    );
-    assert_eq!(
-        decoded.get(1_usize).map(|row| &row.subject),
-        Some(&Slot::Nothing),
-        "NULL_CELL_WORD decodes as Slot::Nothing"
-    );
+        let decoded = D::Table::from((decode, &table)).decode_answers(
+            &rule_id("r_node"),
+            &emit,
+            &shape,
+            &words,
+        );
+        assert_eq!(decoded.len(), 2_usize);
+        assert_eq!(
+            decoded.first().map(|row| &row.subject),
+            Some(&Slot::Value(Cell::Node(CellNode {
+                id: NodeId::from(unknown_node),
+                file: NodeFile::Unknown,
+            }))),
+            "node cell preserves typed Cell::Node with Unknown file state"
+        );
+        assert_eq!(
+            decoded.get(1_usize).map(|row| &row.subject),
+            Some(&Slot::Nothing),
+            "NULL_CELL_WORD decodes as Slot::Nothing"
+        );
+    }
+
+    let decode = super::factory::new(answers_factory::new(Off), Off);
+    verify(&decode);
 }

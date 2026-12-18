@@ -1,7 +1,7 @@
 //! Pure domain projection types for hashing project-authority and corpus-mode scope inputs.
 
 use crate::domain::answer_codec::types::EncodedPayload;
-use ryo_language::{FilePath, GivenProjectInventory, ProjectSearchScope};
+use ryo_language::author::types::{FilePath, GivenProjectInventory, ProjectSearchScope};
 
 /// Pure domain mirror of repository authority inputs hashed into a scope key.
 #[derive(Clone, Debug, PartialEq, Eq)]

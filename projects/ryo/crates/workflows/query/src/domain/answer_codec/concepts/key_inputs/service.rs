@@ -1,24 +1,24 @@
 //! Deterministic length-prefixed hashing for rule parameters, observation bindings, module
 //! catalogs, host relations, and project-context scope inputs.
+use super::interface::KeyInputsServicePort;
 use super::types::{ClosedInventoryKey, CorpusModeKey, ProjectKeyInputs, ProjectRepositoryKey};
 use crate::domain::admit::types::{
     AdmittedRuleSpec, FlagState, HostCell, HostRelation, ObservationBinding, ParameterCell,
     ParameterValue, ProducerSelection, QueryApplicability,
 };
 use crate::domain::answer_codec::constants::ADMISSION_KEY_DOMAIN;
-use crate::domain::answer_codec::service as answer_codec;
+use crate::domain::answer_codec::interface::AnswerCodecServicePort;
 use crate::domain::answer_codec::types::{
     ContentDigest, DigestKey, EncodedPayload, EncodedSlice, KeyPoint, ScopeKeySeed,
     ScopeLanguageSeed, ScopeRuleSeed, SeedText,
 };
 use instrumentation::Instruments;
-use rustc_hash::FxHashMap;
-use ryo_language::{
+use ryo_language::author::types::{
     GivenProjectInventory, ObservedEntryState, ProjectInventoryCompleteness, ProjectSearchScope,
 };
 use ryo_relations::description::types::{HostKind, HostedRelation};
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{CatalogIdentity, QueryModuleCatalog};
+use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
+use ryo_ryoql::ryo_ql_syntax::schema::{CatalogSources, QueryModuleCatalog};
 use ryo_table::table::types::Count;
 
 /// Appends a little-endian 64-bit length prefix to `buf`.
@@ -161,24 +161,9 @@ fn push_observation_binding(buf: &mut EncodedPayload, binding: &ObservationBindi
     }
 }
 
-/// Computes a deterministic length-prefixed digest over a [`QueryModuleCatalog`]'s sources.
-#[must_use = "embed the module catalog digest into a ScopeRuleSeed"]
-pub fn catalog_digest(catalog: &QueryModuleCatalog) -> ContentDigest {
-    let mut buf = EncodedPayload::default();
-    let sources: Vec<_> = ryo_ql_syntax::sources(catalog).collect();
-    push_count(&mut buf, Count::from(sources.len()));
-    for source in sources {
-        let id_str: &str = ryo_ql_syntax::query_source_id_text(source.id).into();
-        let text_str: &str = source.text.into();
-        push_slice(&mut buf, EncodedSlice(id_str.as_bytes()));
-        push_slice(&mut buf, EncodedSlice(text_str.as_bytes()));
-    }
-    answer_codec::digest_bytes(EncodedSlice(&buf.0))
-}
-
-/// Computes a deterministic length-prefixed digest over a rule's applicability, bound parameters,
-/// observation bindings, and include/exclude globs.
-fn rule_params_digest(spec: &AdmittedRuleSpec) -> ContentDigest {
+/// Encodes one rule's applicability, bound parameters, observation bindings, and include/exclude
+/// globs into a deterministic byte payload.
+fn encode_rule_params(spec: &AdmittedRuleSpec) -> EncodedPayload {
     let mut buf = EncodedPayload::default();
     buf.0.push(match spec.applicability {
         QueryApplicability::Always => 0_u8,
@@ -201,50 +186,11 @@ fn rule_params_digest(spec: &AdmittedRuleSpec) -> ContentDigest {
     for pat in &spec.exclude_patterns {
         push_slice(&mut buf, EncodedSlice(pat.as_ref().as_bytes()));
     }
-    answer_codec::digest_bytes(EncodedSlice(&buf.0))
+    buf
 }
 
-/// Computes a deterministic length-prefixed digest of one caller-supplied [`HostRelation`],
-/// covering its name, ordered columns (name + kind), and every cell value.
-#[must_use = "embed the hosted relation digest into ScopeKeySeed::hosted"]
-pub fn host_relation_digest(relation: &HostRelation) -> ContentDigest {
-    let HostRelation {
-        name,
-        columns,
-        rows,
-    } = relation;
-    let mut buf = EncodedPayload::default();
-    push_slice(&mut buf, EncodedSlice(name.as_ref().as_bytes()));
-    push_count(&mut buf, Count::from(columns.len()));
-    for col in columns {
-        push_slice(&mut buf, EncodedSlice(col.name.as_ref().as_bytes()));
-        push_host_kind(&mut buf, col.kind);
-    }
-    push_count(&mut buf, Count::from(rows.len()));
-    for row in rows {
-        push_count(&mut buf, Count::from(row.cells.len()));
-        for cell in &row.cells {
-            match cell {
-                HostCell::File(path) => {
-                    buf.0.push(0_u8);
-                    push_slice(&mut buf, EncodedSlice(path.as_ref().as_bytes()));
-                }
-                HostCell::Number(number) => {
-                    buf.0.push(1_u8);
-                    buf.0.extend_from_slice(&number.0.to_le_bytes());
-                }
-                HostCell::Text(text) => {
-                    buf.0.push(2_u8);
-                    push_slice(&mut buf, EncodedSlice(text.as_ref().as_bytes()));
-                }
-            }
-        }
-    }
-    answer_codec::digest_bytes(EncodedSlice(&buf.0))
-}
-
-/// Computes a deterministic length-prefixed digest of one schema-only [`HostedRelation`].
-fn hosted_schema_digest(relation: &HostedRelation) -> ContentDigest {
+/// Encodes one schema-only [`HostedRelation`] into deterministic length-prefixed bytes.
+fn encode_hosted_schema(relation: &HostedRelation) -> EncodedPayload {
     let mut buf = EncodedPayload::default();
     push_slice(&mut buf, EncodedSlice(relation.name.as_ref().as_bytes()));
     push_count(&mut buf, Count::from(relation.columns.len()));
@@ -252,13 +198,12 @@ fn hosted_schema_digest(relation: &HostedRelation) -> ContentDigest {
         push_slice(&mut buf, EncodedSlice(col.name.as_ref().as_bytes()));
         push_host_kind(&mut buf, col.kind);
     }
-    answer_codec::digest_bytes(EncodedSlice(&buf.0))
+    buf
 }
 
-/// Computes a deterministic length-prefixed digest over project authority, given project
-/// inventory, search scope, and corpus backing mode.
-#[must_use = "embed the project context digest into ScopeKeySeed::project_digest"]
-pub fn digest_project_inputs(inputs: &ProjectKeyInputs<'_>) -> ContentDigest {
+/// Encodes project authority, given inventory, search scope, and corpus mode into deterministic
+/// length-prefixed bytes.
+fn encode_project_inputs(inputs: &ProjectKeyInputs<'_>) -> EncodedPayload {
     let ProjectKeyInputs {
         repository,
         inventory,
@@ -319,96 +264,127 @@ pub fn digest_project_inputs(inputs: &ProjectKeyInputs<'_>) -> ContentDigest {
         CorpusModeKey::DiskListed => 2_u8,
     });
 
-    answer_codec::digest_bytes(EncodedSlice(&buf.0))
+    buf
 }
 
-/// Builds one [`ScopeRuleSeed`] from `spec` and its precomputed module catalog digest.
-fn build_scope_rule(spec: &AdmittedRuleSpec, module_digest: ContentDigest) -> ScopeRuleSeed {
-    let root_id: &str =
-        ryo_ql_syntax::query_source_id_text(ryo_ql_syntax::root_id(&spec.query)).into();
-    let root_text: &str = ryo_ql_syntax::root(&spec.query).into();
-    ScopeRuleSeed {
-        id: SeedText::from(spec.id.to_string()),
-        root_id: SeedText::from(root_id),
-        root_text: SeedText::from(root_text),
-        module_digest,
-        params_digest: rule_params_digest(spec),
-    }
-}
-
-/// Builds ordered [`ScopeRuleSeed`] values from admitted rule specs, memoizing module catalog
-/// digests per distinct [`CatalogIdentity`] and delegating cache misses to `digest_of`.
-#[must_use = "store the derived rule seeds in ScopeKeySeed::rules"]
-pub fn build_scope_rules_with<F>(specs: &[AdmittedRuleSpec], mut digest_of: F) -> Vec<ScopeRuleSeed>
-where
-    F: FnMut(&QueryModuleCatalog) -> ContentDigest,
-{
-    let mut seen: FxHashMap<CatalogIdentity, ContentDigest> = FxHashMap::default();
-    specs
-        .iter()
-        .map(|spec| {
-            let catalog = ryo_ql_syntax::modules(&spec.query);
-            let id = ryo_ql_syntax::identity(catalog);
-            let module_digest = *seen.entry(id).or_insert_with(|| digest_of(catalog));
-            build_scope_rule(spec, module_digest)
-        })
-        .collect()
-}
-
-/// Builds ordered [`ScopeRuleSeed`] values from admitted rule specs, hashing each distinct module
-/// catalog at most once.
-#[must_use = "store the derived rule seeds in ScopeKeySeed::rules"]
-pub fn build_scope_rules(specs: &[AdmittedRuleSpec]) -> Vec<ScopeRuleSeed> {
-    build_scope_rules_with(specs, catalog_digest)
-}
-
-/// Computes a deterministic admission cache key from pre-built rule seeds, host schemas, and
-/// language seeds without re-hashing module catalogs or rule parameters.
-#[must_use = "look up or insert the loaded Programs under the returned DigestKey"]
-pub fn group_admission_key_from_rules(
-    rules: &[ScopeRuleSeed],
-    hosted: &[HostedRelation],
-    languages: &[ScopeLanguageSeed],
-) -> DigestKey {
-    let seed = ScopeKeySeed {
-        languages: languages.to_vec(),
-        hosted: hosted.iter().map(hosted_schema_digest).collect(),
-        rules: rules.to_vec(),
-        project_digest: answer_codec::digest_bytes(EncodedSlice(ADMISSION_KEY_DOMAIN)),
-        ..ScopeKeySeed::default()
-    };
-    answer_codec::derive_scope_key(&seed)
-}
-
-/// Computes a deterministic admission cache key for one compatible group's rule pack.
-#[must_use = "look up or insert the loaded Programs under the returned DigestKey"]
-pub fn group_admission_key(
-    specs: &[AdmittedRuleSpec],
-    hosted: &[HostedRelation],
-    languages: &[ScopeLanguageSeed],
-) -> DigestKey {
-    let rules = build_scope_rules(specs);
-    group_admission_key_from_rules(&rules, hosted, languages)
-}
-
-/// Hash project authority, inventory and search inputs for scope admission.
-pub(crate) struct ProjectHasher<I> {
-    /// Recorder injected by the pipeline.
+/// Deterministic key-input hashing service bound to an answer codec and measurement recorder.
+#[derive(Clone, Debug)]
+pub(super) struct KeyInputsService<C, I> {
+    /// Answer codec supplying SHA-256 content and scope hashing.
+    codec: C,
+    /// Recorder injected by the composing root.
     instruments: I,
 }
-impl<I> ProjectHasher<I>
+
+impl<C, I> KeyInputsService<C, I>
 where
+    C: AnswerCodecServicePort,
     I: Instruments,
 {
-    /// Bind the recorder at construction.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    /// Bind the answer codec and recorder at construction.
+    pub(super) const fn new(codec: C, instruments: I) -> Self {
+        Self { codec, instruments }
     }
-    /// Hash project authority, inventory and search inputs for scope admission.
-    pub(crate) fn digest_project_inputs(&self, inputs: &ProjectKeyInputs<'_>) -> ContentDigest {
+}
+
+impl<C, I> KeyInputsServicePort for KeyInputsService<C, I>
+where
+    C: AnswerCodecServicePort,
+    I: Instruments,
+{
+    fn catalog_digest(&self, catalog: &QueryModuleCatalog) -> ContentDigest {
+        let mut buf = EncodedPayload::default();
+        let sources: Vec<_> = CatalogSources::from(catalog).collect();
+        push_count(&mut buf, Count::from(sources.len()));
+        for source in sources {
+            let id_str: &str = source.id.as_ref();
+            let text_str: &str = source.text.into();
+            push_slice(&mut buf, EncodedSlice(id_str.as_bytes()));
+            push_slice(&mut buf, EncodedSlice(text_str.as_bytes()));
+        }
+        self.codec.digest_bytes(EncodedSlice(&buf.0))
+    }
+
+    fn host_relation_digest(&self, relation: &HostRelation) -> ContentDigest {
+        let HostRelation {
+            name,
+            columns,
+            rows,
+        } = relation;
+        let mut buf = EncodedPayload::default();
+        push_slice(&mut buf, EncodedSlice(name.as_ref().as_bytes()));
+        push_count(&mut buf, Count::from(columns.len()));
+        for col in columns {
+            push_slice(&mut buf, EncodedSlice(col.name.as_ref().as_bytes()));
+            push_host_kind(&mut buf, col.kind);
+        }
+        push_count(&mut buf, Count::from(rows.len()));
+        for row in rows {
+            push_count(&mut buf, Count::from(row.cells.len()));
+            for cell in &row.cells {
+                match cell {
+                    HostCell::File(path) => {
+                        buf.0.push(0_u8);
+                        push_slice(&mut buf, EncodedSlice(path.as_ref().as_bytes()));
+                    }
+                    HostCell::Number(number) => {
+                        buf.0.push(1_u8);
+                        buf.0.extend_from_slice(&number.0.to_le_bytes());
+                    }
+                    HostCell::Text(text) => {
+                        buf.0.push(2_u8);
+                        push_slice(&mut buf, EncodedSlice(text.as_ref().as_bytes()));
+                    }
+                }
+            }
+        }
+        self.codec.digest_bytes(EncodedSlice(&buf.0))
+    }
+
+    fn digest_project_inputs(&self, inputs: &ProjectKeyInputs<'_>) -> ContentDigest {
         self.instruments
             .measure(KeyPoint::ProjectDigest.into(), || {
-                digest_project_inputs(inputs)
+                let buf = encode_project_inputs(inputs);
+                self.codec.digest_bytes(EncodedSlice(&buf.0))
             })
+    }
+
+    fn build_scope_rule(
+        &self,
+        spec: &AdmittedRuleSpec,
+        module_digest: ContentDigest,
+    ) -> ScopeRuleSeed {
+        let root_id: &str = <&QuerySourceId>::from(&spec.query).as_ref();
+        let root_text: &str = QueryView::from(&spec.query).into();
+        let params_buf = encode_rule_params(spec);
+        ScopeRuleSeed {
+            id: SeedText::from(spec.id.to_string()),
+            root_id: SeedText::from(root_id),
+            root_text: SeedText::from(root_text),
+            module_digest,
+            params_digest: self.codec.digest_bytes(EncodedSlice(&params_buf.0)),
+        }
+    }
+
+    fn group_admission_key_from_rules(
+        &self,
+        rules: &[ScopeRuleSeed],
+        hosted: &[HostedRelation],
+        languages: &[ScopeLanguageSeed],
+    ) -> DigestKey {
+        let seed = ScopeKeySeed {
+            languages: languages.to_vec(),
+            hosted: hosted
+                .iter()
+                .map(|relation| {
+                    let buf = encode_hosted_schema(relation);
+                    self.codec.digest_bytes(EncodedSlice(&buf.0))
+                })
+                .collect(),
+            rules: rules.to_vec(),
+            project_digest: self.codec.digest_bytes(EncodedSlice(ADMISSION_KEY_DOMAIN)),
+            ..ScopeKeySeed::default()
+        };
+        self.codec.hash_scope_seed(&seed)
     }
 }

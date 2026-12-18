@@ -1,23 +1,24 @@
 //! Unit tests for pure request admission.
 use super::errors::AdmitError;
-use super::service;
-use super::service::{AdmissionGroups, classify_rule_refusal, parameter_value_to_constant};
+use super::interface::AdmitServicePort;
 use super::types::{
     AdmittedRuleSpec, FlagState, HostCell, HostNumber, HostRelation, HostRow, HostRowNumber,
     HostText, ObservationBinding, ParameterCell, ParameterNumber, ParameterNumbers, ParameterTable,
     ParameterText, ParameterValue, ProducerSelection, QueryApplicability, RefusalDisposition,
-    SlotHosted, SlotIndex, SourceLanguage,
+    ResolvedSourceLanguage, SlotHosted, SlotIndex, SourceLanguage,
 };
 use instrumentation::Off;
-use ryo_language::{FilePath, LanguageConnection};
-use ryo_operators::{PlanConstant, PlanNumber, WholeNumber};
-use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::types::{RuleId, UnknownKind, WrittenText};
-use ryo_programs::RuleRefusal;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_operators::compare::types::{PlanConstant, PlanNumber, WholeNumber};
+use ryo_plan::lower::errors::{PlanError, UnknownKind, WrittenText};
+use ryo_plan::lower::schema::RuleId;
+use ryo_programs::load::errors::RuleRefusal;
 use ryo_relations::description::types::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, KindWord, LanguageName,
 };
-use ryo_ryoql::{ObservationName, QueryView, RyoQlQuery};
+use ryo_ryoql::query_tokens::types::{ObservationName, QueryView};
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use ryo_table::table::types::{ColumnName, Count};
 use std::collections::BTreeMap;
 
@@ -47,8 +48,8 @@ fn rule_spec(name: &str) -> AdmittedRuleSpec {
     }
 }
 
-#[test]
-fn validates_host_relations_and_rejects_duplicate_width_and_kind_mismatches() {
+/// Shared contract checker exercising all pure admission behaviors.
+fn check(admit: &impl AdmitServicePort) {
     let valid = HostRelation {
         name: HostRelationName::from("facts".to_owned()),
         columns: vec![
@@ -73,7 +74,8 @@ fn validates_host_relations_and_rejects_duplicate_width_and_kind_mismatches() {
             ],
         }],
     };
-    let validated = service::validate_host_relations(core::slice::from_ref(&valid))
+    let validated = admit
+        .validate_host_relations(core::slice::from_ref(&valid))
         .expect("valid host relation must pass");
     assert_eq!(
         validated.len(),
@@ -81,7 +83,7 @@ fn validates_host_relations_and_rejects_duplicate_width_and_kind_mismatches() {
         "valid host relation returns one schema"
     );
 
-    let duplicate = service::validate_host_relations(&[valid.clone(), valid.clone()]);
+    let duplicate = admit.validate_host_relations(&[valid.clone(), valid.clone()]);
     assert_eq!(
         duplicate,
         Err(AdmitError::DuplicateHostRelation {
@@ -95,7 +97,7 @@ fn validates_host_relations_and_rejects_duplicate_width_and_kind_mismatches() {
         cells: vec![HostCell::Number(HostNumber::from(1_i64))],
     }];
     assert_eq!(
-        service::validate_host_relations(&[bad_width]),
+        admit.validate_host_relations(&[bad_width]),
         Err(AdmitError::HostRowWidth {
             relation: HostRelationName::from("facts".to_owned()),
             row: HostRowNumber::from(0_usize),
@@ -114,7 +116,7 @@ fn validates_host_relations_and_rejects_duplicate_width_and_kind_mismatches() {
         ],
     }];
     assert_eq!(
-        service::validate_host_relations(&[bad_kind]),
+        admit.validate_host_relations(&[bad_kind]),
         Err(AdmitError::HostCellKind {
             relation: HostRelationName::from("facts".to_owned()),
             row: HostRowNumber::from(0_usize),
@@ -126,27 +128,36 @@ fn validates_host_relations_and_rejects_duplicate_width_and_kind_mismatches() {
 }
 
 #[test]
-fn partitions_compatible_groups_in_first_occurrence_order() {
-    let shape_a = service::validate_host_relations(&[HostRelation {
-        name: HostRelationName::from("alpha".to_owned()),
-        columns: vec![HostedColumn {
-            name: HostColumnName::from("n".to_owned()),
-            kind: HostKind::Number,
-        }],
-        rows: Vec::new(),
-    }])
-    .unwrap_or_default();
-    let shape_b = service::validate_host_relations(&[HostRelation {
-        name: HostRelationName::from("alpha".to_owned()),
-        columns: vec![HostedColumn {
-            name: HostColumnName::from("n".to_owned()),
-            kind: HostKind::Text,
-        }],
-        rows: Vec::new(),
-    }])
-    .unwrap_or_default();
+fn validates_host_relations_and_rejects_duplicate_width_and_kind_mismatches() {
+    let admit = super::factory::new(Off);
+    check(&admit);
+}
 
-    let groups = AdmissionGroups::new(Off).partition_compatible_groups(&[
+#[test]
+fn partitions_compatible_groups_in_first_occurrence_order() {
+    let admit = super::factory::new(Off);
+    let shape_a = admit
+        .validate_host_relations(&[HostRelation {
+            name: HostRelationName::from("alpha".to_owned()),
+            columns: vec![HostedColumn {
+                name: HostColumnName::from("n".to_owned()),
+                kind: HostKind::Number,
+            }],
+            rows: Vec::new(),
+        }])
+        .unwrap_or_default();
+    let shape_b = admit
+        .validate_host_relations(&[HostRelation {
+            name: HostRelationName::from("alpha".to_owned()),
+            columns: vec![HostedColumn {
+                name: HostColumnName::from("n".to_owned()),
+                kind: HostKind::Text,
+            }],
+            rows: Vec::new(),
+        }])
+        .unwrap_or_default();
+
+    let groups = admit.partition_compatible_groups(&[
         SlotHosted {
             slot: SlotIndex::from(0_usize),
             hosted: shape_a.clone(),
@@ -175,6 +186,7 @@ fn partitions_compatible_groups_in_first_occurrence_order() {
 
 #[test]
 fn resolves_observations_and_enforces_producer_compatibility() {
+    let admit = super::factory::new(Off);
     let producer = rule_spec("prod");
     let mut consumer = rule_spec("cons");
     consumer.observations.push(ObservationBinding {
@@ -184,9 +196,10 @@ fn resolves_observations_and_enforces_producer_compatibility() {
         producers: ProducerSelection::Named(vec![rule_id("prod")]),
     });
     let rules = vec![producer, consumer];
-    let ordinals = service::assign_rule_ordinals(&rules);
-    let resolved =
-        service::resolve_observations(&rules, &ordinals).expect("compatible producer must resolve");
+    let ordinals = admit.assign_rule_ordinals(&rules);
+    let resolved = admit
+        .resolve_observations(&rules, &ordinals)
+        .expect("compatible producer must resolve");
     assert_eq!(
         resolved[1][0].name,
         ObservationName::from("suppression_matches".to_owned())
@@ -206,8 +219,9 @@ fn resolves_observations_and_enforces_producer_compatibility() {
         producers: ProducerSelection::All,
     });
     let all_rules = vec![rule_spec("prod"), all_consumer];
-    let all_ordinals = service::assign_rule_ordinals(&all_rules);
-    let all_resolved = service::resolve_observations(&all_rules, &all_ordinals)
+    let all_ordinals = admit.assign_rule_ordinals(&all_rules);
+    let all_resolved = admit
+        .resolve_observations(&all_rules, &all_ordinals)
         .expect("all-producers binding resolves");
     assert_eq!(
         all_resolved[1][0].producers[0].output,
@@ -223,8 +237,8 @@ fn resolves_observations_and_enforces_producer_compatibility() {
         producers: ProducerSelection::Named(vec![rule_id("absent")]),
     });
     let missing_rules = vec![missing_consumer];
-    let missing_ordinals = service::assign_rule_ordinals(&missing_rules);
-    let err = service::resolve_observations(&missing_rules, &missing_ordinals);
+    let missing_ordinals = admit.assign_rule_ordinals(&missing_rules);
+    let err = admit.resolve_observations(&missing_rules, &missing_ordinals);
     assert_eq!(
         err,
         Err(AdmitError::ObservationBindings {
@@ -236,6 +250,7 @@ fn resolves_observations_and_enforces_producer_compatibility() {
 
 #[test]
 fn converts_parameter_values_and_classifies_refusals() {
+    let admit = super::factory::new(Off);
     let mut table = ParameterTable::default();
     let _prev = table.entries.insert(
         ColumnName::from("flag".to_owned()),
@@ -251,7 +266,7 @@ fn converts_parameter_values_and_classifies_refusals() {
     );
     let list_val = ParameterValue::Numbers(ParameterNumbers(vec![ParameterNumber::from(7_i64)]));
     assert_eq!(
-        parameter_value_to_constant(&list_val),
+        admit.parameter_value_to_constant(&list_val),
         PlanConstant::List(vec![PlanConstant::Number(PlanNumber::Whole(
             WholeNumber::from(7_i64)
         ))]),
@@ -259,7 +274,7 @@ fn converts_parameter_values_and_classifies_refusals() {
     );
     let tables_val = ParameterValue::Tables(vec![table]);
     assert!(
-        matches!(parameter_value_to_constant(&tables_val), PlanConstant::List(items) if items.len() == 1_usize),
+        matches!(admit.parameter_value_to_constant(&tables_val), PlanConstant::List(items) if items.len() == 1_usize),
         "tables parameter must lower to constant list of maps"
     );
 
@@ -269,16 +284,24 @@ fn converts_parameter_values_and_classifies_refusals() {
     }));
     assert!(
         matches!(
-            classify_rule_refusal(&unknown),
+            admit.classify_rule_refusal(&unknown),
             RefusalDisposition::UnknownKind { .. }
         ),
         "unknown kind must map directly to UnknownKind disposition"
     );
 
-    let unlinked: &[LanguageConnection] = &[];
-    let missing_lang = service::resolve_source_language(
+    let linked = [LanguageName::from("demo-lang".to_owned())];
+    assert_eq!(
+        admit.resolve_source_language(
+            &SourceLanguage::Named(LanguageName::from("demo-lang".to_owned())),
+            &linked,
+        ),
+        Ok(ResolvedSourceLanguage::Fixed(LanguageNumber::from(0_u32))),
+        "linked named source language must resolve to its ordinal"
+    );
+    let missing_lang = admit.resolve_source_language(
         &SourceLanguage::Named(LanguageName::from("missing".to_owned())),
-        unlinked,
+        &[],
     );
     assert!(
         matches!(missing_lang, Err(AdmitError::SourceLanguage { .. })),

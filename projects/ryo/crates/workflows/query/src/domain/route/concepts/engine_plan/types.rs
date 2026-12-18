@@ -1,16 +1,20 @@
 //! Plain pure-domain types for prepared languages, rule packs, routed shards, and slot plans.
-use crate::domain::route::types::{ByteLength, FileIndex, RequestHosts, Shard};
+use crate::domain::route::types::{ByteLength, FileIndex, Shard, ShardBudget};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
-use ryo_engine::{
-    BindingPlace, ClosedRule, EnabledRule, FileLanguage, RelationOffer, ScanBinding,
-    SelectionNumber,
+use ryo_engine::answers::types::RowKeeping;
+use ryo_engine::cross_file::types::ClosedRule;
+use ryo_engine::scan::types::{
+    BindingPlace, EnabledRule, FileLanguage, RequestPlace, ScanBinding, SelectionNumber,
 };
-use ryo_language::LanguageBuild;
-use ryo_operators::RuleOrdinal;
-use ryo_plan::lower::types::{ContextObservation, RuleId};
-use ryo_programs::{LinkedLanguage, Parameter};
+use ryo_engine::screen::types::RelationOffer;
+use ryo_language::connection::types::LanguageBuild;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_plan::lower::schema::RuleId;
+use ryo_plan::lower::types::ContextObservation;
+use ryo_programs::load::types::{LinkedLanguage, Parameter};
 use ryo_relations::description::types::{HostedRelation, LanguageName};
-use ryo_ryoql::{QueryModuleCatalog, RuleText};
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use ryo_table::table::types::NameText;
 use std::collections::BTreeSet;
 
@@ -93,10 +97,20 @@ impl Debug for RoutedShards {
     }
 }
 
-/// Prepared per-slot engine bindings, host table wrapper, and cross-file schedule.
+/// Routing policy parameters for
+/// [`super::interface::EnginePlanServicePort::build_routed_shards_with_keeping`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoutingPolicy<'a> {
+    /// Target shard count budget.
+    pub shard_budget: ShardBudget,
+    /// Per-rule row keeping policy.
+    pub rows: RowKeeping,
+    /// Per-rule [`RequestPlace`] assignments for cross-file requests.
+    pub rule_requests: &'a [RequestPlace],
+}
+
+/// Prepared per-slot engine bindings and cross-file schedule.
 pub struct SlotExecutionPlan {
-    /// Single-element host table array for engine calls.
-    pub hosts: [RequestHosts; 1],
     /// Scan bindings in ordinal order.
     pub scan_bindings: Vec<ScanBinding>,
     /// All binding places in ordinal order.
@@ -114,7 +128,8 @@ impl Debug for SlotExecutionPlan {
     }
 }
 
-/// Per-file byte length fed into [`super::service::build_routed_shards`].
+/// Per-file byte length fed into
+/// [`super::interface::EnginePlanServicePort::build_routed_shards_with_keeping`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RouteFileLength(pub ByteLength);
 
