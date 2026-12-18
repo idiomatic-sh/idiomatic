@@ -121,7 +121,7 @@ fn evaluate(
         &rows.iter().map(<[u64; 5]>::as_slice).collect::<Vec<_>>(),
     );
     let mut work = crate::test_worker::using_dictionary(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &steps,
         &[shape],

@@ -1,6 +1,6 @@
 //! Shared fake `Tables` / `StoreFactory` / `TableFill` double for unit tests, integration tests, and replays.
 //!
-//! Paired with `tests/support/tables/builder.rs` under `test-table-stores`.
+//! Paired with `tests/support/tables/factory.rs` under `test-table-stores`.
 use rustc_hash::FxHashMap;
 use ryo_table::answer_write::interface::AnswerWriteServicePort as AnswerWrite;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
@@ -19,7 +19,7 @@ use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_table::tables::types::WorkerShare;
 
-mod builder;
+mod factory;
 
 /// Real in-memory stored rows backing test `Scan` and `CrossFileServicePort` tables.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -118,7 +118,7 @@ where
                 kit.clone(),
             ),
             crate::compare::factory::new(
-                crate::builder::evaluation(
+                crate::run_factory::evaluation(
                     crate::scalar_selection::factory::new(kit.clone()),
                     &kit,
                 ),
@@ -134,7 +134,7 @@ where
             },
             crate::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
         ),
-        crate::builder::execution(kit, dictionaries),
+        crate::run_factory::execution(kit, dictionaries),
     )
 }
 
@@ -311,7 +311,7 @@ fn swapped_kernel_answers_its_operator() {
     let external = PlanInput::Relation(0.into());
     let table = TestTable::from_rows(&shape, &[&[41], &[43]]);
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &project,
         [external],
@@ -351,11 +351,11 @@ fn swapped_kernel_answers_its_operator() {
         primary,
         Off,
     );
-    let plan = crate::builder::planner(
+    let plan = crate::run_factory::planner(
         swapped.clone(),
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], work.context.symbols())
@@ -366,14 +366,14 @@ fn swapped_kernel_answers_its_operator() {
             swapped,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    crate::builder::evaluation(functions, &Off),
+                    crate::run_factory::evaluation(functions, &Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),
-                crate::builder::prefix(Off, &work.input.tree),
+                crate::run_factory::prefix(Off, &work.input.tree),
                 &Off,
             ),
-            crate::builder::evaluator(Off),
+            crate::run_factory::evaluator(Off),
             crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
             Off,
         ),
@@ -421,14 +421,14 @@ fn refused_kernel_returns_only_its_owned_output_to_the_pool() {
                 selected,
                 crate::stops::factory::new(
                     crate::stops::concepts::decision::factory::new(
-                        crate::builder::evaluation(functions, &Off),
+                        crate::run_factory::evaluation(functions, &Off),
                         crate::stops::concepts::sets::factory::new(Off),
                         Off,
                     ),
-                    crate::builder::prefix(Off, &work.input.tree),
+                    crate::run_factory::prefix(Off, &work.input.tree),
                     &Off,
                 ),
-                crate::builder::evaluator(Off),
+                crate::run_factory::evaluator(Off),
                 crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
                 Off,
             ),
@@ -453,7 +453,7 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
     let (shape, project, _) = unary();
     let input = TestTable::from_rows(&shape, &[&[41]]);
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &project,
         [PlanInput::Relation(0.into())],
@@ -478,14 +478,14 @@ fn replacement_can_publish_its_own_table_to_the_driver() {
             selected,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    crate::builder::evaluation(functions, &Off),
+                    crate::run_factory::evaluation(functions, &Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),
-                crate::builder::prefix(Off, &work.input.tree),
+                crate::run_factory::prefix(Off, &work.input.tree),
                 &Off,
             ),
-            crate::builder::evaluator(Off),
+            crate::run_factory::evaluator(Off),
             crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
             Off,
         ),
@@ -664,7 +664,7 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
     let (shape, project, _) = unary();
     let input = TestTable::from_rows(&shape, &[&[43], &[41], &[43]]);
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &project,
         [PlanInput::Relation(0.into())],
@@ -768,13 +768,13 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
         panic!("expected a select")
     };
     let words = crate::kernel_fixture::symbols(Off);
-    let policies = crate::builder::execution(Off, words.clone());
+    let policies = crate::run_factory::execution(Off, words.clone());
     let owner = KernelsService::new(
         Off,
         crate::kernels::concepts::recipe_binding::factory::new(
-            &crate::builder::operator_catalog(Off),
+            &crate::run_factory::operator_catalog(Off),
             crate::compare::factory::new(
-                crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
+                crate::run_factory::evaluation(crate::scalar_selection::factory::new(Off), &Off),
                 Off,
             ),
             RejectSelect(words),
@@ -909,9 +909,9 @@ fn bind(
     let kernels = super::factory::new::<Store, _, _, _>(
         Off,
         crate::kernels::concepts::recipe_binding::factory::new(
-            &crate::builder::operator_catalog(Off),
+            &crate::run_factory::operator_catalog(Off),
             crate::compare::factory::new(
-                crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
+                crate::run_factory::evaluation(crate::scalar_selection::factory::new(Off), &Off),
                 Off,
             ),
             binder,
@@ -922,13 +922,13 @@ fn bind(
             },
             crate::kernels::concepts::select_uniqueness::factory::new(Off),
         ),
-        crate::builder::execution(Off, words.clone()),
+        crate::run_factory::execution(Off, words.clone()),
     );
-    crate::builder::planner(
+    crate::run_factory::planner(
         kernels,
         words.clone(),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(words, Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(words, Off),
         Off,
     )
     .prepare(graph, &[], symbols)
@@ -994,7 +994,7 @@ fn successive_loans_on_one_frame_report_only_to_the_selected_worker() {
     let (shape, project, _) = unary();
     let input = TestTable::from_rows(&shape, &[&[43], &[41], &[43]]);
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &project,
         [PlanInput::Relation(0.into())],

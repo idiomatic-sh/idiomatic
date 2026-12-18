@@ -1,4 +1,4 @@
-use crate::builder;
+use crate::factory;
 use dhat::Profiler;
 use instrumentation::Off;
 use ryo_replay::Capture;
@@ -39,7 +39,7 @@ fn writer_growth_on_reused_columns() {
     );
     let _prof = Profiler::builder().testing().build();
     let mut tree = crate::trees(Off).empty();
-    builder::token_file(&mut tree, 1024);
+    factory::token_file(&mut tree, 1024);
     for Sample {
         elements: size,
         allocation_requests: limit,
@@ -47,8 +47,8 @@ fn writer_growth_on_reused_columns() {
     {
         let before = crate::blocks();
         let before_live = crate::live_bytes();
-        builder::token_file(&mut tree, size);
-        builder::read(&tree, size);
+        factory::token_file(&mut tree, size);
+        factory::read(&tree, size);
         let actual = crate::blocks() - before;
         let after_live = crate::live_bytes();
         assert!(
@@ -74,7 +74,7 @@ fn constant_file_allocations() {
             writer_state.enter_node(0.into(), 0.into(), i.into());
             writer_state.leave_node((i + 1).into());
         }
-        builder::read(writer_state.finished(), n);
+        factory::read(writer_state.finished(), n);
     };
     file(1024);
     let costs = [256, 1024].map(|n| {

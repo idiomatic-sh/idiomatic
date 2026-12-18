@@ -10,7 +10,7 @@ fn allocation_budget() {
     if !crate::isolated(concat!(module_path!(), "::allocation_budget")) {
         return;
     }
-    let negative = crate::completeness_builder::negative(Off);
+    let negative = crate::completeness_factory::new(Off);
     let policy = crate::subject::completeness::factory::new(Off);
     let _profiler = crate::profile("completeness/sensitivity_of");
     let before = HeapStats::get();

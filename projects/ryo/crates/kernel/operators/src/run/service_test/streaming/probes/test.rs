@@ -18,7 +18,7 @@ use crate::test_streams;
 use crate::test_streams::{node, number, relation};
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
-use crate::test_worker as builder;
+use crate::test_worker as run_factory;
 use crate::test_worker::Work;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
@@ -68,8 +68,8 @@ pub(in crate::run::service_test::streaming) fn anti_fixture(
         left_on: names(),
         right_on: names(),
     });
-    builder::restore_graph(
-        builder::empty_tree(),
+    run_factory::restore_graph(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (right, right_inputs),
@@ -115,7 +115,7 @@ fn keyed_antijoin_does_not_make_its_right_whole() {
             .collect::<Vec<_>>();
         assert_eq!(yielded, unique_keys);
         let before = work.worker.as_ref().key_reads().load(Ordering::Relaxed);
-        let NodeTable::Materialized(actual) = builder::execute(&mut work).unwrap() else {
+        let NodeTable::Materialized(actual) = run_factory::execute(&mut work).unwrap() else {
             panic!("missing anti output");
         };
         assert_eq!(actual.rows_as_words(), expected);
@@ -156,13 +156,13 @@ fn keyed_read_matches_whole() {
         ),
     ] {
         let mut work = anti_fixture(&right, &inputs, &left);
-        let NodeTable::Materialized(keyed) = builder::execute(&mut work).unwrap() else {
+        let NodeTable::Materialized(keyed) = run_factory::execute(&mut work).unwrap() else {
             panic!("no keyed output");
         };
         assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
         work.worker.ended();
         work.worker.protect(&[0.into()]);
-        let NodeTable::Materialized(whole) = builder::execute(&mut work).unwrap() else {
+        let NodeTable::Materialized(whole) = run_factory::execute(&mut work).unwrap() else {
             panic!("no whole output");
         };
         assert!(matches!(
@@ -181,7 +181,7 @@ fn producer_not_read_is_absent() {
         &[],
     );
     assert!(matches!(
-        builder::execute(&mut work).unwrap(),
+        run_factory::execute(&mut work).unwrap(),
         NodeTable::Empty
     ));
     assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
@@ -305,7 +305,7 @@ fn one_large_match() {
         ),
     ];
     let mut worker = test_streams::file(
-        builder::empty_tree(),
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &calls,
         &["x", "y"],
@@ -394,7 +394,7 @@ fn ordered_refusals() {
             })
         };
         let mut work = test_streams::file(
-            builder::empty_tree(),
+            run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &calls,
             columns,
@@ -415,7 +415,7 @@ fn ordered_refusals() {
         if span_fault {
             crate::cases::check(SOURCE, label, &OperatorFault::InvalidSpan, &refusal);
             let mut fixed = test_streams::file(
-                builder::empty_tree(),
+                run_factory::empty_tree(),
                 crate::kernel_fixture::symbols(Off),
                 &calls,
                 columns,

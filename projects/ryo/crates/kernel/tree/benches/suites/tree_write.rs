@@ -1,6 +1,6 @@
 //! Restore the actual Django parser inputs and time their production writer.
-use crate::builder;
-use crate::builder::{Event, Trace};
+use crate::factory;
+use crate::factory::{Event, Trace};
 use divan::Bencher;
 use instrumentation::Off;
 use ryo_replay::{
@@ -34,42 +34,42 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for WalkReplay {
         {
             return Err(ReplayError::new("wrong writer event count"));
         }
-        let acceptance = builder::parse_acceptance(&trace.acceptance)?;
+        let acceptance = factory::parse_acceptance(&trace.acceptance)?;
         Ok(Preparation {
             prepared: (kit.empty(), trace.vocabulary, trace.events),
             expected: (trace.elements.len(), trace.nodes, trace.errors, acceptance),
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::walk(&mut state.0, state.1, &state.2);
+        factory::walk(&mut state.0, state.1, &state.2);
         &state.0
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        builder::check(
+        factory::check(
             checks,
             "element-count",
             usize::from(actual.element_count()) == expected.0,
         );
-        builder::check(
+        factory::check(
             checks,
             "node-count",
             usize::from(actual.node_count()) == expected.1,
         );
-        builder::check(
+        factory::check(
             checks,
             "syntax-errors",
             usize::from(actual.syntax_error_count()) == expected.2,
         );
-        builder::check(checks, "acceptance", actual.acceptance_of() == expected.3);
+        factory::check(checks, "acceptance", actual.acceptance_of() == expected.3);
     }
 }
 
 /// Initial worker storage for a root with one token per successive byte.
 pub(crate) fn token_tree(size: u32) -> impl TreeReadServicePort {
-    let mut tree = builder::trees(Off).empty();
+    let mut tree = factory::trees(Off).empty();
     write_tokens(&mut tree, size);
     tree
 }
@@ -280,7 +280,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for PresentReplay {
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::walk(&mut state.0, state.1, &state.2);
+        factory::walk(&mut state.0, state.1, &state.2);
         &state.0
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

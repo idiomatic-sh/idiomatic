@@ -65,7 +65,7 @@ fn execute(
     ]);
     let input = TestTable::from_rows(&shape, &[&[span, 1]]);
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &OperatorCall::SourceMatches(arguments),
         [PlanInput::Relation(0.into())],

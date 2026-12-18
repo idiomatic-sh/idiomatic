@@ -1,5 +1,5 @@
 //! Exercise remapping on a checked query fixture.
-use crate::support::syntax::builder;
+use crate::support::syntax::factory;
 use instrumentation::Off;
 use ryo_ryoql::fragment_binding::types::Bindings;
 use ryo_ryoql::query_syntax::types::Expression;
@@ -14,7 +14,7 @@ const ROOT: &str =
 fn public_contract() {
     let service = ryo_ryoql::remapping::factory::new(Off);
     let id = QuerySourceId::from(QueryView::from("sample"));
-    let mut program = builder::reader(Off).read(ROOT.into()).expect("root");
+    let mut program = factory::reader(Off).read(ROOT.into()).expect("root");
     let Expression::Select(select) = &mut program.steps[0].expression else {
         panic!("select")
     };

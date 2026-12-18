@@ -79,7 +79,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         Off,
         crate::kernels::concepts::recipe_binding::factory::new(
             &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
-            crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
+            crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off),
             crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
             Off,
             SelectionPolicies {
@@ -88,7 +88,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
             },
             crate::kernels::concepts::select_uniqueness::factory::new(Off),
         ),
-        crate::builder::execution(Off, kernel_words),
+        crate::run_factory::execution(Off, kernel_words),
     );
     let prepared = kernels.prepare(
         &work.plan,

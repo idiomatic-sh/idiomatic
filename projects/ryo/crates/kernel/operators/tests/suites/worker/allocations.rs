@@ -17,14 +17,14 @@ fn selecting_either_graph_allocates_no_blocks() {
         return;
     }
     let _profiler = Profiler::builder().testing().build();
-    let tree = crate::builder::empty_tree();
+    let tree = crate::run_factory::empty_tree();
     let (_, _, plan, _) = crate::syntax::kind_filter();
     let before = HeapStats::get();
     let codec = hint::black_box(
-        crate::builder::worker(Off, hint::black_box(tree.lookup().clone())).snapshots(),
+        crate::run_factory::worker(Off, hint::black_box(tree.lookup().clone())).snapshots(),
     );
     let prefix = hint::black_box(
-        crate::builder::worker(Off, hint::black_box(tree.lookup().clone())).prefix(),
+        crate::run_factory::worker(Off, hint::black_box(tree.lookup().clone())).prefix(),
     );
     let after = HeapStats::get();
     assert_eq!(after.total_blocks, before.total_blocks);

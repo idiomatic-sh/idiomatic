@@ -1,6 +1,5 @@
 //! A failed set write and its retry retain the selected worker and observer.
 use super::super::super::interface::OrderedSetsBindingServicePort;
-use crate::builder;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernel_prepare::types::PreparedStep;
@@ -20,6 +19,7 @@ use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::{Calls, ScanRecorder};
 use crate::run::types::TestFrame;
 use crate::run::types::{NodeTable, TableHandle, WriterSlot};
+use crate::run_factory;
 use crate::test_operations;
 use crate::test_tables::Store;
 use instrumentation::Off;
@@ -61,7 +61,7 @@ fn binding_retries_on_the_same_frame() {
                 scope: "ordered sets",
                 events: events.clone(),
             },
-            builder::paired_columns(Off),
+            run_factory::paired_columns(Off),
             crate::run::concepts::writers::factory::new(Off),
             crate::operator_catalog::concepts::output_binding::factory::new(
                 writes.clone(),
@@ -111,7 +111,7 @@ where
     // A writer can accept the literal batch while declining to emit any rows.
     let refusing = super::super::super::factory::new(
         Off,
-        builder::paired_columns(Off),
+        run_factory::paired_columns(Off),
         crate::run::concepts::writers::factory::new(Off),
         outputs::refusing(service),
     );
@@ -159,7 +159,7 @@ fn binding_and_publication_use_their_own_observers() {
                 scope: "binding",
                 events: Recorder::default(),
             },
-            builder::paired_columns(Off),
+            run_factory::paired_columns(Off),
             crate::run::concepts::writers::factory::new(Off),
             crate::operator_catalog::concepts::output_binding::factory::new(
                 ScanRecorder {

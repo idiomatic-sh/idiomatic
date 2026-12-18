@@ -8,27 +8,27 @@ use std::sync::Mutex;
 #[global_allocator]
 static ALLOCATOR: Alloc = Alloc;
 
-#[path = "support/run/builder.rs"]
-mod builder;
-#[path = "support/file_loans/builder.rs"]
+#[path = "support/file_loans/factory.rs"]
 mod file_loans;
-#[path = "support/graph_allocations/builder.rs"]
+#[path = "support/graph_allocations/factory.rs"]
 mod graph_allocations;
-#[path = "support/kernel/builder.rs"]
+#[path = "support/kernel/factory.rs"]
 mod kernel_fixture;
-#[path = "support/producer/builder.rs"]
+#[path = "support/producer/factory.rs"]
 mod producer;
-#[path = "support/row_allocations/builder.rs"]
+#[path = "support/row_allocations/factory.rs"]
 mod row_allocations;
+#[path = "support/run/factory.rs"]
+mod run_factory;
 #[path = "support/scalar_selection/fixtures.rs"]
 mod scalar_fixtures;
 #[path = "support/span_budget/recorder.rs"]
 mod span_budget;
-#[path = "support/stops/builder.rs"]
+#[path = "support/stops/factory.rs"]
 mod stops;
 #[path = "suites/allocations.rs"]
 mod suites;
-#[path = "support/prefix/builder.rs"]
+#[path = "support/prefix/factory.rs"]
 mod syntax;
 #[path = "support/tables/fake.rs"]
 mod tables;

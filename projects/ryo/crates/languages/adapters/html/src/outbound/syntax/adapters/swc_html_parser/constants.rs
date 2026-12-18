@@ -11,5 +11,4 @@ pub(super) const HTML_WHITESPACE: [char; 5] = ['\t', '\n', '\u{c}', '\r', ' '];
 pub(super) const SMALL_ATTR_LIMIT: usize = 16;
 
 /// Stable clock identifier shared with previously captured token replays.
-pub(super) const LEXICAL_POINT: &str =
-    "ryo_html::outbound::syntax::adapters::swc_html_parser::adapter::SyntaxSwcHtmlParserReader.lexical";
+pub(super) const LEXICAL_POINT: &str = "ryo_html::outbound::syntax::adapters::swc_html_parser::adapter::SyntaxSwcHtmlParserReader.lexical";

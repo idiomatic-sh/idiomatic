@@ -9,7 +9,7 @@ fn empty_packs_do_not_retain_scopes() {
     )) {
         return;
     }
-    let (service, pack) = crate::builder::empty_pack();
+    let (service, pack) = crate::factory::new();
     let _prof = Profiler::builder().testing().build();
     let before = crate::blocks();
     let retained = crate::live_bytes();

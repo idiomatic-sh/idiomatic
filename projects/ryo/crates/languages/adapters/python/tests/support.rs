@@ -52,7 +52,7 @@ pub(crate) fn run(check: &str, root: ManifestDir) -> Result<(), String> {
         _ => Err(format!("unknown provider check {check}")),
     }
 }
-#[path = "support/provider/builder.rs"]
+#[path = "support/provider/factory.rs"]
 mod wiring;
 
 #[path = "support/provider/fixtures.rs"]

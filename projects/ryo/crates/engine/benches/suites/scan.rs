@@ -268,7 +268,7 @@ where
         LanguageBuild::from("1".to_owned()),
     );
     let vocabulary = graph::vocabulary(&conn, Off);
-    let svc = scan_worker::assemble(
+    let svc = scan_worker::new(
         kit,
         Store::default(),
         ScanOpeners::<I, _>(walk_arc, PhantomData),

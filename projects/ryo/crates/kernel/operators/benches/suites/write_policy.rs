@@ -1,9 +1,9 @@
 //! Bind provider words through a scoped, measured writer.
 use super::frame_owner::PackedAnswer;
-use crate::builder::Work;
 use crate::fixtures::{Invocation, Oracle};
+use crate::run_factory::Work;
 use crate::tables::{Store, TestTable};
-use crate::{builder, fixtures};
+use crate::{fixtures, run_factory};
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::NodeTable;
@@ -63,7 +63,8 @@ impl<
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let data = fixtures::invocation(capture, false, OperationId::new("union"))?;
         let (mut work, mut expected) = bind(kit, dictionaries, data).map_err(fixtures::err)?;
-        let NodeTable::Materialized(output) = builder::execute(&mut work).map_err(fixtures::err)?
+        let NodeTable::Materialized(output) =
+            run_factory::execute(&mut work).map_err(fixtures::err)?
         else {
             return Err(fixtures::err("word binding needs a materialized union"));
         };

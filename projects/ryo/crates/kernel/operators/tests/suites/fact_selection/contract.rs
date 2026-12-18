@@ -26,7 +26,7 @@ fn check<F>(selection: &F)
 where
     F: FactSelectionServicePort,
 {
-    let mut work = producer::projection(Off, 4, false);
+    let mut work = producer::new(Off, 4, false);
     let mut frame = frame_owner::factory::new(
         Store::<false>::default(),
         Off,

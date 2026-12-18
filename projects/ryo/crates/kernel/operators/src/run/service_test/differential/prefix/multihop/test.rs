@@ -49,7 +49,7 @@ use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
 use crate::test_tables::{Store, TestTable};
-use crate::test_worker as builder;
+use crate::test_worker as run_factory;
 use crate::test_worker::FixtureFill;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::worker_write::interface::WorkerWriteServicePort;
@@ -340,11 +340,11 @@ impl<'a> OwnedPlan<'a> {
                 0.into(),
             );
         }
-        builder::planner(
-            builder::kernels(words.clone(), kit.clone()),
+        run_factory::planner(
+            run_factory::kernels(words.clone(), kit.clone()),
             words.clone(),
-            builder::relation_catalog(kit.clone()),
-            builder::prefix_compiler(words, kit.clone()),
+            run_factory::relation_catalog(kit.clone()),
+            run_factory::prefix_compiler(words, kit.clone()),
             kit,
         )
         .prepare(&logical, kind_words, dict)
@@ -523,7 +523,7 @@ fn assert_multihop_parity_with_instruments(
     run: &MultiParityRun<'_, impl TreeReadServicePort>,
     instruments: impl Instruments,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
-    let prefix = builder::prefix(instruments.clone(), run.tree);
+    let prefix = run_factory::prefix(instruments.clone(), run.tree);
     let mut buf_on = service_test::prefix_worker(prefix.clone(), instruments);
     let shape = PreparedNode::from((run.program, run.root)).shape;
 
@@ -577,7 +577,7 @@ fn assert_multihop_parity_with_instruments(
         edge_extent: run.edge_extent,
         filled_edges: run.filled_edges.clone(),
     };
-    let mut buf_off = service_test::prefix_worker(builder::prefix(Off, run.tree), Off);
+    let mut buf_off = service_test::prefix_worker(run_factory::prefix(Off, run.tree), Off);
     let out_off = buf_off.file()(&mut in_off, &mut res_off).run(run.program, run.root);
     let out_off =
         out_off.map(|()| extract_canonical_rows(buf_off.table(run.root), shape, &res_off.symbols));
@@ -611,7 +611,7 @@ fn build_multihop_tree(rng: &mut Rng, add_embedded: bool) -> (impl TreeReadServi
         }
     };
 
-    let mut tree = builder::empty_tree();
+    let mut tree = run_factory::empty_tree();
     let sink = tree.writer(Count::from(48_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     let blocks = 2 + rng.pick(3);
@@ -1195,7 +1195,8 @@ fn shield_a_multihop_prefix_differential_oracle_300_plans() {
         };
 
         let program = plan.prepare(&[root], kind_words, &mut dict);
-        let compiled = usize::from(builder::prefix(Off, &tree).compiled_matcher_count(&program));
+        let compiled =
+            usize::from(run_factory::prefix(Off, &tree).compiled_matcher_count(&program));
         assert!(
             compiled > 0,
             "case {case_idx} failed to compile any prefix matcher"
@@ -1228,7 +1229,7 @@ fn shield_a_multihop_prefix_differential_oracle_300_plans() {
 }
 
 fn build_two_ident_call_tree(second_end: u32) -> impl TreeReadServicePort {
-    let mut tree = builder::empty_tree();
+    let mut tree = run_factory::empty_tree();
     let sink = tree.writer(Count::from(6_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.enter_node(2_u16.into(), 0_u16.into(), Offset::from(0));
@@ -1348,7 +1349,7 @@ fn multihop_root_self_parenting_and_no_field_exact_parity() {
 
     // Root node 0 has `kind = "block"` (self-parented!), child 1 has `NO_FIELD`, child 2 has `field = "func"`.
     let source = b"ab".to_vec();
-    let mut tree = builder::empty_tree();
+    let mut tree = run_factory::empty_tree();
     let sink = tree.writer(Count::from(4_usize));
     sink.enter_node(1_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.token(
@@ -1482,7 +1483,7 @@ fn run_own_parity(
 }
 
 fn build_call_eval_tree(extra_bad_end: Option<u32>) -> impl TreeReadServicePort {
-    let mut tree = builder::empty_tree();
+    let mut tree = run_factory::empty_tree();
     let sink = tree.writer(Count::from(6_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.enter_node(2_u16.into(), 0_u16.into(), Offset::from(0));
@@ -1666,7 +1667,7 @@ fn multihop_probed_base_unification_seed_anchor_and_sibling_semijoin_parity() {
     let program = plan.prepare(&[has_later_sib], kind_words, &mut dict);
     let tree = build_two_ident_call_tree(7);
     assert!(
-        builder::prefix(Off, &tree).compiled_node_count(&program) >= Count::from(2_usize),
+        run_factory::prefix(Off, &tree).compiled_node_count(&program) >= Count::from(2_usize),
         "expected both probed Base unification and sibling semijoin to compile"
     );
     let frozen = crate::kernel_fixture::symbols(Off).freeze(dict);
@@ -1779,7 +1780,7 @@ fn multihop_unfiltered_direct_elements_text_partner_preserves_invalid_span() {
 }
 
 fn build_axis_oob_call_tree() -> impl TreeReadServicePort {
-    let mut tree = builder::empty_tree();
+    let mut tree = run_factory::empty_tree();
     let sink = tree.writer(Count::from(6_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.token(3_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(1));
@@ -2148,7 +2149,7 @@ fn multihop_probed_heavy_kept_light_probed_swapped_order_preserves_invalid_span(
 
     // Tree has `ident` and `block` as siblings (so the stop policy does not short-circuit, yet
     // `heavy_axis` produces 0 rows) plus a `call` with OOB span (light probed faults first!).
-    let mut tree = builder::empty_tree();
+    let mut tree = run_factory::empty_tree();
     let sink = tree.writer(Count::from(6_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.token(3_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(1));
@@ -2770,7 +2771,7 @@ fn wave_c3d_stacked_source_matches_different_regs_preserves_invalid_span() {
     let sm2_out = push_proj(&mut plan, sm2, &["a_id"]);
     let program = plan.prepare(&[sm2_out], kind_words, &mut dict);
     let frozen = crate::kernel_fixture::symbols(Off).freeze(dict);
-    let mut tree = builder::empty_tree();
+    let mut tree = run_factory::empty_tree();
     let sink = tree.writer(Count::from(4_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.enter_node(2_u16.into(), 0_u16.into(), Offset::from(0));

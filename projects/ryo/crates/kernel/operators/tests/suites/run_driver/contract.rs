@@ -1,14 +1,14 @@
 //! A second demand reads the memo without executing either producer again.
-use crate::{builder, producer};
+use crate::{producer, run_factory};
 use instrumentation::recording::Recorder;
 use ryo_operators::run::types::NodeTable;
 
 #[test]
 fn recursive_demand_publishes_and_reuses_rows() {
     let kit = Recorder::default();
-    let mut work = producer::projection(kit.clone(), 8, true);
+    let mut work = producer::new(kit.clone(), 8, true);
     for calls in [2, 3] {
-        let NodeTable::Materialized(table) = builder::execute(&mut work).unwrap() else {
+        let NodeTable::Materialized(table) = run_factory::execute(&mut work).unwrap() else {
             panic!("expected a materialized projection")
         };
         assert_eq!(table.rows_as_words(), [vec![7], vec![4], vec![6]]);

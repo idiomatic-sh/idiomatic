@@ -1,6 +1,6 @@
 //! Measure recursive evaluation after file reset and memo reuse within that file.
 use crate::span_budget::SpanBudget;
-use crate::{builder, producer};
+use crate::{producer, run_factory};
 use dhat::{HeapStats, Profiler};
 use ryo_operators::run::types::NodeTable;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
@@ -13,8 +13,8 @@ fn memo_hit_allocates_nothing() {
     let _session = Profiler::builder().testing().build();
     let blocks = [256, 4096].map(|rows| {
         let kit = SpanBudget::new("operators.run", || HeapStats::get().total_blocks);
-        let mut work = producer::projection(kit.clone(), rows, true);
-        drop(builder::execute(&mut work).unwrap());
+        let mut work = producer::new(kit.clone(), rows, true);
+        drop(run_factory::execute(&mut work).unwrap());
         assert!(
             kit.last(2) > 0,
             "cold recursive evaluation allocates output"
@@ -22,13 +22,13 @@ fn memo_hit_allocates_nothing() {
         work.worker.ended();
         let before = HeapStats::get();
         assert!(matches!(
-            builder::execute(&mut work).unwrap(),
+            run_factory::execute(&mut work).unwrap(),
             NodeTable::Materialized(_)
         ));
         let warm = kit.last(4);
         let published = HeapStats::get();
         assert!(matches!(
-            builder::execute(&mut work).unwrap(),
+            run_factory::execute(&mut work).unwrap(),
             NodeTable::Materialized(_)
         ));
         assert_eq!(kit.last(5), 0);

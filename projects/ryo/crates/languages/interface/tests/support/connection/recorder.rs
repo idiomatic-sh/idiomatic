@@ -1,6 +1,6 @@
 //! Replays for registering a walk, projecting the vocabulary and resolving checked names.
 
-use crate::connection_builder::Choice;
+use crate::connection_factory::Choice;
 use crate::connection_fake::{ConnFileState, ConnWalk, Registration, STATIC_FIXED_NAMES};
 use instrumentation::Instruments;
 use ryo_language::author::types::SyntaxCompleteness;

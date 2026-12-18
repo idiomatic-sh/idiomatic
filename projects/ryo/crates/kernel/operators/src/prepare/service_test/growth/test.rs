@@ -107,11 +107,11 @@ fn trial(rules: u32, repetitions: usize) -> Elapsed {
         );
     }
     let mut words = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
-    let prepare = crate::builder::planner(
+    let prepare = crate::run_factory::planner(
         test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     );
     let mut sum = Elapsed {

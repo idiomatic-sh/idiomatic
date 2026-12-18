@@ -152,11 +152,11 @@ fn prepare_probed_antijoin_plan(
     );
     builder.emit(&mut logical, 0.into(), outer_id, 0.into());
     let mut dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
-    let plan = crate::builder::planner(
+    let plan = crate::run_factory::planner(
         crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], &mut dictionary)?;
@@ -170,7 +170,7 @@ fn open_probed_work(
     dictionary: Dictionary,
 ) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
     let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
-    let tree = crate::builder::empty_tree();
+    let tree = crate::run_factory::empty_tree();
     let functions = kernels.selected_functions().clone();
     Work {
         worker: crate::run::factory::new(
@@ -178,14 +178,14 @@ fn open_probed_work(
                 kernels,
                 crate::stops::factory::new(
                     crate::stops::concepts::decision::factory::new(
-                        crate::builder::evaluation(functions, &Off),
+                        crate::run_factory::evaluation(functions, &Off),
                         crate::stops::concepts::sets::factory::new(Off),
                         Off,
                     ),
-                    crate::builder::prefix(Off, &tree),
+                    crate::run_factory::prefix(Off, &tree),
                     &Off,
                 ),
-                crate::builder::evaluator(Off),
+                crate::run_factory::evaluator(Off),
                 crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
                 Off,
             ),

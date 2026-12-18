@@ -9,7 +9,7 @@ use instrumentation::Off;
 
 #[test]
 fn a_publication_session_reuses_only_its_own_frame() {
-    check(&crate::builder::evaluator(Off));
+    check(&crate::run_factory::evaluator(Off));
 }
 
 fn check<E>(policy: &E)

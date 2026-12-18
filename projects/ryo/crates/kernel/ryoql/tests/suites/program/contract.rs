@@ -1,5 +1,5 @@
 //! Exercise program on a checked query fixture.
-use crate::support::syntax::builder;
+use crate::support::syntax::factory;
 use instrumentation::Off;
 use ryo_ryoql::program::interface::ProgramServicePort as _;
 use ryo_ryoql::query_tokens::types::StepIdentified;
@@ -9,7 +9,7 @@ const ROOT: &str =
 #[test]
 fn public_contract() {
     let service = ryo_ryoql::program::factory::new(Off);
-    let mut program = builder::reader(Off).read(ROOT.into()).expect("root");
+    let mut program = factory::reader(Off).read(ROOT.into()).expect("root");
     program.emit.step.1 = StepIdentified::Unassigned;
     let answer = {
         service.assign_root(

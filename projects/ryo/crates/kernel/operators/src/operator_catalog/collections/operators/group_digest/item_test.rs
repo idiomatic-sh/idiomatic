@@ -38,7 +38,7 @@ fn digest(input: &[&[u64]], column: &str, provide: bool) -> Result<Vec<Vec<u64>>
         count: "count".to_owned().into(),
     });
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &call,
         [if provide {
@@ -215,7 +215,7 @@ fn repeated_number_or_spelling_keeps_one_digest() -> Result<(), OperatorFault> {
         count: "count".to_owned().into(),
     });
     let mut worker = test_worker::using_dictionary(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Supplied(0.into())])],
         &[shape],

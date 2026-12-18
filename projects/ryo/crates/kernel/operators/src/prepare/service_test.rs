@@ -44,11 +44,11 @@ fn prepared_program_is_send_sync() {
     {
     }
     let mut dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
-    let plan = crate::builder::planner(
+    let plan = crate::run_factory::planner(
         test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&LogicalProgram::default(), &[], &mut dictionary)
@@ -81,11 +81,11 @@ fn empty_prepared_program_reads_empty() {
     let captured = builder.capture_logical(&logical);
     let lists = builder.borrow_owned_lists(&captured);
     let borrowed = builder.build_borrowed_logical(&captured, &lists);
-    let plan = crate::builder::planner(
+    let plan = crate::run_factory::planner(
         test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&borrowed, &[], &mut dictionary)
@@ -116,7 +116,7 @@ fn graph_specific_shared_recipes() {
             columns: vec![column.to_owned().into()],
         });
         let mut work = test_worker::restore(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &project,
             [PlanInput::Relation(input.into())],
@@ -143,14 +143,14 @@ fn graph_specific_shared_recipes() {
                     kernels,
                     crate::stops::factory::new(
                         crate::stops::concepts::decision::factory::new(
-                            crate::builder::evaluation(functions, &recorder),
+                            crate::run_factory::evaluation(functions, &recorder),
                             crate::stops::concepts::sets::factory::new(recorder.clone()),
                             recorder.clone(),
                         ),
                         test_worker::prefix(recorder.clone(), &work.input.tree),
                         &recorder,
                     ),
-                    crate::builder::evaluator(recorder.clone()),
+                    crate::run_factory::evaluator(recorder.clone()),
                     crate::fact_selection::factory::new(
                         recorder.clone(),
                         crate::write_policy::factory::new,
@@ -211,11 +211,11 @@ fn planned(read: u32, emit: u32) -> Result<PreparedProgram, OperatorFault> {
     }
     builder.emit(&mut logical, u32::MAX.into(), emit.into(), 0.into());
     let mut words = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
-    crate::builder::planner(
+    crate::run_factory::planner(
         test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], &mut words)
@@ -343,11 +343,11 @@ fn succeeds() {
     let builder = crate::prepare::concepts::logical_program::factory::new(Off);
     let mut empty = LogicalProgram::default();
     let mut words = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
-    let observer = crate::builder::planner(
+    let observer = crate::run_factory::planner(
         test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     );
     let first = observer.prepare(&empty, &[], &mut words).unwrap();
@@ -451,10 +451,10 @@ impl PrefixCompilationServicePort for SelectedCompiler {
 fn preparation_installs_the_selected_prefix_compilers_output() {
     let words = crate::kernel_fixture::symbols(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
-    let planner = crate::builder::planner(
+    let planner = crate::run_factory::planner(
         test_worker::kernels(words.clone(), Off),
         words,
-        crate::builder::relation_catalog(Off),
+        crate::run_factory::relation_catalog(Off),
         SelectedCompiler,
         Off,
     );
@@ -483,12 +483,12 @@ fn outputs_must_reference_an_existing_node() {
         super::concepts::graph_binding::factory::new(
             test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
             super::concepts::demands::factory::new(crate::kernel_fixture::symbols(Off), Off),
-            crate::builder::relation_catalog(Off),
+            crate::run_factory::relation_catalog(Off),
             Off,
         ),
         super::concepts::stop_meta::factory::new(Off),
         super::concepts::subgraph::factory::new(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     ));
 }

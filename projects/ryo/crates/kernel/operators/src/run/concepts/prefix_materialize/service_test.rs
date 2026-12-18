@@ -34,7 +34,7 @@ use crate::run::types::{NativeExtent, TraversalFieldWords};
 use crate::steps::types::PlanNodeId;
 use crate::test_dispatch;
 use crate::test_tables::{Store, TestTable};
-use crate::test_worker as builder;
+use crate::test_worker as run_factory;
 use crate::test_worker::{Context, Inputs};
 use instrumentation::Off;
 use instrumentation::recording::{Recorder, Snapshot};
@@ -70,7 +70,7 @@ fn try_materialize_declines_suspended_and_unbound_nodes() {
         closed: false,
         file: 0.into(),
         fail_next_fill: false,
-        tree: builder::empty_tree(),
+        tree: run_factory::empty_tree(),
         grammar_kinds: TestTable::vocabulary([]),
         grammar_fields: TestTable::vocabulary([]),
         text_policy: Vec::new(),
@@ -82,7 +82,7 @@ fn try_materialize_declines_suspended_and_unbound_nodes() {
         dictionary: crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default()),
         bytes: Vec::new(),
     };
-    let owner = builder::prefix(Off, &inputs.tree);
+    let owner = run_factory::prefix(Off, &inputs.tree);
     check_declined(&owner, &inputs, resources);
 }
 
@@ -111,8 +111,8 @@ where
 #[test]
 fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
     let kit = Recorder::default();
-    let mut work = builder::restore_graph(
-        builder::empty_tree(),
+    let mut work = run_factory::restore_graph(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
@@ -193,7 +193,7 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
 
 #[test]
 fn scoped_projection_uses_the_active_dictionary_and_releases_duplicate_rows() {
-    let tree = builder::empty_tree();
+    let tree = run_factory::empty_tree();
     let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
     let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
@@ -214,8 +214,8 @@ fn scoped_projection_uses_the_active_dictionary_and_releases_duplicate_rows() {
 
 fn check(service: &impl PrefixMaterializeServicePort<Kit = Recorder>) {
     assert_eq!(service.observer(), &Recording(Snapshot::default()));
-    let mut work = builder::restore_graph(
-        builder::empty_tree(),
+    let mut work = run_factory::restore_graph(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
@@ -363,7 +363,7 @@ fn check_deduplication(
 
 #[test]
 fn bound_prefix_writer_retains_the_observer_and_distinct_policy() {
-    let tree = builder::empty_tree();
+    let tree = run_factory::empty_tree();
     let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
     let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
@@ -403,7 +403,7 @@ fn bound_prefix_writer_retains_the_observer_and_distinct_policy() {
 
 #[test]
 fn all_kind_hits_borrow_a_single_posting_and_merge_interleaved_kinds_in_tree_order() {
-    let mut tree = builder::empty_tree();
+    let mut tree = run_factory::empty_tree();
     let sink = tree.writer(4.into());
     sink.enter_node(0.into(), 0.into(), 0.into());
     sink.token(1.into(), 0.into(), 0.into(), 1.into());
@@ -443,7 +443,7 @@ fn all_kind_hits_borrow_a_single_posting_and_merge_interleaved_kinds_in_tree_ord
 
 #[test]
 fn host_extent_borrows_only_the_host_part_of_a_shared_kind_posting() {
-    let mut tree = builder::empty_tree();
+    let mut tree = run_factory::empty_tree();
     let sink = tree.writer(3.into());
     sink.enter_node(0.into(), 0.into(), 0.into());
     sink.token(1.into(), 0.into(), 0.into(), 1.into());
@@ -476,7 +476,7 @@ fn host_extent_borrows_only_the_host_part_of_a_shared_kind_posting() {
 
 #[test]
 fn refusing_projection_releases_the_source_and_unpublished_destination() {
-    let tree = builder::empty_tree();
+    let tree = run_factory::empty_tree();
     let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
     let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);

@@ -9,7 +9,7 @@ use ryo_operators::operator_catalog::types::{
 
 #[test]
 fn difference_keeps_the_left_schema_when_the_right_source_is_written_first() {
-    let catalog = crate::builder::operator_catalog(Off);
+    let catalog = crate::run_factory::operator_catalog(Off);
     let left = 8.into();
     let right = 3.into();
     let call = OperatorCall::Difference(SetArguments {

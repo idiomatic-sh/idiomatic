@@ -81,7 +81,7 @@ fn absent_column_is_refused() {
     let shape = test_dispatch::numeric_shape(1);
     let projection = test_streams::project(&["4"]);
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &projection,
         [PlanInput::Relation(0.into())],
@@ -108,7 +108,7 @@ fn word_keys() -> Result<(), OperatorFault> {
     let shape = test_dispatch::numeric_shape(1);
     let table = TestTable::from_rows(&shape, &[&[1]]);
     let mut worker = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &test_streams::extend(vec![("signed", test_streams::number(-1))]),
         [PlanInput::Relation(0.into())],
@@ -130,7 +130,7 @@ fn word_keys() -> Result<(), OperatorFault> {
     let one = || Scalar::Value(CellKind::Number, 1.into());
     let equal = Scalar::Compare(Comparator::Equal, Box::new(one()), Box::new(one()));
     let raised = PureComparison(crate::compare::factory::new(
-        crate::builder::native_evaluation(&Off),
+        crate::run_factory::native_evaluation(&Off),
         Off,
     ))
     .projected_pure(

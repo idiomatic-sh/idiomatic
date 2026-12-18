@@ -183,8 +183,8 @@ fn measure_fill() {
     )
     .expect("pooled fill walk links");
     let (mut reader, mut store) = (numbered.open_typed(), store_table::open_worker(Off));
-    let fn_shape = store.prepare(&crate::catalog_shape(Relation::Function));
-    let link_shape = store.prepare(&crate::catalog_shape(Relation::TokenLink));
+    let fn_shape = store.prepare(&crate::catalog::new(Relation::Function));
+    let link_shape = store.prepare(&crate::catalog::new(Relation::TokenLink));
     let mut symbols = Symbols::default();
     let source = ByteSlice::from(&b"fn_a fn_b fn_c"[..]);
     let mut consumer = MeasuringConsumer {

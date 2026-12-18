@@ -1,6 +1,6 @@
 //! Replay and synthetic growth workloads for `column_pool`.
 
-use crate::builder;
+use crate::factory;
 use divan::Bencher;
 use instrumentation::Off;
 use ryo_replay::{
@@ -48,8 +48,8 @@ fn prepare_pool<I>(
 where
     I: ColumnPoolServicePort,
 {
-    let fixture: PoolFixture = builder::decode_capture(capture)?;
-    builder::check_operation_count(capture, operation, fixture.columns.len())?;
+    let fixture: PoolFixture = factory::decode_capture(capture)?;
+    factory::check_operation_count(capture, operation, fixture.columns.len())?;
     let widths: Vec<Count> = fixture
         .columns
         .iter()

@@ -1,6 +1,5 @@
 //! Public `ryo_language` contracts exercised as an external caller.
 #![cfg(test)]
-use catalog::catalog_shape;
 use ryo_language as subject;
 
 #[path = "support/project/fake.rs"]
@@ -16,31 +15,31 @@ mod suites;
 #[path = "support/walk/fake.rs"]
 mod walk_fixture;
 
-#[path = "support/catalog/builder.rs"]
+#[path = "support/catalog/factory.rs"]
 mod catalog;
 
-#[path = "support/trees/builder.rs"]
+#[path = "support/trees/factory.rs"]
 mod fixture_trees;
 
 #[path = "support/symbol_table/fake.rs"]
 mod recording_table;
 
-#[path = "support/terms/builder.rs"]
+#[path = "support/terms/factory.rs"]
 mod fixture_terms;
 
-#[path = "support/spellings/builder.rs"]
+#[path = "support/spellings/factory.rs"]
 mod author_fixture;
 
-#[path = "support/connection/builder.rs"]
-mod connection_builder;
+#[path = "support/connection/factory.rs"]
+mod connection_factory;
 
-#[path = "support/symbols/builder.rs"]
+#[path = "support/symbols/factory.rs"]
 mod fixture_symbols;
 
-#[path = "support/visit/builder.rs"]
+#[path = "support/visit/factory.rs"]
 mod visit_fixture;
 
-#[path = "support/numbering/builder.rs"]
+#[path = "support/numbering/factory.rs"]
 mod numbering;
 
 #[path = "support/visit/fake.rs"]

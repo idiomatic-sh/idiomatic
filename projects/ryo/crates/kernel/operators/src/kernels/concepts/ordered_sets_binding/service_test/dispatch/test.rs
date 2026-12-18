@@ -44,7 +44,7 @@ fn fresh_loans_reuse_the_injected_set_and_output_workers() {
             scope: "sets",
             events: sets.clone(),
         },
-        crate::builder::paired_columns(Off),
+        crate::run_factory::paired_columns(Off),
         crate::run::concepts::writers::factory::new(Off),
         output_binding::factory::new(
             ScanRecorder {

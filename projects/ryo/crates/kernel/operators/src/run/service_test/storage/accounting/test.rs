@@ -49,7 +49,7 @@ fn observe(recorder: &Recorder, source: &[&str], target: &str) -> usize {
         vec![test_streams::relation()],
     )];
     let mut work = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &calls,
         &["a", "b"],
@@ -125,7 +125,7 @@ fn separate_worker_observations() {
 fn authored_rule_ordinals_reach_only_their_roots() {
     let calls = [(test_streams::all_selected(), vec![test_streams::relation()])];
     let mut work = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &calls,
         &["a"],
@@ -151,11 +151,11 @@ fn authored_rule_ordinals_reach_only_their_roots() {
     for ordinal in [4_u32, 5, u32::MAX] {
         builder.emit(&mut authored, ordinal.into(), root, 0.into());
     }
-    let plan = crate::builder::planner(
+    let plan = crate::run_factory::planner(
         test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&authored, &[], work.context.symbols())
@@ -215,7 +215,7 @@ fn kind_presence_from_written_tree() {
         ),
     ];
     for (source, input, queries) in cases {
-        let mut tree = crate::builder::empty_tree();
+        let mut tree = crate::run_factory::empty_tree();
         let builder = tree.writer(usize::from(input.iter().max().copied().unwrap() + 1).into());
         for &kind in input {
             builder.enter_node(kind.into(), 0.into(), 0.into());
@@ -243,7 +243,7 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), Operat
         extra: Vec::new(),
     });
     let mut work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (
@@ -303,7 +303,7 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider() -> Result<(
         arguments: vec![column("word"), column("pattern")],
     }));
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &selection,
         [PlanInput::Supplied(0.into())],

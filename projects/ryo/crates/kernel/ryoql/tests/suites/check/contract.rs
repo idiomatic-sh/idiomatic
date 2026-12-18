@@ -1,5 +1,5 @@
 //! Exercise check on a checked query fixture.
-use crate::support::syntax::builder;
+use crate::support::syntax::factory;
 use instrumentation::Off;
 use ryo_ryoql::check::interface::CheckServicePort as _;
 use ryo_ryoql::check::types::QueryRequest;
@@ -10,7 +10,7 @@ const ROOT: &str =
     r#"let hits=select * from "function" where kind="node"; emit hits subject file key(file);"#;
 #[test]
 fn public_contract() {
-    let service = builder::checker(Off);
+    let service = factory::checker(Off);
     let request = QueryRequest {
         text: RyoQlQuery::try_from(QueryView::from(ROOT)).expect("source"),
         named: vec![],

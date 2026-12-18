@@ -1,5 +1,5 @@
 //! table allocations checks.
-use crate::support::tables::builder::*;
+use crate::support::tables::factory::*;
 use crate::support::tables::fake::CountingStore;
 use dhat::Profiler;
 use ryo_table::table::types::CellKind;

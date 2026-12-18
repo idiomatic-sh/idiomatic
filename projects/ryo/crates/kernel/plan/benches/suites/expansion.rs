@@ -1,6 +1,6 @@
 //! Replay for pack expansion step and relation counts.
 
-use crate::builder;
+use crate::factory;
 use crate::fixtures::{Decoders, DecodingInput, PackInput};
 use crate::suites::kind_check;
 use crate::suites::kind_check::CorpusInputs;
@@ -99,7 +99,7 @@ where
             actual.unplanned.len(),
             actual.relations.len(),
         )];
-        builder::matches_rows(checks, "expansion-steps-and-relations", expected, &found);
+        factory::matches_rows(checks, "expansion-steps-and-relations", expected, &found);
     }
 }
 
@@ -173,9 +173,9 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for ExpandPa
             actual.unplanned.len(),
             actual.relations.len()
         )];
-        builder::matches_rows(checks, "expanded-roots", &expected.summary, &summary);
-        let relations = builder::relation_rows(&actual.relations);
-        builder::matches_rows(
+        factory::matches_rows(checks, "expanded-roots", &expected.summary, &summary);
+        let relations = factory::relation_rows(&actual.relations);
+        factory::matches_rows(
             checks,
             "expanded-declarations",
             &expected.relations,
@@ -202,7 +202,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for ExpandPa
                 format!("JUDGE\t{id}\theadings={names}")
             })
             .collect::<Vec<_>>();
-        builder::matches_rows(
+        factory::matches_rows(
             checks,
             "expanded-emit-columns",
             &expected.headings,
@@ -269,7 +269,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for PackOutp
                 u32::from(emit.subject_column)
             ));
         }
-        builder::matches_rows(checks, "resolved-output", expected, &found);
+        factory::matches_rows(checks, "resolved-output", expected, &found);
     }
 }
 
@@ -318,7 +318,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for RuleScop
             ([_], []) => &actual.steps[..],
             _ => &[],
         };
-        builder::verify_scan("bound-scan", "DIRECT-INPUT", expected, steps, checks);
+        factory::verify_scan("bound-scan", "DIRECT-INPUT", expected, steps, checks);
     }
 }
 
@@ -378,7 +378,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for Relation
                 relation.name.as_ref()
             ));
         }
-        builder::matches_rows(checks, "catalog-shape", expected, &found);
+        factory::matches_rows(checks, "catalog-shape", expected, &found);
     }
 }
 
@@ -407,7 +407,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for SelectCo
             ([_], []) => &actual.steps[..],
             _ => &[],
         };
-        builder::verify_scan("written-filter", "DIRECT-INPUT", expected, steps, checks);
+        factory::verify_scan("written-filter", "DIRECT-INPUT", expected, steps, checks);
     }
 }
 
@@ -480,7 +480,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for JoinSele
                 second.column.as_ref()
             ));
         }
-        builder::matches_rows(checks, "join-sides", expected, &found);
+        factory::matches_rows(checks, "join-sides", expected, &found);
     }
 }
 
@@ -515,7 +515,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for Fragment
             ([_], []) => &actual.steps[..],
             _ => &[],
         };
-        builder::verify_scan("fragment-scan", "DIRECT-INPUT", expected, steps, checks);
+        factory::verify_scan("fragment-scan", "DIRECT-INPUT", expected, steps, checks);
     }
 }
 
@@ -572,7 +572,7 @@ where
         Self::Prepared: 'a,
     {
         match actual {
-            Ok(rows) => builder::matches_rows(checks, "decoded-arguments", expected, &rows),
+            Ok(rows) => factory::matches_rows(checks, "decoded-arguments", expected, &rows),
             Err(error) => checks.check(
                 "decoded-arguments",
                 Err(ReplayError::new(format!("argument refusal: {error:?}"))),

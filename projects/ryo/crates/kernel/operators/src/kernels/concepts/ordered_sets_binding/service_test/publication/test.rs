@@ -27,7 +27,7 @@ fn published_base_and_failed_read_use_the_chosen_output_worker() {
             scope: "sets",
             events: sets.clone(),
         },
-        crate::builder::paired_columns(Off),
+        crate::run_factory::paired_columns(Off),
         crate::run::concepts::writers::factory::new(Off),
         crate::operator_catalog::concepts::output_binding::factory::new(
             ScanRecorder {

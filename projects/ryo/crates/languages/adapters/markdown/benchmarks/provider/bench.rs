@@ -509,5 +509,5 @@ fn main() {
         .main();
 }
 
-#[path = "../../tests/support/provider/builder.rs"]
+#[path = "../../tests/support/provider/factory.rs"]
 mod wiring;

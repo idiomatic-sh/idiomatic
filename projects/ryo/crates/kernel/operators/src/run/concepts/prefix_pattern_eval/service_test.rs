@@ -116,7 +116,7 @@ where
 #[test]
 fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
     let source = b"fn x".to_vec();
-    let mut tree = crate::builder::empty_tree();
+    let mut tree = crate::run_factory::empty_tree();
     let sink = tree.writer(Count::from(4_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.enter_node(1_u16.into(), 0_u16.into(), Offset::from(0));
@@ -323,7 +323,7 @@ fn check<W>(
 #[test]
 fn select_rarest_anchor_breaks_ties_and_declines_missing_registers() {
     let kit = Recorder::default();
-    let tree = crate::builder::empty_tree();
+    let tree = crate::run_factory::empty_tree();
     let owner = prefix_match::factory::new(kit.clone(), tree.lookup().clone());
     let mut pattern = build_parent_child_pattern();
     let choose = |candidate: &TreePattern| {
@@ -352,7 +352,7 @@ fn select_rarest_anchor_breaks_ties_and_declines_missing_registers() {
 
 #[test]
 fn fused_anchor_uses_only_hits_from_the_current_epoch_and_extent() {
-    let tree = crate::builder::empty_tree();
+    let tree = crate::run_factory::empty_tree();
     let owner = prefix_match::factory::new(Recorder::default(), tree.lookup().clone());
     let mut pattern = build_parent_child_pattern();
     pattern.nodes[0].seed = Some(PrefixMatcherId(0));
@@ -384,7 +384,7 @@ pub(in crate::run::concepts) fn invalid_anchor_plan() -> MatcherPlan {
 fn speculative_anchor_fault_keeps_the_node_pending_and_preserves_prior_hits() {
     let kit = Recorder::default();
     let mut work = crate::test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
@@ -450,7 +450,7 @@ fn matcher(plan: MatcherPlan) -> PrefixMatcher {
 #[test]
 fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is_valid() {
     let mut work = crate::test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),

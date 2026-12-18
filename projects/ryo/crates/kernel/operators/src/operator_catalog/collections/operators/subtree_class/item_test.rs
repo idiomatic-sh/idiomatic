@@ -44,7 +44,7 @@ fn subtree_class_case_table() {
         output: "class".to_owned().into(),
     });
     let mut job = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &call,
         (0_usize..4).map(|i| PlanInput::Supplied(i.into())),

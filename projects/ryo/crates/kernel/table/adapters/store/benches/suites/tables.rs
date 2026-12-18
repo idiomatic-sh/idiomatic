@@ -1,6 +1,6 @@
 //! Replay workloads for the table service.
-use crate::builder;
-use crate::builder::{
+use crate::factory;
+use crate::factory::{
     AnswerPoint, IndexPrepared, PopulationInput, PopulationOracle, SourceRows, TablesExpected,
     TablesObserved, TablesPrepared, WrittenRows, prepare_population,
 };
@@ -60,7 +60,7 @@ where
         capture: &Capture,
         (kit, check): (F, G),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let result = builder::prepare_tables(
+        let result = factory::prepare_tables(
             capture,
             <Self as ReplayCase<RecordingKit, (F, G)>>::OPERATION,
             kit,
@@ -136,7 +136,7 @@ where
     where
         Self::Prepared: 'a,
     {
-        builder::verify_tables(expected, &actual, checks);
+        factory::verify_tables(expected, &actual, checks);
     }
 }
 
@@ -157,7 +157,7 @@ where
         capture: &Capture,
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        builder::prepare_index(
+        factory::prepare_index(
             capture,
             <Self as ReplayCase<RecordingKit, F>>::OPERATION,
             kit,
@@ -166,7 +166,7 @@ where
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let reader = state.store.read(&state.table);
-        builder::postings(&reader, &state.probes)
+        factory::postings(&reader, &state.probes)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -200,7 +200,7 @@ macro_rules! write_case {
                 capture: &Capture,
                 kit: F,
             ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-                let prepared = builder::source_rows(
+                let prepared = factory::source_rows(
                     capture,
                     <Self as ReplayCase<RecordingKit, F>>::OPERATION,
                     kit,
@@ -211,7 +211,7 @@ macro_rules! write_case {
                 })
             }
             fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-                builder::write_rows(state)
+                factory::write_rows(state)
             }
             fn verify<'a>(
                 expected: &Self::Expected,
@@ -220,7 +220,7 @@ macro_rules! write_case {
             ) where
                 Self::Prepared: 'a,
             {
-                builder::verify_rows(expected, Some(&actual.0.read(&actual.1)), checks);
+                factory::verify_rows(expected, Some(&actual.0.read(&actual.1)), checks);
             }
         }
     };
@@ -248,14 +248,14 @@ macro_rules! pack_case {
                 capture: &Capture,
                 kit: F,
             ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-                builder::captured_table(
+                factory::captured_table(
                     capture,
                     <Self as ReplayCase<RecordingKit, F>>::OPERATION,
                     kit,
                 )
             }
             fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-                let packed = builder::pack_file(state, 3_u64);
+                let packed = factory::pack_file(state, 3_u64);
                 (&state.0, packed)
             }
             fn verify<'a>(
@@ -266,7 +266,7 @@ macro_rules! pack_case {
                 Self::Prepared: 'a,
             {
                 let reader = actual.1.as_ref().map(|block| actual.0.packed(block));
-                builder::verify_file_rows(3_u64, expected, reader.as_ref().ok(), checks);
+                factory::verify_file_rows(3_u64, expected, reader.as_ref().ok(), checks);
             }
         }
     };
@@ -289,7 +289,7 @@ where
         capture: &Capture,
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let table = builder::captured_table(
+        let table = factory::captured_table(
             capture,
             <Self as ReplayCase<RecordingKit, F>>::OPERATION,
             kit,
@@ -357,9 +357,9 @@ macro_rules! population_case {
                     if pieces.next().is_some() {
                         return None;
                     }
-                    builder::postings(&piece, probes)
+                    factory::postings(&piece, probes)
                 } else {
-                    builder::postings(&store.read(&table), probes)
+                    factory::postings(&store.read(&table), probes)
                 };
                 Some((store, table, answers))
             }
@@ -371,7 +371,7 @@ macro_rules! population_case {
                 Self::Prepared: 'a,
             {
                 let reader = actual.as_ref().map(|(store, table, _)| store.read(table));
-                builder::verify_rows(&expected.0, reader.as_ref(), checks);
+                factory::verify_rows(&expected.0, reader.as_ref(), checks);
                 checks.check(
                     "ordered-postings",
                     actual
@@ -403,7 +403,7 @@ where
         capture: &Capture,
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let source = builder::captured_table(
+        let source = factory::captured_table(
             capture,
             <Self as ReplayCase<RecordingKit, F>>::OPERATION,
             kit,
@@ -426,7 +426,7 @@ where
         Self::Prepared: 'a,
     {
         let reader = actual.as_ref().map(|(store, table)| store.read(table));
-        builder::verify_rows(expected, reader.as_ref(), checks);
+        factory::verify_rows(expected, reader.as_ref(), checks);
     }
 }
 
@@ -445,7 +445,7 @@ where
         capture: &Capture,
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (factory, keys) = builder::source_rows(
+        let (factory, keys) = factory::source_rows(
             capture,
             <Self as ReplayCase<RecordingKit, F>>::OPERATION,
             kit,
@@ -548,7 +548,7 @@ where
         capture: &Capture,
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        builder::prepare_answers(capture, P::POINT, kit)
+        factory::prepare_answers(capture, P::POINT, kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let mut writer = state
@@ -569,7 +569,7 @@ where
     where
         Self::Prepared: 'a,
     {
-        builder::verify_answers(expected, &actual, checks);
+        factory::verify_answers(expected, &actual, checks);
     }
 }
 
@@ -588,13 +588,13 @@ where
         capture: &Capture,
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let source = builder::source_rows(
+        let source = factory::source_rows(
             capture,
             <Self as ReplayCase<RecordingKit, F>>::OPERATION,
             kit,
         )?;
-        let mut sender = builder::write_rows(&source);
-        let packed = builder::pack_file(&mut sender, 1_u64)
+        let mut sender = factory::write_rows(&source);
+        let packed = factory::pack_file(&mut sender, 1_u64)
             .map_err(|err| ReplayError::new(err.to_string()))?;
         sender.0.release(sender.1);
         drop(sender.0);
@@ -610,7 +610,7 @@ where
             FileRenumbering(&[Half::from(0), Half::from(2)]),
             WordRenumbering(&[]),
         );
-        let step = state.0.prepare(&builder::file_word_shape());
+        let step = state.0.prepare(&factory::file_word_shape());
         let table = state.0.population(&step, &[&received]).ok()?;
         Some((
             &state.0,
@@ -622,7 +622,7 @@ where
     where
         Self::Prepared: 'a,
     {
-        builder::verify_file_rows(
+        factory::verify_file_rows(
             2_u64,
             expected,
             actual
@@ -655,7 +655,7 @@ where
         capture: &Capture,
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        builder::prepare_match(
+        factory::prepare_match(
             capture,
             <Self as ReplayCase<RecordingKit, F>>::OPERATION,
             kit,
@@ -721,13 +721,13 @@ where
         capture: &Capture,
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let source = builder::captured_table(
+        let source = factory::captured_table(
             capture,
             <Self as ReplayCase<RecordingKit, F>>::OPERATION,
             kit,
         )?;
         let (mut store, original) = source.prepared;
-        let prepared = store.prepare(&builder::file_word_shape());
+        let prepared = store.prepare(&factory::file_word_shape());
         let reader = store.columns(&original);
         let mut writer = store.write_prefix(&prepared, reader.width(), reader.rows());
         let projected = [0_u32, 1].into_iter().map(|ordinal| {
@@ -742,7 +742,7 @@ where
             return Err(ReplayError::new("gather changed projected file rows"));
         }
         let mut state = (store, copy);
-        let packed = builder::pack_file(&mut state, 1_u64)
+        let packed = factory::pack_file(&mut state, 1_u64)
             .map_err(|err| ReplayError::new(err.to_string()))?;
         let population = state
             .0
@@ -780,6 +780,6 @@ where
     where
         Self::Prepared: 'a,
     {
-        builder::verify_packed(expected, actual, checks);
+        factory::verify_packed(expected, actual, checks);
     }
 }

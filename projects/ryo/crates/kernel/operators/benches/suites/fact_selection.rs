@@ -1,8 +1,8 @@
 //! Replay source selection and direct row and graph operations on captured tables.
 use super::snapshot::{WorkerAnswer, WorkerInput};
-use crate::builder;
-use crate::builder::Work;
 use crate::fixtures::{self, CapturedTable};
+use crate::run_factory;
+use crate::run_factory::Work;
 use crate::tables::TestWriter;
 use crate::tables::{Store, TestTable};
 use crate::test_operations;
@@ -426,7 +426,7 @@ impl<P: OutputBindingServicePort + 'static, const REVERSE: bool> ReplayCase<Reco
         if format!("{call:?}") != input.call || !input.tables.is_empty() {
             return Err(fixtures::err("literal input differs from capture"));
         }
-        let shape = builder::operator_catalog(Off)
+        let shape = run_factory::operator_catalog(Off)
             .shape(&call, &[])
             .map_err(fixtures::err)?;
         let OperatorCall::Rows(literals) = call else {
@@ -605,7 +605,7 @@ impl<P: PairedBindingServicePort + 'static, D: OrderedDfsKernelServicePort + 'st
         if format!("{call:?}") != input.call {
             return Err(fixtures::err("DFS arguments differ from capture"));
         }
-        let output = builder::operator_catalog(Off)
+        let output = run_factory::operator_catalog(Off)
             .shape(&call, &[&inputs[0].0, &inputs[1].0])
             .map_err(fixtures::err)?;
         let OperatorCall::OrderedDfs(arguments) = call else {
@@ -687,7 +687,7 @@ pub(super) fn direct_ordered_dfs(suite: &mut Suite, directory: &Path) -> Result<
         &Capture::manifest(&directory.join("ordered-dfs")),
         |kit| {
             (
-                builder::paired_columns(Off),
+                run_factory::paired_columns(Off),
                 ordered_dfs::new(kit.at_point(POINT)),
             )
         },

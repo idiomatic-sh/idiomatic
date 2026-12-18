@@ -90,7 +90,7 @@ fn graph(source: Edges, dir: Direction) -> Result<Vec<Vec<u64>>, OperatorFault> 
         stored
     };
     let mut work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &steps,
         &[id.clone(), id, source_shape],
@@ -213,7 +213,7 @@ fn published(mode: Traversal, root: &str) -> Result<(Vec<CellKind>, Vec<Vec<u64>
         .into()
     });
     let mut worker = test_worker::using_dictionary(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &steps,
         &[edges, elements, by_kind],

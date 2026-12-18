@@ -2,8 +2,8 @@
 use super::run_driver::DirectKernel;
 use super::stops;
 use super::worker::{self, Scan};
-use crate::builder::{self, Work};
 use crate::fixtures::{self, Oracle, Services};
+use crate::run_factory::{self as factory, Work};
 use crate::tables::{Store, TestTable};
 use instrumentation::{Instruments, Off};
 use op::compare::concepts::binding::interface::BindingServicePort;
@@ -99,9 +99,9 @@ fn kernels(
     kit: RecordingKit,
 ) -> impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync> {
     let bands = Scan(band::factory::new(services.clone()), kit.clone());
-    let policies = builder::execution_with_scans(
+    let policies = factory::execution_with_scans(
         services.clone(),
-        Scan(builder::unary(services.clone(), words.clone()), kit.clone()),
+        Scan(factory::unary(services.clone(), words.clone()), kit.clone()),
         Scan(writers::factory::new(services.clone()), kit.clone()),
         worker::paired(services.clone(), kit.clone()),
         Scan(axis::factory::new(services.clone()), kit.clone()),
@@ -116,7 +116,7 @@ fn kernels(
             kit.clone(),
         ),
     );
-    builder::configured_kernels(
+    factory::configured_kernels(
         operator_bindings::factory::new(services.clone()),
         Trace(
             op::compare::concepts::binding::factory::new(services.clone(), words),
@@ -536,7 +536,7 @@ where
 {
     fixtures::configured(
         kit.clone(),
-        builder::prefix(kit.clone(), tree),
+        factory::prefix(kit.clone(), tree),
         kernels(dictionaries, kit.clone(), kit),
     )
 }
@@ -556,7 +556,7 @@ where
 {
     let kernels = kernels(dictionaries, Off, kit.clone());
     let stops = stops::observed(
-        builder::prefix(Off, tree),
+        factory::prefix(Off, tree),
         kernels.selected_functions().clone(),
         kit.clone(),
     );
@@ -598,7 +598,7 @@ impl<
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
+        factory::execute(state)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

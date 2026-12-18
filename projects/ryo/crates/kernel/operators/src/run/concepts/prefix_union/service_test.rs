@@ -57,7 +57,7 @@ where
 
 #[test]
 fn prescreen_union_settles_empty_and_propagates_fallback() {
-    let tree = crate::builder::empty_tree();
+    let tree = crate::run_factory::empty_tree();
     let pass = crate::run::concepts::prefix_match::factory::new(Off, tree.lookup().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
     let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
@@ -82,7 +82,7 @@ where
 {
     assert_eq!(service.observer(), &Recording(Snapshot::default()));
     let program = alternatives();
-    let tree = crate::builder::empty_tree();
+    let tree = crate::run_factory::empty_tree();
     let input = PrefixPassInput {
         tree: tree.as_ref(),
         source: OpenFileBytes::from([].as_slice()),
@@ -168,7 +168,7 @@ fn check_materialization(
     input: &PrefixPassInput<'_>,
 ) {
     let mut work = crate::test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
@@ -219,7 +219,7 @@ fn check_materialization(
 #[test]
 fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
     let mut work = crate::test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
@@ -328,7 +328,7 @@ fn hits_own_text_uses_the_active_file_dictionary_for_the_union_cell() {
         kind: CellKind::Symbol,
     }]);
     let mut work = crate::test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
@@ -461,7 +461,7 @@ fn alternatives() -> SyntaxPrefixProgram {
 #[test]
 fn overlapping_all_kind_branches_emit_one_row_per_distinct_position() {
     let mut work = crate::test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),

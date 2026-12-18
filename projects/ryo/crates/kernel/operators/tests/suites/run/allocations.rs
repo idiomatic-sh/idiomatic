@@ -1,7 +1,7 @@
 //! Original bounded workloads and controls measured on the actual prepared worker.
-use crate::builder::{Context, Inputs, Work};
+use crate::run_factory::{Context, Inputs, Work};
 use crate::tables::{Store, TestTable};
-use crate::{builder, graph_allocations, row_allocations};
+use crate::{graph_allocations, row_allocations, run_factory};
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ops::prepare::interface::PrepareServicePort as _;
@@ -171,8 +171,8 @@ fn groups_hold_no_cell() {
                 CountedRows::Every
             },
         });
-        let mut work = builder::restore(
-            builder::empty_tree(),
+        let mut work = run_factory::restore(
+            run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &call,
             [PlanInput::Relation(0.into())],
@@ -246,8 +246,8 @@ fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
         captures: vec![row_allocations::name("a"), row_allocations::name("b")],
         separator: CaptureSeparator::Written("/".to_owned().into()),
     });
-    let mut work = builder::using_dictionary(
-        builder::empty_tree(),
+    let mut work = run_factory::using_dictionary(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&op, &[PlanInput::Relation(0.into())])],
         &[schema],
@@ -258,7 +258,7 @@ fn capturing_two_groups_does_not_copy_the_resident_vocabulary() {
     .unwrap();
     let _session = Profiler::builder().testing().build();
     let before = HeapStats::get();
-    let result = builder::execute(&mut work).unwrap();
+    let result = run_factory::execute(&mut work).unwrap();
     let after = HeapStats::get();
     let allocated = after.total_bytes - before.total_bytes;
     let NodeTable::Materialized(table) = result else {
@@ -344,13 +344,13 @@ fn build_declared_work<'plan>(
         dictionary,
         bytes: b"fixture text".to_vec(),
     };
-    let kernels = builder::kernels(crate::kernel_fixture::symbols(Off), Off);
+    let kernels = run_factory::kernels(crate::kernel_fixture::symbols(Off), Off);
     let selection = kernels.selected_functions().clone();
-    let plan = builder::planner(
+    let plan = run_factory::planner(
         kernels.clone(),
         crate::kernel_fixture::symbols(Off),
-        builder::relation_catalog(Off),
-        builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        run_factory::relation_catalog(Off),
+        run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(
@@ -359,18 +359,18 @@ fn build_declared_work<'plan>(
         FileResourcesServicePort::symbols(&mut context),
     )
     .expect("declared allocation graph prepares cleanly");
-    let tree = builder::empty_tree();
+    let tree = run_factory::empty_tree();
     Work {
         worker: ryo_operators::run::factory::new(
             ryo_operators::run_driver::factory::new(
                 kernels,
                 ryo_operators::stops::factory::new(
                     ryo_operators::stops::concepts::decision::factory::new(
-                        builder::evaluation(selection, &Off),
+                        run_factory::evaluation(selection, &Off),
                         ryo_operators::stops::concepts::sets::factory::new(Off),
                         Off,
                     ),
-                    builder::prefix(Off, &tree),
+                    run_factory::prefix(Off, &tree),
                     &Off,
                 ),
                 ryo_operators::run::concepts::node_publication::factory::new(
@@ -419,7 +419,7 @@ fn measure_declared_run(
 ) -> ScaleMetrics {
     let _profiler = Profiler::builder().testing().build();
     let cold_before = HeapStats::get();
-    let cold_rows = match builder::execute(work).expect("cold operator execution succeeds") {
+    let cold_rows = match run_factory::execute(work).expect("cold operator execution succeeds") {
         NodeTable::Materialized(table) => usize::from(table.reader().rows()),
         NodeTable::Empty => 0_usize,
         NodeTable::Absent => panic!("emitted node did not execute"),
@@ -436,7 +436,8 @@ fn measure_declared_run(
     // Warm round 1 primes Store's free-list pool; warm round 2 must retain zero additional heap bytes.
     for round in 0_u8..2_u8 {
         let warm_before = HeapStats::get();
-        let warm_rows = match builder::execute(work).expect("warm operator execution succeeds") {
+        let warm_rows = match run_factory::execute(work).expect("warm operator execution succeeds")
+        {
             NodeTable::Materialized(table) => usize::from(table.reader().rows()),
             NodeTable::Empty => 0_usize,
             NodeTable::Absent => panic!("emitted node did not execute on warm round"),

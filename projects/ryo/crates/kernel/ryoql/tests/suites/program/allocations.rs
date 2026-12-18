@@ -1,5 +1,5 @@
 //! Exercise program on a checked query fixture.
-use crate::support::syntax::builder;
+use crate::support::syntax::factory;
 use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
@@ -14,7 +14,7 @@ fn allocation_budget() {
         return;
     }
     let service = ryo_ryoql::program::factory::new(Off);
-    let mut program = builder::reader(Off).read(ROOT.into()).expect("root");
+    let mut program = factory::reader(Off).read(ROOT.into()).expect("root");
     program.emit.step.1 = StepIdentified::Unassigned;
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();

@@ -19,7 +19,7 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 fn selected(call: OperatorCall, expected_rows: &[u64]) -> Result<(bool, usize), OperatorFault> {
     let recorder = Recorder::default();
     let mut work = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(call, vec![test_streams::relation()])],
         &["alpha", "beta"],
@@ -104,7 +104,7 @@ fn domain_equality_join_service_test_succeeds() -> Result<(), OperatorFault> {
     let view = test_streams::project(&["2", "5"]);
     let joined = test_streams::join("0", "2", &[("origin", "l", "0"), ("value", "r", "5")]);
     let mut work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&view, &[PlanInput::Relation(1.into())]),
@@ -121,7 +121,7 @@ fn domain_equality_join_service_test_succeeds() -> Result<(), OperatorFault> {
         &test_streams::output(&mut work, 1)?,
     );
     let mut unprojected = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &test_streams::join("1", "3", &[("ref", "r", "0")]),
         [test_streams::relation(), PlanInput::Relation(1.into())],
@@ -137,7 +137,7 @@ fn domain_equality_join_service_test_succeeds() -> Result<(), OperatorFault> {
     );
     let recorder = Recorder::default();
     let mut unseeded = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &test_streams::join("0", "1", &[("origin", "l", "0"), ("right", "r", "0")]),
         [test_streams::relation(), PlanInput::Relation(1.into())],
@@ -208,7 +208,7 @@ fn numeric_selection(
     let width = values.first().expect("original number table").len();
     let shape = crate::test_dispatch::numeric_shape(width);
     let mut worker = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &OperatorCall::Select(select),
         [PlanInput::Hosted(0.into())],
@@ -304,7 +304,7 @@ fn text_selections() -> Result<(), OperatorFault> {
         });
         let table = TestTable::from_rows(&shape, &rows.each_ref().map(<[_; 2]>::as_slice));
         let mut worker = test_worker::using_dictionary(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &[(
                 &test_streams::select(expression),

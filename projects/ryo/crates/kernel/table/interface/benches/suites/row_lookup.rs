@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::hint;
 
 // All four replays and the contract tests share this Django index decoder.
-include!("../../tests/support/row_lookup/builder.rs");
+include!("../../tests/support/row_lookup/factory.rs");
 
 /// Dense, one-cell key equal to the source row ordinal.
 fn ordinal_key(row: u32) -> IndexKey {

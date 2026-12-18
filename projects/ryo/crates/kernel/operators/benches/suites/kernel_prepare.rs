@@ -1,5 +1,5 @@
 //! Check selected kernel recipes and the planner stages that consume them.
-use crate::builder;
+use crate::run_factory;
 use divan::Bencher;
 use ops::compare::types::{Comparator, Scalar};
 use ops::operator_catalog::collections::operators::select::types::Candidates as CandidatePlan;
@@ -152,13 +152,13 @@ pub(crate) fn observed_plan(
 ) {
     let (kit, words) = fixtures::bind_words(kit);
     let dictionary = words.layer(&FrozenDictionary::default());
-    let kernels = builder::configured_kernels(
+    let kernels = run_factory::configured_kernels(
         Stage(operator_bindings::factory::new(kit.clone()), kit.clone()),
         ops::compare::concepts::binding::factory::new(Off, words.clone()),
         Off,
         ops::kernels::concepts::selection_access::factory::new(Off),
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
-        builder::execution(Off, words.clone()),
+        run_factory::execution(Off, words.clone()),
     );
     let planner = ops::prepare::factory::new(
         Stage(
@@ -168,7 +168,7 @@ pub(crate) fn observed_plan(
                     ops::prepare::concepts::demands::factory::new(words.clone(), Off),
                     kit.clone(),
                 ),
-                builder::relation_catalog(Off),
+                run_factory::relation_catalog(Off),
                 Off,
             ),
             kit.clone(),
@@ -178,7 +178,7 @@ pub(crate) fn observed_plan(
             kit.clone(),
         ),
         Stage(ops::prepare::concepts::subgraph::factory::new(Off), kit),
-        builder::prefix_compiler(words, Off),
+        run_factory::prefix_compiler(words, Off),
         Off,
     );
     (
@@ -703,7 +703,7 @@ pub(super) fn observed_compiler(
     let joins = PairTrial {
         counts,
         joins: prefix_joins::factory::new(kit.clone(), patterns.clone(), semijoins.clone()),
-        isolated: builder::prefix_compiler(words.clone(), Off),
+        isolated: run_factory::prefix_compiler(words.clone(), Off),
     };
     let expand = Observed {
         inner: prefix_expand::factory::new(

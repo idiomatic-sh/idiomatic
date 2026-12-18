@@ -1,5 +1,5 @@
 //! Exercise checking on a checked query fixture.
-use crate::support::syntax::builder;
+use crate::support::syntax::factory;
 use instrumentation::Off;
 use ryo_ryoql::check::types::QueryRequest;
 use ryo_ryoql::checking::interface::CheckingServicePort as _;
@@ -19,7 +19,7 @@ fn public_contract() {
         hosted: vec![],
         observations: vec![],
     };
-    let program = builder::reader(Off).read(ROOT.into()).expect("root");
+    let program = factory::reader(Off).read(ROOT.into()).expect("root");
     let answer = {
         service
             .fragments_checked(

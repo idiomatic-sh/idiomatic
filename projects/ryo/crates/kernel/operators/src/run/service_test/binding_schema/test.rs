@@ -53,7 +53,7 @@ fn lazy_bad_patterns() {
                 .collect::<Vec<_>>(),
         );
         let mut work = test_worker::restore(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &call,
             [test_streams::relation()],
@@ -158,11 +158,11 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
         );
         builder.emit(&mut logical, 7.into(), id, 0.into());
         let mut words = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
-        let plan = crate::builder::planner(
+        let plan = crate::run_factory::planner(
             test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
             crate::kernel_fixture::symbols(Off),
-            crate::builder::relation_catalog(Off),
-            crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+            crate::run_factory::relation_catalog(Off),
+            crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
             Off,
         )
         .prepare(&logical, &[], &mut words)
@@ -172,7 +172,7 @@ fn first_invalid_operand_owns_the_emitted_diagnostic() {
             .first()
             .map(|record| record.fault.clone());
         let mut work = test_worker::restore(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &call,
             source,

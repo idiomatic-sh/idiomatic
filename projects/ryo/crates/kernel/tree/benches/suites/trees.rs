@@ -1,6 +1,6 @@
 //! Time delivery of a fresh file and validate it against the captured parser stream.
-use crate::builder;
-use crate::builder::{Event, Trace};
+use crate::factory;
+use crate::factory::{Event, Trace};
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
@@ -46,15 +46,15 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for EmptyReplay {
         Self::Prepared: 'a,
     {
         let (mut file, width, events) = actual;
-        builder::check(
+        factory::check(
             checks,
             "empty-file",
             file.kind_codes().is_empty() && file.has_embedded_segments() == Presence::Absent,
         );
         let sink = file.structured_writer(width.into(), &[KindSet::default()]);
-        builder::emit(sink, events);
+        factory::emit(sink, events);
         let tree = sink.finished();
-        builder::check(
+        factory::check(
             checks,
             "restored-kinds",
             tree.kind_codes()
@@ -63,7 +63,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for EmptyReplay {
                 .map(u16::from)
                 .eq(expected.0.iter().copied()),
         );
-        builder::check(
+        factory::check(
             checks,
             "embedded-state",
             (tree.has_embedded_segments() == Presence::Present) == expected.1,

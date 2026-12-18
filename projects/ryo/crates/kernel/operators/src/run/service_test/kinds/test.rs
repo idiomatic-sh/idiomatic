@@ -126,7 +126,7 @@ fn prepared(
         columns: &[],
     };
     test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &select,
         [PlanInput::Tree(input)],
@@ -358,14 +358,14 @@ fn kind_name_checks_observe_only_supported_native_columns() {
         let mut work = prepared(compared(field, test, "word"), &["id"]);
         file(&mut work, &["", "file", "other"], &[2]);
         recognized.push(matches!(
-            crate::file_loans::stop_file(
+            crate::file_loans::new(
                 &crate::stops::factory::new(
                     crate::stops::concepts::decision::factory::new(
-                        crate::builder::native_evaluation(&Off),
+                        crate::run_factory::native_evaluation(&Off),
                         crate::stops::concepts::sets::factory::new(Off),
                         Off
                     ),
-                    crate::builder::prefix(Off, &work.input.tree),
+                    crate::run_factory::prefix(Off, &work.input.tree),
                     &Off
                 ),
                 work.worker.frame_owner().lend(),

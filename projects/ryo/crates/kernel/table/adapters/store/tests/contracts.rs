@@ -2,7 +2,7 @@
 #![cfg(test)]
 
 use ryo_store as subject;
-#[path = "support/store/builder.rs"]
+#[path = "support/store/factory.rs"]
 mod graph;
 
 #[path = "suites/contracts.rs"]

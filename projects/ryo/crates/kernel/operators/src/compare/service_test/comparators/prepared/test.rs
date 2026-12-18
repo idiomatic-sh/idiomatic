@@ -70,7 +70,7 @@ fn replacement_owns_the_compiled_pattern_before_workers_start() {
         output: "out".to_owned().into(),
     });
     let mut work = test_worker::using_dictionary(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
@@ -171,7 +171,7 @@ fn regex_and_glob_bindings_repeat_across_files_and_remain_separate() {
             count: CountMark::Unmarked,
         });
         test_worker::using_dictionary(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &[(&call, &[PlanInput::Relation(0.into())])],
             &[shape],
@@ -219,7 +219,7 @@ fn separate_requests_have_separate_patterns_and_verdict_storage() {
 
 #[test]
 fn text_glob_polarity_and_regex_family_keep_their_own_meanings() {
-    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
+    let compare = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     let star = compare
         .bind(Function::GlobAny, b"*".as_slice().into())
         .unwrap();
@@ -259,7 +259,7 @@ fn text_glob_polarity_and_regex_family_keep_their_own_meanings() {
         count: CountMark::Unmarked,
     });
     let mut work = test_worker::using_dictionary(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&negative, &[PlanInput::Relation(0.into())])],
         &[text],
@@ -377,7 +377,7 @@ fn axis_reads_the_domain_filtered_by_its_prepared_regex() {
         exists: ExistsMark::Unmarked,
     });
     let mut work = test_worker::using_dictionary(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&filter, &[PlanInput::Relation(2.into())]),

@@ -157,7 +157,7 @@ fn antijoin(shape: Shape) -> (PreparedProgram, PlanNodeId, AntijoinArguments) {
         columns: &[],
     });
     let work = crate::test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &OperatorCall::Antijoin(args.clone()),
         [source, PlanInput::Relation(1.into())],

@@ -1,6 +1,6 @@
 //! Decode named and positional rows in the requested column order.
 
-use crate::builder;
+use crate::factory;
 use crate::fixtures::PackInput;
 use crate::suites::expansion as packs;
 use ryo_operators::operator_catalog::types::OperatorCall;
@@ -52,6 +52,6 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for Constant
                 found.push(format!("CONSTANT-ROW\tcolumns={columns}\tcells={cells}"));
             }
         }
-        builder::matches_rows(checks, "ordered-cells", expected, &found);
+        factory::matches_rows(checks, "ordered-cells", expected, &found);
     }
 }

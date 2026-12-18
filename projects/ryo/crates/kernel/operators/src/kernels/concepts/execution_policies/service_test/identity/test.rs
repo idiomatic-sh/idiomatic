@@ -1,6 +1,5 @@
 //! A second worker must never pick up the first worker's policies.
 use super::super::availability;
-use crate::builder;
 use crate::kernels::concepts::execution_policies::factory;
 use crate::kernels::concepts::execution_policies::interface::DispatchPolicies;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
@@ -15,6 +14,7 @@ use crate::run::service_test as worker_tests;
 use crate::run::service_test::Calls;
 use crate::run::service_test::ScanRecorder;
 use crate::run::types::{FileBuffers, NodeTable, Publication};
+use crate::run_factory;
 use crate::test_tables::Store;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -25,14 +25,14 @@ fn independent_policy_sets_keep_their_own_installations_and_probes() {
     let first = Recorder::default();
     let second = Recorder::default();
     let tables = native_tables::factory::new(Off, writers::factory::new(Off));
-    let first_scans = builder::execution(
+    let first_scans = run_factory::execution(
         ScanRecorder {
             scope: "first",
             events: first.clone(),
         },
         crate::kernel_fixture::symbols(Off),
     );
-    let second_scans = builder::execution(
+    let second_scans = run_factory::execution(
         ScanRecorder {
             scope: "second",
             events: second.clone(),
@@ -41,7 +41,7 @@ fn independent_policy_sets_keep_their_own_installations_and_probes() {
     );
     let left = factory::new(
         Off,
-        builder::evaluator(first.clone()),
+        run_factory::evaluator(first.clone()),
         inputs::factory::new(Off, tables.clone(), writers::factory::new(Off)),
         native_keyed::factory::new(Off, tables.clone()),
         DispatchPolicies {
@@ -61,7 +61,7 @@ fn independent_policy_sets_keep_their_own_installations_and_probes() {
     );
     let right = factory::new(
         Off,
-        builder::evaluator(second.clone()),
+        run_factory::evaluator(second.clone()),
         inputs::factory::new(Off, tables.clone(), writers::factory::new(Off)),
         native_keyed::factory::new(Off, tables),
         DispatchPolicies {

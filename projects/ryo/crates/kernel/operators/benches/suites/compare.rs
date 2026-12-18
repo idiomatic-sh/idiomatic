@@ -1,9 +1,9 @@
 //! Price literal binding, alternative globs, and evaluation of a prebound predicate.
-use crate::builder::{Context, Work};
 use crate::fixtures::Services;
 use crate::projection::ProjectionKit;
+use crate::run_factory::{Context, Work};
 use crate::tables::{Store, TestCursor, TestTable};
-use crate::{builder, fixtures};
+use crate::{fixtures, run_factory};
 use divan::Bencher;
 use glob_matching::interface::GlobMatchingServicePort as _;
 use glob_pattern::interface::GlobPatternServicePort;
@@ -60,7 +60,7 @@ pub(crate) fn compare_new(bencher: Bencher<'_, '_>, size: u32) {
                         hint::black_box(Off),
                         scalar_selection::factory::new(Off),
                     ),
-                    builder::globs(&Off),
+                    run_factory::globs(&Off),
                     hint::black_box(Off),
                 ),
                 hint::black_box(Off),
@@ -71,7 +71,7 @@ pub(crate) fn compare_new(bencher: Bencher<'_, '_>, size: u32) {
 /// Compile the authored regular expression.
 pub(crate) fn compare_bind(bencher: Bencher<'_, '_>, size: u32) {
     let service = op::compare::factory::new(
-        builder::evaluation(scalar_selection::factory::new(Off), &Off),
+        run_factory::evaluation(scalar_selection::factory::new(Off), &Off),
         Off,
     );
     bencher.bench_local(|| {
@@ -89,7 +89,7 @@ pub(crate) fn compare_bind(bencher: Bencher<'_, '_>, size: u32) {
 /// Bind two alternative file patterns.
 pub(crate) fn compare_bind_globs(bencher: Bencher<'_, '_>, size: u32) {
     let service = op::compare::factory::new(
-        builder::evaluation(scalar_selection::factory::new(Off), &Off),
+        run_factory::evaluation(scalar_selection::factory::new(Off), &Off),
         Off,
     );
     let patterns = [
@@ -108,7 +108,7 @@ pub(crate) fn compare_bind_globs(bencher: Bencher<'_, '_>, size: u32) {
 /// Evaluate alternating paths against prebound patterns.
 pub(crate) fn compare_holds(bencher: Bencher<'_, '_>, size: u32) {
     let service = op::compare::factory::new(
-        builder::evaluation(scalar_selection::factory::new(Off), &Off),
+        run_factory::evaluation(scalar_selection::factory::new(Off), &Off),
         Off,
     );
     let patterns = [
@@ -480,7 +480,7 @@ impl<
     fn run((state, observer): &mut Self::Prepared) -> Self::Output<'_> {
         observer.begin_run();
         (
-            builder::execute(state).map(|table| (table, &state.context.dictionary)),
+            run_factory::execute(state).map(|table| (table, &state.context.dictionary)),
             observer,
         )
     }
@@ -570,7 +570,7 @@ macro_rules! scalar_case {
     ($suite:ident,TextReplay,$case:ident,$manifest:expr) => {
         $suite.run_with::<TextReplay<$case>, _>($manifest, |kit| {
             crate::fixtures::bind_scan(
-                crate::builder::empty_tree(),
+                crate::run_factory::empty_tree(),
                 crate::fixtures::bind_words(kit),
                 crate::fixtures::services,
             )
@@ -594,14 +594,14 @@ macro_rules! scalar_cases {
                 let observer = kit.at_batch_point(
                     "ryo_operators::compare::concepts::scalar_evaluation::service::matched",
                 );
-                (op::compare::factory::new(builder::evaluation(scalar_selection::factory::new(observer.clone()), &observer), observer), words)
+                (op::compare::factory::new(run_factory::evaluation(scalar_selection::factory::new(observer.clone()), &observer), observer), words)
             })?;
             suite.run_with::<EvaluationReplay,_>(&Capture::manifest(&root.join("affix")), |kit| {
                 let (kit, words) = fixtures::bind_words(kit);
                 let observer = kit.at_batch_point(
                     "ryo_operators::compare::concepts::evaluation_binding::service::evaluation",
                 );
-                (op::compare::factory::new(builder::evaluation(scalar_selection::factory::new(observer.clone()), &observer), observer), words)
+                (op::compare::factory::new(run_factory::evaluation(scalar_selection::factory::new(observer.clone()), &observer), observer), words)
             })?;
             suite.run_with::<PredicateReplay<PrefixItem>, _>(Capture::manifest(&root.join("starts_with")), |kit| predicate::<PrefixItem>(&kit))?;
             suite.run_with::<PredicateReplay<InterpretedGlob>, _>(Capture::manifest(&root.join("glob_any")), |kit| predicate::<InterpretedGlob>(&kit))?;

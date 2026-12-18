@@ -566,7 +566,7 @@ fn main() {
 }
 
 mod performance;
-#[path = "../../tests/support/provider/builder.rs"]
+#[path = "../../tests/support/provider/factory.rs"]
 mod wiring;
 
 /// Validate the production project result before timing repeated reads on the same worker.

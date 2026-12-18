@@ -1,6 +1,6 @@
 //! Shared `LanguagePort`, `MissingContribution`, and `CrossFileService` doubles.
 use crate::fake_store::Store;
-use crate::scan_builder::DemoHost;
+use crate::scan_factory::DemoHost;
 use crate::walk_fixture::DemoFileProject;
 use ryo_engine::cross_file::concepts::evaluate::interface::EvaluateServicePort;
 use ryo_engine::cross_file::concepts::evaluate::types::EvaluationServices;

@@ -1,5 +1,5 @@
 //! Captured connection adapter for language interface replays.
-use crate::connection_builder::{self, Choice};
+use crate::connection_factory::{self, Choice};
 use crate::language_capture;
 use crate::language_capture::FixtureEvent;
 use crate::numbered_fake::BatchWalkFactory;
@@ -146,8 +146,8 @@ ryo_language::fills! {
     ConnTokenLinkFill<I> => TokenLink, file<'f>(ConnFileState) |file, _words, rows| {
         for &(src, dst) in &file.links {
             rows.write(TokenLinkRow {
-                source: connection_builder::cells().node_id(file.file, Position::from(src)),
-                target: connection_builder::cells().node_id(file.file, Position::from(dst)),
+                source: connection_factory::cells().node_id(file.file, Position::from(src)),
+                target: connection_factory::cells().node_id(file.file, Position::from(dst)),
                 link_kind: Symbol::from(1_u32),
                 file: file.file,
                 span: ryo_table::table::types::ByteSpan {
@@ -158,12 +158,12 @@ ryo_language::fills! {
         }
     }
     key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, rows| {
-        let wanted = u32::from(connection_builder::cells().node_position(NodeId::from(u64::from(key))));
+        let wanted = u32::from(connection_factory::cells().node_position(NodeId::from(u64::from(key))));
         for &(src, dst) in &file.links {
             if src == wanted {
                 rows.write(TokenLinkRow {
-                    source: connection_builder::cells().node_id(file.file, Position::from(src)),
-                    target: connection_builder::cells().node_id(file.file, Position::from(dst)),
+                    source: connection_factory::cells().node_id(file.file, Position::from(src)),
+                    target: connection_factory::cells().node_id(file.file, Position::from(dst)),
                     link_kind: Symbol::from(1_u32),
                     file: file.file,
                     span: ryo_table::table::types::ByteSpan {
@@ -626,7 +626,7 @@ where
         || token_words::factory::new(crate::author_fixture::table(), Off),
         kit,
         trees,
-        connection_builder::cells(),
+        connection_factory::cells(),
     )
     .map_err(|error| ReplayError::new(error.to_string()))
 }

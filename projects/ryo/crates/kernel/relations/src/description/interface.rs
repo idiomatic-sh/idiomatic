@@ -27,7 +27,7 @@ pub trait DescriptionServicePort {
     ///     description::interface::DescriptionServicePort as _,
     /// };
     ///
-    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
     /// let description = composition::catalog(instrumentation::Off).description();
     /// assert_eq!(description.needs_notes(Relation::SourceDependency), RelationNotes::Needed);
     /// assert_eq!(description.needs_notes(Relation::Function), RelationNotes::Unneeded);

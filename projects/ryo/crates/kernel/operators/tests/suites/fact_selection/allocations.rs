@@ -30,7 +30,7 @@ fn measure_warm_demands<F>(selection: &F, rows: usize)
 where
     F: FactSelectionServicePort,
 {
-    let mut work = producer::projection(Off, rows, false);
+    let mut work = producer::new(Off, rows, false);
     let mut frame = frame_owner::factory::new(
         Store::<false>::default(),
         Off,

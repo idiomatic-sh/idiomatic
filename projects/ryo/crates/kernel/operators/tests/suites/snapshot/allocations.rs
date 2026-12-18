@@ -15,8 +15,8 @@ fn repeated_round_trips_retain_no_storage() {
         return;
     }
     let _profiler = Profiler::builder().testing().build();
-    let tree = crate::builder::empty_tree();
-    let codec = crate::builder::worker(Off, tree.lookup().clone()).snapshots();
+    let tree = crate::run_factory::empty_tree();
+    let codec = crate::run_factory::worker(Off, tree.lookup().clone()).snapshots();
     let (_, _, plan, _) = crate::syntax::kind_filter();
     let round_trip = || {
         let saved = codec.snapshot_prepared(hint::black_box(&plan));

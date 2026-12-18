@@ -1,7 +1,7 @@
 //! Retain and query independent worker histories on the Django spellings.
 use super::intern;
-use super::intern::builder;
-use super::intern::builder::Call;
+use super::intern::factory;
+use super::intern::factory::Call;
 use divan::Bencher;
 use instrumentation::Off;
 use ryo_replay::{Counterexample, OracleChecks, RecordingKit};
@@ -59,8 +59,8 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for HistoryReplay {
         capture: &Capture,
         kit: D,
     ) -> Result<Preparation<Input<D>, Self::Expected>, ReplayError> {
-        let symbols = builder::symbols(Off);
-        let captured = builder::restore(capture)?;
+        let symbols = factory::symbols(Off);
+        let captured = factory::restore(capture)?;
         let source = symbols.freeze(captured.words);
         let initial = captured.initial;
         let mut next = initial;
@@ -140,7 +140,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for HistoryReplay {
     where
         Self::Prepared: 'a,
     {
-        let symbols = builder::symbols(Off);
+        let symbols = factory::symbols(Off);
         let answered = actual.answers.len() == expected.answers.len()
             && actual.calls.len() == expected.answers.len();
         let membership = actual
@@ -247,7 +247,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for HistoryReplay {
 /// Freeze and retain a view after each new spelling while a worker keeps writing.
 /// Distinct spellings from the captured Django calls force every iteration to actually append.
 pub(crate) fn retained_shares(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = builder::symbols(Off);
+    let symbols = factory::symbols(Off);
     let input = distinct_growth_words(count);
     let needed = input.len();
     bench
@@ -286,7 +286,7 @@ fn distinct_growth_words(count: u32) -> Vec<Box<[u8]>> {
 pub(crate) fn shared_seed_workers(bench: Bencher<'_, '_>, count: u32) {
     const WORKERS: usize = 16;
     const EDITS: usize = 8;
-    let symbols = builder::symbols(Off);
+    let symbols = factory::symbols(Off);
     let words = distinct_growth_words(count + 127);
     let (seed_input, edits) = words.split_at(usize::try_from(count - 1).unwrap_or_default());
     bench
@@ -311,7 +311,7 @@ pub(crate) fn shared_seed_workers(bench: Bencher<'_, '_>, count: u32) {
 
 /// Start each generation as a fresh worker over its predecessor's frozen dictionary.
 pub(crate) fn single_child_layers(bench: Bencher<'_, '_>, count: u32) {
-    let symbols = builder::symbols(Off);
+    let symbols = factory::symbols(Off);
     let words = distinct_growth_words(count + 256);
     let (initial, additions) = words.split_at(256);
     let root = symbols.freeze(intern::populated(initial));
@@ -402,11 +402,11 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for PublishReplay {
         capture: &Capture,
         kit: D,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let symbols = builder::symbols(Off);
+        let symbols = factory::symbols(Off);
         if capture.operation_count(<Self as ReplayCase<RecordingKit, D>>::OPERATION)? != 1 {
             return Err(ReplayError::new("expected one history publication"));
         }
-        let captured = builder::restore(capture)?;
+        let captured = factory::restore(capture)?;
         let mut words = symbols.layer(&symbols.freeze(captured.words));
         let mut next = captured.initial;
         let mut inserted = Vec::new();
@@ -450,7 +450,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for PublishReplay {
     where
         Self::Prepared: 'a,
     {
-        let symbols = builder::symbols(Off);
+        let symbols = factory::symbols(Off);
         let found = |view: &FrozenDictionary, call: &Call| {
             symbols.find(view, call.spelling.as_ref().into()) == TextLookup::Found(call.expected)
         };

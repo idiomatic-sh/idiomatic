@@ -2,7 +2,7 @@
 #![cfg(test)]
 use ryo_table as subject;
 // Executable table contracts.
-#[path = "support/row_lookup/builder.rs"]
+#[path = "support/row_lookup/factory.rs"]
 mod capture;
 #[path = "suites/contracts.rs"]
 mod suites;

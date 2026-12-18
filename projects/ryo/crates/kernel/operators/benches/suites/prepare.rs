@@ -47,14 +47,14 @@ use std::marker::PhantomData;
 /// cover a different construction cost.
 pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = crate::kernel_fixture::symbols(Off);
-    let kernels = crate::builder::kernels(dictionaries.clone(), Off);
+    let kernels = crate::run_factory::kernels(dictionaries.clone(), Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            crate::builder::planner(
+            crate::run_factory::planner(
                 hint::black_box(kernels.clone()),
                 dictionaries.clone(),
-                crate::builder::relation_catalog(Off),
-                crate::builder::prefix_compiler(dictionaries.clone(), Off),
+                crate::run_factory::relation_catalog(Off),
+                crate::run_factory::prefix_compiler(dictionaries.clone(), Off),
                 Off,
             )
         });
@@ -64,7 +64,7 @@ pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
 pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = crate::kernel_fixture::symbols(Off);
     let compare = ryo_operators::compare::factory::new(
-        crate::builder::evaluation(scalar_selection::factory::new(Off), &Off),
+        crate::run_factory::evaluation(scalar_selection::factory::new(Off), &Off),
         Off,
     );
     let planner = ops::operator_catalog::concepts::select_execution::factory::new(Off);
@@ -88,14 +88,14 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
                     },
                     uniqueness.clone(),
                 ),
-                crate::builder::execution(Off, dictionaries.clone()),
+                crate::run_factory::execution(Off, dictionaries.clone()),
             )
         });
     });
 }
 /// Install a preparation replacement for projection.
 pub(crate) fn kernels_with(bencher: Bencher<'_, '_>, size: u32) {
-    let kernels = crate::builder::kernels(crate::kernel_fixture::symbols(Off), Off);
+    let kernels = crate::run_factory::kernels(crate::kernel_fixture::symbols(Off), Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
             ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
@@ -109,7 +109,7 @@ pub(crate) fn kernels_with(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Install union preparation after an existing replacement.
 pub(crate) fn swapped_with(bencher: Bencher<'_, '_>, size: u32) {
-    let kernels = crate::builder::kernels(crate::kernel_fixture::symbols(Off), Off);
+    let kernels = crate::run_factory::kernels(crate::kernel_fixture::symbols(Off), Off);
     let swapped = ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
         kernels.clone(),
         OperatorName::Project,
@@ -130,12 +130,12 @@ pub(crate) fn swapped_with(bencher: Bencher<'_, '_>, size: u32) {
 /// Prepare one graph containing the specified number of projection nodes.
 pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = crate::kernel_fixture::symbols(Off);
-    let kernels = crate::builder::kernels(dictionaries.clone(), Off);
-    let service = crate::builder::planner(
+    let kernels = crate::run_factory::kernels(dictionaries.clone(), Off);
+    let service = crate::run_factory::planner(
         kernels,
         dictionaries.clone(),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(dictionaries.clone(), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(dictionaries.clone(), Off),
         Off,
     );
     let call = OperatorCall::Project(ProjectArguments {
@@ -167,12 +167,12 @@ pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
 /// Bind a single prepared projection repeatedly.
 pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = crate::kernel_fixture::symbols(Off);
-    let kernels = crate::builder::kernels(dictionaries.clone(), Off);
-    let service = crate::builder::planner(
+    let kernels = crate::run_factory::kernels(dictionaries.clone(), Off);
+    let service = crate::run_factory::planner(
         kernels.clone(),
         dictionaries.clone(),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(dictionaries.clone(), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(dictionaries.clone(), Off),
         Off,
     );
     let schema = crate::test_operations::schema();
@@ -224,13 +224,13 @@ pub(crate) fn planner(
     Dictionary,
 ) {
     let dictionary = dictionaries.layer(&FrozenDictionary::default());
-    let kernels = crate::builder::kernels(dictionaries.clone(), kit.clone());
+    let kernels = crate::run_factory::kernels(dictionaries.clone(), kit.clone());
     (
-        crate::builder::planner(
+        crate::run_factory::planner(
             kernels,
             dictionaries.clone(),
             catalog,
-            crate::builder::prefix_compiler(dictionaries, kit.clone()),
+            crate::run_factory::prefix_compiler(dictionaries, kit.clone()),
             kit.clone(),
         ),
         ryo_operators::prepare::concepts::logical_program::factory::new(kit),
@@ -624,7 +624,7 @@ impl<
             tables.clone(),
             kit.clone(),
         )?;
-        crate::builder::execute(&mut work)
+        crate::run_factory::execute(&mut work)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -752,7 +752,7 @@ impl<
         let file_tree = slot.take().ok_or(OperatorFault::NotRun)?;
         let mut work = graph.bind(file_tree, dictionaries.clone(), kit.clone(), T::nodes())?;
         let snapshot = snapshots.snapshot_prepared(&work.plan);
-        crate::builder::execute(&mut work).map(|table| (snapshot, table))
+        crate::run_factory::execute(&mut work).map(|table| (snapshot, table))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

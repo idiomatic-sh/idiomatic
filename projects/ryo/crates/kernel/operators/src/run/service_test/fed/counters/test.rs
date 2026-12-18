@@ -34,7 +34,7 @@ where
         (test_streams::equals("name", "zzz"), vec![node(0)]),
     ];
     let mut w = test_streams::with_definitions(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &calls,
         &physical,

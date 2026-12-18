@@ -78,7 +78,7 @@ fn active_evaluation_binds_globs_and_uses_the_installed_recorder() {
     );
     let worker = super::factory::new(
         Traced(&loans, &scalar),
-        crate::builder::globs(&ScanRecorder {
+        crate::run_factory::globs(&ScanRecorder {
             scope: "globs",
             events: compiler.clone(),
         }),
@@ -113,7 +113,7 @@ fn active_evaluation_binds_globs_and_uses_the_installed_recorder() {
                 },
                 Remap(Function::StartsWith, Function::StartsWith),
             ),
-            crate::builder::globs(&fresh),
+            crate::run_factory::globs(&fresh),
             ScanRecorder {
                 scope: "binding",
                 events: fresh.clone(),

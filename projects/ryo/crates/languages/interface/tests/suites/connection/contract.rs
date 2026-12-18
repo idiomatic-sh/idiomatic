@@ -1,5 +1,5 @@
 //! Instrumentation point coverage, multi-language linking, shared skips, and fixed-word stability (`tests.tsv:94`).
-use crate::connection_builder;
+use crate::connection_factory;
 use crate::project_fixture::{FIXTURE_MANIFEST, FixtureProject, ProjectMode, ProjectRowSink};
 use crate::recorder::PointLog;
 use crate::second_fixture::SecondWalk;
@@ -143,8 +143,8 @@ impl NumberedConsumer for OnFile {
 impl<F: FactSource> ConsumeServicePort for Bound<'_, OnFile, F> {
     fn consume(self, mut file: NumberedFile<'_>, _: &mut Symbols) {
         let mut store = store_table::open_worker(Off);
-        let fn_shape = store.prepare(&crate::catalog_shape(Relation::Function));
-        let comment_shape = store.prepare(&crate::catalog_shape(Relation::Comment));
+        let fn_shape = store.prepare(&crate::catalog::new(Relation::Function));
+        let comment_shape = store.prepare(&crate::catalog::new(Relation::Comment));
         let tag = walk_fixture::fixture_tag();
         let tag_shape = store.prepare(&walk_fixture::named_shape(tag));
         assert_eq!(file.words.len(), 3_usize, "token words populated");
@@ -287,7 +287,7 @@ fn language_enters_every_point() {
         walk: FixtureWalk::factory(kit.clone(),crate::fixture_symbols::new(kit.clone())),
         project: FixtureProject::primary(ProjectMode::Normal),
         dictionaries: crate::fixture_symbols::new(kit.clone()),
-        cells: connection_builder::cells(),
+        cells: connection_factory::cells(),
         catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
         register: &mut ryo_language::walk::concepts::registrar::factory::new(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off),kit.clone()),
@@ -327,10 +327,10 @@ fn multi_language_linking_and_shared_skips() {
         walk: FixtureWalk::factory(kit.clone(),crate::fixture_symbols::new(kit.clone())),
         project: FixtureProject::primary(ProjectMode::Normal),
         dictionaries: crate::fixture_symbols::new(kit.clone()),
-        cells: connection_builder::cells(),
+        cells: connection_factory::cells(),
         catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
-        route: connection_builder::Choice::First,
+        route: connection_factory::Choice::First,
         register: &mut ryo_language::walk::concepts::registrar::factory::new(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("alpha links");
@@ -339,10 +339,10 @@ fn multi_language_linking_and_shared_skips() {
         walk: SecondWalk::factory(kit.clone()),
         project: FixtureProject::secondary(ProjectMode::Normal),
         dictionaries: crate::fixture_symbols::new(kit.clone()),
-        cells: connection_builder::cells(),
+        cells: connection_factory::cells(),
         catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
-        route: connection_builder::Choice::Second,
+        route: connection_factory::Choice::Second,
         register: &mut ryo_language::walk::concepts::registrar::factory::new(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("beta links");
@@ -473,7 +473,7 @@ fn fixed_words_remain_stable_across_files_and_languages() {
         || token_words::factory::new(crate::author_fixture::table(), kit.clone()),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
-        connection_builder::cells(),
+        connection_factory::cells(),
     )
     .expect("first");
     let second = crate::numbering::new(
@@ -482,7 +482,7 @@ fn fixed_words_remain_stable_across_files_and_languages() {
         || token_words::factory::new(crate::author_fixture::table(), kit.clone()),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
-        connection_builder::cells(),
+        connection_factory::cells(),
     )
     .expect("second");
 

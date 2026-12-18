@@ -1,7 +1,7 @@
 //! Check the observable points reached by real public worker and binding calls.
 use crate::scalar_fixtures::SCALARS;
 use crate::tables::TestTable;
-use crate::{builder, operations};
+use crate::{operations, run_factory};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_operators as ops;
@@ -27,7 +27,7 @@ pub(crate) fn operations_observed() {
         let word = <&str>::from(catalog.word(kind));
         let kit = Recorder::default();
         let mut worker = operations::workload(kind, 4, kit.clone()).expect("fixture binds");
-        let result = builder::execute(&mut worker).expect("fixture executes");
+        let result = run_factory::execute(&mut worker).expect("fixture executes");
         assert!(!matches!(result, NodeTable::Absent), "{word}");
         let snapshot = kit.snapshot().expect("worker closed its spans");
         let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -78,7 +78,7 @@ pub(crate) fn operations_observed() {
 pub(crate) fn bindings_observed() {
     let kit = Recorder::default();
     let service = ryo_operators::compare::factory::new(
-        builder::evaluation(scalar_selection::factory::new(kit.clone()), &kit),
+        run_factory::evaluation(scalar_selection::factory::new(kit.clone()), &kit),
         kit.clone(),
     );
     let mut expected = BTreeSet::new();
@@ -232,8 +232,8 @@ pub(crate) fn empty_observed() {
         columns: vec!["node".to_owned().into()],
     });
     let kit = Recorder::default();
-    let mut worker = builder::restore_graph(
-        builder::empty_tree(),
+    let mut worker = run_factory::restore_graph(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&call, &[PlanInput::Relation(0.into())]),
@@ -245,7 +245,7 @@ pub(crate) fn empty_observed() {
     )
     .expect("both projections bind");
     assert!(matches!(
-        builder::at(&mut worker, 0.into()).unwrap(),
+        run_factory::at(&mut worker, 0.into()).unwrap(),
         NodeTable::Empty
     ));
     let first = kit.snapshot().expect("producer span closed");

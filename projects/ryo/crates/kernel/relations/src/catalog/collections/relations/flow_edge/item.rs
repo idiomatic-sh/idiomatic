@@ -27,7 +27,7 @@ macro_rules! flow_edge {
         ///     description::interface::DescriptionServicePort,
         /// };
         ///
-        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
         /// let catalog = composition::catalog(instrumentation::Off);
         /// let description = catalog.description();
         /// assert_eq!(description.promise_of(FlowEdge::RELATION), RelationPromise::Optional(OptionalCapability::FlowEdge));
@@ -39,7 +39,7 @@ macro_rules! flow_edge {
         ///     catalog::types::{Relation, RelationLookup},
         /// };
         ///
-        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
         /// let catalog = composition::catalog(instrumentation::Off);
         /// assert_eq!(catalog.relation_named("flow-edge".into()), RelationLookup::Found(Relation::FlowEdge));
         /// ```
@@ -52,7 +52,7 @@ macro_rules! flow_edge {
         ///     catalog::types::Column,
         /// };
         ///
-        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
         /// let catalog = composition::catalog(instrumentation::Off);
         /// assert_eq!(catalog.column_name(Column::FlowEdge(FlowEdgeColumn::EdgeKind)), "edge-kind".into());
         /// ```

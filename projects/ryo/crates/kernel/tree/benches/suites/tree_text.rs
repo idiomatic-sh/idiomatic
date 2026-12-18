@@ -1,6 +1,6 @@
 //! Resolve captured Django token and property text through the released public readers.
-use crate::builder;
-use crate::builder::Trace;
+use crate::factory;
+use crate::factory::Trace;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
@@ -20,7 +20,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for TextReplay {
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let trace = Trace::load(capture)?;
-        let tree = builder::restored(&trace, &kit);
+        let tree = factory::restored(&trace, &kit);
         let n = u32::try_from(trace.elements.len())
             .map_err(|expected| ReplayError::new(expected.to_string()))?;
         if capture.operation_count(<Self as ReplayCase<RecordingKit, F>>::OPERATION)?
@@ -61,7 +61,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for TextReplay {
     where
         Self::Prepared: 'a,
     {
-        builder::check(
+        factory::check(
             checks,
             "original-and-decoded-token-text",
             actual
@@ -73,7 +73,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for TextReplay {
                 })
                 .eq(expected.0.iter().map(Option::as_deref)),
         );
-        builder::check(
+        factory::check(
             checks,
             "property-text",
             actual
@@ -103,7 +103,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for PropertyReplay {
             return Err(ReplayError::new("expected one property search"));
         }
         let trace = Trace::load(capture)?;
-        let tree = builder::restored(&trace, &kit);
+        let tree = factory::restored(&trace, &kit);
         let (at, id, text) = trace
             .properties
             .into_iter()
@@ -121,7 +121,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for PropertyReplay {
     where
         Self::Prepared: 'a,
     {
-        builder::check(
+        factory::check(
             checks,
             "recorded-property",
             actual == PropertyText::Recorded(expected.as_str().into()),

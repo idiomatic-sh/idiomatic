@@ -1,6 +1,6 @@
 //! Restore original ordered cells and execute the actual public evaluation services.
-use crate::builder;
-use crate::builder::Work;
+use crate::run_factory;
+use crate::run_factory::Work;
 use crate::tables::{Store, TestTable};
 use instrumentation::{Instruments, Off};
 use ryo_operators as op;
@@ -323,7 +323,7 @@ where
     Tree: TreeReadServicePort,
     Words: InternServicePort,
 {
-    with_prefix(kit.clone(), builder::prefix(kit, tree), dictionaries)
+    with_prefix(kit.clone(), run_factory::prefix(kit, tree), dictionaries)
 }
 
 /// Preserve an explicitly selected prefix for the worker construction replay.
@@ -341,7 +341,7 @@ where
     Prefix: PrefixServicePort,
     Words: InternServicePort,
 {
-    configured(kit.clone(), prefix, builder::kernels(dictionaries, kit))
+    configured(kit.clone(), prefix, run_factory::kernels(dictionaries, kit))
 }
 /// Keep the worker and planner on the same kernel implementation.
 pub(crate) fn configured(
@@ -355,7 +355,7 @@ pub(crate) fn configured(
 > {
     let stops = ryo_operators::stops::factory::new(
         ryo_operators::stops::concepts::decision::factory::new(
-            builder::evaluation(kernels.selected_functions().clone(), &kit),
+            run_factory::evaluation(kernels.selected_functions().clone(), &kit),
             ryo_operators::stops::concepts::sets::factory::new(kit.clone()),
             kit.clone(),
         ),
@@ -382,7 +382,7 @@ where
         op::run_driver::factory::new(
             kernels.clone(),
             stops,
-            builder::evaluator(kit.clone()),
+            run_factory::evaluator(kit.clone()),
             op::fact_selection::factory::new(
                 kit.clone(),
                 ryo_operators::write_policy::factory::new,
@@ -428,7 +428,7 @@ where
     I: Instruments,
     Words: InternServicePort,
 {
-    builder::with_driver(
+    run_factory::with_driver(
         (tree, dictionaries, worker, builder),
         steps,
         shapes,

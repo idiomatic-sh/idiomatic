@@ -1,5 +1,5 @@
 //! The selected operation and the fallback must reach different binders.
-use crate::{builder, operations, tables::Store};
+use crate::{operations, run_factory, tables::Store};
 use instrumentation::{Off, recording::Recorder};
 use ryo_operators::{
     kernel_prepare::interface::KernelPrepareServicePort as _,
@@ -12,9 +12,9 @@ fn replacement_binds_only_its_named_operation_and_propagates_faults() {
     let selected = Recorder::default();
     let words = crate::kernel_fixture::symbols(Off);
     let router = ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
-        builder::kernels(words.clone(), primary.clone()),
+        run_factory::kernels(words.clone(), primary.clone()),
         OperatorName::Project,
-        builder::kernels(words, selected.clone()),
+        run_factory::kernels(words, selected.clone()),
         Off,
     );
     let shape = operations::schema();

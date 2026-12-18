@@ -8,8 +8,8 @@ use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 
 #[test]
 fn restored_nodes_keep_their_calls_and_reject_unknown_call_ids() {
-    let tree = crate::builder::empty_tree();
-    let codec = crate::builder::worker(Off, tree.lookup().clone()).snapshots();
+    let tree = crate::run_factory::empty_tree();
+    let codec = crate::run_factory::worker(Off, tree.lookup().clone()).snapshots();
     let (_, _, plan, _) = crate::syntax::kind_filter();
     let mut saved = codec.snapshot_prepared(&plan);
     let restored = codec

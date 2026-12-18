@@ -61,8 +61,8 @@ pub(crate) fn selected(
     uniqueness: impl SelectUniquenessServicePort,
 ) -> impl RecipeServicePort<OperatorCall> + SelectionCompilerServicePort + BindingWordsServicePort {
     RecipeBindingService::new(
-        &crate::builder::operator_catalog(kit.clone()),
-        crate::compare::factory::new(crate::builder::native_evaluation(&kit), kit.clone()),
+        &crate::run_factory::operator_catalog(kit.clone()),
+        crate::compare::factory::new(crate::run_factory::native_evaluation(&kit), kit.clone()),
         crate::compare::concepts::binding::factory::new(kit.clone(), words),
         kit,
         policies,
@@ -95,8 +95,8 @@ fn maps_identity_and_binds_items() {
 fn prepare_reports_missing_input_and_unknown_column_before_recovering() {
     let kit = Recorder::default();
     check(&super::factory::new(
-        &crate::builder::operator_catalog(kit.clone()),
-        crate::compare::factory::new(crate::builder::native_evaluation(&kit), kit.clone()),
+        &crate::run_factory::operator_catalog(kit.clone()),
+        crate::compare::factory::new(crate::run_factory::native_evaluation(&kit), kit.clone()),
         crate::compare::concepts::binding::factory::new(
             kit.clone(),
             crate::kernel_fixture::symbols(Off),
@@ -298,8 +298,8 @@ fn two_select_program<'a>(
 fn faulted_last_node_and_unwound_prepare_clean_up_compile_cache() {
     let words = crate::kernel_fixture::symbols(Off);
     let binder = Arc::new(RecipeBindingService::new(
-        &crate::builder::operator_catalog(Off),
-        crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
+        &crate::run_factory::operator_catalog(Off),
+        crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off),
         crate::compare::concepts::binding::factory::new(Off, words.clone()),
         Off,
         SelectionPolicies {
@@ -308,14 +308,14 @@ fn faulted_last_node_and_unwound_prepare_clean_up_compile_cache() {
         },
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
     ));
-    let prepare = crate::builder::planner(
+    let prepare = crate::run_factory::planner(
         HookedPrepare {
             binder: Arc::clone(&binder),
             on_prepare: Arc::new(|_node| {}),
         },
         words.clone(),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(words.clone(), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(words.clone(), Off),
         Off,
     );
     let logical_builder = crate::prepare::concepts::logical_program::factory::new(Off);
@@ -357,7 +357,7 @@ fn faulted_last_node_and_unwound_prepare_clean_up_compile_cache() {
     );
 
     // Now unwind midway through a 2-node prepare (before final_node is reached).
-    let panicked_prepare = crate::builder::planner(
+    let panicked_prepare = crate::run_factory::planner(
         HookedPrepare {
             binder: Arc::clone(&binder),
             on_prepare: Arc::new(|node| {
@@ -369,8 +369,8 @@ fn faulted_last_node_and_unwound_prepare_clean_up_compile_cache() {
             }),
         },
         words.clone(),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(words.clone(), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(words.clone(), Off),
         Off,
     );
     let two_node = two_select_program(&sel, &rel_inputs);
@@ -402,8 +402,8 @@ fn interleaved_scopes_on_shared_binder_do_not_evict_each_other() {
     let words = crate::kernel_fixture::symbols(Off);
     let kit = Recorder::default();
     let binder = Arc::new(RecipeBindingService::new(
-        &crate::builder::operator_catalog(Off),
-        crate::compare::factory::new(crate::builder::native_evaluation(&kit), kit.clone()),
+        &crate::run_factory::operator_catalog(Off),
+        crate::compare::factory::new(crate::run_factory::native_evaluation(&kit), kit.clone()),
         crate::compare::concepts::binding::factory::new(Off, words.clone()),
         Off,
         SelectionPolicies {
@@ -424,7 +424,7 @@ fn interleaved_scopes_on_shared_binder_do_not_evict_each_other() {
     let peak_for_inner = Arc::clone(&peak_scopes);
     let words_for_inner = words.clone();
     let nested_flag = Arc::clone(&nested_ran);
-    let outer_prepare = crate::builder::planner(
+    let outer_prepare = crate::run_factory::planner(
         HookedPrepare {
             binder: Arc::clone(&binder),
             on_prepare: Arc::new(move |node| {
@@ -433,7 +433,7 @@ fn interleaved_scopes_on_shared_binder_do_not_evict_each_other() {
                     let cloned_binder = Arc::new((*binder_for_inner).clone());
                     let binder_peak = Arc::clone(&binder_for_inner);
                     let peak = Arc::clone(&peak_for_inner);
-                    let inner_prepare = crate::builder::planner(
+                    let inner_prepare = crate::run_factory::planner(
                         HookedPrepare {
                             binder: cloned_binder,
                             on_prepare: Arc::new(move |_inner_node| {
@@ -442,8 +442,8 @@ fn interleaved_scopes_on_shared_binder_do_not_evict_each_other() {
                             }),
                         },
                         words_for_inner.clone(),
-                        crate::builder::relation_catalog(Off),
-                        crate::builder::prefix_compiler(words_for_inner.clone(), Off),
+                        crate::run_factory::relation_catalog(Off),
+                        crate::run_factory::prefix_compiler(words_for_inner.clone(), Off),
                         Off,
                     );
                     let inner_inputs = [rel];
@@ -458,8 +458,8 @@ fn interleaved_scopes_on_shared_binder_do_not_evict_each_other() {
             }),
         },
         words.clone(),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(words.clone(), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(words.clone(), Off),
         Off,
     );
 

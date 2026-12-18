@@ -23,7 +23,7 @@ use crate::{
     operator_catalog::types::OperatorCall, operator_catalog::types::UnionArguments,
     prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
     run::types::NativeExtent, run::types::NodeTable, test_dispatch, test_streams,
-    test_worker as builder, test_worker,
+    test_worker as run_factory, test_worker,
 };
 use instrumentation::Off;
 use rustc_hash::FxHasher;
@@ -159,8 +159,8 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), Op
         columns: &keys,
     });
     let shape = test_dispatch::numeric_shape(2);
-    let mut work = builder::restore_graph(
-        builder::empty_tree(),
+    let mut work = run_factory::restore_graph(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&test_streams::project(&["1"]), &[source])],
         &[shape],
@@ -214,7 +214,7 @@ fn failed_native_projection_returns_its_partial_writer() -> Result<(), OperatorF
         columns: &projection,
     });
     let mut work = test_worker::restore_graph(
-        builder::empty_tree(),
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&OperatorCall::Base(0.into()), &[input])],
         &[test_dispatch::numeric_shape(2)],
@@ -260,7 +260,7 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
             let source = TestTable::from_rows(&shape, &rows);
             let address = Arc::as_ptr(source.as_ref()).addr();
             let mut work = test_worker::restore_graph(
-                builder::empty_tree(),
+                run_factory::empty_tree(),
                 crate::kernel_fixture::symbols(Off),
                 &[
                     (
@@ -278,14 +278,14 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
             let _previous = PORTS.replace(Some(Vec::new()));
             let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
             let stops = Proceed(
-                builder::prefix(Off, &builder::empty_tree()),
+                run_factory::prefix(Off, &run_factory::empty_tree()),
                 kernels.selected_functions().clone(),
             );
             let mut alternate = crate::run::factory::new(
                 crate::run_driver::factory::new(
                     kernels,
                     stops,
-                    builder::evaluator(Off),
+                    run_factory::evaluator(Off),
                     crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
                     Off,
                 ),
@@ -349,7 +349,7 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), OperatorFault
         extra: Vec::new(),
     });
     let mut work = test_worker::restore_graph(
-        builder::empty_tree(),
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&test_streams::project(&["0", "1"]), &[source]),

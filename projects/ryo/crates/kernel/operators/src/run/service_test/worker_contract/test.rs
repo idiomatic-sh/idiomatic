@@ -58,14 +58,14 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
             let expected = published(test_worker::execute(&mut normal)?)?;
             let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
             let stops = Proceed(
-                crate::builder::prefix(Off, &other.input.tree),
+                crate::run_factory::prefix(Off, &other.input.tree),
                 kernels.selected_functions().clone(),
             );
             let mut driver = crate::run::factory::new(
                 crate::run_driver::factory::new(
                     kernels,
                     stops,
-                    crate::builder::evaluator(Off),
+                    crate::run_factory::evaluator(Off),
                     crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
                     Off,
                 ),
@@ -125,14 +125,14 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
             }
             let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
             let stops = Proceed(
-                crate::builder::prefix(Off, &work.input.tree),
+                crate::run_factory::prefix(Off, &work.input.tree),
                 kernels.selected_functions().clone(),
             );
             let mut driver = crate::run::factory::new(
                 crate::run_driver::factory::new(
                     kernels,
                     stops,
-                    crate::builder::evaluator(Off),
+                    crate::run_factory::evaluator(Off),
                     crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
                     Off,
                 ),
@@ -277,7 +277,7 @@ fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
         ],
     });
     let mut work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (
@@ -527,7 +527,7 @@ fn seeded_projection() -> (
         columns: vec!["name".to_owned().into()],
     });
     let mut work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&base, &[PlanInput::Relation(0.into())]),

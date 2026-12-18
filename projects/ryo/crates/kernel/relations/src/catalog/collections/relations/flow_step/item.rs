@@ -27,7 +27,7 @@ macro_rules! flow_step {
         ///     description::interface::DescriptionServicePort,
         /// };
         ///
-        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
         /// let catalog = composition::catalog(instrumentation::Off);
         /// let description = catalog.description();
         /// assert_eq!(description.promise_of(FlowStep::RELATION), RelationPromise::Optional(OptionalCapability::FlowStep));
@@ -39,7 +39,7 @@ macro_rules! flow_step {
         ///     catalog::types::{Relation, RelationLookup},
         /// };
         ///
-        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
         /// let catalog = composition::catalog(instrumentation::Off);
         /// assert_eq!(catalog.relation_named("flow-step".into()), RelationLookup::Found(Relation::FlowStep));
         /// ```
@@ -52,7 +52,7 @@ macro_rules! flow_step {
         ///     catalog::types::Column,
         /// };
         ///
-        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
         /// let catalog = composition::catalog(instrumentation::Off);
         /// assert_eq!(catalog.column_name(Column::FlowStep(FlowStepColumn::StepKind)), "step-kind".into());
         /// ```

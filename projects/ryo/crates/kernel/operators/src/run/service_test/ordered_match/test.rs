@@ -77,7 +77,7 @@ fn match_spans(orders: &[u32], right_output: &str) -> Result<Vec<Vec<u64>>, Oper
     let relation = [PlanInput::Relation(0.into())];
     let branches = [PlanInput::Node(0.into()), PlanInput::Node(1.into())];
     let mut work = test_worker::using_dictionary(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&bounds, &relation),

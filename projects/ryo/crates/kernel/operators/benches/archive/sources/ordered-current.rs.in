@@ -1,7 +1,7 @@
 //! The current public Prepare and Run services and the package's existing store/provider fixture.
 use crate::{
-    builder,
     ordered_study::{Layout, Operation, Phase, SPELLINGS, Study},
+    run_factory,
     tables::TestTable,
     test_operations,
 };
@@ -71,8 +71,8 @@ pub(super) fn study(study: &Study) -> io::Result<()> {
     let prepare = || {
         let (words, ids) = dictionary();
         assert_eq!(symbols, ids, "preparation changed symbol identities");
-        builder::using_dictionary(
-            builder::empty_tree(),
+        run_factory::using_dictionary(
+            run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &[(&call, &inputs)],
             &[shape.clone(), shape.clone()],
@@ -82,8 +82,8 @@ pub(super) fn study(study: &Study) -> io::Result<()> {
         )
         .map_err(io::Error::other)
     };
-    let execute = |work: &mut builder::Work<_, _, _>, verify: bool| {
-        let answer = builder::execute(work).map_err(io::Error::other)?;
+    let execute = |work: &mut run_factory::Work<_, _, _>, verify: bool| {
+        let answer = run_factory::execute(work).map_err(io::Error::other)?;
         let NodeTable::Materialized(table) = &answer else {
             return Err(io::Error::other("ordered study returned no rows"));
         };

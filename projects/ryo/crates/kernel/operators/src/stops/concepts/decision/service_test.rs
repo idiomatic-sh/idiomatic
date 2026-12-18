@@ -34,7 +34,7 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
     let shape = crate::test_dispatch::numeric_shape(1);
     let rows = TestTable::from_rows(&shape, &[]);
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &OperatorCall::Base(0.into()),
         [PlanInput::Relation(0.into())],
@@ -46,16 +46,16 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
     let decisions = Recorder::default();
     let policy = crate::stops::factory::new(
         crate::stops::concepts::decision::factory::new(
-            crate::builder::native_evaluation(&Off),
+            crate::run_factory::native_evaluation(&Off),
             crate::stops::concepts::sets::factory::new(Off),
             decisions.clone(),
         ),
-        crate::builder::prefix(Off, &work.input.tree),
+        crate::run_factory::prefix(Off, &work.input.tree),
         &Off,
     );
     work.input.fail_next_fill = true;
     check_stop(
-        &mut crate::file_loans::stop_file(
+        &mut crate::file_loans::new(
             &policy,
             work.worker.frame_owner().lend(),
             &work.input,
@@ -72,7 +72,7 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
         NodeTable::Empty
     ));
     check_stop(
-        &mut crate::file_loans::stop_file(
+        &mut crate::file_loans::new(
             &policy,
             work.worker.frame_owner().lend(),
             &work.input,
@@ -134,7 +134,7 @@ fn replacing_an_empty_producer_invalidates_the_decision_without_filling_inputs()
     let decisions = Recorder::default();
     let probes = Recorder::default();
     check(&super::factory::new(
-        crate::builder::native_evaluation(&Off),
+        crate::run_factory::native_evaluation(&Off),
         crate::stops::concepts::sets::factory::new(probes.clone()),
         decisions.clone(),
     ));
@@ -156,7 +156,7 @@ fn check(policy: &(impl DecisionServicePort + ObservationServicePort<Kit = Recor
     assert_eq!(policy.operation_observer(), &Calls("operators.stop", 0));
     let mut work = projected_base();
     work.input.fail_next_fill = true;
-    let prefix = crate::builder::prefix(Off, &work.input.tree);
+    let prefix = crate::run_factory::prefix(Off, &work.input.tree);
     let base = PlanNodeId::from(0);
     let shape = &work.plan.as_ref().nodes[0].shape;
     work.worker.seed(base, TestTable::from_rows(shape, &[]));
@@ -201,7 +201,7 @@ fn projected_base()
         columns: vec!["0".to_owned().into()],
     });
     test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (

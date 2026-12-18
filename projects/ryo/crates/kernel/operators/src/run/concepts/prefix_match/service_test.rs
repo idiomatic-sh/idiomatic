@@ -30,7 +30,7 @@ use ryo_tree::tree_read::types::{FileColumns, Presence};
 
 #[test]
 fn resolve_text_respects_carriage_and_decoded_override() {
-    let mut tree = crate::builder::empty_tree();
+    let mut tree = crate::run_factory::empty_tree();
     let sink = tree.writer(4.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.decoded_token(2.into(), 0.into(), 0.into(), 3.into(), "dec".into());
@@ -101,7 +101,7 @@ fn eval_condition_signals_fallback_on_missing_text_or_invalid_span() {
         }),
         EvalOutcome::Fallback
     );
-    let mut tree = crate::builder::empty_tree();
+    let mut tree = crate::run_factory::empty_tree();
     let sink = tree.writer(4.into());
     sink.enter_node(1.into(), 0.into(), 0.into());
     sink.leave_node(99.into());
@@ -117,7 +117,7 @@ fn eval_condition_signals_fallback_on_missing_text_or_invalid_span() {
 
 #[test]
 fn checks_the_same_token_through_the_worker_lookup_and_pattern_guards() {
-    let mut tree = crate::builder::empty_tree();
+    let mut tree = crate::run_factory::empty_tree();
     let sink = tree.writer(2.into());
     sink.enter_node(0.into(), 0.into(), 0.into());
     sink.token(1.into(), 0.into(), 0.into(), 3.into());

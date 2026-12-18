@@ -238,7 +238,7 @@ fn pair_plan(inputs: [PlanInput<'static>; 2]) -> (PreparedProgram, PlanNodeId) {
         extra: Vec::new(),
     });
     let work = crate::test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &union,
         inputs,

@@ -17,7 +17,7 @@ use ryo_table::tables::types::WorkerShare;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-mod builder;
+mod factory;
 
 /// Stable store fill take point name observed by unit tests.
 const POINT_FILL_TAKE: PointName = instrumentation::point_literal(b"store.fill.take");

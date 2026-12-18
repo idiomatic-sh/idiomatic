@@ -157,14 +157,14 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
                 kernels,
                 crate::stops::factory::new(
                     crate::stops::concepts::decision::factory::new(
-                        crate::builder::evaluation(functions, &Off),
+                        crate::run_factory::evaluation(functions, &Off),
                         crate::stops::concepts::sets::factory::new(Off),
                         Off,
                     ),
-                    crate::builder::prefix(Off, &work.input.tree),
+                    crate::run_factory::prefix(Off, &work.input.tree),
                     &Off,
                 ),
-                crate::builder::evaluator(Off),
+                crate::run_factory::evaluator(Off),
                 crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
                 Off,
             ),
@@ -820,7 +820,7 @@ fn one_loan_recovers_after_each_refusal() {
             scope: "sets",
             events: bindings.clone(),
         },
-        crate::builder::paired_columns(Off),
+        crate::run_factory::paired_columns(Off),
         crate::run::concepts::writers::factory::new(Off),
         TracePolicy {
             calls: Arc::default(),

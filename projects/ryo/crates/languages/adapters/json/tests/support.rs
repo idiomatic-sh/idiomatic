@@ -31,7 +31,7 @@ pub(crate) fn run(target: &str, manifest_dir: ManifestDir) -> Result<(), String>
     }
 }
 
-#[path = "support/provider/builder.rs"]
+#[path = "support/provider/factory.rs"]
 mod wiring;
 
 #[path = "support/provider/fixtures.rs"]

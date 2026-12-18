@@ -283,7 +283,7 @@ fn empty_lattice_precedes_source_binding_and_the_item_records_early_returns() {
     let args = item_test::declaration();
     let missing = Shape::from(Vec::new());
     {
-        let selected = crate::builder::worklist(kit.clone());
+        let selected = crate::run_factory::worklist(kit.clone());
         let mut kernel = crate::test_kernels::open_worklist(
             &selected,
             QueueLoan::from((

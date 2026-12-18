@@ -1,5 +1,5 @@
 //! Exercise linking on a checked query fixture.
-use crate::support::syntax::builder;
+use crate::support::syntax::factory;
 use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
@@ -14,7 +14,7 @@ fn allocation_budget() {
     }
     let service = ryo_ryoql::linking::factory::new(Off);
     let id = QuerySourceId::from(QueryView::from("sample"));
-    let parser = builder::reader(Off);
+    let parser = factory::reader(Off);
     let root = parser
         .read(r#"import get from "module"; let hit=get(); emit hit subject file key(file);"#.into())
         .expect("root");

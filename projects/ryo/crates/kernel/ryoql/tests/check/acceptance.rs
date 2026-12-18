@@ -24,7 +24,7 @@ fn input(world: &mut Behavior, name: String) -> Result<(), String> {
 /// Parse, link and summarize the retained query.
 #[when("typecheck runs")]
 fn run(world: &mut Behavior) -> Result<(), QueryBundleError> {
-    let checker = crate::support::syntax::builder::checker(Off);
+    let checker = crate::support::syntax::factory::checker(Off);
     let text = QueryView::from(world.source.as_str()).try_into()?;
     let result = checker.check(QueryRequest {
         text,

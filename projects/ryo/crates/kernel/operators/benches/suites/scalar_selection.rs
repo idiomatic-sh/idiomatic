@@ -1,11 +1,11 @@
 //! Replay scalar predicates, selection graphs and partition filters.
 use super::compare::{self, PredicateInput};
-use crate::builder;
-use crate::builder::{Context, Inputs, Work};
 use crate::fixtures;
 use crate::fixtures::PartitionGraph;
 use crate::fixtures::Services;
 use crate::fixtures::{CapturedTable, Oracle, select_item};
+use crate::run_factory;
+use crate::run_factory::{Context, Inputs, Work};
 use crate::tables::{Store, TestTable};
 use instrumentation::{Instruments, Off};
 use op::prepare::types::PlanInput::Node;
@@ -361,11 +361,11 @@ impl SelectGraph {
                 kernels, worker, ..
             },
         ) = file_tree;
-        let prepare = builder::planner(
+        let prepare = run_factory::planner(
             kernels,
             dictionaries.clone(),
-            builder::relation_catalog(kit.clone()),
-            builder::prefix_compiler(dictionaries, kit.clone()),
+            run_factory::relation_catalog(kit.clone()),
+            run_factory::prefix_compiler(dictionaries, kit.clone()),
             kit,
         );
         let plan = PrepareServicePort::prepare(
@@ -438,7 +438,7 @@ impl<
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
+        run_factory::execute(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -645,11 +645,11 @@ where
             kernels, worker, ..
         },
     ) = file_tree;
-    let plan = builder::planner(
+    let plan = run_factory::planner(
         kernels,
         dictionaries.clone(),
-        builder::relation_catalog(kit.clone()),
-        builder::prefix_compiler(dictionaries.clone(), kit.clone()),
+        run_factory::relation_catalog(kit.clone()),
+        run_factory::prefix_compiler(dictionaries.clone(), kit.clone()),
         kit,
     )
     .prepare(&graph, &[], &mut dictionary)

@@ -1,5 +1,5 @@
 //! Exercise conditions on a checked query fixture.
-use crate::support::syntax::builder;
+use crate::support::syntax::factory;
 use instrumentation::Off;
 use ryo_ryoql::check::interface::CheckServicePort as _;
 use ryo_ryoql::check::types::QueryRequest;
@@ -13,7 +13,7 @@ const ROOT: &str =
 #[test]
 fn public_contract() {
     let service = ryo_ryoql::kind_conditions::factory::new(Off);
-    let checker = builder::checker(Off);
+    let checker = factory::checker(Off);
     let request = QueryRequest {
         text: RyoQlQuery::try_from(QueryView::from(ROOT)).expect("source"),
         named: vec![],

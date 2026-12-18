@@ -23,7 +23,7 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
         crate::write_policy::factory::new,
     );
     let kit = Recorder::default();
-    let driver = crate::builder::evaluator(kit.clone());
+    let driver = crate::run_factory::evaluator(kit.clone());
     let node = 4.into();
     let constant = TestTable::from_rows(&test_dispatch::numeric_shape(1), &[&[7]]);
     assert!(matches!(

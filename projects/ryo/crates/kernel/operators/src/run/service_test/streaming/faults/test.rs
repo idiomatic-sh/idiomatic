@@ -114,7 +114,7 @@ fn malformed_join_precedes_later_work() {
         }
         let count = if middle_fault { 1_024_usize } else { 2 };
         let mut work = test_streams::file(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &calls,
             &["a", "b", "late"],
@@ -185,7 +185,7 @@ fn upstream_probe_visits_all_pairs() {
         (test, vec![node(1)]),
     ];
     let mut w = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &calls,
         &vocabulary,
@@ -230,7 +230,7 @@ fn unavailable_later_relation_is_unread() {
         ),
     ];
     let mut bad = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &calls,
         &["["],
@@ -245,7 +245,7 @@ fn unavailable_later_relation_is_unread() {
     let pattern = detail.pattern;
     assert!(matches!(bad.worker.rows(0.into()), NodeRows::Absent));
     let mut good = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &calls,
         &["a"],

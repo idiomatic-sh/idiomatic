@@ -1,5 +1,5 @@
 //! The hot path must reuse its compiled regular expression and interpreter program.
-use crate::builder::Context;
+use crate::run_factory::Context;
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -27,7 +27,7 @@ fn compiled_and_interpreted_alternatives_reuse_the_worker_program() {
     let _profiler = Profiler::builder().testing().build();
     let kit = Recorder::default();
     let compare = ryo_operators::compare::factory::new(
-        crate::builder::evaluation(scalar_selection::factory::new(kit.clone()), &kit),
+        crate::run_factory::evaluation(scalar_selection::factory::new(kit.clone()), &kit),
         kit.clone(),
     );
     let program = compare
@@ -74,7 +74,7 @@ fn borrowing_a_worker_and_matching_symbol_cells_allocates_nothing() {
     let _profiler = Profiler::builder().testing().build();
     let kit = Recorder::default();
     let compare = ryo_operators::compare::factory::new(
-        crate::builder::evaluation(scalar_selection::factory::new(kit.clone()), &kit),
+        crate::run_factory::evaluation(scalar_selection::factory::new(kit.clone()), &kit),
         kit.clone(),
     );
     let predicate = compare

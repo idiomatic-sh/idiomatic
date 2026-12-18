@@ -16,7 +16,7 @@ use suites::terms::{
     ParameterReplay, TermsReplay, ValueReplay,
 };
 /// Assemble the production graph for this external caller.
-#[path = "../tests/support/composition/builder.rs"]
+#[path = "../tests/support/composition/factory.rs"]
 mod composition;
 
 mod suites;

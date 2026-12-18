@@ -1,6 +1,6 @@
 //! Replay marking passes directly over real captured expanded steps.
 
-use crate::builder;
+use crate::factory;
 use crate::graph as setup;
 use crate::suites::kind_check;
 use crate::suites::kind_check::CorpusInputs;
@@ -241,7 +241,7 @@ fn verify_passes(check_name: &str, expected: &[String], actual: &Steps, checks: 
         "PASSES\tsteps={}\tprobed={probed}\tfiltered={filtered}\tcounted={counted}\texists={exists}\tselects={selects}",
         step_calls.len(),
     )];
-    builder::matches_rows(checks, check_name, expected, &found);
+    factory::matches_rows(checks, check_name, expected, &found);
 }
 
 impl<P> ReplayCase<RecordingKit, P> for PassesReplay<RecordingKit>
@@ -368,7 +368,7 @@ impl<P: PassesServicePort + 'static> ReplayCase<RecordingKit, P> for SemijoinsRe
                 Some(format!("{index}:{}", usize::from(side)))
             })
             .collect::<Vec<_>>();
-        builder::matches_rows(checks, "semijoin-probe-sides", probes, &found);
+        factory::matches_rows(checks, "semijoin-probe-sides", probes, &found);
     }
 }
 
@@ -549,7 +549,7 @@ impl<P: PassesServicePort + 'static> ReplayCase<RecordingKit, P> for AxisExistsR
                 ));
             }
         }
-        builder::matches_rows(checks, "related-column-use", expected, &found);
+        factory::matches_rows(checks, "related-column-use", expected, &found);
     }
 }
 
@@ -614,6 +614,6 @@ impl<P: PassesServicePort + 'static> ReplayCase<RecordingKit, P> for FilterExpre
             };
             found.push(row);
         }
-        builder::matches_rows(checks, "translated-filter", expected, &found);
+        factory::matches_rows(checks, "translated-filter", expected, &found);
     }
 }

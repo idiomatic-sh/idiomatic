@@ -1,5 +1,5 @@
 //! Exercise expanding on a checked query fixture.
-use crate::support::syntax::builder;
+use crate::support::syntax::factory;
 use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
@@ -19,15 +19,15 @@ fn allocation_budget() {
     if !crate::isolated(concat!(module_path!(), "::allocation_budget")) {
         return;
     }
-    let service = builder::expansion(Off);
-    let mut program = builder::reader(Off).read(ROOT.into()).expect("root");
+    let service = factory::expansion(Off);
+    let mut program = factory::reader(Off).read(ROOT.into()).expect("root");
     let request = QueryRequest {
         text: RyoQlQuery::try_from(QueryView::from(ROOT)).expect("source"),
         named: vec![],
         hosted: vec![],
         observations: vec![],
     };
-    ryo_ryoql::rooting::factory::new(builder::operators(Off), Off)
+    ryo_ryoql::rooting::factory::new(factory::operators(Off), Off)
         .assign_root_identities(&mut program);
     let checks = ryo_ryoql::checking::factory::new(Off).fragments_checked(
         &request.text,

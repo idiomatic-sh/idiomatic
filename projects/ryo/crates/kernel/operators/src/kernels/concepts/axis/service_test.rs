@@ -346,7 +346,7 @@ fn native_fixture()
     });
     let args = child_arguments();
     let mut work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&OperatorCall::Select(select), &[source]),

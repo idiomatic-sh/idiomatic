@@ -14,7 +14,7 @@ use crate::run::types::TextCarriage;
 use crate::test_probes;
 use crate::test_streams;
 use crate::test_tables::TestTable;
-use crate::test_worker as builder;
+use crate::test_worker as run_factory;
 use crate::test_worker::Work;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
@@ -55,8 +55,8 @@ fn kind_and_field_words_come_from_plan_inputs() {
             form,
             columns: &[],
         };
-        let mut work = builder::restore_graph(
-            builder::empty_tree(),
+        let mut work = run_factory::restore_graph(
+            run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &[(&OperatorCall::Base(0.into()), &[PlanInput::Tree(source)])],
             &[shape],
@@ -77,7 +77,7 @@ fn kind_and_field_words_come_from_plan_inputs() {
         writer.leave_node(7.into());
         let _root = writer.finished();
         work.input.extent = NativeExtent::Whole;
-        let NodeTable::Materialized(native) = builder::execute(&mut work).unwrap() else {
+        let NodeTable::Materialized(native) = run_factory::execute(&mut work).unwrap() else {
             panic!("missing native rows");
         };
         let span = (3_u64 << 32_i32) | 5;
@@ -98,7 +98,7 @@ fn kind_and_field_words_come_from_plan_inputs() {
         work.worker.ended();
         work.input.grammar_fields = TestTable::vocabulary([80.into(), 93.into()]);
         work.input.text_policy[1] = TextCarriage::Omitted;
-        let NodeTable::Materialized(next) = builder::execute(&mut work).unwrap() else {
+        let NodeTable::Materialized(next) = run_factory::execute(&mut work).unwrap() else {
             panic!("missing second file");
         };
         match form {
@@ -108,7 +108,7 @@ fn kind_and_field_words_come_from_plan_inputs() {
         }
         work.worker.ended();
         work.input.extent = NativeExtent::Filled;
-        let NodeTable::Materialized(filled) = builder::execute(&mut work).unwrap() else {
+        let NodeTable::Materialized(filled) = run_factory::execute(&mut work).unwrap() else {
             panic!("missing provider override");
         };
         assert_eq!(filled.rows_as_words(), [supplied]);
@@ -127,8 +127,8 @@ fn places_respect_the_requested_file_extent() -> Result<(), OperatorFault> {
         form: TreeForm::Places,
         columns: &physical,
     });
-    let mut work = builder::restore_graph(
-        builder::empty_tree(),
+    let mut work = run_factory::restore_graph(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&OperatorCall::Base(0.into()), &[input])],
         &[locations],
@@ -160,7 +160,7 @@ fn places_respect_the_requested_file_extent() -> Result<(), OperatorFault> {
         ),
     ] {
         work.input.extent = extent;
-        let NodeTable::Materialized(table) = builder::execute(&mut work)? else {
+        let NodeTable::Materialized(table) = run_factory::execute(&mut work)? else {
             panic!("location projection must publish rows");
         };
         assert_eq!(table.rows_as_words(), expected);
@@ -203,8 +203,8 @@ fn file_tree_order_and_roots() -> Result<(), OperatorFault> {
     };
     let words = test_streams::equals("kind", "word");
     let edges = test_streams::project(&["child"]);
-    let mut work = builder::restore_graph(
-        builder::empty_tree(),
+    let mut work = run_factory::restore_graph(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&words, &[input(0_u32, TreeForm::Elements)]),
@@ -289,8 +289,8 @@ fn children_of_the_native_relation() -> Result<(), OperatorFault> {
     let inputs = [PlanInput::Supplied(0.into()), source];
     let recorder = Recorder::default();
     let sentinel = TestTable::from_rows(&edge, &[&[1, 99]]);
-    let mut work = builder::restore_graph(
-        builder::empty_tree(),
+    let mut work = run_factory::restore_graph(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&call, &inputs), (&anti, &inputs)],
         &shapes,

@@ -10,7 +10,7 @@ use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 #[test]
 fn root_records_failures_and_retries_without_recounting_nested_requests() {
     let kit = Recorder::default();
-    let mut work = producer::projection(kit.clone(), 8, true);
+    let mut work = producer::new(kit.clone(), 8, true);
     {
         let mut file = work.worker.file()(&mut work.input, &mut work.context);
         assert_eq!(

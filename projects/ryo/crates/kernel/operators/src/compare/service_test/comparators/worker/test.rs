@@ -142,7 +142,7 @@ where
         count: CountMark::Unmarked,
     });
     test_worker::using_dictionary(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&call, &inputs)],
         &shapes,
@@ -242,7 +242,7 @@ fn retains_base_dictionary_verdicts_across_files_and_truncates_file_local_ids() 
         count: CountMark::Unmarked,
     });
     let mut work = test_worker::using_dictionary(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Relation(0.into())])],
         std::slice::from_ref(&source),

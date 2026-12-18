@@ -1,10 +1,10 @@
 //! Verify the shared domain helper against an independently known result.
 
-#[path = "../tests/support/typing/builder.rs"]
+#[path = "../tests/support/typing/factory.rs"]
 pub(crate) mod graph;
 #[path = "../tests/support/lower/fixtures.rs"]
 pub(crate) mod lower_fixture;
-#[path = "../tests/support/operators/builder.rs"]
+#[path = "../tests/support/operators/factory.rs"]
 pub(crate) mod prepare;
 #[test]
 fn succeeds() {

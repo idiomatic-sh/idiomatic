@@ -1,5 +1,5 @@
 //! Exercise validation on a checked query fixture.
-use crate::support::syntax::builder;
+use crate::support::syntax::factory;
 use instrumentation::Off;
 use ryo_ryoql::check::types::PlanParameter;
 use ryo_ryoql::check::types::QueryRequest;
@@ -12,8 +12,8 @@ const ROOT: &str =
 #[test]
 fn public_contract() {
     let service =
-        ryo_ryoql::validation::factory::new(builder::relations(Off), builder::operators(Off), Off);
-    let program = builder::reader(Off).read(ROOT.into()).expect("root");
+        ryo_ryoql::validation::factory::new(factory::relations(Off), factory::operators(Off), Off);
+    let program = factory::reader(Off).read(ROOT.into()).expect("root");
     let request = QueryRequest {
         text: RyoQlQuery::try_from(QueryView::from(ROOT)).expect("source"),
         named: vec![],

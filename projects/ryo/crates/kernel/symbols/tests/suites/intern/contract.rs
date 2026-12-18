@@ -1,7 +1,7 @@
 //! A caller can supply either the production implementation or a private fake.
 
-use crate::support::intern::builder;
-use crate::support::intern::builder::MANIFEST;
+use crate::support::intern::factory;
+use crate::support::intern::factory::MANIFEST;
 use crate::support::intern::fake::LocalWords;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -14,10 +14,10 @@ use std::path::Path;
 /// Check every captured ID and the read-only hits against the real public ports.
 #[test]
 fn django_spellings_retain_recorded_ids() {
-    let symbols = builder::symbols(Off);
+    let symbols = factory::symbols(Off);
 
     let capture = Capture::load(Path::new(MANIFEST)).expect("valid captured Django spellings");
-    let mut input = builder::restore(&capture).expect("recorded starting dictionary");
+    let mut input = factory::restore(&capture).expect("recorded starting dictionary");
     for (index, call) in input.calls.iter().enumerate() {
         let spelling = call.spelling.as_ref().into();
         if input.hits.contains(&index) {
@@ -34,10 +34,10 @@ fn django_spellings_retain_recorded_ids() {
 /// Fork the real starting dictionary and derive pre-insert misses from the reference IDs.
 #[test]
 fn django_workers_preserve_snapshot_hits_and_misses() {
-    let symbols = builder::symbols(Off);
+    let symbols = factory::symbols(Off);
 
     let capture = Capture::load(Path::new(MANIFEST)).expect("pinned Django fixture");
-    let input = builder::restore(&capture).expect("captured starting dictionary");
+    let input = factory::restore(&capture).expect("captured starting dictionary");
     let seed = symbols.share(&input.words);
     let mut left = symbols.seeded(&seed);
     let mut right = symbols.layer(&seed);
@@ -102,7 +102,7 @@ fn shared_spelling_bytes_survive_independent_workers() {
     ) -> *const u8 {
         <&[u8]>::from(symbols.text(words, id)).as_ptr()
     }
-    let symbols = builder::symbols(Off);
+    let symbols = factory::symbols(Off);
 
     let common = TextBytes::from(b"common".as_slice());
     let reserved = TextBytes::from(b"reserved".as_slice());
@@ -192,9 +192,9 @@ fn exercise(service: &impl InternServicePort) {
 
 #[test]
 fn generic_dictionary_contract() {
-    exercise(&builder::symbols(Off));
+    exercise(&factory::symbols(Off));
     let recorder = Recorder::default();
-    exercise(&builder::symbols(recorder.clone()));
+    exercise(&factory::symbols(recorder.clone()));
     let record = recorder.snapshot().expect("all operations finished");
     let points = &record.threads[&std::thread::current().id()].points;
     assert_eq!(points["symbols.intern"].calls, 4);

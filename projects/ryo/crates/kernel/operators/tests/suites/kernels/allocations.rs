@@ -1,5 +1,5 @@
 //! A projection needs only the boxed ordinals, independent of input width.
-use crate::{builder, row_allocations};
+use crate::{row_allocations, run_factory};
 use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ryo_operators::{
@@ -17,7 +17,7 @@ fn projection_retains_only_the_four_selected_ordinals() {
         return;
     }
     let words = crate::kernel_fixture::symbols(Off);
-    let kernels = builder::kernels(words.clone(), Off);
+    let kernels = run_factory::kernels(words.clone(), Off);
     let source = row_allocations::shape(&["id", "parent", "file", "line", "start", "end"]);
     let call = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
@@ -25,8 +25,8 @@ fn projection_retains_only_the_four_selected_ordinals() {
             .map(row_allocations::name)
             .to_vec(),
     });
-    let mut work = builder::restore(
-        builder::empty_tree(),
+    let mut work = run_factory::restore(
+        run_factory::empty_tree(),
         words,
         &call,
         [PlanInput::Relation(0.into())],

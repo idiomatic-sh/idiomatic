@@ -138,11 +138,11 @@ fn sample_filter_call() -> OperatorCall {
 #[test]
 fn prepared_program_round_trips_pools_and_select_recipes() {
     let fixture_words = crate::kernel_fixture::symbols(Off);
-    let prepare = crate::builder::planner(
+    let prepare = crate::run_factory::planner(
         crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     );
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
@@ -785,5 +785,5 @@ fn check(service: &impl SnapshotServicePort) {
 /// Use the same worker configuration for the graph and both codec directions.
 fn plan_snapshots(kit: impl Instruments) -> impl SnapshotServicePort + Clone + Send + Sync {
     let trees = crate::kernel_fixture::trees(kit.clone());
-    crate::builder::worker(kit, trees.lookup().clone()).snapshots()
+    crate::run_factory::worker(kit, trees.lookup().clone()).snapshots()
 }

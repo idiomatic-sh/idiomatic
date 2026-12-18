@@ -23,7 +23,7 @@ const SOURCE: &str =
 fn succeeds() {
     let names = ["abc", "ab", "xab", "abab"];
     let mut work = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (test_streams::capture(), vec![relation()]),
@@ -67,7 +67,7 @@ fn succeeds() {
         &spellings(&mut work, second).as_slice(),
     );
     let mut emitted = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (test_streams::capture(), vec![relation()]),
@@ -237,7 +237,7 @@ fn nested_restricted_union_aligns_columns_and_returns_both_private_results()
         .map(|table| Arc::as_ptr(table.as_ref()).addr())
         .collect::<Vec<_>>();
     let mut work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (

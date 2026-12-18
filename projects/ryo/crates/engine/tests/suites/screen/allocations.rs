@@ -1,5 +1,5 @@
 //! DHAT heap allocation suite proving a screened relation is read in place with zero per-cell allocation growth across N=64 and 4N=256 rows.
-use crate::program_builder::{base, col_glob_any, select_where};
+use crate::program_factory::{base, col_glob_any, select_where};
 use crate::screen_fixture::FakeScreenFile;
 use crate::subject::screen::interface::{
     ScreenPreparationServicePort as _, ScreenSessionServicePort as _,
@@ -9,7 +9,7 @@ use crate::subject::screen::types::{
 };
 use crate::walk_fixture::{FIELD_NAME, KIND_FUNC, KIND_ROOT};
 use crate::workers;
-use crate::{program_builder, screen_fixture};
+use crate::{program_factory, screen_fixture};
 use instrumentation::Off;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::ProjectArguments;
@@ -44,7 +44,7 @@ fn project_cols(step: usize, columns: &[&str]) -> OperatorCall {
 fn build_alloc_screens() -> (Programs, Screens) {
     let service = screen_fixture::screen_service(Off);
     // Rule 0 (Option A): pure Project over Function certifies ExactCandidate by reading all N key cells.
-    let rule_exact = program_builder::local_planned_rule(
+    let rule_exact = program_factory::local_planned_rule(
         0_u32,
         vec![base(0_u32), project_cols(0_usize, &["file", "span", "id"])],
         1_usize,
@@ -53,7 +53,7 @@ fn build_alloc_screens() -> (Programs, Screens) {
         &["span"],
     );
     // Rule 1 (Option A): filtering Select over Function.name scans all N symbol cells and returns Run.
-    let rule_select = program_builder::local_planned_rule(
+    let rule_select = program_factory::local_planned_rule(
         1_u32,
         vec![
             base(0_u32),
@@ -64,14 +64,14 @@ fn build_alloc_screens() -> (Programs, Screens) {
         0_u32,
         &[],
     );
-    let programs = program_builder::build_programs(
-        &[program_builder::catalog_plan_relation(Relation::Function)],
+    let programs = program_factory::build_programs(
+        &[program_factory::catalog_plan_relation(Relation::Function)],
         &[rule_exact, rule_select],
         &KIND_NAMES,
     );
-    let lang = program_builder::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
+    let lang = program_factory::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
     let (bound, mut owner_dict) =
-        program_builder::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0), (1, 1)]);
+        program_factory::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0), (1, 1)]);
     let offers = [screen_fixture::available_offer(Relation::Function)];
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);

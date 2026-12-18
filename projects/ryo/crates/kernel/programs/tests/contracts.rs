@@ -8,11 +8,11 @@ mod recorder;
 #[path = "suites/contracts.rs"]
 mod suites;
 
-#[path = "support/selection/builder.rs"]
+#[path = "support/selection/factory.rs"]
 mod composition;
 
-#[path = "support/graph/builder.rs"]
+#[path = "support/graph/factory.rs"]
 pub(crate) mod graph;
 
-#[path = "support/prepare/builder.rs"]
+#[path = "support/prepare/factory.rs"]
 mod prepare;

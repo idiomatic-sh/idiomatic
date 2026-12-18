@@ -1,6 +1,6 @@
 //! Measure cold and warm postings over one restored file.
-use crate::builder;
-use crate::builder::Trace;
+use crate::factory;
+use crate::factory::Trace;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
@@ -23,7 +23,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for OffsetReplay {
             return Err(ReplayError::new("expected one offset index build"));
         }
         let trace = Trace::load(capture)?;
-        let tree = builder::restored(&trace, &kit);
+        let tree = factory::restored(&trace, &kit);
         let mut postings = BTreeMap::<u32, Vec<u32>>::new();
         for (id, element) in trace.elements.into_iter().enumerate() {
             let id = u32::try_from(id).map_err(|err| ReplayError::new(err.to_string()))?;
@@ -67,8 +67,8 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for OffsetReplay {
     where
         Self::Prepared: 'a,
     {
-        builder::check(checks, "all-start-postings", actual.0 == *expected);
-        builder::check(
+        factory::check(checks, "all-start-postings", actual.0 == *expected);
+        factory::check(
             checks,
             "cached-start-postings",
             actual.1.iter().rev().eq(expected),

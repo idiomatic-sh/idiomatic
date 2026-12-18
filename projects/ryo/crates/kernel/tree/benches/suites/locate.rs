@@ -1,6 +1,6 @@
 //! Place every distinct span boundary, end-of-file and first invalid offset.
-use crate::builder;
-use crate::builder::Trace;
+use crate::factory;
+use crate::factory::Trace;
 use divan::Bencher;
 use instrumentation::Off;
 use ryo_replay::{
@@ -31,7 +31,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for LocateReplay {
         let out = Vec::with_capacity(trace.places.len());
         let (positions, expected): (Vec<u32>, Vec<_>) = trace.places.into_iter().unzip();
         // Compose the production Off worker once, then walk precisely the same offsets.
-        let mut off = builder::trees(Off).locate();
+        let mut off = factory::trees(Off).locate();
         off.next_file();
         let off_answers = positions
             .iter()
@@ -64,13 +64,13 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for LocateReplay {
     where
         Self::Prepared: 'a,
     {
-        builder::check(checks, "off-and-recorded-positions", actual == expected.1);
-        builder::check(
+        factory::check(checks, "off-and-recorded-positions", actual == expected.1);
+        factory::check(
             checks,
             "reversed-positions-after-file-reset",
             actual.iter().rev().eq(&expected.2),
         );
-        builder::check(
+        factory::check(
             checks,
             "source-lines-and-character-columns",
             actual
@@ -87,7 +87,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for LocateReplay {
 /// Price valid positions ending at EOF on a worker whose file cache is built by the first lookup.
 pub(crate) fn place_of(bench: Bencher<'_, '_>, size: u32) {
     let file = b"x\n".repeat(usize::try_from(size).unwrap_or(usize::MAX));
-    let mut service = builder::trees(Off).locate();
+    let mut service = factory::trees(Off).locate();
     bench.bench_local(|| {
         service.next_file();
         for ordinal in 1..=size {
@@ -99,7 +99,7 @@ pub(crate) fn place_of(bench: Bencher<'_, '_>, size: u32) {
 }
 /// Price the public per-file reset at both request volumes.
 pub(crate) fn next_file(bench: Bencher<'_, '_>, size: u32) {
-    let mut service = builder::trees(Off).locate();
+    let mut service = factory::trees(Off).locate();
     bench.bench_local(|| {
         for _ in 0..size {
             std::hint::black_box(&mut service).next_file();

@@ -3,11 +3,11 @@
 
 use dhat::{Alloc, HeapStats};
 use std::io::Result;
-#[path = "support/store/builder.rs"]
+#[path = "support/store/factory.rs"]
 mod graph;
 
-#[path = "support/shape/builder.rs"]
-mod shape_builder;
+#[path = "support/shape/factory.rs"]
+mod shape_factory;
 /// Allocation case groups.
 #[path = "suites/allocations.rs"]
 mod suites;

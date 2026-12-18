@@ -251,7 +251,7 @@ fn child_axis() -> (PreparedProgram, PlanNodeId, AxisArguments, ChainState) {
         exists: ExistsMark::Unmarked,
     };
     let work = crate::test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &OperatorCall::Axis(args),
         [source, link, source],
@@ -287,7 +287,7 @@ fn antijoin(args: &AntijoinArguments, shape: Shape) -> (PreparedProgram, PlanNod
         columns: &[],
     });
     let work = crate::test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &OperatorCall::Antijoin(args.clone()),
         [source, source],

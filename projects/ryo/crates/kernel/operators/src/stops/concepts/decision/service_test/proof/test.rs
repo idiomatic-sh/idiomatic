@@ -31,7 +31,7 @@ fn recursive_proofs_for_a_stored_empty_producer_expire_after_replacement() {
         extra: Vec::new(),
     });
     let mut work = crate::test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (
@@ -58,15 +58,15 @@ fn recursive_proofs_for_a_stored_empty_producer_expire_after_replacement() {
     // The public factory erases the internal proof contract. Keep the native
     // owner here and use the same associated file conversion as production.
     let owner = DecisionService::new(
-        crate::builder::native_evaluation(&Off),
+        crate::run_factory::native_evaluation(&Off),
         crate::stops::concepts::sets::factory::new(Off),
         Off,
     );
-    let prefix = crate::builder::prefix(Off, &work.input.tree);
+    let prefix = crate::run_factory::prefix(Off, &work.input.tree);
     // Verify the public factory on an independent frame so the recursive
     // checks below cannot pre-populate its memo.
     let public = super::super::super::factory::new(
-        crate::builder::native_evaluation(&Off),
+        crate::run_factory::native_evaluation(&Off),
         crate::stops::concepts::sets::factory::new(Off),
         Off,
     );

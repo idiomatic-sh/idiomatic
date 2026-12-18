@@ -16,7 +16,7 @@ use ryo_relations::rows::interface::{RowWriter, RowsServicePort};
 use ryo_table::table::types::CellWord;
 
 /// Assemble the production graph for this external caller.
-#[path = "support/composition/builder.rs"]
+#[path = "support/composition/factory.rs"]
 mod composition;
 
 #[derive(Default)]

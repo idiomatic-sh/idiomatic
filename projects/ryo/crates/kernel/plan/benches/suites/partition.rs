@@ -1,6 +1,6 @@
 //! Replay file/cross-file cut analysis directly over real captured rule steps.
 
-use crate::builder;
+use crate::factory;
 use crate::graph as setup;
 use crate::suites::kind_check;
 use crate::suites::kind_check::CorpusInputs;
@@ -191,8 +191,8 @@ fn verify_partition(
         return;
     }
     let unpacked = unpack_partitions(inputs, actual);
-    let found = builder::partition_rows(&unpacked, &inputs.rule_ids);
-    builder::matches_rows(checks, check_name, &expected.rows, &found);
+    let found = factory::partition_rows(&unpacked, &inputs.rule_ids);
+    factory::matches_rows(checks, check_name, &expected.rows, &found);
 }
 
 impl<I, P: PartitionServicePort + 'static> ReplayCase<I, P> for PartitionReplay<I>
@@ -288,7 +288,7 @@ fn verify_crossing(expected: &[String], actual: &Plan, checks: &mut OracleChecks
             u32::from(subject)
         ));
     }
-    builder::matches_rows(checks, "dependency-crossing", expected, &found);
+    factory::matches_rows(checks, "dependency-crossing", expected, &found);
 }
 
 /// Cut a corpus query whose emitted rows feed a project dependency join.
@@ -416,7 +416,7 @@ fn verify_demand(expected: &[String], actual: &Plan, checks: &mut OracleChecks) 
             }
         }
     }
-    builder::matches_rows(checks, "parent-column-demand", expected, &found);
+    factory::matches_rows(checks, "parent-column-demand", expected, &found);
 }
 
 /// Prove which parent rows a cross-file join can consume.
@@ -521,7 +521,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for FilterReplay
                 column.column.as_ref()
             ));
         }
-        builder::matches_rows(checks, "pushed-predicate", expected, &found);
+        factory::matches_rows(checks, "pushed-predicate", expected, &found);
     }
 }
 
@@ -566,7 +566,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for SliceReplay 
                 found.push(format!("SLICE\trelation={relation:?}"));
             }
         }
-        builder::matches_rows(checks, "held-relations", expected, &found);
+        factory::matches_rows(checks, "held-relations", expected, &found);
     }
 }
 
@@ -619,13 +619,13 @@ fn verify_class(
                 if matches!(call, OperatorCall::SubtreeClass(_)) {
                     found.push(format!(
                         "{prefix}\tscope={scope:?}\tcut={}",
-                        builder::format_cut(&rule.cut)
+                        factory::format_cut(&rule.cut)
                     ));
                 }
             }
         }
     }
-    builder::matches_rows(checks, "class-confinement", &expected.rows, &found);
+    factory::matches_rows(checks, "class-confinement", &expected.rows, &found);
 }
 
 /// Discard the class column after a same-class join.

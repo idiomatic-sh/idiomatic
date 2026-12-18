@@ -15,8 +15,8 @@ use suites::tree_read::{IndexesReplay, RootsReplay};
 use suites::tree_text::{PropertyReplay, TextReplay};
 use suites::tree_write::{PresentReplay, WalkReplay};
 use suites::trees::EmptyReplay;
-#[path = "../tests/support/tree_write/builder.rs"]
-mod builder;
+#[path = "../tests/support/tree_write/factory.rs"]
+mod factory;
 
 mod suites;
 
@@ -24,28 +24,28 @@ mod suites;
 fn replay() -> Result<(), ReplayError> {
     let mut suite = Suite::from_env(io::stdout())?;
     let subject_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tree_write");
-    suite.run_corpus_matrix_with::<WalkReplay, _>(&subject_dir, builder::trees)?;
-    suite.run_corpus_matrix_with::<IndexesReplay, _>(&subject_dir, builder::trees)?;
-    suite.run_corpus_matrix_with::<TextReplay, _>(&subject_dir, builder::trees)?;
-    suite.run_corpus_matrix_with::<NumberingReplay, _>(&subject_dir, builder::trees)?;
-    suite.run_corpus_matrix_with::<LocateReplay, _>(&subject_dir, builder::trees)?;
+    suite.run_corpus_matrix_with::<WalkReplay, _>(&subject_dir, factory::trees)?;
+    suite.run_corpus_matrix_with::<IndexesReplay, _>(&subject_dir, factory::trees)?;
+    suite.run_corpus_matrix_with::<TextReplay, _>(&subject_dir, factory::trees)?;
+    suite.run_corpus_matrix_with::<NumberingReplay, _>(&subject_dir, factory::trees)?;
+    suite.run_corpus_matrix_with::<LocateReplay, _>(&subject_dir, factory::trees)?;
     suite.run_corpus_matrix_with::<RootsReplay, _>(&subject_dir, |kit: RecordingKit| {
-        builder::trees(kit.at_point("tree.read.attached_roots"))
+        factory::trees(kit.at_point("tree.read.attached_roots"))
     })?;
     suite.run_corpus_matrix_with::<OffsetReplay, _>(&subject_dir, |kit: RecordingKit| {
-        builder::trees(kit.at_point("tree.read.offset_index"))
+        factory::trees(kit.at_point("tree.read.offset_index"))
     })?;
     suite.run_corpus_matrix_with::<PostingsReplay, _>(&subject_dir, |kit: RecordingKit| {
-        builder::trees(kit.at_point("tree.numbering.postings"))
+        factory::trees(kit.at_point("tree.numbering.postings"))
     })?;
     suite.run_corpus_matrix_with::<PresentReplay, _>(&subject_dir, |kit: RecordingKit| {
-        builder::trees(kit.at_point("tree.write.present"))
+        factory::trees(kit.at_point("tree.write.present"))
     })?;
     suite.run_corpus_matrix_with::<PropertyReplay, _>(&subject_dir, |kit: RecordingKit| {
-        builder::trees(kit.at_point("tree.text.property"))
+        factory::trees(kit.at_point("tree.text.property"))
     })?;
     suite.run_corpus_matrix_with::<EmptyReplay, _>(&subject_dir, |kit: RecordingKit| {
-        builder::trees(kit.at_point("tree.trees.empty"))
+        factory::trees(kit.at_point("tree.trees.empty"))
     })?;
     suite.finish()
 }

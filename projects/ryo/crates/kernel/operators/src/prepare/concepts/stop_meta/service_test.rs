@@ -59,7 +59,7 @@ fn check(service: &impl StopMetaServicePort) {
         kind: CellKind::Node,
     }]);
     let mut graph = crate::test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &OperatorCall::Base(0.into()),
         [PlanInput::Relation(0.into())],

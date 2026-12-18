@@ -91,7 +91,7 @@ use crate::run::types::{FileBuffers, Publication, TableHandle};
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
-use crate::{builder, test_operations};
+use crate::{run_factory, test_operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellWord, RowCount};
@@ -409,7 +409,14 @@ pub(crate) fn configured(
     hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
     unary: impl UnaryBindingServicePort + Clone + Send + Sync,
 ) -> Result<NodeTable<TestTable>, OperatorFault> {
-    with_worklist(kind, size, native, hierarchy, unary, builder::worklist(Off))
+    with_worklist(
+        kind,
+        size,
+        native,
+        hierarchy,
+        unary,
+        run_factory::worklist(Off),
+    )
 }
 /// Exercise a caller-selected worklist through the entire run driver.
 pub(crate) fn with_worklist(
@@ -420,7 +427,7 @@ pub(crate) fn with_worklist(
     unary: impl UnaryBindingServicePort + Clone + Send + Sync,
     worklist: impl WorklistKernelServicePort,
 ) -> Result<NodeTable<TestTable>, OperatorFault> {
-    let paired = builder::paired_columns(Off);
+    let paired = run_factory::paired_columns(Off);
     run_configured(
         kind,
         size,
@@ -486,7 +493,7 @@ fn execute_with_bindings(
             TraversalPolicies {
                 ordered: crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(Off),
                 hierarchy,
-                worklist: builder::worklist(Off),
+                worklist: run_factory::worklist(Off),
             },
             unary,
             paired,
@@ -550,8 +557,8 @@ pub(crate) fn run_configured(
     let kernels = crate::kernels::factory::new(
         Off,
         crate::kernels::concepts::recipe_binding::factory::new(
-            &builder::operator_catalog(Off),
-            crate::compare::factory::new(builder::native_evaluation(&Off), Off),
+            &run_factory::operator_catalog(Off),
+            crate::compare::factory::new(run_factory::native_evaluation(&Off), Off),
             crate::compare::concepts::binding::factory::new(
                 Off,
                 crate::kernel_fixture::symbols(Off),
@@ -571,11 +578,11 @@ pub(crate) fn run_configured(
             kernels,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    builder::evaluation(functions, &Off),
+                    run_factory::evaluation(functions, &Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),
-                builder::prefix(Off, &work.input.tree),
+                run_factory::prefix(Off, &work.input.tree),
                 &Off,
             ),
             crate::run::concepts::node_publication::factory::new(
@@ -614,7 +621,7 @@ fn policies(
     selection: impl SelectionBindingServicePort + Clone + Send + Sync,
     grouping: impl RowGroupsServicePort + ProjectionBinding + Clone + Send + Sync,
 ) -> impl ExecutionPoliciesServicePort {
-    let paired = builder::paired_columns(Off);
+    let paired = run_factory::paired_columns(Off);
     super::factory::new(
         Off,
         crate::run::concepts::node_publication::factory::new(
@@ -650,7 +657,7 @@ fn policies(
             TraversalPolicies {
                 ordered: crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(Off),
                 hierarchy,
-                worklist: builder::worklist(Off),
+                worklist: run_factory::worklist(Off),
             },
             crate::kernels::concepts::unary_binding::factory::new(
                 Off,
@@ -875,7 +882,7 @@ impl<T: RowWriteServicePort> RowWriteServicePort for CountedOutput<T> {
 
 #[test]
 fn projection_and_selection_use_the_injected_output_policy() {
-    let policies = builder::execution(Off, crate::kernel_fixture::symbols(Off));
+    let policies = run_factory::execution(Off, crate::kernel_fixture::symbols(Off));
     let calls = Arc::new(AtomicUsize::new(0));
     let writers = CountingOutputs {
         sessions: Arc::default(),
@@ -884,7 +891,7 @@ fn projection_and_selection_use_the_injected_output_policy() {
     };
     for kind in [OperatorName::Project, OperatorName::Select] {
         let mut work = test_operations::workload(kind, 3, Off).unwrap();
-        let NodeTable::Materialized(expected) = builder::execute(&mut work).unwrap() else {
+        let NodeTable::Materialized(expected) = run_factory::execute(&mut work).unwrap() else {
             panic!("expected a materialized baseline")
         };
         let before = calls.load(Ordering::Relaxed);
@@ -1003,7 +1010,7 @@ fn selected_order_changes_the_default_and_respects_explicit_probe_sides() {
     let native = Recorder::default();
     let writing = Recorder::default();
     let outputs = Arc::new(AtomicUsize::default());
-    let scans = builder::execution(
+    let scans = run_factory::execution(
         ScanRecorder {
             scope: "scanning",
             events: scanning.clone(),

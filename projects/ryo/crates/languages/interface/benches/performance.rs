@@ -74,7 +74,7 @@ use walk_requests::{
 };
 
 /// Independent author service requests.
-#[path = "../tests/support/author/builder.rs"]
+#[path = "../tests/support/author/factory.rs"]
 mod author_requests;
 /// Adapter for captured connection and language-port requests.
 #[path = "../tests/support/connection/fake.rs"]
@@ -82,13 +82,13 @@ mod connection_fake;
 #[path = "../tests/support/connection/recorder.rs"]
 mod connection_requests;
 /// Captured paths for project file classification.
-#[path = "../tests/support/linked/builder.rs"]
+#[path = "../tests/support/linked/factory.rs"]
 mod file_roles;
 /// Direct requests for the shared grammar collector.
-#[path = "../tests/support/kinds/builder.rs"]
+#[path = "../tests/support/kinds/factory.rs"]
 mod kind_requests;
 /// Shared language fixture decoder.
-#[path = "../tests/support/language/builder.rs"]
+#[path = "../tests/support/language/factory.rs"]
 mod language_capture;
 /// Adapter for captured manifest inventories.
 #[path = "../tests/support/linked/fake.rs"]
@@ -97,7 +97,7 @@ mod linked_fake;
 #[path = "../tests/support/numbered/fake.rs"]
 mod numbered_fake;
 /// Project request backing storage for replay and growth workloads.
-#[path = "../tests/support/project/builder.rs"]
+#[path = "../tests/support/project/factory.rs"]
 mod project_requests;
 /// Local pooled `Tables` / `TableFill` mock for benchmark and replay suites.
 #[expect(
@@ -109,7 +109,7 @@ mod store_table;
 /// Replay cases and Divan workloads for language services.
 mod suites;
 /// Worker-bound walk and contract requests.
-#[path = "../tests/support/walk/builder.rs"]
+#[path = "../tests/support/walk/factory.rs"]
 mod walk_requests;
 
 /// The measurement operations present in a complete growth run.
@@ -291,7 +291,7 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
         let diagnostics = diagnostics::factory::new(
             kit.clone(),
             dictionaries.clone(),
-            connection_builder::cells(),
+            connection_factory::cells(),
         );
         (kit, dictionaries, trees, diagnostics)
     })?;
@@ -622,7 +622,7 @@ fn main() -> IoResult<()> {
     Ok(())
 }
 
-#[path = "../tests/support/trees/builder.rs"]
+#[path = "../tests/support/trees/factory.rs"]
 mod fixture_trees;
 
 /// Select both worker services outside the observed operation.
@@ -635,22 +635,22 @@ where
     (kit, words, trees)
 }
 
-#[path = "../tests/support/terms/builder.rs"]
+#[path = "../tests/support/terms/factory.rs"]
 mod fixture_terms;
 
 #[path = "../tests/support/author/fake.rs"]
 mod author_fixture;
 
-#[path = "../tests/support/connection/builder.rs"]
-mod connection_builder;
+#[path = "../tests/support/connection/factory.rs"]
+mod connection_factory;
 
 #[path = "../tests/support/author/recorder.rs"]
 mod author_replay;
 
-#[path = "../tests/support/symbols/builder.rs"]
+#[path = "../tests/support/symbols/factory.rs"]
 mod fixture_symbols;
 
-#[path = "../tests/support/inputs/builder.rs"]
+#[path = "../tests/support/inputs/factory.rs"]
 pub(crate) mod fixture_inputs;
 
 /// Apply the selected policy over the captured name, using the provider's declared manifests.
@@ -695,10 +695,10 @@ impl WalkRequestsKeyReplay {
     }
 }
 
-#[path = "../tests/support/numbering/builder.rs"]
+#[path = "../tests/support/numbering/factory.rs"]
 mod numbering;
 
-#[path = "../tests/support/visit/builder.rs"]
+#[path = "../tests/support/visit/factory.rs"]
 mod visit_fixture;
 
 impl ParseMemoryReplay {

@@ -415,7 +415,7 @@ where
     let dictionaries = crate::fixture_symbols::new(kit.clone());
     let connection=ryo_language::link!(
             name,walk:ConnFactory(kit.clone(),dictionaries.clone()),
-            project:project,dictionaries:dictionaries.clone(),cells:crate::connection_builder::cells(),
+            project:project,dictionaries:dictionaries.clone(),cells:crate::connection_factory::cells(),
             catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),instruments:kit.clone(),
             register:&mut ryo_language::walk::concepts::registrar::factory::new(
                 ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone()),kit.clone()),

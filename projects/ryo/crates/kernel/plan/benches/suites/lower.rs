@@ -1,6 +1,6 @@
 //! Replay lowering, logical program merging, and typed query judgment across the four corpora.
 
-use crate::builder;
+use crate::factory;
 use crate::fixtures;
 use crate::graph as setup;
 use crate::suites::kind_check;
@@ -115,7 +115,7 @@ where
     where
         Self::Prepared: 'a,
     {
-        let rows = builder::lower_rows(&actual, &expected.rule_ids);
+        let rows = factory::lower_rows(&actual, &expected.rule_ids);
         for (prefix, check_name) in [
             ("SUMMARY\t", "lower-summary"),
             ("RULE\t", "lower-planned-rules"),
@@ -132,7 +132,7 @@ where
                 .filter(|line| line.starts_with(prefix))
                 .cloned()
                 .collect();
-            builder::matches_rows(checks, check_name, &wanted, &found);
+            factory::matches_rows(checks, check_name, &wanted, &found);
         }
     }
 }
@@ -234,7 +234,7 @@ fn verify_bindings(expected: &LogicalExpected, actual: &StepNodes, checks: &mut 
         expected.step_counts.len(),
         unique_nodes.len(),
     )];
-    builder::matches_rows(checks, "logical-merged-nodes", &expected.rows, &found);
+    factory::matches_rows(checks, "logical-merged-nodes", &expected.rows, &found);
 }
 
 /// Select the complete judgment or a single production entry inside it.
@@ -379,7 +379,7 @@ impl<T: JudgeTarget, L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> 
                 Err(error) => found.push(format!("JUDGE\t{rule_id}\trefused={error}")),
             }
         }
-        builder::matches_rows(checks, "judge-steps-and-headings", &expected.rows, &found);
+        factory::matches_rows(checks, "judge-steps-and-headings", &expected.rows, &found);
     }
 }
 
@@ -411,7 +411,7 @@ pub(crate) fn logical(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayE
         declared: &inputs.declared,
         kinds: &inputs.kinds,
     });
-    let (worker_rules, _) = builder::build_worker_rules(&plan);
+    let (worker_rules, _) = factory::build_worker_rules(&plan);
     bencher.bench_local(|| {
         for _iteration in 0..size {
             let nodes = {
@@ -488,13 +488,13 @@ where
 
 /// Check the primary workload outside the measured call.
 pub(crate) fn verify_primary(expected: &PrimaryExpected, actual: &Plan, checks: &mut OracleChecks) {
-    let partition = builder::partition_rows(actual, &expected.rule_ids);
-    let rules: Vec<_> = builder::lower_rows(actual, &expected.rule_ids)
+    let partition = factory::partition_rows(actual, &expected.rule_ids);
+    let rules: Vec<_> = factory::lower_rows(actual, &expected.rule_ids)
         .into_iter()
         .filter(|row| row.starts_with("RULE\t"))
         .collect();
-    builder::matches_rows(checks, "primary-rule", &expected.rule, &rules);
-    builder::matches_rows(checks, "primary-partition", &expected.partition, &partition);
+    factory::matches_rows(checks, "primary-rule", &expected.rule, &rules);
+    factory::matches_rows(checks, "primary-partition", &expected.partition, &partition);
 }
 
 /// Check every syntax kind in the primary rule against its linked vocabulary.
@@ -566,7 +566,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for BaseProjecti
             [rule] => rule.steps.as_slice(),
             _ => &[],
         };
-        builder::verify_scan("normalized-scan", "SCAN", expected, steps, checks);
+        factory::verify_scan("normalized-scan", "SCAN", expected, steps, checks);
     }
 }
 
@@ -600,7 +600,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for StepInterner
     where
         Self::Prepared: 'a,
     {
-        builder::verify_shared(expected, &actual, checks);
+        factory::verify_shared(expected, &actual, checks);
     }
 }
 
@@ -635,7 +635,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for BaseKeysRepl
             [rule] => rule.steps.get(..2).unwrap_or_default(),
             _ => &[],
         };
-        builder::verify_scan("normalized-scan", "KEY-SCAN", expected, steps, checks);
+        factory::verify_scan("normalized-scan", "KEY-SCAN", expected, steps, checks);
     }
 }
 
@@ -659,7 +659,7 @@ where
         declared: &inputs.declared,
         kinds: &inputs.kinds,
     });
-    let (worker_rules, step_counts) = builder::build_worker_rules(&plan);
+    let (worker_rules, step_counts) = factory::build_worker_rules(&plan);
     let rows = kind_check::expected_lines(capture, "LOGICAL\t")?;
     Ok(Preparation {
         prepared: LogicalInput {
@@ -720,7 +720,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for WidenReplay 
             declared: &inputs.declared,
             kinds: &inputs.kinds,
         });
-        let (worker_rules, _counts) = builder::build_worker_rules(&plan);
+        let (worker_rules, _counts) = factory::build_worker_rules(&plan);
         if worker_rules.len() != 2 {
             return Err(ReplayError::new("widening requires both captured scans"));
         }
@@ -744,7 +744,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for WidenReplay 
     where
         Self::Prepared: 'a,
     {
-        builder::verify_widening(expected, &actual, checks);
+        factory::verify_widening(expected, &actual, checks);
     }
 }
 
@@ -794,7 +794,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for NormalizeSel
             _ => &[],
         };
         let (output, input) = expected;
-        builder::verify_scan("written-scan", "DIRECT-INPUT", input, &before[..], checks);
-        builder::verify_scan("normalized-scan", "DIRECT-OUTPUT", output, steps, checks);
+        factory::verify_scan("written-scan", "DIRECT-INPUT", input, &before[..], checks);
+        factory::verify_scan("normalized-scan", "DIRECT-OUTPUT", output, steps, checks);
     }
 }

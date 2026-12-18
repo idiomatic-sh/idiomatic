@@ -35,7 +35,7 @@ use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread::Thread;
-#[path = "../../tests/support/store/builder.rs"]
+#[path = "../../tests/support/store/factory.rs"]
 pub(crate) mod graph;
 
 /// Constructs a `Shape` from `(name, kind)` pairs for unit tests.

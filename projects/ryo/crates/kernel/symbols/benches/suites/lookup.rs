@@ -1,8 +1,8 @@
 //! Reconstruct the actual read-only portion of the reference call stream.
 
 use super::intern;
-use super::intern::builder;
-use super::intern::builder::Call;
+use super::intern::factory;
+use super::intern::factory::Call;
 use divan::Bencher;
 use instrumentation::Off;
 use ryo_replay::{Counterexample, OracleChecks, RecordingKit};
@@ -39,8 +39,8 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for LookupReplay {
         capture: &Capture,
         kit: D,
     ) -> Result<Preparation<Input<D>, Vec<TextLookup>>, ReplayError> {
-        let symbols = builder::symbols(Off);
-        let mut captured = builder::restore(capture)?;
+        let symbols = factory::symbols(Off);
+        let mut captured = factory::restore(capture)?;
         let mut all = captured.calls.into_iter();
         for call in all.by_ref().take(captured.hits.start) {
             if symbols.intern(&mut captured.words, call.spelling.as_ref().into()) != call.expected {
@@ -91,7 +91,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for LookupReplay {
 
 /// Measure count at the supplied workload size.
 pub(crate) fn count(bench: Bencher<'_, '_>, size: u32) {
-    let symbols = builder::symbols(Off);
+    let symbols = factory::symbols(Off);
     let dict = intern::populated(&intern::growth_words(size));
     bench.bench_local(|| {
         for _ in 0..size {
@@ -102,7 +102,7 @@ pub(crate) fn count(bench: Bencher<'_, '_>, size: u32) {
 
 /// Measure find at the supplied workload size.
 pub(crate) fn find(bench: Bencher<'_, '_>, size: u32) {
-    let symbols = builder::symbols(Off);
+    let symbols = factory::symbols(Off);
     let words = intern::growth_words(size);
     let dict = intern::populated(&words);
     bench.bench_local(|| {
@@ -114,7 +114,7 @@ pub(crate) fn find(bench: Bencher<'_, '_>, size: u32) {
 
 /// Measure text at the supplied workload size.
 pub(crate) fn text(bench: Bencher<'_, '_>, size: u32) {
-    let symbols = builder::symbols(Off);
+    let symbols = factory::symbols(Off);
     let words = intern::growth_words(size);
     let mut dict = intern::populated(&words);
     let ids: Vec<TextId> = words
@@ -130,7 +130,7 @@ pub(crate) fn text(bench: Bencher<'_, '_>, size: u32) {
 
 /// Measure same at the supplied workload size.
 pub(crate) fn same(bench: Bencher<'_, '_>, size: u32) {
-    let symbols = builder::symbols(Off);
+    let symbols = factory::symbols(Off);
     let frozen = symbols.freeze(intern::populated(&intern::growth_words(size)));
     let cloned = frozen.clone();
     bench.bench_local(|| {
@@ -154,11 +154,11 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for FindReplay {
         capture: &Capture,
         kit: D,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let symbols = builder::symbols(Off);
+        let symbols = factory::symbols(Off);
         if capture.operation_count(<Self as ReplayCase<RecordingKit, D>>::OPERATION)? != 1 {
             return Err(ReplayError::new("expected one lookup"));
         }
-        let captured = builder::restore(capture)?;
+        let captured = factory::restore(capture)?;
         let mut words = symbols.layer(&symbols.freeze(captured.words));
         let mut calls = captured.calls.into_iter();
         for call in calls.by_ref().take(captured.hits.start) {
@@ -182,7 +182,7 @@ impl<D: InternServicePort> ReplayCase<RecordingKit, D> for FindReplay {
     where
         Self::Prepared: 'a,
     {
-        let symbols = builder::symbols(Off);
+        let symbols = factory::symbols(Off);
         checks.check(
             "found-id",
             (actual.1 == TextLookup::Found(expected.expected))

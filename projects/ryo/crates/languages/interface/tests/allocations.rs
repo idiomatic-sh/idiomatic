@@ -2,7 +2,6 @@
 //! worker can race with allocations in the controller thread.
 // Required so `clippy.toml`'s `allow-*-in-tests` rules apply to this integration test crate root.
 #![cfg(test)]
-use catalog::catalog_shape;
 use dhat::{Alloc, HeapStats};
 use ryo_language as subject;
 use std::io::Result as IoResult;
@@ -12,7 +11,7 @@ mod store_table;
 #[path = "suites/allocations.rs"]
 mod suites;
 
-#[path = "support/catalog/builder.rs"]
+#[path = "support/catalog/factory.rs"]
 mod catalog;
 
 /// Counts every heap allocation inside this isolated allocation test process.
@@ -40,22 +39,22 @@ fn main() -> IoResult<()> {
     ])
 }
 
-#[path = "support/trees/builder.rs"]
+#[path = "support/trees/factory.rs"]
 mod fixture_trees;
 
-#[path = "support/terms/builder.rs"]
+#[path = "support/terms/factory.rs"]
 mod fixture_terms;
 
-#[path = "support/spellings/builder.rs"]
+#[path = "support/spellings/factory.rs"]
 mod author_fixture;
 
-#[path = "support/symbols/builder.rs"]
+#[path = "support/symbols/factory.rs"]
 mod fixture_symbols;
 
-#[path = "support/batch/builder.rs"]
+#[path = "support/batch/factory.rs"]
 mod sample_rows;
 
-#[path = "support/visit/builder.rs"]
+#[path = "support/visit/factory.rs"]
 mod visit_fixture;
 
 #[path = "support/fill/fake.rs"]
@@ -64,5 +63,5 @@ mod fill_fixture;
 #[path = "support/language/fake.rs"]
 mod language_fixture;
 
-#[path = "support/numbering/builder.rs"]
+#[path = "support/numbering/factory.rs"]
 mod numbering;

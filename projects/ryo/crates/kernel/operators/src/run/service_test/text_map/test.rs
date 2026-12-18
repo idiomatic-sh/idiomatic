@@ -114,7 +114,7 @@ fn work(
         &rows.iter().map(<[_; 3]>::as_slice).collect::<Vec<_>>(),
     );
     let mut work = test_worker::using_dictionary(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         steps,
         &[shape],

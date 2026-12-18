@@ -24,7 +24,7 @@ use ryo_tree::tree_read::types::Presence;
 fn active_pass_records_exact_hits_and_rejects_missing_vocabulary() {
     let mut scratch = PrefixScratch::default();
     let source = b"match_me other".to_vec();
-    let mut tree = crate::builder::empty_tree();
+    let mut tree = crate::run_factory::empty_tree();
     let sink = tree.writer(Count::from(4_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     sink.token(1_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(8));

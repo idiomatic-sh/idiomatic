@@ -94,7 +94,7 @@ fn comparison_checks_the_selected_predicate_and_writer_contracts() {
     let kit = Recorder::default();
     check(
         &super::factory::new(
-            crate::builder::evaluation(GlobChoice(&choice), &kit),
+            crate::run_factory::evaluation(GlobChoice(&choice), &kit),
             kit.clone(),
         ),
         &choice,
@@ -220,7 +220,7 @@ fn a_single_pattern_selection_cannot_bind_a_glob_list() {
     let choice = Cell::new(Function::StartsWith);
     let kit = Recorder::default();
     let service = super::factory::new(
-        crate::builder::evaluation(GlobChoice(&choice), &kit),
+        crate::run_factory::evaluation(GlobChoice(&choice), &kit),
         kit.clone(),
     );
     let patterns = ["a*".to_owned().into(), "b*".to_owned().into()];
@@ -239,7 +239,7 @@ fn a_single_pattern_selection_cannot_bind_a_glob_list() {
 
 #[test]
 fn text_maker_refused_as_a_test() {
-    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
+    let compare = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     for function in [
         Function::Camel,
         Function::Concat,
@@ -266,7 +266,7 @@ fn text_maker_refused_as_a_test() {
 }
 #[test]
 fn comparison_laws() {
-    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
+    let service = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     for (function, left, right, expected) in [
         (Function::Matches, "planet", "an", Holds),
         (Function::EndsWith, "abc", "b", Fails),
@@ -288,7 +288,7 @@ fn comparison_laws() {
 
 #[test]
 fn affixes_distinguish_invalid_utf8_bytes_and_match_only_at_the_requested_end() {
-    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
+    let service = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     for (function, matching, different_byte, wrong_end) in [
         (Function::StartsWith, b"\xffx!", b"\xfex!", b"!\xffx"),
         (Function::EndsWith, b"!\xffx", b"!\xfex", b"\xffx!"),
@@ -307,7 +307,7 @@ fn affixes_distinguish_invalid_utf8_bytes_and_match_only_at_the_requested_end() 
 
 #[test]
 fn successor_does_not_wrap_from_maximum_to_a_valid_minimum_operand() {
-    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
+    let service = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     let minimum = i128::MIN.to_string();
     let bound = service
         .bind(Function::IntegerSuccessor, minimum.as_bytes().into())
@@ -321,7 +321,7 @@ fn successor_does_not_wrap_from_maximum_to_a_valid_minimum_operand() {
 /// Unbounded addition supplies an independent oracle at the signed carry boundary.
 #[test]
 fn integer_successor_case_table() {
-    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
+    let service = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     for left in [i128::MIN, 0, i128::MAX - 1, i128::MAX] {
         let one = BigInt::from(1_u8);
         let successor = (BigInt::from(left) + one).to_string();
@@ -335,7 +335,7 @@ fn integer_successor_case_table() {
 /// The prepared regex is read twice from a single binding, as the original caller did.
 #[test]
 fn domain_patterns_service_test_succeeds() {
-    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
+    let compare = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     let pattern = compare
         .bind(
             Function::Matches,
@@ -361,7 +361,7 @@ fn domain_patterns_service_test_succeeds() {
 }
 #[test]
 fn domain_patterns_service_test_refuses() {
-    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
+    let compare = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     let actual = matches!(
         compare.bind(Function::Matches, b"[".as_slice().into()),
         Err(OperatorFault::InvalidPattern(_))
@@ -419,12 +419,12 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
     let bind_calls = Arc::new(AtomicUsize::new(0));
     let glob_calls = Arc::new(AtomicUsize::new(0));
     let counting = CountingCompare {
-        inner: crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
+        inner: crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off),
         bind_calls: Arc::clone(&bind_calls),
         glob_calls: Arc::clone(&glob_calls),
     };
     let kernel_words = crate::kernel_fixture::symbols(Off);
-    let prepare = crate::builder::planner(
+    let prepare = crate::run_factory::planner(
         crate::kernels::factory::new::<Store, _, _, _>(
             Off,
             crate::kernels::concepts::recipe_binding::factory::new(
@@ -438,11 +438,11 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
                 },
                 crate::kernels::concepts::select_uniqueness::factory::new(Off),
             ),
-            crate::builder::execution(Off, kernel_words),
+            crate::run_factory::execution(Off, kernel_words),
         ),
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     );
     let shape = Shape::from(vec![ShapeColumn {
@@ -591,7 +591,7 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     };
-    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
+    let compare = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     let kit = Recorder::default();
     let resolver = crate::compare::concepts::binding::factory::new(
@@ -652,7 +652,7 @@ impl<Words: InternServicePort> ScalarWordsServicePort for DynamicTestWords<Words
 fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
     let fixture_words = crate::kernel_fixture::symbols(Off);
     let compare = PureComparison(crate::compare::factory::new(
-        crate::builder::native_evaluation(&Off),
+        crate::run_factory::native_evaluation(&Off),
         Off,
     ));
     let mut base_builder = fixture_words.layer(&FrozenDictionary::default());
@@ -761,7 +761,7 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
 fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
     let fixture_words = crate::kernel_fixture::symbols(Off);
     let compare = PureComparison(crate::compare::factory::new(
-        crate::builder::native_evaluation(&Off),
+        crate::run_factory::native_evaluation(&Off),
         Off,
     ));
     let mut base_builder = fixture_words.layer(&FrozenDictionary::default());
@@ -819,7 +819,7 @@ pub(crate) mod registration;
 #[test]
 fn remapped_regex_and_glob_do_not_share_dynamic_pattern_answers() {
     let compare = PureComparison(crate::compare::factory::new(
-        crate::builder::evaluation(Remap(Function::StartsWith, Function::Matches), &Off),
+        crate::run_factory::evaluation(Remap(Function::StartsWith, Function::Matches), &Off),
         Off,
     ));
     let mut words = DynamicTestWords {
@@ -861,7 +861,7 @@ fn glob_list_enters_the_selected_member_once_and_scalar_binders_reject_lists() {
     let calls = Cell::new(0);
     let kit = Recorder::default();
     let compare = crate::compare::factory::new(
-        crate::builder::evaluation(ProbeGlobList(&calls), &kit),
+        crate::run_factory::evaluation(ProbeGlobList(&calls), &kit),
         kit.clone(),
     );
     let patterns = ["*.rs".to_owned().into(), "*.py".to_owned().into()];
@@ -878,7 +878,7 @@ fn glob_list_enters_the_selected_member_once_and_scalar_binders_reject_lists() {
         assert_eq!(compare.holds(&bound, text.as_bytes().into()), expected);
     }
 
-    let functions = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
+    let functions = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     assert!(matches!(
         functions.apply(
             Function::StartsWith,
@@ -916,7 +916,7 @@ fn a_changed_dictionary_cannot_leave_an_oversized_empty_pattern_cache_after_file
         path: b"target/file".to_vec(),
     };
     let compare = PureComparison(crate::compare::factory::new(
-        crate::builder::native_evaluation(&Off),
+        crate::run_factory::native_evaluation(&Off),
         Off,
     ));
     let mut frame = frames::new(Store::<false>::default(), Off, writes::new);
@@ -963,7 +963,7 @@ fn a_full_local_pattern_cache_retains_the_new_key_without_rebinding() {
         path: b"target/file".to_vec(),
     };
     let compare = PureComparison(crate::compare::factory::new(
-        crate::builder::native_evaluation(&Off),
+        crate::run_factory::native_evaluation(&Off),
         Off,
     ));
     let mut bank = AnswerBank::default();

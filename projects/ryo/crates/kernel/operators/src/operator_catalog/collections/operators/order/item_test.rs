@@ -55,7 +55,7 @@ fn check_order(
         step: "step".to_owned().into(),
     });
     let mut work = test_worker::using_dictionary(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&order, &[PlanInput::Relation(0.into())])],
         &[shape],

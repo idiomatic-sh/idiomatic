@@ -112,7 +112,7 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
             Pairing::Nearest(AsOfBound::After),
         ] {
             let mut writer = TestWriter::new(&output_shape);
-            let bindings = crate::builder::paired_columns(Off);
+            let bindings = crate::run_factory::paired_columns(Off);
             let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
             {
                 let left_reader = store.read(&left);
@@ -214,7 +214,7 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
         .map(Shape::from)
         .expect("valid projection");
         let mut writer = TestWriter::new(&output_shape);
-        let bindings = crate::builder::paired_columns(Off);
+        let bindings = crate::run_factory::paired_columns(Off);
         let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
         {
             let left_reader = store.read(&left);
@@ -315,7 +315,7 @@ fn as_of_with_excluded_files_binds_each_column_once() {
     let store = Store::<true>::default();
     let excluded = [CellWord::from(1)];
     let mut writer = TestWriter::new(&output_shape);
-    let bindings = crate::builder::paired_columns(Off);
+    let bindings = crate::run_factory::paired_columns(Off);
     let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
     {
         let left_reader = store.read(&left);
@@ -374,7 +374,7 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
     let store = Store::<true>::default();
     let excluded = [CellWord::from(1)];
     let mut n_writer = TestWriter::new(&n_out_shape);
-    let bindings = crate::builder::paired_columns(Off);
+    let bindings = crate::run_factory::paired_columns(Off);
     let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
     {
         let left_reader = store.read(&n_left);
@@ -418,7 +418,7 @@ fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
     let right = TestTable::from_rows(&right_shape, &[&[12]]);
     let store = Store::<true>::default();
     let kit = Recorder::default();
-    let binding = crate::builder::paired_columns(kit.clone());
+    let binding = crate::run_factory::paired_columns(kit.clone());
     let mut writer = TestWriter::new(&crate::test_dispatch::numeric_shape(3));
     let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
     {

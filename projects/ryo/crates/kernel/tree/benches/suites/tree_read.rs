@@ -1,6 +1,6 @@
 //! Read the complete public columns and child lists of the finished Django tree.
-use crate::builder;
-use crate::builder::{Element, Trace};
+use crate::factory;
+use crate::factory::{Element, Trace};
 use divan::Bencher;
 use ryo_replay::{
     Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -25,7 +25,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for IndexesReplay {
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let trace = Trace::load(capture)?;
-        let tree = builder::restored(&trace, &kit);
+        let tree = factory::restored(&trace, &kit);
         let n = u32::try_from(
             capture.operation_count(<Self as ReplayCase<RecordingKit, F>>::OPERATION)?,
         )
@@ -38,15 +38,15 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for IndexesReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         state
             .1
-            .extend((0..state.2).map(|i| builder::read(&state.0, i.into())));
+            .extend((0..state.2).map(|i| factory::read(&state.0, i.into())));
         &state.1
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        builder::check(checks, "element-count", actual.len() == expected.len());
-        builder::check(
+        factory::check(checks, "element-count", actual.len() == expected.len());
+        factory::check(
             checks,
             "kinds-and-fields",
             actual
@@ -54,7 +54,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for IndexesReplay {
                 .zip(expected)
                 .all(|(actual, expected)| (actual.0, actual.1) == (expected.0, expected.1)),
         );
-        builder::check(
+        factory::check(
             checks,
             "parents-and-ordinals",
             actual
@@ -62,14 +62,14 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for IndexesReplay {
                 .zip(expected)
                 .all(|(actual, expected)| (actual.2, actual.3) == (expected.2, expected.3)),
         );
-        builder::check(
+        factory::check(
             checks,
             "byte-spans-and-subtrees",
             actual.iter().zip(expected).all(|(actual, expected)| {
                 (actual.4, actual.5, actual.6) == (expected.4, expected.5, expected.6)
             }),
         );
-        builder::check(
+        factory::check(
             checks,
             "token-and-implied-forms",
             actual
@@ -77,7 +77,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for IndexesReplay {
                 .zip(expected)
                 .all(|(actual, expected)| (actual.7, actual.9) == (expected.7, expected.10)),
         );
-        builder::check(
+        factory::check(
             checks,
             "ordered-children",
             actual
@@ -414,7 +414,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for RootsReplay {
             .map(|(_, row)| (row.2, row.1))
             .collect();
         Ok(Preparation {
-            prepared: builder::restored(&trace, &kit),
+            prepared: factory::restored(&trace, &kit),
             expected: (roots.len(), roots),
         })
     }
@@ -425,8 +425,8 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for RootsReplay {
     where
         Self::Prepared: 'a,
     {
-        builder::check(checks, "attached-root-count", actual.len() == expected.0);
-        builder::check(
+        factory::check(checks, "attached-root-count", actual.len() == expected.0);
+        factory::check(
             checks,
             "attached-root-positions-and-fields",
             actual

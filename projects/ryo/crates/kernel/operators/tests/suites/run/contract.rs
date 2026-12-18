@@ -1,8 +1,8 @@
 //! Independent call, measurement and output expectations at the public service boundary.
-use crate::builder;
-use crate::builder::Work;
 use crate::operator_catalog::{self, ReplacementOperators};
 use crate::projection::{OPEN, ProjectionKit, SELECT};
+use crate::run_factory;
+use crate::run_factory::Work;
 use crate::tables::{Store, TestTable};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
@@ -108,8 +108,8 @@ fn observe(kit: &impl Instruments) {
         keys: EdgeKeys::Unwritten,
     });
     let relation = PlanInput::Relation;
-    let mut seed = builder::restore_graph(
-        builder::empty_tree(),
+    let mut seed = run_factory::restore_graph(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&graph, &[relation(1.into())]),
@@ -123,7 +123,7 @@ fn observe(kit: &impl Instruments) {
         kit.clone(),
     )
     .unwrap();
-    let NodeTable::Materialized(seed) = builder::execute(&mut seed).unwrap() else {
+    let NodeTable::Materialized(seed) = run_factory::execute(&mut seed).unwrap() else {
         panic!("missing reachable rows")
     };
     assert!(
@@ -145,8 +145,8 @@ fn observe(kit: &impl Instruments) {
         operator_catalog::node_columns(&["root", "parent", "child"]),
         "catalog shape of the probed select"
     );
-    let mut probed = builder::restore(
-        builder::empty_tree(),
+    let mut probed = run_factory::restore(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &probed,
         [relation(0.into()), relation(1.into())],
@@ -155,7 +155,7 @@ fn observe(kit: &impl Instruments) {
         kit.clone(),
     )
     .unwrap();
-    let NodeTable::Materialized(result) = builder::execute(&mut probed).unwrap() else {
+    let NodeTable::Materialized(result) = run_factory::execute(&mut probed).unwrap() else {
         panic!("missing probed rows")
     };
     assert_eq!(
@@ -169,8 +169,8 @@ fn observe(kit: &impl Instruments) {
         left_on: vec!["root".to_owned().into()],
         right_on: vec!["parent".to_owned().into()],
     });
-    let mut anti = builder::restore(
-        builder::empty_tree(),
+    let mut anti = run_factory::restore(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &anti,
         [relation(0.into()), relation(1.into())],
@@ -180,7 +180,7 @@ fn observe(kit: &impl Instruments) {
     )
     .unwrap();
     assert!(
-        matches!(builder::execute(&mut anti).unwrap(), NodeTable::Empty),
+        matches!(run_factory::execute(&mut anti).unwrap(), NodeTable::Empty),
         "the matching root is excluded"
     );
     observe_render(kit, tables());
@@ -199,8 +199,8 @@ fn observe_render(kit: &impl Instruments, tables: Vec<TestTable>) {
         context: "source".to_owned().into(),
         output: "text".to_owned().into(),
     });
-    let mut render = builder::restore(
-        builder::empty_tree(),
+    let mut render = run_factory::restore(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &render,
         [PlanInput::Relation(0.into())],
@@ -210,7 +210,7 @@ fn observe_render(kit: &impl Instruments, tables: Vec<TestTable>) {
     )
     .unwrap();
     assert!(
-        matches!(builder::execute(&mut render).unwrap(), NodeTable::Empty),
+        matches!(run_factory::execute(&mut render).unwrap(), NodeTable::Empty),
         "the renderer declined the unsupported node"
     );
 }
@@ -223,7 +223,7 @@ fn observe_compare(kit: &impl Instruments) {
                 kit.clone(),
                 scalar_selection::factory::new(kit.clone()),
             ),
-            builder::globs(kit),
+            run_factory::globs(kit),
             kit.clone(),
         ),
         kit.clone(),
@@ -294,8 +294,8 @@ fn run_enters_its_points() {
         keys: EdgeKeys::Unwritten,
     });
     let relation = PlanInput::Relation;
-    let mut work = builder::restore_graph(
-        builder::empty_tree(),
+    let mut work = run_factory::restore_graph(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&graph, &[relation(1.into())]),
@@ -309,7 +309,7 @@ fn run_enters_its_points() {
         recorded.clone(),
     )
     .unwrap();
-    let NodeTable::Materialized(result) = builder::execute(&mut work).unwrap() else {
+    let NodeTable::Materialized(result) = run_factory::execute(&mut work).unwrap() else {
         panic!("missing reachable rows")
     };
     assert_eq!(result.rows_as_words(), [vec![11, 11, 17], vec![11, 11, 19]]);
@@ -461,7 +461,7 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
             Off,
         );
         let compare = ryo_operators::compare::factory::new(
-            builder::evaluation(scalar_selection::factory::new(Off), &Off),
+            run_factory::evaluation(scalar_selection::factory::new(Off), &Off),
             Off,
         );
         let kernel_words = crate::kernel_fixture::symbols(Off);
@@ -478,7 +478,7 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
                 },
                 ops::kernels::concepts::select_uniqueness::factory::new(Off),
             ),
-            builder::execution(Off, kernel_words),
+            run_factory::execution(Off, kernel_words),
         )
     };
     let valid = prepare(OperatorCall::Rows(
@@ -530,9 +530,10 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     );
 
     let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
-    let primary = builder::kernels(crate::kernel_fixture::symbols(Off), Off);
+    let primary = run_factory::kernels(crate::kernel_fixture::symbols(Off), Off);
     let functions = primary.selected_functions().clone();
-    let compare = ryo_operators::compare::factory::new(builder::evaluation(functions, &Off), Off);
+    let compare =
+        ryo_operators::compare::factory::new(run_factory::evaluation(functions, &Off), Off);
     let kernel_words = crate::kernel_fixture::symbols(Off);
     let kernels = ryo_operators::kernels::factory::new(
         Off,
@@ -547,7 +548,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
             },
             ops::kernels::concepts::select_uniqueness::factory::new(Off),
         ),
-        builder::execution(Off, kernel_words),
+        run_factory::execution(Off, kernel_words),
     );
     let swapped = ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
         primary,
@@ -555,11 +556,11 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         kernels.clone(),
         Off,
     );
-    let prepare = builder::planner(
+    let prepare = run_factory::planner(
         swapped,
         crate::kernel_fixture::symbols(Off),
-        builder::relation_catalog(Off),
-        builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        run_factory::relation_catalog(Off),
+        run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     );
     let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
@@ -625,7 +626,7 @@ impl<F: ScalarSelectionServicePort> ScalarSelectionServicePort for SuffixInstead
 fn selected_scalar_implementation_changes_the_predicate_result() {
     let recorder = Recorder::default();
     let compare = ryo_operators::compare::factory::new(
-        builder::evaluation(
+        run_factory::evaluation(
             replacement(scalar_selection::factory::new(recorder.clone())),
             &recorder,
         ),
@@ -663,7 +664,7 @@ fn wrong_kind(function: Function) -> Function {
 #[test]
 fn scalar_predicate_cannot_replace_a_text_maker_or_list_binder() {
     let compare = ryo_operators::compare::factory::new(
-        builder::evaluation(Remap(scalar_selection::factory::new(Off), wrong_kind), &Off),
+        run_factory::evaluation(Remap(scalar_selection::factory::new(Off), wrong_kind), &Off),
         Off,
     );
     assert!(matches!(
@@ -714,7 +715,7 @@ fn predicate_work<Fns>(
 where
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 {
-    let evaluation = builder::evaluation(items, &Off);
+    let evaluation = run_factory::evaluation(items, &Off);
     evaluated_predicate(function, subject, right, evaluation)
 }
 
@@ -758,9 +759,9 @@ where
         fixture_words.intern(&mut dict, b"aZ".as_slice().into()),
     ));
     let table = TestTable::from_rows(&shape, &[&[word]]);
-    let tree = builder::empty_tree();
-    let prefix = builder::prefix(Off, &tree);
-    builder::with_evaluation(
+    let tree = run_factory::empty_tree();
+    let prefix = run_factory::prefix(Off, &tree);
+    run_factory::with_evaluation(
         (tree, crate::kernel_fixture::symbols(Off), prefix),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
@@ -776,13 +777,13 @@ where
 fn selected_writer_and_predicate_drive_row_execution() {
     let mut control = scalar_work(column(), lower("z"), scalar_selection::factory::new(Off));
     assert!(matches!(
-        builder::execute(&mut control).unwrap(),
+        run_factory::execute(&mut control).unwrap(),
         NodeTable::Empty
     ));
     let items = replacement(scalar_selection::factory::new(Off));
     let mut work = scalar_work(column(), lower("z"), items.clone());
     let before = items.selections.load(Ordering::Relaxed);
-    let NodeTable::Materialized(table) = builder::execute(&mut work).unwrap() else {
+    let NodeTable::Materialized(table) = run_factory::execute(&mut work).unwrap() else {
         panic!("the selected predicate must retain the source row");
     };
     assert_eq!(table.rows_as_words().len(), 1);
@@ -817,7 +818,7 @@ fn selected_predicate_is_bound_during_preparation() {
     let mut work = scalar_work(column(), literal("Z"), items.clone());
     assert!(items.selections.load(Ordering::Relaxed) > 0);
     assert!(matches!(
-        builder::execute(&mut work).unwrap(),
+        run_factory::execute(&mut work).unwrap(),
         NodeTable::Materialized(_)
     ));
 }
@@ -849,7 +850,7 @@ fn dynamic_pattern_binds_the_requested_name_once() {
         PatternChain(scalar_selection::factory::new(Off), Arc::default()),
     );
     assert!(matches!(
-        builder::execute(&mut work).unwrap(),
+        run_factory::execute(&mut work).unwrap(),
         NodeTable::Materialized(_)
     ));
 }
@@ -859,7 +860,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     let items = Remap(scalar_selection::factory::new(Off), wrong_kind);
     let mut work = scalar_work(column(), literal("Z"), items.clone());
     let compare =
-        ryo_operators::compare::factory::new(builder::evaluation(items.clone(), &Off), Off);
+        ryo_operators::compare::factory::new(run_factory::evaluation(items.clone(), &Off), Off);
     let kernel_words = crate::kernel_fixture::symbols(Off);
     let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _>(
         Off,
@@ -874,7 +875,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
             },
             ops::kernels::concepts::select_uniqueness::factory::new(Off),
         ),
-        builder::execution(Off, kernel_words),
+        run_factory::execution(Off, kernel_words),
     );
     let shape = vec![ShapeColumn {
         name: "name".to_owned().into(),
@@ -893,7 +894,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     ));
     let mut dynamic = scalar_work(column(), lower("z"), items);
     assert!(matches!(
-        builder::execute(&mut dynamic),
+        run_factory::execute(&mut dynamic),
         Err(OperatorFault::WrongBinding)
     ));
 }
@@ -902,14 +903,14 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
 fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
     let items = PatternChain(scalar_selection::factory::new(Off), Arc::default());
     let compare =
-        ryo_operators::compare::factory::new(builder::evaluation(items.clone(), &Off), Off);
+        ryo_operators::compare::factory::new(run_factory::evaluation(items.clone(), &Off), Off);
     assert!(matches!(
         compare.bind_globs(&[]),
         Err(OperatorFault::WrongBinding)
     ));
     let mut row = predicate_work(Function::GlobAny, column(), lower("never"), items.clone());
     assert!(matches!(
-        builder::execute(&mut row),
+        run_factory::execute(&mut row),
         Err(OperatorFault::WrongBinding)
     ));
     let mut file = predicate_work(
@@ -931,7 +932,7 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
         "stop policy must consult the configured glob selector"
     );
     assert!(matches!(
-        builder::execute(&mut file),
+        run_factory::execute(&mut file),
         Err(OperatorFault::WrongBinding)
     ));
     assert!(matches!(
@@ -1004,7 +1005,7 @@ impl<E: ScalarEvaluationServicePort> ScalarEvaluationServicePort for AcceptPredi
 
 #[test]
 fn selected_evaluator_reaches_file_matching_stops_and_row_scans() {
-    let native = builder::evaluation(scalar_selection::factory::new(Off), &Off);
+    let native = run_factory::evaluation(scalar_selection::factory::new(Off), &Off);
     let replacement = AcceptPredicates(native.clone());
     let mut ordinary =
         evaluated_predicate(Function::StartsWith, column(), lower("z"), native.clone());
@@ -1028,10 +1029,10 @@ fn selected_evaluator_reaches_file_matching_stops_and_row_scans() {
         PredicateOutcome::Holds
     );
     assert!(matches!(
-        builder::execute(&mut ordinary).unwrap(),
+        run_factory::execute(&mut ordinary).unwrap(),
         NodeTable::Empty
     ));
-    let NodeTable::Materialized(table) = builder::execute(&mut overridden).unwrap() else {
+    let NodeTable::Materialized(table) = run_factory::execute(&mut overridden).unwrap() else {
         panic!("custom evaluator must keep the input row")
     };
     assert_eq!(table.rows_as_words().len(), 1);
@@ -1059,8 +1060,8 @@ fn prefix_as_glob(function: Function) -> Function {
 
 #[test]
 fn worker_selection_changes_dynamic_prefix_to_glob_for_rows_and_files() {
-    let native = builder::evaluation(scalar_selection::factory::new(Off), &Off);
-    let mapped = builder::evaluation(
+    let native = run_factory::evaluation(scalar_selection::factory::new(Off), &Off);
+    let mapped = run_factory::evaluation(
         Remap(scalar_selection::factory::new(Off), prefix_as_glob),
         &Off,
     );
@@ -1068,10 +1069,10 @@ fn worker_selection_changes_dynamic_prefix_to_glob_for_rows_and_files() {
         evaluated_predicate(Function::StartsWith, column(), lower("a*"), native.clone());
     let mut glob = evaluated_predicate(Function::StartsWith, column(), lower("a*"), mapped.clone());
     assert!(matches!(
-        builder::execute(&mut ordinary).unwrap(),
+        run_factory::execute(&mut ordinary).unwrap(),
         NodeTable::Empty
     ));
-    let NodeTable::Materialized(table) = builder::execute(&mut glob).unwrap() else {
+    let NodeTable::Materialized(table) = run_factory::execute(&mut glob).unwrap() else {
         panic!("a* matches aZ as a glob")
     };
     assert_eq!(table.rows_as_words().len(), 1);

@@ -1,6 +1,6 @@
 //! Warm projection scratch must stay bounded as repeated input grows.
 use crate::span_budget::SpanBudget;
-use crate::{builder, producer};
+use crate::{producer, run_factory};
 use dhat::{HeapStats, Profiler};
 use ryo_operators::run::types::NodeTable;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
@@ -15,12 +15,12 @@ fn warm_projection_budget() {
         let kit = SpanBudget::new("ryo_operators::active_kernel::service::kernel", || {
             HeapStats::get().total_blocks
         });
-        let mut work = producer::projection(kit.clone(), rows, false);
-        drop(builder::execute(&mut work).unwrap());
+        let mut work = producer::new(kit.clone(), rows, false);
+        drop(run_factory::execute(&mut work).unwrap());
         work.worker.ended();
         let before = HeapStats::get();
         assert!(matches!(
-            builder::execute(&mut work).unwrap(),
+            run_factory::execute(&mut work).unwrap(),
             NodeTable::Materialized(_)
         ));
         work.worker.ended();

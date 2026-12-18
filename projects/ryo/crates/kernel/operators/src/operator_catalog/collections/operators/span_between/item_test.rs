@@ -240,7 +240,7 @@ fn dispatch_uses_the_active_files_length_and_authored_endpoint_order() {
     });
     let execute = |source: &[u8]| {
         let mut work = crate::test_worker::restore(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &call,
             [PlanInput::Relation(0.into())],

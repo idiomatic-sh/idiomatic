@@ -78,11 +78,14 @@ fn connectivity_requires_link_between_all_registers() {
 #[test]
 fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() {
     let kit = Recorder::default();
-    let owner = crate::builder::planner(
+    let owner = crate::run_factory::planner(
         crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), kit.clone()),
         crate::kernel_fixture::symbols(kit.clone()),
-        crate::builder::relation_catalog(kit.clone()),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(kit.clone()), kit.clone()),
+        crate::run_factory::relation_catalog(kit.clone()),
+        crate::run_factory::prefix_compiler(
+            crate::kernel_fixture::symbols(kit.clone()),
+            kit.clone(),
+        ),
         kit.clone(),
     );
     let alias = |name: &str| SourceAlias::Written(name.to_owned().into());
@@ -193,7 +196,7 @@ fn check(service: &impl PrefixJoinsServicePort) {
         probe: ProbeMark::Probed(1.into()),
     };
     let work = crate::test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &OperatorCall::Select(args.clone()),
         [source, source],

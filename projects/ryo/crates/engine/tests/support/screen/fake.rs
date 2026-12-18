@@ -233,7 +233,7 @@ where
     ) -> Self {
         let factory = Store::new(counter);
         let mut store = factory.worker(WorkerShare(Count::from(1_usize)));
-        let shape = crate::program_builder::catalog_shape(Relation::Function);
+        let shape = crate::program_factory::catalog_shape(Relation::Function);
         let prepared = store.prepare(&shape);
         let writer = store.write(&prepared, RowCount::from(0_usize));
         let empty_table = { writer.finish() };
@@ -266,7 +266,7 @@ where
     where
         R: AsRef<[CellWord]>,
     {
-        let shape = crate::program_builder::catalog_shape(relation);
+        let shape = crate::program_factory::catalog_shape(relation);
         let width = Shape::as_ref(&shape).len();
         let prepared = self.store.prepare(&shape);
         let mut filler = self.store.write_filled(&prepared);

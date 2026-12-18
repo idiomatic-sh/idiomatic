@@ -129,7 +129,7 @@ fn held(language: AllocatingLanguage) -> bool {
     };
     let mut reader = numbered.open_typed();
     let mut store = store_table::open_worker(Off);
-    let prepared = store.prepare(&crate::catalog_shape(Relation::Function));
+    let prepared = store.prepare(&crate::catalog::new(Relation::Function));
     let (mut baseline_tree, mut symbols) =
         (crate::fixture_trees::new(Off).empty(), Symbols::default());
     let request = WalkRequest {

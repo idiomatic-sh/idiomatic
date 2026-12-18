@@ -223,7 +223,7 @@ fn check<E>(policy: &E)
 where
     E: ExecuteServicePort,
 {
-    let physical = crate::builder::execution(Off, crate::kernel_fixture::symbols(Off));
+    let physical = crate::run_factory::execution(Off, crate::kernel_fixture::symbols(Off));
     let mut work = test_operations::workload(OperatorName::Project, 3, Off).unwrap();
     let source = work.input.tables[0].clone();
     let slots = [const { OnceCell::new() }; 2];
@@ -352,7 +352,7 @@ fn check_walk<E>(worker: &E)
 where
     E: ExecuteServicePort,
 {
-    let physical = crate::builder::execution(Off, crate::kernel_fixture::symbols(Off));
+    let physical = crate::run_factory::execution(Off, crate::kernel_fixture::symbols(Off));
     let mut work = test_operations::workload(OperatorName::OrderedDfs, 4, Off).unwrap();
     let tables = work.input.tables.clone();
     let slots = [const { OnceCell::new() }; 2];

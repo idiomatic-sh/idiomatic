@@ -50,7 +50,7 @@ fn projection(
 ) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
     let (shape, project, _) = service_test::unary();
     test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &project,
         [PlanInput::Relation(0.into())],

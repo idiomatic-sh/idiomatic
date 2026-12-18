@@ -40,7 +40,7 @@ fn project(ordinals: &[u32]) -> Result<Vec<Vec<u64>>, OperatorFault> {
     });
     let recorder = Recorder::default();
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &call,
         [PlanInput::Relation(0.into())],
@@ -297,7 +297,7 @@ fn rowsets_refuses() {
         crate::cases::check(ROWSETS, label, &requested_name, &missing.as_ref());
     }
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &count(),
         [PlanInput::Relation(0.into())],

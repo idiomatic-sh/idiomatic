@@ -77,7 +77,7 @@ fn literal_rows_lend_ordered_symbol_identities_to_the_store() -> Result<(), Oper
     let call = OperatorCall::Rows(arguments);
     let recorder = Recorder::default();
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &call,
         [],
@@ -110,7 +110,7 @@ fn literal_rows_lend_ordered_symbol_identities_to_the_store() -> Result<(), Oper
 fn zero_width_literal_rows_still_count_as_rows() -> Result<(), OperatorFault> {
     let call = OperatorCall::Rows(literals(&[], &[&[], &[]]));
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &call,
         [],
@@ -136,7 +136,7 @@ fn rows_succeeds() -> Result<(), OperatorFault> {
         &[&["a::Parse", "languages"], &["b::Lint", "linter"]],
     ));
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &call,
         [],
@@ -167,7 +167,7 @@ fn rows_succeeds() -> Result<(), OperatorFault> {
     );
     let empty_call = OperatorCall::Rows(literals(&["path"], &[]));
     let mut empty = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &empty_call,
         [],

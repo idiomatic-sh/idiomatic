@@ -194,7 +194,7 @@ fn verify_union(
 
 fn projection(shape: Shape) -> (PreparedProgram, PlanNodeId) {
     let work = crate::test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (

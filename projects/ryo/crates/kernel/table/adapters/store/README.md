@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-store
 
-Ryo’s in-memory table store reuses column buffers across queries. Pass a worker constructor and a packed reader constructor to the crate factory. Build each worker’s room, pool and storage services on the worker thread as shown in the [test and replay builder](tests/support/store/builder.rs).
+Ryo’s in-memory table store reuses column buffers across queries. Pass a worker constructor and a packed reader constructor to the crate factory. Build each worker’s room, pool and storage services on the worker thread as shown in the [test and replay factory](tests/support/store/factory.rs).
 
 ## Usage example
 

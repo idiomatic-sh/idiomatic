@@ -36,13 +36,13 @@ mod dispatch;
 /// Self-contained local fake `Tables` / `StoreFactory` double with column pooling.
 #[path = "../tests/support/tables/fake.rs"]
 mod fake_store;
-#[path = "../tests/support/graph/builder.rs"]
+#[path = "../tests/support/graph/factory.rs"]
 mod graph;
-#[path = "../tests/support/prepare/builder.rs"]
+#[path = "../tests/support/prepare/factory.rs"]
 mod prepare;
-#[path = "../tests/support/scan_worker/builder.rs"]
+#[path = "../tests/support/scan_worker/factory.rs"]
 mod scan_worker;
-#[path = "../tests/support/worker/builder.rs"]
+#[path = "../tests/support/worker/factory.rs"]
 mod worker;
 
 /// Measured file-local project tables and screening witnesses.

@@ -109,7 +109,7 @@ fn span_join_succeeds() -> Result<(), OperatorFault> {
         );
         let call = OperatorCall::Select(select);
         let mut work = test_worker::restore_graph(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &[(&call, &[PlanInput::Relation(0.into()), elements()])],
             &[driver.clone(), element_shape()],
@@ -174,7 +174,7 @@ fn tree_join_succeeds() -> Result<(), OperatorFault> {
             &[("id", tree_side, "id"), ("text", tree_side, "text")],
         );
         let mut work = test_worker::restore_graph(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &[(&tokens, &[elements()]), (&joined, &[left, right])],
             &[element_shape(), element_shape()],

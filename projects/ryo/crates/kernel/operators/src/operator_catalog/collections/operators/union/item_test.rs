@@ -227,7 +227,7 @@ fn union_succeeds() -> Result<(), OperatorFault> {
     let run = |inputs: [[PlanInput<'_>; 2]; 3]| {
         let steps = inputs.each_ref().map(|pair| (&call, pair.as_slice()));
         let mut work = crate::test_worker::restore_graph(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &steps,
             &vec![shape.clone(); 4],

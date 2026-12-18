@@ -13,7 +13,7 @@ mod support;
 
 #[test]
 fn reads_the_shipped_log009_root_and_all_twelve_reachable_fragments() {
-    let parser = support::syntax::builder::reader(Off);
+    let parser = support::syntax::factory::reader(Off);
     let root = include_str!("fixtures/check/django/rule.ryoql");
     let program = parser
         .read(QueryView::from(root))

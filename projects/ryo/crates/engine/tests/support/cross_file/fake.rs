@@ -1,6 +1,6 @@
 //! Contract-only cross-file doubles: `TwoShardSpread`, `SelectiveBudget`, and `scan_file_into_handover`.
 use crate::fake_store::Store;
-use crate::scan_builder::{DemoHost, DemoProjectTables};
+use crate::scan_factory::{DemoHost, DemoProjectTables};
 use ryo_engine::answers::types::AbsentWord;
 use ryo_engine::answers::types::RowKeeping;
 use ryo_engine::cross_file::errors::CrossFileError;
@@ -40,7 +40,7 @@ use ryo_engine::shard_spread::types::JobAnswers;
 use ryo_programs::load::types::{ProgramAbsentWordView, ProgramSymbolsView};
 
 use crate::walk_fixture::DemoFileProject;
-use crate::{program_builder, scan_builder, screen_fixture, walk_fixture};
+use crate::{program_factory, scan_factory, screen_fixture, walk_fixture};
 use instrumentation::Instruments;
 use ryo_engine::rule_budget::interface::RuleBudgetServicePort;
 use ryo_language::author::types::ProjectSearchScope;
@@ -137,10 +137,10 @@ pub(crate) fn scan_file_into_handover<I>(
 where
     I: Instruments + 'static,
 {
-    let scan_svc = scan_builder::scan_service(kit.clone());
+    let scan_svc = scan_factory::scan_service(kit.clone());
     let reqs = ScreenRequirements::for_programs(programs);
     let conn = walk_fixture::demo_connection("alpha", kit.clone());
-    let linked = program_builder::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
+    let linked = program_factory::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
     let offers = [screen_fixture::available_offer(Relation::Function)];
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
@@ -154,14 +154,14 @@ where
         programs,
         requirements: &reqs,
     }];
-    let bindings = [scan_builder::make_scan_binding(0_u32)];
+    let bindings = [scan_factory::make_scan_binding(0_u32)];
     let places = [BindingPlace(Count::from(0_usize))];
     let targets = [ScanTarget {
         language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
         bindings: &places,
     }];
     let hosts: [DemoHost; 0] = [];
-    let shared = scan_builder::prepare(&scan_svc, &hosts).share(ScanInputs {
+    let shared = scan_factory::prepare(&scan_svc, &hosts).share(ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &languages,

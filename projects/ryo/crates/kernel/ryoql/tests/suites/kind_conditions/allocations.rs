@@ -1,5 +1,5 @@
 //! Exercise conditions on a checked query fixture.
-use crate::support::syntax::builder;
+use crate::support::syntax::factory;
 use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
@@ -17,7 +17,7 @@ fn allocation_budget() {
         return;
     }
     let service = ryo_ryoql::kind_conditions::factory::new(Off);
-    let checker = builder::checker(Off);
+    let checker = factory::checker(Off);
     let request = QueryRequest {
         text: RyoQlQuery::try_from(QueryView::from(ROOT)).expect("source"),
         named: vec![],

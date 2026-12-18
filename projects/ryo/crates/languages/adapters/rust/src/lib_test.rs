@@ -193,7 +193,7 @@ fn registered() -> Result<&'static str, FixedNamesError> {
 }
 
 #[cfg(test)]
-#[path = "../tests/support/provider/builder.rs"]
+#[path = "../tests/support/provider/factory.rs"]
 pub(crate) mod wiring;
 
 #[cfg(test)]

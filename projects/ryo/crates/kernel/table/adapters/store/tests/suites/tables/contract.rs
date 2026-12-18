@@ -2,7 +2,7 @@
 use crate::subject::tables::types::StorePoint;
 use crate::support::instruments::recorder::{Event, LocalInstruments};
 use crate::support::pool::fake::CountingPool;
-use crate::support::shape::builder;
+use crate::support::shape::factory;
 use instrumentation::{Instruments, Off, PointName, point_literal};
 use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
 use ryo_table::column_pool::interface::ColumnPoolServicePort;
@@ -46,7 +46,7 @@ fn store_reads_filled_cells_in_place() {
     let kit = LocalInstruments::default();
     let stores = stores(crate::pool::new(kit.clone()), kit.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = builder::make_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
+    let shape = factory::new(&[("a", CellKind::Number), ("b", CellKind::Number)]);
     let prepared = store.prepare(&shape);
 
     // Check exact expected set-call event sequence on fill + validate + bind.
@@ -249,8 +249,8 @@ fn store_enters_every_point() {
     let stores = stores(crate::pool::new(kit.clone()), kit.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
 
-    let shape = builder::make_shape(&[("node", CellKind::Node), ("num", CellKind::Number)]);
-    let wrong_shape = builder::make_shape(&[("other", CellKind::Number)]);
+    let shape = factory::new(&[("node", CellKind::Node), ("num", CellKind::Number)]);
+    let wrong_shape = factory::new(&[("other", CellKind::Number)]);
     let prepared = store.prepare(&shape);
     let prepared_wrong = store.prepare(&wrong_shape);
 
@@ -344,8 +344,8 @@ fn stores_take_and_give_columns_through_the_injected_pool() {
 
     let pool = CountingPool::default();
     let stores = stores(pool.clone(), Off);
-    let shape_one = builder::make_shape(&[("a", CellKind::Number)]);
-    let shape_three = builder::make_shape(&[
+    let shape_one = factory::new(&[("a", CellKind::Number)]);
+    let shape_three = factory::new(&[
         ("a", CellKind::Number),
         ("b", CellKind::Number),
         ("c", CellKind::Number),
@@ -469,7 +469,7 @@ fn a_lent_column_is_translated_once_inside_the_store() {
     let kit = LocalInstruments::default();
     let stores = stores(crate::pool::new(kit.clone()), kit.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = builder::make_shape(&[
+    let shape = factory::new(&[
         ("node", CellKind::Node),
         ("sym", CellKind::Symbol),
         ("num", CellKind::Number),
@@ -593,7 +593,7 @@ fn workers_forward_shares_and_return_the_last_retained_charge() {
     drop(second);
     drop(first);
     assert_eq!(pool.calls().restores, 3);
-    let shape = builder::make_shape(&[("key", CellKind::Number)]);
+    let shape = factory::new(&[("key", CellKind::Number)]);
     let step = outer.prepare(&shape);
     let mut writer = outer.write_retained(&step, 8.into());
     assert_eq!(pool.calls().retained, 8);

@@ -45,14 +45,14 @@ impl<S: WorkerTablesServicePort, W: StopsServicePort<S>> StopsServicePort<S> for
 
 #[test]
 fn an_external_policy_can_delegate_to_the_selected_decision() {
-    let mut work = crate::producer::projection(Off, 8, true);
+    let mut work = crate::producer::new(Off, 8, true);
     let policy = Delegating(ryo_operators::stops::factory::new(
         ryo_operators::stops::concepts::decision::factory::new(
-            crate::builder::evaluation(scalar_selection::factory::new(Off), &Off),
+            crate::run_factory::evaluation(scalar_selection::factory::new(Off), &Off),
             ryo_operators::stops::concepts::sets::factory::new(Off),
             Off,
         ),
-        crate::builder::prefix(Off, &work.input.tree),
+        crate::run_factory::prefix(Off, &work.input.tree),
         &Off,
     ));
     let mut frame = ryo_operators::frame_owner::factory::new(
@@ -62,15 +62,14 @@ fn an_external_policy_can_delegate_to_the_selected_decision() {
     );
     let shape = PreparedNode::from((&work.plan, work.node)).shape;
     frame.seed(work.node, TestTable::from_rows(shape, &[]));
-    let mut check =
-        crate::file_loans::stop_file(&policy, frame.lend(), &work.input, &mut work.context);
+    let mut check = crate::file_loans::new(&policy, frame.lend(), &work.input, &mut work.context);
     assert_eq!(check.stopped(&work.plan, work.node), StopAnswer::Empty);
 }
 
 #[test]
 fn a_closed_stream_bypasses_the_cached_file_mismatch() {
-    let mut mismatch = crate::stops::file_equals("other.py");
-    let mut matching = crate::stops::file_equals("django/input.py");
+    let mut mismatch = crate::stops::new("other.py");
+    let mut matching = crate::stops::new("django/input.py");
     assert_eq!(matching(false), StopAnswer::Proceed);
     assert_eq!(mismatch(false), StopAnswer::Empty);
     assert_eq!(mismatch(false), StopAnswer::Empty);
@@ -123,8 +122,8 @@ fn caller_selected_probes_reach_the_file_decision() {
 /// Open a base relation without requesting a provider fill.
 fn unfilled_base(sets: impl SetsBindingServicePort + Clone) -> StopAnswer {
     let shape = crate::operator_catalog::node_shape("id");
-    let mut work = crate::builder::restore(
-        crate::builder::empty_tree(),
+    let mut work = crate::run_factory::restore(
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &OperatorCall::Base(0.into()),
         [PlanInput::Relation(0.into())],
@@ -135,11 +134,11 @@ fn unfilled_base(sets: impl SetsBindingServicePort + Clone) -> StopAnswer {
     .expect("base relation");
     let policy = ryo_operators::stops::factory::new(
         ryo_operators::stops::concepts::decision::factory::new(
-            crate::builder::evaluation(scalar_selection::factory::new(Off), &Off),
+            crate::run_factory::evaluation(scalar_selection::factory::new(Off), &Off),
             sets,
             Off,
         ),
-        crate::builder::prefix(Off, &work.input.tree),
+        crate::run_factory::prefix(Off, &work.input.tree),
         &Off,
     );
     let mut buffers = ryo_operators::frame_owner::factory::new(
@@ -148,9 +147,8 @@ fn unfilled_base(sets: impl SetsBindingServicePort + Clone) -> StopAnswer {
         ryo_operators::write_policy::factory::new,
     );
     work.input.fail_next_fill = true;
-    let answer =
-        crate::file_loans::stop_file(&policy, buffers.lend(), &work.input, &mut work.context)
-            .stopped(&work.plan, work.node);
+    let answer = crate::file_loans::new(&policy, buffers.lend(), &work.input, &mut work.context)
+        .stopped(&work.plan, work.node);
     assert!(work.input.fail_next_fill);
     answer
 }
@@ -214,12 +212,12 @@ impl<F> StopFileServicePort for SelectedNode<'_, F> {
 
 #[test]
 fn external_decision_applies_only_to_the_caller_selected_node() {
-    let mut work = crate::producer::projection(Off, 8, true);
+    let mut work = crate::producer::new(Off, 8, true);
     let base = PlanNodeId::from(0);
     assert_ne!(work.node, base);
     let policy = ryo_operators::stops::factory::new(
         KnownEmpty(work.node, scalar_selection::factory::new(Off)),
-        crate::builder::prefix(Off, &work.input.tree),
+        crate::run_factory::prefix(Off, &work.input.tree),
         &Off,
     );
     let mut buffers = ryo_operators::frame_owner::factory::new(
@@ -228,8 +226,7 @@ fn external_decision_applies_only_to_the_caller_selected_node() {
         ryo_operators::write_policy::factory::new,
     );
     work.input.fail_next_fill = true;
-    let mut file =
-        crate::file_loans::stop_file(&policy, buffers.lend(), &work.input, &mut work.context);
+    let mut file = crate::file_loans::new(&policy, buffers.lend(), &work.input, &mut work.context);
     assert_eq!(file.stopped(&work.plan, base), StopAnswer::Proceed);
     assert_eq!(file.stopped(&work.plan, work.node), StopAnswer::Empty);
     assert!(work.input.fail_next_fill);

@@ -90,7 +90,7 @@ fn check(policy: &impl SetsBindingServicePort<Policy = Recorder>) {
         columns: &[],
     });
     let mut work = crate::test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&OperatorCall::Base(0.into()), &[source])],
         &[crate::test_dispatch::numeric_shape(2)],
@@ -202,7 +202,7 @@ fn check_fill_boundaries(policy: &impl SetsBindingServicePort) {
     let empty = TestTable::from_rows(&shape, &[]);
     let present = TestTable::from_rows(&shape, &[&[73]]);
     let mut work = crate::test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &OperatorCall::Base(0.into()),
         [PlanInput::Relation(0.into())],

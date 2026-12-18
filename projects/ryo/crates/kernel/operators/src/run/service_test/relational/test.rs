@@ -10,7 +10,7 @@ use crate::{
     operands::types::CountedRows, operator_catalog::errors::OperatorFault,
     operator_catalog::types::AntijoinArguments, operator_catalog::types::GroupCountArguments,
     operator_catalog::types::GroupDigestArguments, operator_catalog::types::OperatorCall,
-    prepare::types::PlanInput, run::types::NodeTable, test_streams, test_worker as builder,
+    prepare::types::PlanInput, run::types::NodeTable, test_streams, test_worker as run_factory,
 };
 use instrumentation::Off;
 use rustc_hash::FxHasher;
@@ -132,8 +132,8 @@ fn groups_answer_as_the_tip() {
             vec![vec![7, hash(&[3, 9]), 2], vec![2, hash(&[5]), 1]],
         ),
     ] {
-        let mut work = builder::restore(
-            builder::empty_tree(),
+        let mut work = run_factory::restore(
+            run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &operation,
             [PlanInput::Relation(0.into())],
@@ -142,7 +142,7 @@ fn groups_answer_as_the_tip() {
             Off,
         )
         .unwrap();
-        let NodeTable::Materialized(output) = builder::execute(&mut work).unwrap() else {
+        let NodeTable::Materialized(output) = run_factory::execute(&mut work).unwrap() else {
             panic!("missing grouped output")
         };
         assert_eq!(output.rows_as_words(), rows);

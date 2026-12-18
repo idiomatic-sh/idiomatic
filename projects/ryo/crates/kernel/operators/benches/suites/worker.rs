@@ -84,7 +84,7 @@ pub(crate) fn bind<Tree>(kit: ComponentKit, tree: &Tree) -> impl WorkerServicePo
 where
     Tree: TreeReadServicePort,
 {
-    crate::builder::worker(kit, tree.lookup().clone())
+    crate::run_factory::worker(kit, tree.lookup().clone())
 }
 
 impl<
@@ -146,7 +146,7 @@ impl<
         let saved = snapshots.snapshot_prepared(&work.plan);
         work.plan = snapshots.restore_prepared(saved)?;
         prefix::activate_prefix(&mut work);
-        Ok(crate::builder::execute(&mut work))
+        Ok(crate::run_factory::execute(&mut work))
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

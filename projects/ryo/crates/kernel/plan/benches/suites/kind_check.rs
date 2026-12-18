@@ -1,6 +1,6 @@
 //! Restore multi-corpus inputs, construct lowering services, and replay syntax kind vocabulary checks.
 
-use crate::builder;
+use crate::factory;
 use crate::graph as setup;
 use instrumentation::Instruments;
 use instrumentation::Off;
@@ -337,7 +337,7 @@ where
             known.unplanned.len(),
             empty.rules.len(),
         )];
-        builder::matches_rows(checks, "kind-check-known-and-unknown", expected, &found);
+        factory::matches_rows(checks, "kind-check-known-and-unknown", expected, &found);
     }
 }
 
@@ -388,7 +388,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for UnknownKindR
                 fault.languages.len()
             ));
         }
-        builder::matches_rows(checks, "first-unrecognized-kind", expected, &found);
+        factory::matches_rows(checks, "first-unrecognized-kind", expected, &found);
     }
 }
 

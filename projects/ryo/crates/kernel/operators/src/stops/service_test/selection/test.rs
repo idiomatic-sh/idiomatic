@@ -78,8 +78,8 @@ impl StopFileServicePort for FileDecision {
 
 #[test]
 fn file_loans_use_the_selected_exclusion_and_current_phase() {
-    let tree = crate::builder::empty_tree();
-    let prefix = crate::builder::prefix(Off, &tree);
+    let tree = crate::run_factory::empty_tree();
+    let prefix = crate::run_factory::prefix(Off, &tree);
     check(
         &super::super::super::factory::new(
             ExcludedFile {
@@ -140,7 +140,7 @@ fn check(
         work.input.file = file.into();
         work.input.closed = closed;
         let mut loan =
-            crate::file_loans::stop_file(service, buffers.lend(), &work.input, &mut work.context);
+            crate::file_loans::new(service, buffers.lend(), &work.input, &mut work.context);
         assert_eq!(loan.stopped(&work.plan, work.node), expected);
     }
     assert!(work.input.fail_next_fill);

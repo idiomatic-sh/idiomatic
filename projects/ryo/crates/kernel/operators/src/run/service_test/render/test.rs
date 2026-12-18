@@ -185,7 +185,7 @@ fn observed(mode: Batch) -> Result<(), OperatorFault> {
     let shape = source_shape();
     let call = render_call();
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &call,
         [PlanInput::Hosted(0.into())],
@@ -329,7 +329,7 @@ fn render_preserves_provider_errors_and_stops_the_stream() -> Result<(), Operato
         ] {
             let shape = source_shape();
             let mut work = test_worker::restore(
-                crate::builder::empty_tree(),
+                crate::run_factory::empty_tree(),
                 crate::kernel_fixture::symbols(Off),
                 &render_call(),
                 [PlanInput::Hosted(0.into())],

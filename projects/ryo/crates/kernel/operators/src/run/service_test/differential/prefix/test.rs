@@ -48,7 +48,7 @@ use crate::run::types::{
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
 use crate::test_tables::{Store, TestTable};
-use crate::test_worker as builder;
+use crate::test_worker as run_factory;
 use crate::test_worker::FixtureFill;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::worker_write::interface::WorkerWriteServicePort;
@@ -362,7 +362,7 @@ fn build_synthetic_tree(
     inject_no_span: bool,
 ) -> (impl TreeReadServicePort, Vec<u8>) {
     let mut source = Vec::new();
-    let mut tree = builder::empty_tree();
+    let mut tree = run_factory::empty_tree();
     let mut spans = Vec::new();
     for &sp in SPELLINGS {
         let start = u32::try_from(source.len()).unwrap();
@@ -600,7 +600,7 @@ fn extract_decoded_rows(
 fn assert_prefix_parity(
     run: &ParityRun<'_, impl TreeReadServicePort>,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
-    let prefix = builder::prefix(Off, run.tree);
+    let prefix = run_factory::prefix(Off, run.tree);
     let mut buf_on = service_test::prefix_worker(prefix.clone(), Off);
     let shape = PreparedNode::from((run.program, run.root)).shape;
     let filled_vec = match run.antijoin_table {
@@ -1007,7 +1007,7 @@ fn run_differential_case(
     ];
     let (program, root_id, prep_frozen, antijoin_table) =
         prepare_differential_case(case_idx, rng, frozen, kind_words, prep, coverage);
-    let scan = builder::prefix(Off, &tree);
+    let scan = run_factory::prefix(Off, &tree);
     if scan.has_matchers(&program) == Presence::Present {
         coverage.compiled += 1;
         assert!(usize::from(scan.compiled_matcher_count(&program)) >= 1);
@@ -1041,11 +1041,11 @@ fn shield_a_prefix_differential_oracle_300_plans() {
         let _id = fixture_words.intern(&mut dict, sp.as_bytes().into());
     }
     let frozen = fixture_words.freeze(dict);
-    let prep = builder::planner(
-        builder::kernels(crate::kernel_fixture::symbols(Off), Off),
+    let prep = run_factory::planner(
+        run_factory::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        builder::relation_catalog(Off),
-        builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        run_factory::relation_catalog(Off),
+        run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     );
     let mut coverage = OracleCoverage::default();
@@ -1101,7 +1101,7 @@ fn make_id_text_select(cond: PlanExpression) -> OperatorCall {
 
 /// Build the hand-crafted tree exercising `Omitted`, `Decoded`, `AsWritten`, and embedded `Own`/`Whole`.
 fn build_direct_reference_tree(source: &[u8]) -> impl TreeReadServicePort {
-    let mut tree = builder::empty_tree();
+    let mut tree = run_factory::empty_tree();
     let sink = tree.writer(Count::from(16_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     sink.token(1_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(8));
@@ -1191,11 +1191,11 @@ fn prepare_direct_reference_program(dict: &mut Dictionary) -> (PreparedProgram, 
         builder.emit(&mut logical, idx.into(), node, 0.into());
         node
     });
-    let program = builder::planner(
-        builder::kernels(crate::kernel_fixture::symbols(Off), Off),
+    let program = run_factory::planner(
+        run_factory::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        builder::relation_catalog(Off),
-        builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        run_factory::relation_catalog(Off),
+        run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], dict)
@@ -1326,11 +1326,11 @@ fn prepare_coloring_test_program(
     );
     builder.emit(&mut logical, 0.into(), first_node, 0.into());
     builder.emit(&mut logical, 1.into(), second_node, 0.into());
-    let program = builder::planner(
-        builder::kernels(crate::kernel_fixture::symbols(Off), Off),
+    let program = run_factory::planner(
+        run_factory::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        builder::relation_catalog(Off),
-        builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        run_factory::relation_catalog(Off),
+        run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, kind_words, dict)
@@ -1340,7 +1340,7 @@ fn prepare_coloring_test_program(
 
 /// Mixed repeated and singleton token postings for the frame coloring test.
 fn build_coloring_tree() -> impl TreeReadServicePort {
-    let mut tree = builder::empty_tree();
+    let mut tree = run_factory::empty_tree();
     let sink = tree.writer(Count::from(6_000_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     for _ in 0_usize..5_000_usize {
@@ -1353,7 +1353,7 @@ fn build_coloring_tree() -> impl TreeReadServicePort {
     tree
 }
 fn coloring_worker(tree: &impl TreeReadServicePort) -> impl RunServicePort<Store> {
-    service_test::prefix_worker(builder::prefix(Off, tree), Off)
+    service_test::prefix_worker(run_factory::prefix(Off, tree), Off)
 }
 
 #[test]
@@ -1553,7 +1553,7 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
         TextCarriage::Carries,
     ];
     let source = b"eval".to_vec();
-    let mut tree = builder::empty_tree();
+    let mut tree = run_factory::empty_tree();
     let sink = tree.writer(Count::from(8_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     sink.token(1_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(4));
@@ -1594,11 +1594,11 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
         },
     );
     builder.emit(&mut logical, 0.into(), sel_id, 0.into());
-    let program = builder::planner(
-        builder::kernels(crate::kernel_fixture::symbols(Off), Off),
+    let program = run_factory::planner(
+        run_factory::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        builder::relation_catalog(Off),
-        builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        run_factory::relation_catalog(Off),
+        run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, kind_words, &mut dict)
@@ -1629,7 +1629,7 @@ fn prefix_preserves_all_hits_across_three_aliased_kind_codes() {
 /// Build a tiny tree whose `ident` token has a valid span (`0..4`) and `invoke` has an out-of-bounds span (`0..99`).
 fn build_invalid_invoke_span_tree() -> (impl TreeReadServicePort, Vec<u8>) {
     let source = b"eval".to_vec();
-    let mut tree = builder::empty_tree();
+    let mut tree = run_factory::empty_tree();
     let sink = tree.writer(Count::from(4_usize));
     sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
     sink.token(1_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(4));
@@ -1709,11 +1709,11 @@ fn prefix_chained_select_narrowing_preserves_invalid_span_fault() {
         },
     );
     builder.emit(&mut logical, 0.into(), second_id, 0.into());
-    let program = builder::planner(
-        builder::kernels(crate::kernel_fixture::symbols(Off), Off),
+    let program = run_factory::planner(
+        run_factory::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        builder::relation_catalog(Off),
-        builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        run_factory::relation_catalog(Off),
+        run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, kind_words, &mut dict)
@@ -1812,11 +1812,11 @@ fn prefix_negated_kind_and_false_or_preserve_invalid_span_fault() {
     builder.emit(&mut logical, 0.into(), not_ne_id, 0.into());
     builder.emit(&mut logical, 1.into(), false_or_id, 0.into());
     builder.emit(&mut logical, 2.into(), true_and_or_id, 0.into());
-    let program = builder::planner(
-        builder::kernels(crate::kernel_fixture::symbols(Off), Off),
+    let program = run_factory::planner(
+        run_factory::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        builder::relation_catalog(Off),
-        builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        run_factory::relation_catalog(Off),
+        run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, kind_words, &mut dict)

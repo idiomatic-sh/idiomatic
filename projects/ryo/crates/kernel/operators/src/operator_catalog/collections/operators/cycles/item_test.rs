@@ -157,7 +157,7 @@ fn cycles_succeeds() {
     for &(name, edges, expected) in examples {
         let shape = shape();
         let mut work = test_worker::restore(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &OperatorCall::Cycles(arguments()),
             [PlanInput::Hosted(0.into())],
@@ -184,7 +184,7 @@ fn cycles_succeeds() {
 #[test]
 fn cycles_refuses() {
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &OperatorCall::Cycles(arguments()),
         [PlanInput::Relation(0.into())],

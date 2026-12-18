@@ -1,5 +1,5 @@
 //! Exercise program text on a checked query fixture.
-use crate::support::syntax::builder;
+use crate::support::syntax::factory;
 use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
@@ -12,7 +12,7 @@ fn allocation_budget() {
     if !crate::isolated(concat!(module_path!(), "::allocation_budget")) {
         return;
     }
-    let service = builder::grammar(Off);
+    let service = factory::grammar(Off);
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {

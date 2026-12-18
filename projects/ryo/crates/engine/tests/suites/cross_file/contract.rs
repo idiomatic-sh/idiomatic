@@ -1,11 +1,11 @@
 //! Public contract tests for `CrossFileService`: scan handovers, deterministic renumbering, populations, budgets, memo, and points.
 use crate::cross_file_fixture::{SelectiveBudget, TwoShardSpread};
 use crate::fake_store::Store;
-use crate::program_builder::base;
+use crate::program_factory::base;
 use crate::project_fixture::DemoLanguagePort;
 use crate::recorder::PointLog;
-use crate::rule_builder::{SplitEmit, project_cols};
-use crate::scan_builder::DemoHost;
+use crate::rule_factory::{SplitEmit, project_cols};
+use crate::scan_factory::DemoHost;
 use ryo_engine::answers::interface::AnswersServicePort as _;
 use ryo_engine::answers::types::AnswerWord;
 use ryo_engine::answers::types::RowKeeping;
@@ -33,8 +33,8 @@ use ryo_engine::shard_spread::types::CrossFileJobs;
 
 use crate::walk_fixture::DemoFileProject;
 use crate::{
-    cross_file_fixture as cross, program_builder as plan, project_fixture as project,
-    rule_builder as rule, scan_builder as file,
+    cross_file_fixture as cross, program_factory as plan, project_fixture as project,
+    rule_factory as rule, scan_factory as file,
 };
 use core::fmt::Debug;
 use core::sync::atomic::AtomicUsize;

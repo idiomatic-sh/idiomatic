@@ -1,8 +1,8 @@
 //! Replay frame seeding, word maps, packing and output publication.
-use crate::builder::Work;
 use crate::fixtures::{Invocation, Oracle};
+use crate::run_factory::Work;
 use crate::tables::{Store, TestTable};
-use crate::{builder, fixtures};
+use crate::{fixtures, run_factory};
 use divan::Bencher;
 use instrumentation::{Instruments as _, MeasurementCount, Off};
 use ryo_operators::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort as _;
@@ -75,7 +75,7 @@ impl<
                 ..SlotColoring::default()
             })));
         if !matches!(
-            builder::execute(&mut work).map_err(fixtures::err)?,
+            run_factory::execute(&mut work).map_err(fixtures::err)?,
             NodeTable::Materialized(_)
         ) {
             return Err(fixtures::err("recorded union produced no file table"));
@@ -211,7 +211,7 @@ impl<
         let (mut prepared, expected) =
             bind(kit.clone(), dictionaries, data).map_err(fixtures::err)?;
         let NodeTable::Materialized(output) =
-            builder::execute(&mut prepared).map_err(fixtures::err)?
+            run_factory::execute(&mut prepared).map_err(fixtures::err)?
         else {
             return Err(fixtures::err("recorded union produced no table"));
         };
@@ -313,7 +313,7 @@ impl<
 pub(crate) fn worker_write_answers(bencher: Bencher<'_, '_>, size: u32) {
     let mut worker = fixtures::services(
         Off,
-        &builder::empty_tree(),
+        &run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
     )
     .worker;
@@ -406,7 +406,8 @@ impl<
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let data = fixtures::invocation(capture, false, OperationId::new("run.output"))?;
         let (mut work, expected) = bind(kit.clone(), dictionaries, data).map_err(fixtures::err)?;
-        let NodeTable::Materialized(source) = builder::execute(&mut work).map_err(fixtures::err)?
+        let NodeTable::Materialized(source) =
+            run_factory::execute(&mut work).map_err(fixtures::err)?
         else {
             return Err(fixtures::err("union produced no input for publication"));
         };

@@ -1,6 +1,6 @@
 //! Resolve span, text and tree transformations.
 
-use crate::builder;
+use crate::factory;
 use crate::fixtures::PackInput;
 use crate::suites::expansion as packs;
 use ryo_operators::operator_catalog::types::OperatorCall;
@@ -47,6 +47,6 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for TextCall
                 bounds.end_output.as_ref()
             ));
         }
-        builder::matches_rows(checks, "span-outputs", expected, &found);
+        factory::matches_rows(checks, "span-outputs", expected, &found);
     }
 }

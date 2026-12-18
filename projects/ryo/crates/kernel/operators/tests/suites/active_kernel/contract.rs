@@ -1,13 +1,13 @@
 //! The active kernel returns the projected rows and accounts for all input rows.
-use crate::{builder, producer};
+use crate::{producer, run_factory};
 use instrumentation::recording::Recorder;
 use ryo_operators::run::types::NodeTable;
 
 #[test]
 fn projection_returns_first_occurrences_and_counts() {
     let kit = Recorder::default();
-    let mut work = producer::projection(kit.clone(), 8, false);
-    let NodeTable::Materialized(table) = builder::execute(&mut work).unwrap() else {
+    let mut work = producer::new(kit.clone(), 8, false);
+    let NodeTable::Materialized(table) = run_factory::execute(&mut work).unwrap() else {
         panic!("expected a materialized projection")
     };
     assert!(table.names().eq(["key"]));

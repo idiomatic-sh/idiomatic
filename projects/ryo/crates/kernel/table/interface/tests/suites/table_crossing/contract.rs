@@ -1,5 +1,5 @@
 //! Exercises crossing behavior through the table ports.
-use crate::support::tables::builder::*;
+use crate::support::tables::factory::*;
 use crate::support::tables::fake::CountingStore;
 use ryo_table::{
     answer_write::interface::AnswerWriteServicePort as _,

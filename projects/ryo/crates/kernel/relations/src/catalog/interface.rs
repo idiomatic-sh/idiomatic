@@ -50,7 +50,7 @@ pub trait CatalogServicePort {
     ///     catalog::types::{FactForm, NodeExtent, Relation},
     /// };
     ///
-    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
     /// let catalog = composition::catalog(instrumentation::Off);
     /// assert_eq!(catalog.fact_form(Relation::SyntaxChild), FactForm::NodeTable(NodeExtent::Own));
     /// ```
@@ -61,7 +61,7 @@ pub trait CatalogServicePort {
     ///     catalog::types::{FactForm, NodeExtent, Relation},
     /// };
     ///
-    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
     /// let catalog = composition::catalog(instrumentation::Off);
     /// assert_eq!(catalog.fact_form(Relation::SyntaxTree), FactForm::NodeTable(NodeExtent::Own));
     /// assert_eq!(catalog.fact_form(Relation::SemanticSyntax), FactForm::NodeTable(NodeExtent::Embedded));
@@ -73,7 +73,7 @@ pub trait CatalogServicePort {
     ///     catalog::types::{FactForm, Relation, RelationSize},
     /// };
     ///
-    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
     /// let catalog = composition::catalog(instrumentation::Off);
     /// assert!(matches!(catalog.fact_form(Relation::LanguageTarget), FactForm::Filled { size: RelationSize::PerFile, .. }));
     /// assert!(matches!(catalog.fact_form(Relation::TokenLink), FactForm::Filled { size: RelationSize::PerElement, .. }));
@@ -89,7 +89,7 @@ pub trait CatalogServicePort {
     ///     catalog::types::{Relation, RowScope},
     /// };
     ///
-    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
     /// let catalog = composition::catalog(instrumentation::Off);
     /// assert_eq!(catalog.scope_of(Relation::Function), RowScope::File);
     /// assert_eq!(catalog.scope_of(Relation::PackageDependency), RowScope::Project);
@@ -102,7 +102,7 @@ pub trait CatalogServicePort {
     /// ```
     /// use ryo_relations::{factory, catalog::interface::CatalogServicePort, catalog::types::Relation};
     ///
-    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
     /// let catalog = composition::catalog(instrumentation::Off);
     /// let keys = catalog.key_columns(Relation::TokenLink);
     /// let names = keys.iter().map(|&c| catalog.column_name(c)).collect::<Vec<_>>();
@@ -121,7 +121,7 @@ pub trait CatalogServicePort {
     ///     catalog::types::{Expansions, NodeExtent},
     /// };
     ///
-    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
     /// let catalog = composition::catalog(instrumentation::Off);
     /// assert_eq!(catalog.effective_extent(NodeExtent::Embedded, Expansions::Excluded), NodeExtent::Own);
     /// ```
@@ -136,7 +136,7 @@ pub trait CatalogServicePort {
     ///     catalog::types::{Expansions, Relation, TreeCoverage},
     /// };
     ///
-    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+    /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
     /// let catalog = composition::catalog(instrumentation::Off);
     /// assert_eq!(catalog.covers_own_tree_for(Relation::SemanticSyntax, Expansions::Included), TreeCoverage::NotOwnTree);
     /// ```

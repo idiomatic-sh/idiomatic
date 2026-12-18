@@ -29,7 +29,7 @@ fn the_selected_dispatcher_binds_patterns_and_rejects_a_changed_calling_conventi
     let choice = Cell::new(Function::GlobAny);
     check(
         &super::super::super::factory::new(
-            crate::builder::evaluation(GlobChoice(&choice), &Off),
+            crate::run_factory::evaluation(GlobChoice(&choice), &Off),
             Off,
         ),
         &choice,
@@ -150,7 +150,7 @@ fn check(
 #[test]
 fn rejected_calls_preserve_the_output_buffer_for_the_next_writer() {
     check_writer(&super::super::super::factory::new(
-        crate::builder::native_evaluation(&Off),
+        crate::run_factory::native_evaluation(&Off),
         Off,
     ));
 }

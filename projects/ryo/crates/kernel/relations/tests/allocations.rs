@@ -8,12 +8,12 @@ use std::io::Result;
 #[global_allocator]
 static ALLOCATOR: Alloc = Alloc;
 /// Assemble the production graph for this external caller.
-#[path = "support/composition/builder.rs"]
+#[path = "support/composition/factory.rs"]
 mod composition;
 
-#[path = "support/catalog/builder.rs"]
+#[path = "support/catalog/factory.rs"]
 mod catalog;
-#[path = "support/project/builder.rs"]
+#[path = "support/project/factory.rs"]
 mod project;
 #[path = "suites/allocations.rs"]
 mod suites;

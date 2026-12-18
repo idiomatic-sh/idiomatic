@@ -53,7 +53,7 @@ pub enum ColumnLookup {
 ///     catalog::types::{FactForm, NodeExtent, Relation},
 /// };
 ///
-/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
 /// let catalog = composition::catalog(instrumentation::Off);
 /// assert_eq!(catalog.fact_form(Relation::SyntaxChild), FactForm::NodeTable(NodeExtent::Own));
 /// ```
@@ -80,7 +80,7 @@ pub enum FactForm {
 ///     catalog::types::{FactForm, FilledKey, Relation, RelationSize},
 /// };
 ///
-/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
 /// let catalog = composition::catalog(instrumentation::Off);
 /// assert_eq!(catalog.fact_form(Relation::LanguageTarget),
 ///     FactForm::Filled { key: FilledKey::Whole, size: RelationSize::PerFile });
@@ -105,7 +105,7 @@ pub enum FilledKey {
 ///     catalog::types::{FactForm, NodeExtent, Relation},
 /// };
 ///
-/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
 /// let catalog = composition::catalog(instrumentation::Off);
 /// assert_eq!(catalog.fact_form(Relation::SyntaxTree), FactForm::NodeTable(NodeExtent::Own));
 /// assert_eq!(catalog.fact_form(Relation::SemanticSyntax), FactForm::NodeTable(NodeExtent::Embedded));
@@ -164,7 +164,7 @@ pub enum RelationLookup {
 ///     description::interface::DescriptionServicePort,
 /// };
 ///
-/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
 /// let description = composition::catalog(instrumentation::Off).description();
 /// assert_eq!(description.needs_notes(Relation::SourceDependency), RelationNotes::Needed);
 /// assert_eq!(description.needs_notes(Relation::Function), RelationNotes::Unneeded);
@@ -196,7 +196,7 @@ pub enum RelationPromise {
 ///     catalog::types::{FactForm, Relation, RelationSize},
 /// };
 ///
-/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
 /// let catalog = composition::catalog(instrumentation::Off);
 /// assert!(matches!(catalog.fact_form(Relation::LanguageTarget), FactForm::Filled { size: RelationSize::PerFile, .. }));
 /// assert!(matches!(catalog.fact_form(Relation::TokenLink), FactForm::Filled { size: RelationSize::PerElement, .. }));
@@ -221,7 +221,7 @@ pub enum RelationSize {
 ///     catalog::types::{Relation, RowScope},
 /// };
 ///
-/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+/// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
 /// let catalog = composition::catalog(instrumentation::Off);
 /// assert_eq!(catalog.scope_of(Relation::Function), RowScope::File);
 /// assert_eq!(catalog.scope_of(Relation::PackageDependency), RowScope::Project);

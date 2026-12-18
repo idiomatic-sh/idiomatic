@@ -158,7 +158,7 @@ fn physical(call: &OperatorCall, shapes: &[Shape]) -> Result<NodeTable<TestTable
         .map(|shape| TestTable::from_rows(shape, &[&[3]]))
         .collect();
     let mut worker = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         call,
         inputs,
@@ -335,11 +335,11 @@ fn six_positive_operators_report_their_scoped_source_reads() {
         );
         builder.emit(&mut logical, 3.into(), id, 0.into());
         let mut words = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
-        let plan = crate::builder::planner(
+        let plan = crate::run_factory::planner(
             test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
             crate::kernel_fixture::symbols(Off),
-            crate::builder::relation_catalog(Off),
-            crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+            crate::run_factory::relation_catalog(Off),
+            crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
             Off,
         )
         .prepare(&logical, &[], &mut words)

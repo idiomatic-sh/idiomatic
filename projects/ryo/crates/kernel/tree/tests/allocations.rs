@@ -6,8 +6,8 @@ use ryo_table::row_lookup::types::IndexSpare;
 use ryo_tree::trees::interface::TreesServicePort;
 use std::io::Write;
 use std::process::Command;
-#[path = "support/tree_read/builder.rs"]
-mod builder;
+#[path = "support/tree_read/factory.rs"]
+mod factory;
 #[path = "suites/allocations.rs"]
 mod suites;
 #[global_allocator]

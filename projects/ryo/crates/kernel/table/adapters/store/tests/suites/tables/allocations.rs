@@ -1,5 +1,5 @@
 //! Store allocations checks.
-use crate::shape_builder;
+use crate::shape_factory;
 use dhat::Profiler;
 use instrumentation::{Instruments, Off};
 use ryo_table::column_pool::interface::ColumnPoolServicePort;
@@ -40,8 +40,8 @@ fn assert_prefix_append_adopts_tails<S>(store: &mut S)
 where
     S: WorkerTablesServicePort,
 {
-    let one_shape = shape_builder::make_shape(&[("a", CellKind::Number)]);
-    let three_shape = shape_builder::make_shape(&[
+    let one_shape = shape_factory::new(&[("a", CellKind::Number)]);
+    let three_shape = shape_factory::new(&[
         ("a", CellKind::Number),
         ("b", CellKind::Number),
         ("c", CellKind::Number),
@@ -103,7 +103,7 @@ fn assert_metadata_only_assembly_and_prepare<S>(store: &mut S)
 where
     S: WorkerTablesServicePort,
 {
-    let pop_shape = shape_builder::make_shape(&[("file", CellKind::File), ("n", CellKind::Number)]);
+    let pop_shape = shape_factory::new(&[("file", CellKind::File), ("n", CellKind::Number)]);
     let pop_prep = store.prepare(&pop_shape);
     let build_pair = |worker: &mut S, count: usize| {
         let mut pieces = Vec::new();
@@ -176,8 +176,8 @@ where
         .iter()
         .map(|name| (name.as_str(), CellKind::Number))
         .collect::<Vec<_>>();
-    let shape_2 = shape_builder::make_shape(&columns[..2]);
-    let shape_200 = shape_builder::make_shape(&columns);
+    let shape_2 = shape_factory::new(&columns[..2]);
+    let shape_200 = shape_factory::new(&columns);
     let narrow_blocks = crate::blocks();
     let narrow_bytes = crate::bytes();
     let p2 = store.prepare(&shape_2);
@@ -199,7 +199,7 @@ fn assert_populations(workers: usize) {
     let _profiler = Profiler::builder().testing().build();
     let stores = stores(crate::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(workers)));
-    let shape = shape_builder::make_shape(&[("file", CellKind::File), ("val", CellKind::Number)]);
+    let shape = shape_factory::new(&[("file", CellKind::File), ("val", CellKind::Number)]);
     let prepared = store.prepare(&shape);
 
     let empty_pop = match store.population(&prepared, &[]) {
@@ -267,7 +267,7 @@ fn assert_borrowed_words(workers: usize) {
     let _profiler = Profiler::builder().testing().build();
     let stores = stores(crate::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(workers)));
-    let shape = shape_builder::make_shape(&[("file", CellKind::File), ("word", CellKind::Number)]);
+    let shape = shape_factory::new(&[("file", CellKind::File), ("word", CellKind::Number)]);
     let prepared = store.prepare(&shape);
 
     let row_count = 256_usize;
@@ -347,7 +347,7 @@ fn assert_linear_cycles(workers: usize) {
     let _profiler = Profiler::builder().testing().build();
     let stores = stores(crate::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(workers)));
-    let shape = shape_builder::make_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
+    let shape = shape_factory::new(&[("a", CellKind::Number), ("b", CellKind::Number)]);
     let prepared = store.prepare(&shape);
     let row_indices: Vec<RowNumber> = (0_u32..32).map(RowNumber::from).collect();
     let col_indices = [0.into(), 1.into()];
@@ -393,7 +393,7 @@ fn assert_reused_reads(workers: usize) {
     let _profiler = Profiler::builder().testing().build();
     let stores = stores(crate::pool::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(workers)));
-    let shape = shape_builder::make_shape(&[
+    let shape = shape_factory::new(&[
         ("c0", CellKind::Number),
         ("c1", CellKind::Number),
         ("c2", CellKind::Number),
@@ -441,7 +441,7 @@ fn assert_reused_reads(workers: usize) {
 fn assert_separate_tables(first: usize, second: usize) {
     let _profiler = Profiler::builder().testing().build();
     let stores = stores(crate::pool::new(Off), Off);
-    let shape = shape_builder::make_shape(&[("id", CellKind::Number)]);
+    let shape = shape_factory::new(&[("id", CellKind::Number)]);
 
     let mut worker_a = stores.worker(WorkerShare(Count::from(first)));
     let mut worker_b = stores.worker(WorkerShare(Count::from(second)));

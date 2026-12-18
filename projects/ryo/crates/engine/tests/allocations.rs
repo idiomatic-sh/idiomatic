@@ -5,28 +5,28 @@ use ryo_engine as subject;
 use std::io::Write;
 use std::process::Command;
 
-#[path = "support/completeness/builder.rs"]
-mod completeness_builder;
+#[path = "support/completeness/factory.rs"]
+mod completeness_factory;
 
 #[path = "support/tables/fake.rs"]
 mod fake_store;
-#[path = "support/graph/builder.rs"]
+#[path = "support/graph/factory.rs"]
 mod graph;
-#[path = "support/prepare/builder.rs"]
+#[path = "support/prepare/factory.rs"]
 mod prepare;
-#[path = "support/scan_measure/builder.rs"]
+#[path = "support/scan_measure/factory.rs"]
 mod scan_measure;
-#[path = "support/scan_worker/builder.rs"]
+#[path = "support/scan_worker/factory.rs"]
 mod scan_worker;
-#[path = "support/worker/builder.rs"]
+#[path = "support/worker/factory.rs"]
 mod workers;
 
-#[path = "support/programs/builder.rs"]
-mod program_builder;
+#[path = "support/programs/factory.rs"]
+mod program_factory;
 #[path = "support/project/fake.rs"]
 mod project_fixture;
-#[path = "support/scan/builder.rs"]
-mod scan_builder;
+#[path = "support/scan/factory.rs"]
+mod scan_factory;
 #[path = "support/screen/fake.rs"]
 mod screen_fixture;
 #[path = "suites/allocations.rs"]

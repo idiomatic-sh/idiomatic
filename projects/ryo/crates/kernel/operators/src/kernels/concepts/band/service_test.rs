@@ -273,7 +273,7 @@ fn sorted_band_matches_oracle_across_comparators_extremes_and_probe_modes() {
             for project_probed in [false, true] {
                 let call = band_call(op_lo, op_hi, probe.clone(), project_probed);
                 let mut work = test_worker::restore(
-                    crate::builder::empty_tree(),
+                    crate::run_factory::empty_tree(),
                     crate::kernel_fixture::symbols(Off),
                     &call,
                     [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
@@ -372,7 +372,7 @@ fn equijoin_reuses_selective_partner_prefilter_and_composite_keys_with_exact_par
         count: CountMark::Unmarked,
     });
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &call,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
@@ -438,7 +438,7 @@ fn single_file_equijoin_skips_file_postings_index() {
         count: CountMark::Unmarked,
     });
     let mut file_work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &file_call,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],

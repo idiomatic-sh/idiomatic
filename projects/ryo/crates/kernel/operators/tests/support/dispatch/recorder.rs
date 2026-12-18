@@ -51,7 +51,7 @@ pub(crate) fn hosted_rowset(
     let sources =
         (0..u32::try_from(populations.len()).unwrap()).map(|n| PlanInput::Hosted(n.into()));
     let mut work = crate::test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         call,
         sources,
@@ -98,7 +98,7 @@ pub(crate) fn entered_kernel(
     let sources = (0..u32::try_from(populations.len()).expect("fixture relation count"))
         .map(|id| PlanInput::Relation(id.into()));
     let mut worker = crate::test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         call,
         sources,
@@ -305,7 +305,7 @@ where
     let kernels = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), kit.clone());
     let stops = ryo_operators::stops::factory::new(
         ryo_operators::stops::concepts::decision::factory::new(
-            crate::builder::evaluation(kernels.selected_functions().clone(), &kit),
+            crate::run_factory::evaluation(kernels.selected_functions().clone(), &kit),
             ryo_operators::stops::concepts::sets::factory::new(kit.clone()),
             kit.clone(),
         ),

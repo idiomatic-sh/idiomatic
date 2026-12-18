@@ -107,7 +107,7 @@ fn join_the_shared_item() {
         count: CountMark::Unmarked,
     });
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &call,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],

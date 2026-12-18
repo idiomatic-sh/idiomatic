@@ -38,7 +38,7 @@ fn scalar_operations_use_the_active_dictionary_and_cache() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let binder = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
+    let binder = crate::compare::factory::new(crate::run_factory::native_evaluation(&Off), Off);
     let compiled = binder
         .bind(Function::StartsWith, b"django/".as_slice().into())
         .expect("valid prefix");

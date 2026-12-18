@@ -29,11 +29,11 @@ impl ScalarSelectionServicePort for Suffix {
 #[test]
 fn independent_workers_keep_their_selection_across_failed_binding() {
     let prefix = ryo_operators::compare::factory::new(
-        crate::builder::evaluation(scalar_selection::factory::new(Off), &Off),
+        crate::run_factory::evaluation(scalar_selection::factory::new(Off), &Off),
         Off,
     );
     let suffix =
-        ryo_operators::compare::factory::new(crate::builder::evaluation(Suffix, &Off), Off);
+        ryo_operators::compare::factory::new(crate::run_factory::evaluation(Suffix, &Off), Off);
     check(&prefix, PredicateOutcome::Holds, PredicateOutcome::Fails);
     check(&suffix, PredicateOutcome::Fails, PredicateOutcome::Holds);
     check(&prefix, PredicateOutcome::Holds, PredicateOutcome::Fails);

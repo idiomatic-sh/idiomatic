@@ -144,7 +144,7 @@ fn unfilled_join()
     });
     let tree_cols = [0.into(), 1.into()];
     test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&semantic_base, &[PlanInput::Relation(0.into())]),

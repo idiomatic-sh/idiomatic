@@ -8,8 +8,8 @@ use std::io::{self, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use suites::column_pool;
-#[path = "../tests/support/column_pool/builder.rs"]
-mod builder;
+#[path = "../tests/support/column_pool/factory.rs"]
+mod factory;
 /// Replay cases and growth workloads for `column_pool` .
 mod suites;
 

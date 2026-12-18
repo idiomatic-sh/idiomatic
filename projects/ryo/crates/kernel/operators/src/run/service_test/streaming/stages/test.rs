@@ -41,7 +41,7 @@ fn columns_and_order() {
         ),
     ];
     let mut w = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &calls,
         &["abc", "ab", "xab", "abab", "a", "b"],
@@ -94,7 +94,7 @@ fn consecutive_extensions_keep_values() {
         ),
     ];
     let mut w = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &calls,
         &["abc", "ab", "xab", "abab", "a", "b"],
@@ -128,7 +128,7 @@ fn consecutive_extensions_keep_values() {
 fn duplicates_across_original_chunks() {
     let names = ["a", "b", "ab"];
     let mut w = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (test_streams::between(), vec![relation()]),
@@ -167,7 +167,7 @@ fn expression_refusal_on_reached_extend() {
     // which kernel ran first without mistaking two equal errors for a precedence observation.
     let marker = |text: &str| PlanConstant::Text(text.to_owned().into());
     let mut w = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (
@@ -209,7 +209,7 @@ fn expression_refusal_on_reached_extend() {
         TextLookup::Missing
     );
     let mut empty = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (test_streams::equals("name", "b"), vec![relation()]),
@@ -234,7 +234,7 @@ fn expression_refusal_on_reached_extend() {
         &test_streams::output(&mut empty, 2),
     );
     let mut invalid_span = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (test_streams::between(), vec![relation()]),
@@ -260,7 +260,7 @@ fn expression_refusal_on_reached_extend() {
 fn schema_admission_before_row_binding() {
     let names = ["abc", "ab", "xab", "abab"];
     let mut w = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (
@@ -305,7 +305,7 @@ fn tokens_are_split_after_the_native_tree_is_read() {
         (&test, &[test_streams::node(1)][..]),
     ];
     let mut w = crate::test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &calls,
         std::slice::from_ref(&shape),

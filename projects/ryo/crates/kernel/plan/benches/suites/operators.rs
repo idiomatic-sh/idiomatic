@@ -1,6 +1,6 @@
 //! Resolve an ordered projection with a source index other than zero.
 
-use crate::builder;
+use crate::factory;
 use crate::fixtures::PackInput;
 use crate::suites::expansion as packs;
 use ryo_operators::operator_catalog::types::OperatorCall;
@@ -53,6 +53,6 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for Operator
                 usize::from(emit.step)
             ));
         }
-        builder::matches_rows(checks, "ordered-projection", expected, &found);
+        factory::matches_rows(checks, "ordered-projection", expected, &found);
     }
 }

@@ -1,6 +1,6 @@
 //! Read the preorder node numbers against the parser's independently captured tree.
-use crate::builder;
-use crate::builder::{Event, Trace};
+use crate::factory;
+use crate::factory::{Event, Trace};
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
@@ -22,7 +22,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for NumberingReplay {
         kit: F,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let trace = Trace::load(capture)?;
-        let tree = builder::restored(&trace, &kit);
+        let tree = factory::restored(&trace, &kit);
         let n = u32::try_from(
             capture.operation_count(<Self as ReplayCase<RecordingKit, F>>::OPERATION)?,
         )
@@ -50,7 +50,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for NumberingReplay {
     where
         Self::Prepared: 'a,
     {
-        builder::check(
+        factory::check(
             checks,
             "preorder-parents-and-sibling-ordinals",
             actual == expected,
@@ -81,7 +81,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for PostingsReplay {
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let sink = state.0.writer(state.1.into());
-        builder::emit(sink, &state.2);
+        factory::emit(sink, &state.2);
         let mut fields = sink.take_fields();
         for (index, field) in (0_u32..).zip(&mut fields) {
             *field = u16::from(sink.kind_of(index.into())).into();
@@ -95,7 +95,7 @@ impl<F: TreesServicePort> ReplayCase<RecordingKit, F> for PostingsReplay {
         Self::Prepared: 'a,
     {
         verify_kind_index(expected, actual, checks);
-        builder::check(
+        factory::check(
             checks,
             "classified-fields",
             expected.iter().all(|(&kind, ids)| {
@@ -133,7 +133,7 @@ pub(super) fn verify_kind_index(
     } else {
         Presence::Present
     };
-    builder::check(
+    factory::check(
         checks,
         "present-kinds",
         actual.kinds().map(u16::from).eq(expected.keys().copied())
@@ -144,7 +144,7 @@ pub(super) fn verify_kind_index(
             && actual.intersects(&mask) == overlap
             && actual.lookup().intersects(actual.as_ref(), &mask) == overlap,
     );
-    builder::check(
+    factory::check(
         checks,
         "ordered-kind-positions",
         expected.iter().all(|(&kind, ids)| {

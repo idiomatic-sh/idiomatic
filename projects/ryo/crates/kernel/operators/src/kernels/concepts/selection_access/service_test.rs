@@ -80,7 +80,7 @@ fn single_source_projection_skips_distinct_when_retaining_elements_id() {
     let drop_id = select_cols(&["kind"]);
     let tree_cols = [0.into(), 1.into(), 2.into()];
     let work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (

@@ -19,11 +19,11 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 fn missing_relation_refuses_its_consumers_without_losing_an_independent_rule() {
     let words = crate::kernel_fixture::symbols(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
-    let prepare = crate::builder::planner(
-        crate::builder::kernels(words.clone(), Off),
+    let prepare = crate::run_factory::planner(
+        crate::run_factory::kernels(words.clone(), Off),
         words.clone(),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(words, Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(words, Off),
         Off,
     );
     let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);

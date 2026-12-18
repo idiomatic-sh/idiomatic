@@ -1,5 +1,5 @@
 //! table contract checks.
-use crate::support::tables::builder::*;
+use crate::support::tables::factory::*;
 use crate::support::tables::fake::CountingStore;
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
 use ryo_table::table::types::{CellKind, FileRenumbering, Half, PackedColumn, WordRenumbering};

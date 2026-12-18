@@ -41,7 +41,7 @@ fn projection_binds_and_reads_the_named_source_column() {
         crate::kernels::concepts::recipe_binding::factory::new(
             &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
             crate::compare::factory::new(
-                crate::builder::evaluation(TextPredicate(Function::EndsWith), &Off),
+                crate::run_factory::evaluation(TextPredicate(Function::EndsWith), &Off),
                 Off,
             ),
             crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
@@ -52,7 +52,7 @@ fn projection_binds_and_reads_the_named_source_column() {
             },
             crate::kernels::concepts::select_uniqueness::factory::new(Off),
         ),
-        crate::builder::execution(Off, kernel_words),
+        crate::run_factory::execution(Off, kernel_words),
     ));
 }
 
@@ -114,7 +114,7 @@ fn project_rows(
 ) {
     let table = TestTable::from_rows(input, &[&[9, 41], &[9, 43], &[8, 41]]);
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         project,
         [test_streams::relation()],

@@ -12,7 +12,8 @@ use crate::{
     compare::types::PlanConstant, compare::types::PlanExpression, operands::types::RowCondition,
     operator_catalog::types::AntijoinArguments, operator_catalog::types::OperatorCall,
     operator_catalog::types::SelectArguments, prepare::types::PlanInput, run::types::FileBuffers,
-    run::types::NodeRows, run::types::NodeTable, test_probes, test_streams, test_worker as builder,
+    run::types::NodeRows, run::types::NodeTable, test_probes, test_streams,
+    test_worker as run_factory,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -67,8 +68,8 @@ fn matching_files(
         kind: CellKind::Symbol,
     }]);
     let source = TestTable::from_rows(&shape, &[&[first], &[second]]);
-    builder::using_dictionary(
-        builder::empty_tree(),
+    run_factory::using_dictionary(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Select(select),
@@ -93,7 +94,7 @@ fn first_ask_records_as_build_139() {
     for workers in 1..=6 {
         *work.worker.frame_mut() = FileBuffers::from(Store::<false>::default());
         for _file in 0_i32..2_i32 {
-            let NodeTable::Materialized(matched) = builder::execute(&mut work).unwrap() else {
+            let NodeTable::Materialized(matched) = run_factory::execute(&mut work).unwrap() else {
                 panic!("expected one matched spelling")
             };
             let actual = matched.rows_as_words();
@@ -126,7 +127,7 @@ fn bad_pattern_faults_in_the_files_that_reach_the_node() {
     assert_eq!(prepared(), (1, 1));
     for _file in 0_u8..2 {
         assert!(matches!(
-            builder::execute(&mut work),
+            run_factory::execute(&mut work),
             Err(crate::operator_catalog::errors::OperatorFault::InvalidPattern(_))
         ));
         assert_eq!(prepared(), (1, 1), "the shared refused literal was rebound");
@@ -139,17 +140,17 @@ fn binds_once_per_worker_at_first_ask() {
     let mut work = matching_files("ash$", Recorder::default());
     let shared = Arc::clone(work.plan.as_ref().nodes[0].binding.as_ref().unwrap());
     assert!(work.worker.frame().scratch.steps.is_empty());
-    drop(builder::execute(&mut work).unwrap());
+    drop(run_factory::execute(&mut work).unwrap());
     let local = Arc::clone(work.worker.frame().scratch.steps[0].as_ref().unwrap());
     assert!(!Arc::ptr_eq(&shared, &local));
     work.worker.ended();
-    drop(builder::execute(&mut work).unwrap());
+    drop(run_factory::execute(&mut work).unwrap());
     assert!(Arc::ptr_eq(
         &local,
         work.worker.frame().scratch.steps[0].as_ref().unwrap()
     ));
     *work.worker.frame_mut() = FileBuffers::from(Store::<false>::default());
-    drop(builder::execute(&mut work).unwrap());
+    drop(run_factory::execute(&mut work).unwrap());
     assert!(!Arc::ptr_eq(
         &local,
         work.worker.frame().scratch.steps[0].as_ref().unwrap()
@@ -176,8 +177,8 @@ fn keyed_and_whole_reads_share_one_matcher_per_worker() {
         left_on: vec!["text".to_owned().into()],
         right_on: vec!["text".to_owned().into()],
     });
-    let mut work = builder::using_dictionary(
-        builder::empty_tree(),
+    let mut work = run_factory::using_dictionary(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&selected, &[PlanInput::Relation(1.into())]),
@@ -198,7 +199,7 @@ fn keyed_and_whole_reads_share_one_matcher_per_worker() {
     assert_eq!(count(), 1);
     for expected in 2..=3 {
         *work.worker.frame_mut() = FileBuffers::from(Store::<false>::default());
-        let NodeTable::Materialized(keyed) = builder::execute(&mut work).unwrap() else {
+        let NodeTable::Materialized(keyed) = run_factory::execute(&mut work).unwrap() else {
             panic!("keyed anti result")
         };
         assert_eq!(keyed.rows_as_words(), [vec![pine]]);
@@ -206,7 +207,7 @@ fn keyed_and_whole_reads_share_one_matcher_per_worker() {
         assert_eq!(count(), expected);
         work.worker.ended();
         work.worker.protect(&[0.into()]);
-        let NodeTable::Materialized(whole) = builder::execute(&mut work).unwrap() else {
+        let NodeTable::Materialized(whole) = run_factory::execute(&mut work).unwrap() else {
             panic!("materialized anti result")
         };
         assert_eq!(whole.rows_as_words(), keyed.rows_as_words());

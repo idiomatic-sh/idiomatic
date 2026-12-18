@@ -51,40 +51,40 @@ use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::sync::Arc;
 use tables::TestTable;
 use test_tables as tables;
-use test_worker as builder;
+use test_worker as run_factory;
 use test_worker::Work;
 #[cfg(test)]
-#[path = "../../tests/support/file_loans/builder.rs"]
+#[path = "../../tests/support/file_loans/factory.rs"]
 pub(crate) mod file_loans;
 #[cfg(test)]
-#[path = "../../tests/support/kernel/builder.rs"]
+#[path = "../../tests/support/kernel/factory.rs"]
 pub(crate) mod kernel_fixture;
 #[cfg(test)]
-#[path = "../../tests/support/admission/builder.rs"]
+#[path = "../../tests/support/admission/factory.rs"]
 pub(crate) mod test_admission;
 #[cfg(test)]
 #[path = "../../tests/support/dispatch/recorder.rs"]
 pub(crate) mod test_dispatch;
 #[cfg(test)]
-#[path = "../../tests/support/feeds/builder.rs"]
+#[path = "../../tests/support/feeds/factory.rs"]
 pub(crate) mod test_feeds;
 #[cfg(test)]
 #[path = "../../tests/support/observed/fake.rs"]
 pub(crate) mod test_observed;
 #[cfg(test)]
-#[path = "../../tests/support/operations/builder.rs"]
+#[path = "../../tests/support/operations/factory.rs"]
 pub(crate) mod test_operations;
 #[cfg(test)]
-#[path = "../../tests/support/probes/builder.rs"]
+#[path = "../../tests/support/probes/factory.rs"]
 pub(crate) mod test_probes;
 #[cfg(test)]
-#[path = "../../tests/support/streams/builder.rs"]
+#[path = "../../tests/support/streams/factory.rs"]
 pub(crate) mod test_streams;
 #[cfg(test)]
 #[path = "../../tests/support/tables/fake.rs"]
 pub(crate) mod test_tables;
 #[cfg(test)]
-#[path = "../../tests/support/run/builder.rs"]
+#[path = "../../tests/support/run/factory.rs"]
 pub(crate) mod test_worker;
 
 /// Distinguish the selected observer from the independent matcher and merger recorders.
@@ -161,8 +161,8 @@ pub(super) fn projections(
     });
     let external = [PlanInput::Relation(0.into())];
     let producer = [PlanInput::Node(0.into())];
-    builder::restore_graph(
-        builder::empty_tree(),
+    run_factory::restore_graph(
+        run_factory::empty_tree(),
         kernel_fixture::symbols(Off),
         &[(&call, &external), (&call, &producer)],
         &[shape],
@@ -175,11 +175,11 @@ pub(super) fn projections(
 fn stop_and_gate_answer_before_the_kernel() {
     let mut stopped = projections(&[]);
     let node = 0.into();
-    let result = builder::at(&mut stopped, node).unwrap();
+    let result = run_factory::at(&mut stopped, node).unwrap();
     assert!(matches!(result, NodeTable::Empty));
     let before = stopped.worker.counts();
     assert!(matches!(
-        builder::execute(&mut stopped).unwrap(),
+        run_factory::execute(&mut stopped).unwrap(),
         NodeTable::Empty
     ));
     let after = stopped.worker.counts();
@@ -189,7 +189,7 @@ fn stop_and_gate_answer_before_the_kernel() {
 
     let mut gated = projections(&[]);
     assert!(matches!(
-        builder::execute(&mut gated).unwrap(),
+        run_factory::execute(&mut gated).unwrap(),
         NodeTable::Empty
     ));
     let gated_counts = gated.worker.counts();
@@ -203,7 +203,7 @@ fn stop_and_gate_answer_before_the_kernel() {
     let carried = TestTable::from_rows(&shape, &[&[97]]);
     let mut seeded = projections(&[]);
     seeded.worker.seed(1.into(), carried);
-    let NodeTable::Materialized(seeded_table) = builder::execute(&mut seeded).unwrap() else {
+    let NodeTable::Materialized(seeded_table) = run_factory::execute(&mut seeded).unwrap() else {
         panic!("seeded table missing")
     };
     assert_eq!(seeded_table.rows_as_words(), [vec![97]]);
@@ -280,7 +280,7 @@ fn seeding_records_input_rows_and_replaces_the_request_table() {
 fn request_ended_clears_the_constant_memo() {
     let mut work = projections(&[&[15], &[19]]);
     assert!(matches!(
-        builder::execute(&mut work).unwrap(),
+        run_factory::execute(&mut work).unwrap(),
         NodeTable::Materialized(_)
     ));
     let staging = {
@@ -301,14 +301,14 @@ fn request_ended_clears_the_constant_memo() {
     work.worker
         .seed(0.into(), TestTable::from_rows(&shape, &[&[99]]));
     work.worker.protect(&[0.into()]);
-    let NodeTable::Materialized(seeded) = builder::execute(&mut work).unwrap() else {
+    let NodeTable::Materialized(seeded) = run_factory::execute(&mut work).unwrap() else {
         panic!("missing projection")
     };
     assert_eq!(seeded.rows_as_words(), [vec![99]]);
     work.worker.ended();
     work.worker.request_ended();
     assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
-    let NodeTable::Materialized(rebuilt) = builder::execute(&mut work).unwrap() else {
+    let NodeTable::Materialized(rebuilt) = run_factory::execute(&mut work).unwrap() else {
         panic!("missing new result")
     };
     assert_eq!(rebuilt.rows_as_words(), [vec![15], vec![19]]);
@@ -325,8 +325,8 @@ fn a_direct_projection_preserves_the_first_occurrence_of_each_row() {
         from: 0.into(),
         columns: vec![String::from("entity").into()],
     });
-    let mut work = builder::restore(
-        builder::empty_tree(),
+    let mut work = run_factory::restore(
+        run_factory::empty_tree(),
         kernel_fixture::symbols(Off),
         &project,
         [PlanInput::Relation(0.into())],
@@ -335,7 +335,7 @@ fn a_direct_projection_preserves_the_first_occurrence_of_each_row() {
         Off,
     )
     .unwrap();
-    let NodeTable::Materialized(result) = builder::execute(&mut work).unwrap() else {
+    let NodeTable::Materialized(result) = run_factory::execute(&mut work).unwrap() else {
         panic!("missing projection")
     };
     assert_eq!(result.rows_as_words(), [vec![19], vec![15]]);
@@ -355,8 +355,8 @@ fn fill_once_per_relation_per_file() {
         right: 1.into(),
         extra: Vec::new(),
     });
-    let mut work = builder::restore_graph(
-        builder::empty_tree(),
+    let mut work = run_factory::restore_graph(
+        run_factory::empty_tree(),
         kernel_fixture::symbols(Off),
         &[(&union, &relation)],
         &[shape],
@@ -366,10 +366,10 @@ fn fill_once_per_relation_per_file() {
     .unwrap();
     work.input.fail_next_fill = true;
     assert!(
-        matches!(builder::execute(&mut work), Err(OperatorFault::Fill(message)) if message.as_ref() == "relation provider refused")
+        matches!(run_factory::execute(&mut work), Err(OperatorFault::Fill(message)) if message.as_ref() == "relation provider refused")
     );
     for _file in 0_i32..2_i32 {
-        let NodeTable::Materialized(result) = builder::execute(&mut work).unwrap() else {
+        let NodeTable::Materialized(result) = run_factory::execute(&mut work).unwrap() else {
             panic!("missing union")
         };
         assert_eq!(result.rows_as_words(), [vec![21], vec![12]]);
@@ -386,7 +386,7 @@ fn fill_once_per_relation_per_file() {
 fn cross_file_phase_makes_no_view_and_marks_constants() {
     let mut work = projections(&[&[29], &[30]]);
     work.input.closed = true;
-    let NodeTable::Materialized(result) = builder::execute(&mut work).unwrap() else {
+    let NodeTable::Materialized(result) = run_factory::execute(&mut work).unwrap() else {
         panic!("missing closed result")
     };
     assert_eq!(result.rows_as_words(), [vec![29], vec![30]]);
@@ -396,7 +396,7 @@ fn cross_file_phase_makes_no_view_and_marks_constants() {
         NodeRows::Materialized(_)
     ));
     assert!(matches!(
-        builder::execute(&mut work).unwrap(),
+        run_factory::execute(&mut work).unwrap(),
         NodeTable::Materialized(_)
     ));
     assert_eq!(u64::from(work.worker.counts().step_runs), 0);
@@ -416,8 +416,8 @@ fn view_lent_unmade_then_made_once() {
         from: 0.into(),
         columns: vec![String::from("id").into()],
     });
-    let mut work = builder::restore_graph(
-        builder::empty_tree(),
+    let mut work = run_factory::restore_graph(
+        run_factory::empty_tree(),
         kernel_fixture::symbols(Off),
         &[
             (&base, &[PlanInput::Relation(0.into())]),
@@ -428,7 +428,7 @@ fn view_lent_unmade_then_made_once() {
         Off,
     )
     .unwrap();
-    let NodeTable::Materialized(result) = builder::execute(&mut work).unwrap() else {
+    let NodeTable::Materialized(result) = run_factory::execute(&mut work).unwrap() else {
         panic!("no projected result");
     };
     assert_eq!(result.rows_as_words(), [vec![9], vec![8]]);
@@ -437,7 +437,7 @@ fn view_lent_unmade_then_made_once() {
     assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
     assert_eq!(u64::from(work.worker.counts().step_runs), 1);
     for _ in 0_i32..2_i32 {
-        let NodeTable::Materialized(facts) = builder::at(&mut work, 0.into()).unwrap() else {
+        let NodeTable::Materialized(facts) = run_factory::at(&mut work, 0.into()).unwrap() else {
             panic!("no base");
         };
         assert_eq!(facts.rows_as_words(), [vec![9], vec![8], vec![9]]);
@@ -658,7 +658,7 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     let table_b = TestTable::from_rows(&shape, &[&[2]]);
 
     // Node 0 writes Empty into shared FrameSlot(0); node 1 sharing FrameSlot(0) still sees Absent.
-    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
+    publisher(&run_factory::evaluator(Off), buffers.frame_mut()).install(
         PlanNodeId::from(0_u32),
         Publication(NodeTable::Empty),
         StepScope::PerFile,
@@ -678,12 +678,12 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
         buffers.rows(PlanNodeId::from(0_u32)),
         NodeRows::Absent
     ));
-    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
+    publisher(&run_factory::evaluator(Off), buffers.frame_mut()).install(
         PlanNodeId::from(1_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(table_b))),
         StepScope::PerFile,
     );
-    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
+    publisher(&run_factory::evaluator(Off), buffers.frame_mut()).install(
         PlanNodeId::from(2_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(table_a))),
         StepScope::PerFile,
@@ -752,8 +752,8 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
         from: 0.into(),
         columns: vec![String::from("a").into(), String::from("b").into()],
     });
-    let mut work_one = builder::restore(
-        builder::empty_tree(),
+    let mut work_one = run_factory::restore(
+        run_factory::empty_tree(),
         kernel_fixture::symbols(Off),
         &project_one,
         [PlanInput::Relation(0.into())],
@@ -762,8 +762,8 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
         Off,
     )
     .unwrap();
-    let mut work_two = builder::restore(
-        builder::empty_tree(),
+    let mut work_two = run_factory::restore(
+        run_factory::empty_tree(),
         kernel_fixture::symbols(Off),
         &project_two,
         [PlanInput::Relation(0.into())],
@@ -774,7 +774,7 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
     .unwrap();
 
     // Run program 1 (1-column PlanNodeId(0)) on shared FileBuffers.
-    let NodeTable::Materialized(res_one) = builder::execute(&mut work_one).unwrap() else {
+    let NodeTable::Materialized(res_one) = run_factory::execute(&mut work_one).unwrap() else {
         panic!("missing program 1 output")
     };
     assert_eq!(res_one.rows_as_words(), [vec![10]]);
@@ -787,7 +787,7 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
     work_one.worker.ended();
     work_one.worker.request_ended();
     work_two.worker = work_one.worker;
-    let NodeTable::Materialized(res_two) = builder::execute(&mut work_two).unwrap() else {
+    let NodeTable::Materialized(res_two) = run_factory::execute(&mut work_two).unwrap() else {
         panic!("missing program 2 output")
     };
     assert_eq!(res_two.rows_as_words(), [vec![20, 99]]);
@@ -799,7 +799,8 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
     // Re-running program 2 after request_ended reuses cached prepared_shapes without adding duplicates.
     work_two.worker.ended();
     work_two.worker.request_ended();
-    let NodeTable::Materialized(res_two_again) = builder::execute(&mut work_two).unwrap() else {
+    let NodeTable::Materialized(res_two_again) = run_factory::execute(&mut work_two).unwrap()
+    else {
         panic!("missing second program 2 output")
     };
     assert_eq!(res_two_again.rows_as_words(), [vec![20, 99]]);
@@ -814,11 +815,11 @@ fn prefix_driver(
     prefix: impl PrefixServicePort,
     instruments: impl Instruments,
 ) -> impl RunDriverServicePort<Store> {
-    let kernels = builder::kernels(kernel_fixture::symbols(Off), Off);
+    let kernels = run_factory::kernels(kernel_fixture::symbols(Off), Off);
     let functions = kernels.selected_functions().clone();
     let stops = crate::stops::factory::new(
         crate::stops::concepts::decision::factory::new(
-            builder::evaluation(functions, &instruments),
+            run_factory::evaluation(functions, &instruments),
             crate::stops::concepts::sets::factory::new(instruments.clone()),
             instruments.clone(),
         ),
@@ -828,7 +829,7 @@ fn prefix_driver(
     crate::run_driver::factory::new(
         kernels,
         stops,
-        builder::evaluator(instruments.clone()),
+        run_factory::evaluator(instruments.clone()),
         crate::fact_selection::factory::new(instruments.clone(), crate::write_policy::factory::new),
         instruments,
     )
@@ -852,8 +853,8 @@ fn prefix_worker(
 
 #[test]
 fn executes_only_the_requested_operation_in_the_requested_frame() {
-    let tree = builder::empty_tree();
-    let driver = prefix_driver(builder::prefix(Off, &tree), Off);
+    let tree = run_factory::empty_tree();
+    let driver = prefix_driver(run_factory::prefix(Off, &tree), Off);
     check(&mut super::factory::new(
         driver,
         crate::frame_owner::factory::new(

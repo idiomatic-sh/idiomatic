@@ -1,6 +1,6 @@
 //! One kernel set must resolve and execute the same column mapping.
 use crate::{
-    builder, operations,
+    operations, run_factory,
     tables::{Store, TestTable},
 };
 use instrumentation::{Off, recording::Recorder};
@@ -16,7 +16,7 @@ use ryo_symbols::{intern::interface::InternServicePort as _, lookup::types::Froz
 #[test]
 fn projection_uses_written_column_order_and_keeps_first_distinct_rows() {
     let recorder = Recorder::default();
-    let kernels = builder::kernels(crate::kernel_fixture::symbols(Off), recorder.clone());
+    let kernels = run_factory::kernels(crate::kernel_fixture::symbols(Off), recorder.clone());
     project(kernels);
     let report = recorder.snapshot().expect("kernel completed");
     let points = &report.threads[&std::thread::current().id()].points;
@@ -30,7 +30,7 @@ fn projection_uses_written_column_order_and_keeps_first_distinct_rows() {
 fn project(
     kernels: impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync>,
 ) {
-    let tree = builder::empty_tree();
+    let tree = run_factory::empty_tree();
     let words = crate::kernel_fixture::symbols(Off);
     let dictionary = words.layer(&FrozenDictionary::default());
     let driver = ryo_operators::run::factory::new(
@@ -38,11 +38,11 @@ fn project(
             kernels.clone(),
             ryo_operators::stops::factory::new(
                 ryo_operators::stops::concepts::decision::factory::new(
-                    builder::evaluation(kernels.selected_functions().clone(), &Off),
+                    run_factory::evaluation(kernels.selected_functions().clone(), &Off),
                     ryo_operators::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),
-                builder::prefix(Off, &tree),
+                run_factory::prefix(Off, &tree),
                 &Off,
             ),
             ryo_operators::run::concepts::node_publication::factory::new(
@@ -78,7 +78,7 @@ fn project(
         from: 0.into(),
         columns: vec!["key".to_owned().into(), "node".to_owned().into()],
     });
-    let mut work = builder::with_driver(
+    let mut work = run_factory::with_driver(
         (
             tree,
             words,
@@ -93,7 +93,8 @@ fn project(
         kernels,
     )
     .expect("valid projection");
-    let NodeTable::Materialized(output) = builder::execute(&mut work).expect("execute projection")
+    let NodeTable::Materialized(output) =
+        run_factory::execute(&mut work).expect("execute projection")
     else {
         panic!("expected projected rows");
     };

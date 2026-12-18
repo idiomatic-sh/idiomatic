@@ -2,11 +2,11 @@
 use super::kernel_prepare::{self, PrefixCounts};
 use super::operator_catalog;
 use super::operator_catalog::{PrefixInput, SyntaxQuery};
-use crate::builder::{Context, Inputs, Work};
 use crate::fixtures::Oracle;
 use crate::fixtures::Services;
+use crate::run_factory::{Context, Inputs, Work};
 use crate::tables::{Store, TestTable};
-use crate::{builder, fixtures};
+use crate::{fixtures, run_factory};
 use regex::bytes::Regex;
 use ryo_operators::file_run::interface::FileSessionServicePort as _;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
@@ -129,7 +129,7 @@ where
     Tree: TreeReadServicePort,
     Words: InternServicePort,
 {
-    let compiler = builder::prefix_compiler(dictionaries.clone(), kit.clone());
+    let compiler = run_factory::prefix_compiler(dictionaries.clone(), kit.clone());
     compile_with(file_tree, dictionaries, input, kit, compiler, false)
 }
 
@@ -204,10 +204,10 @@ where
             kernels, worker, ..
         },
     ) = file_tree;
-    let plan = builder::planner(
+    let plan = run_factory::planner(
         kernels,
         dictionaries.clone(),
-        builder::relation_catalog(kit.clone()),
+        run_factory::relation_catalog(kit.clone()),
         compiler,
         kit,
     )
@@ -342,7 +342,7 @@ impl<
     }
     fn run((input, kit, dictionaries, slot): &mut Self::Prepared) -> Self::Output<'_> {
         let file_tree = slot.take().ok_or(OperatorFault::NotRun)?;
-        builder::execute(&mut prefix_work(
+        run_factory::execute(&mut prefix_work(
             file_tree,
             dictionaries.clone(),
             input,
@@ -516,7 +516,7 @@ impl<
             let compiler = kernel_prepare::observed_compiler(kit.clone(), words.clone(), &counts);
             let mut work = compile_with(file, words.clone(), input, kit.clone(), compiler, true)?;
             activate_prefix(&mut work);
-            builder::execute(&mut work)
+            run_factory::execute(&mut work)
         })();
         (result, counts)
     }

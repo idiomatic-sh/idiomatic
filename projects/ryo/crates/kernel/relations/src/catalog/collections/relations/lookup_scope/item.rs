@@ -28,7 +28,7 @@ macro_rules! lookup_scope {
         ///     description::interface::DescriptionServicePort,
         /// };
         ///
-        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
         /// let catalog = composition::catalog(instrumentation::Off);
         /// let description = catalog.description();
         /// assert_eq!(description.promise_of(LookupScope::RELATION), RelationPromise::Optional(OptionalCapability::LookupScope));
@@ -40,7 +40,7 @@ macro_rules! lookup_scope {
         ///     catalog::types::{Relation, RelationLookup},
         /// };
         ///
-        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
         /// let catalog = composition::catalog(instrumentation::Off);
         /// assert_eq!(catalog.relation_named("lookup-scope".into()), RelationLookup::Found(Relation::LookupScope));
         /// ```
@@ -53,7 +53,7 @@ macro_rules! lookup_scope {
         ///     catalog::types::Column,
         /// };
         ///
-        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/builder.rs")); }
+        /// # mod composition { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/composition/factory.rs")); }
         /// let catalog = composition::catalog(instrumentation::Off);
         /// assert_eq!(catalog.column_name(Column::LookupScope(LookupScopeColumn::Depth)), "depth".into());
         /// ```

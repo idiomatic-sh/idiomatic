@@ -59,14 +59,14 @@ fn reads_lent_relation_inputs_for_union() {
             kernels,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    crate::builder::evaluation(functions, &Off),
+                    crate::run_factory::evaluation(functions, &Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),
-                crate::builder::prefix(Off, &work.input.tree),
+                crate::run_factory::prefix(Off, &work.input.tree),
                 &Off,
             ),
-            crate::builder::evaluator(Off),
+            crate::run_factory::evaluator(Off),
             crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
             Off,
         ),

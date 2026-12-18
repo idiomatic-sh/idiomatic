@@ -20,7 +20,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # use ryo_table::stored_read::interface::StoredReadServicePort;
 /// # use ryo_table::table::types::{CellWord, PackedColumn};
 /// # fn require_send<T: Send>(_: T) {}
-/// # #[path = "../tests/support/store/builder.rs"] mod graph;
+/// # #[path = "../tests/support/store/factory.rs"] mod graph;
 /// # #[path = "../tests/support/columns/fake.rs"] mod pool;
 /// # use instrumentation::Off;
 /// # use ryo_table::table::schema::Shape;
@@ -44,7 +44,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # use ryo_table::table_write::interface::TableWriteServicePort;
 /// # fn require_send<T: Send>(_: T) {}
-/// # #[path = "../tests/support/store/builder.rs"] mod graph;
+/// # #[path = "../tests/support/store/factory.rs"] mod graph;
 /// # #[path = "../tests/support/columns/fake.rs"] mod pool;
 /// # use instrumentation::Off;
 /// # use ryo_table::table::schema::Shape;
@@ -64,7 +64,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # use ryo_table::table_write::interface::TableWriteServicePort;
 /// # fn require_send<T: Send>(_: T) {}
-/// # #[path = "../tests/support/store/builder.rs"] mod graph;
+/// # #[path = "../tests/support/store/factory.rs"] mod graph;
 /// # #[path = "../tests/support/columns/fake.rs"] mod pool;
 /// # use instrumentation::Off;
 /// # use ryo_table::table::schema::Shape;
@@ -84,7 +84,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # use ryo_table::table_write::interface::TableWriteServicePort;
 /// # fn require_send<T: Send>(_: T) {}
-/// # #[path = "../tests/support/store/builder.rs"] mod graph;
+/// # #[path = "../tests/support/store/factory.rs"] mod graph;
 /// # #[path = "../tests/support/columns/fake.rs"] mod pool;
 /// # use instrumentation::Off;
 /// # use ryo_table::table::schema::Shape;
@@ -104,7 +104,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # use ryo_table::table_write::interface::TableWriteServicePort;
 /// # fn require_send<T: Send>(_: T) {}
-/// # #[path = "../tests/support/store/builder.rs"] mod graph;
+/// # #[path = "../tests/support/store/factory.rs"] mod graph;
 /// # #[path = "../tests/support/columns/fake.rs"] mod pool;
 /// # use instrumentation::Off;
 /// # use ryo_table::table::schema::Shape;
@@ -124,7 +124,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # use ryo_table::table_write::interface::TableWriteServicePort;
 /// # fn require_send<T: Send>(_: T) {}
-/// # #[path = "../tests/support/store/builder.rs"] mod graph;
+/// # #[path = "../tests/support/store/factory.rs"] mod graph;
 /// # #[path = "../tests/support/columns/fake.rs"] mod pool;
 /// # use instrumentation::Off;
 /// # use ryo_table::table::schema::Shape;
@@ -144,7 +144,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # use ryo_table::table_write::interface::TableWriteServicePort;
 /// # fn require_send<T: Send>(_: T) {}
-/// # #[path = "../tests/support/store/builder.rs"] mod graph;
+/// # #[path = "../tests/support/store/factory.rs"] mod graph;
 /// # #[path = "../tests/support/columns/fake.rs"] mod pool;
 /// # use instrumentation::Off;
 /// # use ryo_table::table::schema::Shape;
@@ -164,7 +164,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// # use ryo_table::table_write::interface::TableWriteServicePort;
 /// # fn require_send<T: Send>(_: T) {}
-/// # #[path = "../tests/support/store/builder.rs"] mod graph;
+/// # #[path = "../tests/support/store/factory.rs"] mod graph;
 /// # #[path = "../tests/support/columns/fake.rs"] mod pool;
 /// # use instrumentation::Off;
 /// # use ryo_table::table::schema::Shape;

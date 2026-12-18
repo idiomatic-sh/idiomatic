@@ -1,5 +1,5 @@
 //! Public table interface integration tests through the worker factory.
-use crate::support::tables::builder;
+use crate::support::tables::factory;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{
@@ -19,8 +19,8 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 #[test]
 fn a_worker_store_reads_the_cells_of_its_first_table() {
     let mut store = Factory.worker(WorkerShare(1.into()));
-    let schema = builder::shape(&[CellKind::Number]);
-    let table = builder::written(&mut store, &schema, 2);
+    let schema = factory::shape(&[CellKind::Number]);
+    let table = factory::written(&mut store, &schema, 2);
     let view = store.read(&table);
     assert_eq!(usize::from(view.rows()), 2);
     assert_eq!(u64::from(view.cell(1.into(), 0.into())), 1);
@@ -29,20 +29,20 @@ fn a_worker_store_reads_the_cells_of_its_first_table() {
 #[test]
 fn bound_symbol_lookup_preserves_provider_words_and_adopted_storage() {
     let mut store = Factory.worker(WorkerShare(1.into()));
-    let schema = builder::shape(&[CellKind::Symbol]);
-    let raw = builder::fill(&mut store, &schema, &[builder::numbers(&[0, 3, 0])])
+    let schema = factory::shape(&[CellKind::Symbol]);
+    let raw = factory::fill(&mut store, &schema, &[factory::numbers(&[0, 3, 0])])
         .expect("valid provider");
     let storage = raw.payload(0);
     let provider = store.raw(&raw);
-    builder::assert_rows(&provider, &[&[0], &[3], &[0]]);
-    store.bind_words(&raw, builder::dictionary());
+    factory::assert_rows(&provider, &[&[0], &[3], &[0]]);
+    store.bind_words(&raw, factory::dictionary());
     let bound = store.bound(&raw);
     assert!(!bound.translated(0));
     assert_eq!(bound.payload(0), storage);
-    builder::assert_rows(&provider, &[&[0], &[3], &[0]]);
+    factory::assert_rows(&provider, &[&[0], &[3], &[0]]);
     let before = store.snapshot();
     let reader = store.read(&bound);
-    builder::assert_rows(&reader, &[&[11], &[77], &[11]]);
+    factory::assert_rows(&reader, &[&[11], &[77], &[11]]);
     assert_eq!(store.snapshot()[0] - before[0], 3);
     assert_eq!(
         reader.rows_of(0.into(), 11.into()).0,
@@ -64,10 +64,10 @@ fn raw_extent_columns_open_once_and_stop_at_the_first_fault() {
         expected: &[(CellKind, CellWord)],
     ) -> Option<(ColumnNumber, RowNumber)> {
         for (index, &(kind, word)) in expected.iter().enumerate() {
-            let column = builder::ord(index).into();
+            let column = factory::ord(index).into();
             assert_eq!(raw.kind(column), kind);
             let cursor = raw.column(column);
-            for position in 0..builder::ord(usize::from(raw.rows())) {
+            for position in 0..factory::ord(usize::from(raw.rows())) {
                 let row = position.into();
                 if cursor.at(row) != word {
                     return Some((column, row));
@@ -78,7 +78,7 @@ fn raw_extent_columns_open_once_and_stop_at_the_first_fault() {
     }
 
     let mut store = Factory.worker(WorkerShare(1.into()));
-    let schema = builder::shape(&[CellKind::Node, CellKind::Span, CellKind::File]);
+    let schema = factory::shape(&[CellKind::Node, CellKind::Span, CellKind::File]);
     let node = 0x0000_0009_0000_000b_u64;
     let span = 0x0000_0003_0000_0005_u64;
     let expected = [
@@ -90,13 +90,13 @@ fn raw_extent_columns_open_once_and_stop_at_the_first_fault() {
         ([span; 3], None, 3, 9),
         ([span, 0, span], Some((1.into(), 1.into())), 2, 5),
     ] {
-        let slot = builder::fill(
+        let slot = factory::fill(
             &mut store,
             &schema,
             &[
-                builder::numbers(&[node; 3]),
-                builder::numbers(&middle),
-                builder::numbers(&[9; 3]),
+                factory::numbers(&[node; 3]),
+                factory::numbers(&middle),
+                factory::numbers(&[9; 3]),
             ],
         )
         .expect("valid provider shape");
@@ -121,14 +121,14 @@ fn raw_extent_columns_open_once_and_stop_at_the_first_fault() {
 fn renumbered_file_pieces_are_read_through_the_receiving_worker() {
     let mut sender = Factory.worker(WorkerShare(1.into()));
     let mut receiver = Factory.worker(WorkerShare(1.into()));
-    let schema = builder::shape(&[CellKind::File, CellKind::Number]);
-    let sent = builder::piece(&mut sender, &schema, 2, &[&[2, 37]]);
+    let schema = factory::shape(&[CellKind::File, CellKind::Number]);
+    let sent = factory::piece(&mut sender, &schema, 2, &[&[2, 37]]);
     let files = [0, 1, 9].map(Half::from);
     let renumbered = receiver.renumber(sent, FileRenumbering(&files), WordRenumbering(&[]));
     let table = receiver
         .population(&schema, &[&renumbered])
         .expect("one compatible piece");
-    builder::assert_rows(&receiver.read(&table), &[&[9, 37]]);
+    factory::assert_rows(&receiver.read(&table), &[&[9, 37]]);
     assert_eq!(receiver.same_rows(&table, &table), PopulationEquality::Same);
     assert_eq!(receiver.reach(&table, 1.into()), KeyReach::EveryPiece);
 }

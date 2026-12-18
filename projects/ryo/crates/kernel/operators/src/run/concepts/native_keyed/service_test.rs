@@ -19,7 +19,7 @@ use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
     operator_catalog::types::SelectArguments, prepare::types::PlanInput, prepare::types::TreeForm,
     prepare::types::TreeInput, run::types::NativeExtent, run::types::NodeTable,
-    test_worker as builder,
+    test_worker as run_factory,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -49,8 +49,8 @@ fn bucket_worker()
         slot: 0.into(),
         relation: 0.into(),
     });
-    builder::restore_graph(
-        builder::empty_tree(),
+    run_factory::restore_graph(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&OperatorCall::Base(0.into()), &[source])],
         std::slice::from_ref(&shape),
@@ -266,8 +266,8 @@ fn projected_file_and_span_reads_preserve_duplicate_drivers_and_exact_endpoints(
         (PlanInput::Supplied(1.into()), 8),
     ] {
         let recorder = Recorder::default();
-        let mut work = builder::restore_graph(
-            builder::empty_tree(),
+        let mut work = run_factory::restore_graph(
+            run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &[(&call, &[PlanInput::Supplied(0.into()), source])],
             &[driver.clone(), projected.clone()],
@@ -341,8 +341,8 @@ fn native_join(
         columns: physical,
     });
     let driving = TestTable::from_rows(&driver, wanted);
-    let mut work = builder::restore_graph(
-        builder::empty_tree(),
+    let mut work = run_factory::restore_graph(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&call, &[PlanInput::Supplied(0.into()), source])],
         &[driver, projected.clone()],
@@ -371,7 +371,7 @@ fn native_join(
         crate::run::types::TextCarriage::Omitted,
         crate::run::types::TextCarriage::Carries,
     ];
-    match builder::execute(&mut work)? {
+    match run_factory::execute(&mut work)? {
         NodeTable::Materialized(result) => Ok(result.rows_as_words()),
         NodeTable::Empty => Ok(Vec::new()),
         NodeTable::Absent => panic!("requested result was absent"),
@@ -541,8 +541,8 @@ fn native_kind_bucket_scan_reads_only_matching_elements() {
     });
     let elem_cols = [0.into(), 1.into()];
     let recorder = Recorder::default();
-    let mut work = builder::using_dictionary(
-        builder::empty_tree(),
+    let mut work = run_factory::using_dictionary(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(
             &elem_call,
@@ -575,7 +575,7 @@ fn native_kind_bucket_scan_reads_only_matching_elements() {
     let _done = writer.finished();
 
     let NodeTable::Materialized(result) =
-        builder::execute(&mut work).expect("bucket elem select runs")
+        run_factory::execute(&mut work).expect("bucket elem select runs")
     else {
         panic!("expected bucketed kind rows");
     };
@@ -629,8 +629,8 @@ fn native_field_bucket_scan_reads_only_matching_edges() {
     });
     let edge_cols = [0.into(), 1.into(), 3.into()];
     let recorder = Recorder::default();
-    let mut work = builder::using_dictionary(
-        builder::empty_tree(),
+    let mut work = run_factory::using_dictionary(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(
             &edge_call,
@@ -661,7 +661,7 @@ fn native_field_bucket_scan_reads_only_matching_edges() {
     writer.leave_node(2.into());
     let _done = writer.finished();
     let NodeTable::Materialized(edge_result) =
-        builder::execute(&mut work).expect("bucket edge select runs")
+        run_factory::execute(&mut work).expect("bucket edge select runs")
     else {
         panic!("expected bucketed field rows");
     };
@@ -702,8 +702,8 @@ fn native_keyed_projects_kind_and_field_under_multi_conjunct_predicate() {
     let call = native_select(condition, ProbeMark::Unmarked);
     let cols = [0.into(), 1.into()];
     let recorder = Recorder::default();
-    let mut work = builder::using_dictionary(
-        builder::empty_tree(),
+    let mut work = run_factory::using_dictionary(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(
             &call,
@@ -737,7 +737,7 @@ fn native_keyed_projects_kind_and_field_under_multi_conjunct_predicate() {
     let _done = writer.finished();
 
     let NodeTable::Materialized(result) =
-        builder::execute(&mut work).expect("native keyed with kind runs")
+        run_factory::execute(&mut work).expect("native keyed with kind runs")
     else {
         panic!("expected joined kind row");
     };
@@ -793,8 +793,8 @@ fn base_wrapped_tree_select_uses_bucket_without_materializing_base() {
     });
     let elem_cols = [0.into(), 1.into()];
     let recorder = Recorder::default();
-    let mut work = builder::using_dictionary(
-        builder::empty_tree(),
+    let mut work = run_factory::using_dictionary(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (
@@ -830,7 +830,7 @@ fn base_wrapped_tree_select_uses_bucket_without_materializing_base() {
     let _done = writer.finished();
 
     let NodeTable::Materialized(result) =
-        builder::execute(&mut work).expect("select over base runs")
+        run_factory::execute(&mut work).expect("select over base runs")
     else {
         panic!("expected bucketed rows");
     };
@@ -857,8 +857,8 @@ fn base_wrapped_tree_partner_join_fires_without_materializing_base() {
     let join_call = native_select(test_equal("wanted", "parent"), ProbeMark::Unmarked);
     let edge_cols = [0.into(), 1.into()];
     let recorder = Recorder::default();
-    let mut work = builder::restore_graph(
-        builder::empty_tree(),
+    let mut work = run_factory::restore_graph(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (
@@ -893,7 +893,7 @@ fn base_wrapped_tree_partner_join_fires_without_materializing_base() {
     let _done = writer.finished();
 
     let NodeTable::Materialized(result) =
-        builder::execute(&mut work).expect("partner join over base runs")
+        run_factory::execute(&mut work).expect("partner join over base runs")
     else {
         panic!("expected joined rows");
     };
@@ -952,8 +952,8 @@ fn folded_28_leaf_or_over_base_tree_triggers_select_bucket() {
     });
     let elem_cols = [0.into(), 1.into()];
     let recorder = Recorder::default();
-    let mut work = builder::using_dictionary(
-        builder::empty_tree(),
+    let mut work = run_factory::using_dictionary(
+        run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (
@@ -985,7 +985,7 @@ fn folded_28_leaf_or_over_base_tree_triggers_select_bucket() {
     let _done = writer.finished();
 
     let NodeTable::Materialized(result) =
-        builder::execute(&mut work).expect("28-leaf Or select runs")
+        run_factory::execute(&mut work).expect("28-leaf Or select runs")
     else {
         panic!("expected bucketed rows");
     };

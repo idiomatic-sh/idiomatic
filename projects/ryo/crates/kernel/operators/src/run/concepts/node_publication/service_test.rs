@@ -122,22 +122,22 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         bytes: Vec::new(),
     };
     let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
-    let plan = crate::builder::planner(
+    let plan = crate::run_factory::planner(
         kernels.clone(),
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], context.symbols())
     .expect("chain prepares");
-    let tree = crate::builder::empty_tree();
+    let tree = crate::run_factory::empty_tree();
     let stops = stop_policy(&tree, kernels.selected_functions().clone());
     let mut buffers = crate::run::factory::new(
         crate::run_driver::factory::new(
             kernels,
             stops,
-            crate::builder::evaluator(Off),
+            crate::run_factory::evaluator(Off),
             crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
             Off,
         ),
@@ -223,11 +223,11 @@ where
         },
     );
     builder.emit(&mut logical, 0.into(), n2, 0.into());
-    let plan = crate::builder::planner(
+    let plan = crate::run_factory::planner(
         kernels,
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], context.symbols())
@@ -254,13 +254,13 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     };
     let kernels = test_worker::kernels(crate::kernel_fixture::symbols(Off), Off);
     let (plan, [n0, n1, n2]) = prepare_cross_file_chain(&shape, kernels.clone(), &mut context);
-    let tree = crate::builder::empty_tree();
+    let tree = crate::run_factory::empty_tree();
     let stops = stop_policy(&tree, kernels.selected_functions().clone());
     let mut buffers = crate::run::factory::new(
         crate::run_driver::factory::new(
             kernels,
             stops,
-            crate::builder::evaluator(Off),
+            crate::run_factory::evaluator(Off),
             crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
             Off,
         ),
@@ -589,11 +589,11 @@ where
 {
     crate::stops::factory::new(
         crate::stops::concepts::decision::factory::new(
-            crate::builder::evaluation(functions, &Off),
+            crate::run_factory::evaluation(functions, &Off),
             crate::stops::concepts::sets::factory::new(Off),
             Off,
         ),
-        crate::builder::prefix(Off, tree),
+        crate::run_factory::prefix(Off, tree),
         &Off,
     )
 }

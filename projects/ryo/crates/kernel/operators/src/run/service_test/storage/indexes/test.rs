@@ -29,7 +29,7 @@ const METER: &str =
 #[test]
 fn lent_and_refused() {
     let mut work = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(test_streams::all_selected(), vec![relation()])],
         &["one"],
@@ -61,7 +61,7 @@ fn lent_and_refused() {
 #[test]
 fn file_disposes_materialized_nodes() {
     let mut work = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(test_streams::all_selected(), vec![relation()])],
         &["one"],
@@ -223,7 +223,7 @@ fn whole_chain_and_end() {
             (test_streams::project(&["node"]), vec![node(0)]),
         ];
         let mut work = test_streams::file(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &calls,
             &["one"],

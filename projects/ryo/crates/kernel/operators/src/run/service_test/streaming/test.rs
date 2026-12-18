@@ -28,7 +28,7 @@ fn capture_reader() {
         ),
     ];
     let mut w = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &calls,
         &names,
@@ -84,7 +84,7 @@ fn names_minted_across_rows() {
         right: Box::new(predicate(Function::EndsWith, "b", "b")),
     }));
     let mut w = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (test_streams::capture(), vec![test_streams::relation()]),
@@ -135,7 +135,7 @@ fn expanding_capture() {
         (test_streams::equals("a", "x"), vec![test_streams::node(0)]),
     ];
     let mut w = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &calls,
         &[&name, "x"],
@@ -199,7 +199,7 @@ fn fanout_of_one_left_row() {
         ),
     ];
     let mut w = test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &calls,
         &["x", "y"],
@@ -251,7 +251,7 @@ fn short(shape: &Shape) -> TestTable {
 fn short_projection_head() {
     let shape = defines_shape();
     let mut w = crate::test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &test_streams::project(&["id"]),
         [test_streams::relation()],
@@ -285,7 +285,7 @@ fn short_probe_right() {
     let incomplete = short(&comment);
     let right = PlanInput::Relation(1.into());
     let mut w = crate::test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (

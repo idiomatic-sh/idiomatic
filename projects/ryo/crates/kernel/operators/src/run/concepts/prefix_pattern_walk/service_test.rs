@@ -25,7 +25,7 @@ use std::ops::ControlFlow::{Break, Continue};
 #[test]
 fn guards_and_all_spans_validation_respect_ordinals_and_invalid_spans() {
     let source = b"ab".to_vec();
-    let mut tree = crate::builder::empty_tree();
+    let mut tree = crate::run_factory::empty_tree();
     let sink = tree.writer(Count::from(4_usize));
     sink.enter_node(0_u16.into(), u16::MAX.into(), Offset::from(0));
     sink.token(1_u16.into(), 0_u16.into(), Offset::from(0), Offset::from(1));
@@ -150,7 +150,7 @@ fn check_axis_fallback(service: &impl PrefixPatternWalkServicePort, frame: &Patt
 #[test]
 fn resolve_pattern_dispatch_rebuilds_on_changed_words_and_borrows_exact_matches() {
     let kit = Recorder::default();
-    let tree = crate::builder::empty_tree();
+    let tree = crate::run_factory::empty_tree();
     let pass = crate::run::concepts::prefix_match::factory::new(kit.clone(), tree.lookup().clone());
     let service = super::factory::new(kit.clone(), pass);
     let program = SyntaxPrefixProgram {
@@ -189,7 +189,7 @@ fn resolve_pattern_dispatch_rebuilds_on_changed_words_and_borrows_exact_matches(
 
 #[test]
 fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
-    let mut tree = crate::builder::empty_tree();
+    let mut tree = crate::run_factory::empty_tree();
     write_siblings(&mut tree);
     let words = [
         CellWord::from(10_u64),
@@ -341,7 +341,7 @@ fn write_siblings(tree: &mut impl TreeReadServicePort) {
 /// The whole-tree child axis includes attached segment roots. File-only walks end at the host.
 #[test]
 fn embedded_root_is_visible_only_to_the_whole_tree_child_axis() {
-    let mut tree = crate::builder::empty_tree();
+    let mut tree = crate::run_factory::empty_tree();
     let writer = tree.writer(3.into());
     writer.enter_node(0.into(), 0.into(), 0.into());
     writer.token(1.into(), 0.into(), 0.into(), 1.into());
@@ -407,7 +407,7 @@ fn embedded_root_is_visible_only_to_the_whole_tree_child_axis() {
 
 #[test]
 fn walk_uses_the_supplied_tree_lookup_for_the_current_extent() {
-    let mut tree = crate::builder::empty_tree();
+    let mut tree = crate::run_factory::empty_tree();
     write_siblings(&mut tree);
     let input = PrefixPassInput {
         tree: tree.as_ref(),

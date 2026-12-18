@@ -13,7 +13,7 @@ ryo_replay::allocation_cases! {
 /// Measure allocations for an ordered project delivery.
 fn measure_delivery() {
     let _profiler = Profiler::builder().testing().build();
-    let batch = crate::sample_rows::batch();
+    let batch = crate::sample_rows::new();
     let expected = batch.clone();
     let mut destination = ProjectFileRows::default();
     let service = factory::new(Off);

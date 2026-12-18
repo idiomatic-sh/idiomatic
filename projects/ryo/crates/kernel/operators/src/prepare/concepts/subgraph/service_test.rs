@@ -118,11 +118,11 @@ fn order_partition_entry_allows_key_column_and_rejects_passthrough_column() {
     );
     builder.emit(&mut logical, 0.into(), order_id, 0.into());
     let mut dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
-    let plan = crate::builder::planner(
+    let plan = crate::run_factory::planner(
         test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], &mut dictionary)
@@ -192,11 +192,11 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
     );
     builder.emit(&mut logical, 0.into(), span_id, 0.into());
     let mut dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
-    let plan = crate::builder::planner(
+    let plan = crate::run_factory::planner(
         test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], &mut dictionary)
@@ -245,11 +245,11 @@ fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
 fn check(subgraphs: &impl SubgraphServicePort, count: u32, expected: ProbeReachability) {
     let words = crate::kernel_fixture::symbols(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
-    let service = crate::builder::planner(
+    let service = crate::run_factory::planner(
         test_worker::kernels(words.clone(), Off),
         words.clone(),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(words, Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(words, Off),
         Off,
     );
     let select = pass_through_select();

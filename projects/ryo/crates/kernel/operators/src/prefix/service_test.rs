@@ -56,7 +56,7 @@ where
 
 #[test]
 fn a_fresh_selection_forgets_previous_roots_but_preserves_the_file_and_program_cache() {
-    let prefix = crate::builder::prefix(Off, &crate::builder::empty_tree());
+    let prefix = crate::run_factory::prefix(Off, &crate::run_factory::empty_tree());
     let mut buffers = FileBuffers::from(Store::<false>::default());
     let prior = buffers.scratch.prefix.get_or_insert_default();
     prior.active_epoch = PrefixEpoch(7);
@@ -82,7 +82,7 @@ fn a_fresh_selection_forgets_previous_roots_but_preserves_the_file_and_program_c
 
 #[test]
 fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
-    let prefix = crate::builder::prefix(Off, &crate::builder::empty_tree());
+    let prefix = crate::run_factory::prefix(Off, &crate::run_factory::empty_tree());
     let program = PreparedProgram::default();
     assert_eq!(prefix.has_matchers(&program), Presence::Absent);
     assert_eq!(
@@ -161,7 +161,7 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
     let kit = Recorder::default();
 
     let mut work = crate::test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
@@ -304,7 +304,7 @@ fn check(service: &(impl PrefixServicePort + ObservationServicePort<Kit = Record
     );
     assert_eq!(service.compiled_node_count(&empty), Count::from(0_usize));
     assert_eq!(service.compiled_node_count(&active), Count::from(2_usize));
-    let tree = crate::builder::empty_tree();
+    let tree = crate::run_factory::empty_tree();
     let input = PrefixPassInput {
         tree: tree.as_ref(),
         source: OpenFileBytes::from([].as_slice()),
@@ -327,7 +327,7 @@ fn check_active_selection<W>(
     check_selection_epochs(service, active, input);
     check_pass_resolvers(service, active, input);
     let mut work = crate::test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(
             &OperatorCall::Base(0.into()),
@@ -493,7 +493,7 @@ where
 
 #[test]
 fn shared_prefix_contract_distinguishes_matchers_from_bound_nodes() {
-    let tree = crate::builder::empty_tree();
+    let tree = crate::run_factory::empty_tree();
     let pass = prefix_match::factory::new(Off, tree.lookup().clone());
     let walk = prefix_pattern_walk::factory::new(Off, pass.clone());
     let patterns = prefix_pattern_eval::factory::new(Off, pass.clone(), walk);

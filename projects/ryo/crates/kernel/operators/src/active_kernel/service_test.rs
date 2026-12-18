@@ -100,7 +100,7 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
     let both = [sources[0], sources[0]];
     let input = TestTable::from_rows(&shape, &[&[41]]);
     let mut work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&project, &sources), (&union, &both)],
         &[shape],

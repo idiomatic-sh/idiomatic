@@ -1,11 +1,11 @@
 //! Restore worker and file snapshots and verify their captured outputs.
 use super::prefix::{self, PrefixTarget};
 use super::run_driver::WorkerCase;
-use crate::builder::Work;
 use crate::fixtures::CapturedTable;
 use crate::fixtures::{Oracle, Services};
+use crate::run_factory::Work;
 use crate::tables::{Store, TestTable};
-use crate::{builder, fixtures};
+use crate::{fixtures, run_factory};
 use instrumentation::Off;
 use ryo_operators::compare::types::{
     Comparator, ExpressionColumn, PlanExpression, RowComparison, SourceAlias,
@@ -87,7 +87,7 @@ impl<
         let snapshot = snapshots.snapshot_prepared(&work.plan);
         work.plan = snapshots.restore_prepared(snapshot)?;
         prefix::activate_prefix(work);
-        Ok(builder::execute(work))
+        Ok(run_factory::execute(work))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -173,7 +173,7 @@ impl<
                 "historical worker answer must contain complete, nonempty rows",
             ));
         }
-        let catalog = builder::operator_catalog(Off);
+        let catalog = run_factory::operator_catalog(Off);
         let call = crate::test_operations::calls()
             .into_iter()
             .find(|call| catalog.name(call) == T::KIND)
@@ -212,8 +212,8 @@ impl<
                 .shape(&call, &shapes.iter().collect::<Vec<_>>())
                 .map_err(fixtures::err)?;
             super::run_driver::check_worklist(
-                &builder::worklist(Off),
-                &builder::paired_columns(Off),
+                &run_factory::worklist(Off),
+                &run_factory::paired_columns(Off),
                 arguments,
                 &shapes,
                 &tables,
@@ -251,7 +251,7 @@ impl<
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state).map(|table| (table, &state.context.dictionary))
+        run_factory::execute(state).map(|table| (table, &state.context.dictionary))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -450,7 +450,7 @@ impl<
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
+        run_factory::execute(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

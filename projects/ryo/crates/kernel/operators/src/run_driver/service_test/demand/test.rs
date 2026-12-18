@@ -57,7 +57,7 @@ fn retry_then_release_only_the_consumed_projection() -> Result<(), OperatorFault
             test_worker::prefix(Off, &work.input.tree),
             &Off,
         ),
-        crate::builder::evaluator(Off),
+        crate::run_factory::evaluator(Off),
         crate::fact_selection::factory::new(kit.clone(), crate::write_policy::factory::new),
         kit.clone(),
     );

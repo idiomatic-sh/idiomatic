@@ -29,7 +29,7 @@ use crate::test_worker::{Context, Inputs};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     prepare::types::PreparedProgram, run::types::NativeExtent, run::types::NodeTable,
-    test_worker as builder,
+    test_worker as run_factory,
 };
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
@@ -1248,11 +1248,11 @@ fn prepare_real_plan(
     }
     builder.emit(&mut logical, 0_u32.into(), last_id, 0_u32.into());
 
-    let plan = builder::planner(
-        builder::kernels(crate::kernel_fixture::symbols(Off), Off),
+    let plan = run_factory::planner(
+        run_factory::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        builder::relation_catalog(Off),
-        builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        run_factory::relation_catalog(Off),
+        run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], dict)
@@ -1262,7 +1262,7 @@ fn prepare_real_plan(
     (plan, last_id)
 }
 
-/// Convert `RefTable` fixtures into `builder::Inputs` for one file round.
+/// Convert `RefTable` fixtures into `run_factory::Inputs` for one file round.
 fn make_file_inputs<Tree>(
     tree: Tree,
     tables: &[RefTable],
@@ -1301,22 +1301,22 @@ fn run_real_plan(
 ) -> (Shape, Vec<Vec<u64>>, Dictionary) {
     let (plan, last_id) =
         prepare_real_plan(steps, base_tables, &mut dict, is_targeted_heavy, coverage);
-    let mut tree = builder::empty_tree();
-    let kernels = builder::kernels(crate::kernel_fixture::symbols(Off), Off);
+    let mut tree = run_factory::empty_tree();
+    let kernels = run_factory::kernels(crate::kernel_fixture::symbols(Off), Off);
     let functions = kernels.selected_functions().clone();
     let mut worker = crate::run::factory::new(
         crate::run_driver::factory::new(
             kernels,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    builder::evaluation(functions, &Off),
+                    run_factory::evaluation(functions, &Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),
-                builder::prefix(Off, &tree),
+                run_factory::prefix(Off, &tree),
                 &Off,
             ),
-            builder::evaluator(Off),
+            run_factory::evaluator(Off),
             crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
             Off,
         ),

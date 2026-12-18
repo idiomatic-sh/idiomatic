@@ -140,11 +140,11 @@ fn main() -> IoResult<()> {
     Ok(())
 }
 
-#[path = "../tests/support/selection/builder.rs"]
+#[path = "../tests/support/selection/factory.rs"]
 mod composition;
 
-#[path = "../tests/support/graph/builder.rs"]
+#[path = "../tests/support/graph/factory.rs"]
 pub(crate) mod graph;
 
-#[path = "../tests/support/prepare/builder.rs"]
+#[path = "../tests/support/prepare/factory.rs"]
 pub(crate) mod prepare;

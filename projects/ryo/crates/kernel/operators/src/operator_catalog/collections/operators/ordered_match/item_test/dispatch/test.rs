@@ -66,7 +66,7 @@ pub(in crate::operator_catalog::collections::operators::ordered_match::item_test
         let shapes = vec![shape.clone(); sources.len()];
         let tables = available.into_iter().take(sources.len()).collect();
         let mut work = test_worker::restore(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &call,
             sources,

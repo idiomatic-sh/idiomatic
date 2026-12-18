@@ -41,7 +41,7 @@ fn check(parser: &impl ParseServicePort) {
 #[test]
 fn admits_original_documents_and_retains_the_callers_recorder() {
     let kit = Recorder::default();
-    let parser = ryo_ryoql::factory::new(crate::support::syntax::builder::reader(Off), kit.clone());
+    let parser = ryo_ryoql::factory::new(crate::support::syntax::factory::reader(Off), kit.clone());
     check(&parser);
     let report = kit.snapshot().expect("all admission spans closed");
     let points = &report.threads[&std::thread::current().id()].points;

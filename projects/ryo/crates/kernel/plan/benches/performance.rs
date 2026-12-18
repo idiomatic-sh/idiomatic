@@ -46,13 +46,13 @@ use suites::typing::{
     SourceTypesReplay, TypingReplay,
 };
 use suites::typing_sessions::StatementSessionReplay;
-#[path = "../tests/support/typing/builder.rs"]
+#[path = "../tests/support/typing/factory.rs"]
 mod graph;
-#[path = "../tests/support/operators/builder.rs"]
+#[path = "../tests/support/operators/factory.rs"]
 pub(crate) mod prepare;
 
-#[path = "../tests/support/lower/builder.rs"]
-mod builder;
+#[path = "../tests/support/lower/factory.rs"]
+mod factory;
 /// Construct replay fixtures and verify the independent oracles.
 mod fixtures;
 /// Isolated benchmark and replay suites per concept.

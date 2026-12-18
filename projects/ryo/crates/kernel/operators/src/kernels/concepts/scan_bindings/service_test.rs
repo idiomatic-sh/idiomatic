@@ -63,7 +63,7 @@ use crate::run::types::{NodeTable, Publication, WriterSlot};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use crate::test_tables::{Store, TestTable, TestWriter};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
-use crate::{builder, test_kernels, test_operations};
+use crate::{run_factory, test_kernels, test_operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::ColumnNumber;
@@ -89,7 +89,7 @@ const SELECT: &str = "ryo_operators::kernels::concepts::selection_scan::service:
 
 #[test]
 fn selected_bindings_are_retained_across_operations() {
-    let policies = builder::execution(Recorder::default(), crate::kernel_fixture::symbols(Off));
+    let policies = run_factory::execution(Recorder::default(), crate::kernel_fixture::symbols(Off));
     let selected = policies.scans();
     let hierarchy = selected.hierarchy();
     let unary = selected.single_source();
@@ -135,7 +135,7 @@ fn scans_reach_the_independently_selected_policies() {
         TraversalPolicies {
             ordered: traced(Off, 1),
             hierarchy: crate::kernels::concepts::axis::factory::new(axis.clone()),
-            worklist: traced(builder::worklist(worklist.clone()), 1),
+            worklist: traced(run_factory::worklist(worklist.clone()), 1),
         },
         crate::kernels::concepts::unary_binding::factory::new(
             ScanRecorder {
@@ -166,7 +166,7 @@ fn scans_reach_the_independently_selected_policies() {
         traced(
             crate::kernels::concepts::ordered_sets_binding::factory::new(
                 set_observer.clone(),
-                builder::paired_columns(Off),
+                run_factory::paired_columns(Off),
                 crate::run::concepts::writers::factory::new(Off),
                 outputs::new(
                     set_observer,
@@ -549,7 +549,7 @@ where
         .rows(&step),
         Ok(())
     );
-    worker_tests::publisher(&builder::evaluator(Off), frame.buffers).install(
+    worker_tests::publisher(&run_factory::evaluator(Off), frame.buffers).install(
         frame.node,
         Publication(frame.output),
         StepScope::PerFile,

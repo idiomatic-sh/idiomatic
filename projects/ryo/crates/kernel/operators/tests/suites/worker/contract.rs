@@ -9,10 +9,10 @@ use ryo_tree::tree_read::{interface::TreeReadServicePort as _, types::Presence};
 #[test]
 fn restored_kind_selection_is_visible_to_the_other_worker_branch() {
     let kit = Recorder::default();
-    let tree = crate::builder::empty_tree();
+    let tree = crate::run_factory::empty_tree();
     let (_, _, plan, _) = crate::syntax::kind_filter();
-    let codec = crate::builder::worker(kit.clone(), tree.lookup().clone()).snapshots();
-    let prefix = crate::builder::worker(kit.clone(), tree.lookup().clone()).prefix();
+    let codec = crate::run_factory::worker(kit.clone(), tree.lookup().clone()).snapshots();
+    let prefix = crate::run_factory::worker(kit.clone(), tree.lookup().clone()).prefix();
     let saved = codec.snapshot_prepared(&plan);
     assert_eq!(saved.nodes.len(), 2);
     assert_eq!(saved.prefix.matchers.len(), 1);

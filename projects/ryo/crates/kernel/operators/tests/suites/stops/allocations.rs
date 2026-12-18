@@ -11,8 +11,8 @@ fn cached_file_decisions_reuse_worker_storage() {
         return;
     }
     let _profiler = Profiler::builder().testing().build();
-    let mut mismatch = crate::stops::file_equals("other.py");
-    let mut matching = crate::stops::file_equals("django/input.py");
+    let mut mismatch = crate::stops::new("other.py");
+    let mut matching = crate::stops::new("django/input.py");
     assert_eq!(mismatch(false), StopAnswer::Empty);
     assert_eq!(matching(false), StopAnswer::Proceed);
     let before = HeapStats::get();

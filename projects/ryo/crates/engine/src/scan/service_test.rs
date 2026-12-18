@@ -117,13 +117,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[path = "../../tests/support/tables/fake.rs"]
 pub(crate) mod fake_store;
 #[cfg(test)]
-#[path = "../../tests/support/graph/builder.rs"]
+#[path = "../../tests/support/graph/factory.rs"]
 pub(crate) mod graph;
-#[path = "../../tests/support/prepare/builder.rs"]
+#[path = "../../tests/support/prepare/factory.rs"]
 mod prepare;
-#[path = "../../tests/support/scan_worker/builder.rs"]
+#[path = "../../tests/support/scan_worker/factory.rs"]
 pub(crate) mod scan_worker;
-#[path = "../../tests/support/worker/builder.rs"]
+#[path = "../../tests/support/worker/factory.rs"]
 pub(crate) mod workers;
 
 /// Build a test trees service for scan unit tests.
@@ -454,7 +454,7 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
     let stub = TestStub::default();
     let stores = Store::default();
     let trees = trees(Off);
-    let service = scan_worker::assemble(
+    let service = scan_worker::new(
         Off,
         stores,
         openers.clone(),

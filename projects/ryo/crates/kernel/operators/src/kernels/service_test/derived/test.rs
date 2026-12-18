@@ -57,11 +57,11 @@ fn prepared_and_refused_metadata() {
     builder.emit(&mut program, 0.into(), first, 0.into());
     builder.emit(&mut program, 1.into(), second, 0.into());
     let mut dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
-    let plan = crate::builder::planner(
+    let plan = crate::run_factory::planner(
         test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&program, &[], &mut dictionary)
@@ -126,7 +126,7 @@ fn borrowed_equality_postings() {
     let input = TestTable::from_rows(&shape, &[&[4], &[5]]);
     let call = test_streams::project(&["0"]);
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &call,
         [PlanInput::Relation(0.into())],
@@ -179,7 +179,7 @@ fn mismatched_recipe_preserves_the_output_slot() {
     let two = [one[0], one[0]];
     let input = TestTable::from_rows(&shape, &[&[4], &[5]]);
     let mut work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&first, &one), (&last, &two)],
         &[shape],
@@ -241,7 +241,7 @@ fn positions_of_a_partition_stay_in_source_order() {
     let shape = test_dispatch::numeric_shape(2);
     let data = TestTable::from_rows(&shape, &[&[4, 9], &[9, 0], &[9, 1], &[9, 2], &[4, 3]]);
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &order,
         [test_streams::relation()],

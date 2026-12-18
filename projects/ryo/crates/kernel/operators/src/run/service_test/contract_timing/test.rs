@@ -71,7 +71,7 @@ fn projected(name: &str, short: bool) -> Answer {
         TestTable::from_rows(&shape, &[&[1, 0, 0, 0], &[2, 0, 0, 0]])
     };
     evaluate(test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &test_streams::project(&[name]),
         [PlanInput::Relation(0.into())],
@@ -115,7 +115,7 @@ fn walked(
     });
     // Authored positional field requests on Axis moved to the input projection in the named DSL.
     let result = evaluate(test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (
@@ -246,7 +246,7 @@ fn stored_prefix_admission() -> Result<(), OperatorFault> {
         let store = TestTable::from_rows(&shape, &[&[1, 0, 0, 0]]);
         let observe = Recorder::default();
         let mut work = test_worker::restore(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &test_streams::project(&[column]),
             [PlanInput::Relation(0.into())],

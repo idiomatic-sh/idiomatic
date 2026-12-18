@@ -50,7 +50,7 @@ fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(),
         })
     };
     let mut job = test_worker::using_dictionary(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&args("aa"), &[PlanInput::Supplied(0.into())])],
         std::slice::from_ref(&shape),
@@ -90,7 +90,7 @@ fn prefixes_preserve_overlapping_separators_and_binary_spellings() -> Result<(),
         expected.map(|(source, payload, bytes)| (encoded[source], payload, bytes.to_vec()))
     );
     let mut bad = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &args(""),
         [PlanInput::Supplied(0.into())],

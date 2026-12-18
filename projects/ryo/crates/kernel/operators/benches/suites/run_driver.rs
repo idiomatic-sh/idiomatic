@@ -18,8 +18,8 @@ use ryo_operators::operator_catalog::types::SourceMatchesArguments;
 use ryo_operators::run::types::FileBuffers;
 use ryo_table::table::types::CellKind;
 
-use crate::builder::{self, Work};
 use crate::fixtures::{self, Oracle, PartitionGraph, Services};
+use crate::run_factory::{self, Work};
 use crate::tables::TestWriter;
 use crate::tables::{Store, TestTable};
 use instrumentation::Instruments;
@@ -100,7 +100,7 @@ impl<
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
+        run_factory::execute(state)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -331,7 +331,7 @@ impl<
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
+        run_factory::execute(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -428,7 +428,7 @@ where
     Tree: TreeReadServicePort,
     Words: InternServicePort,
 {
-    let unary = builder::unary_with(
+    let unary = run_factory::unary_with(
         kit.clone(),
         words.clone(),
         ObservedCapture(
@@ -439,8 +439,8 @@ where
     );
     fixtures::configured(
         kit.clone(),
-        builder::prefix(kit.clone(), tree),
-        builder::kernels_with_unary(words, kit, unary),
+        run_factory::prefix(kit.clone(), tree),
+        run_factory::kernels_with_unary(words, kit, unary),
     )
 }
 

@@ -50,19 +50,19 @@ use suites::worker::{GatherPolicy, RenderPolicy, WorkerReplay};
 use suites::write_policy::WorkerWordsReplay;
 use suites::{compare, fact_selection, kernels, operator_catalog, prepare, run, stops};
 use tables::Store;
-#[path = "../tests/support/run/builder.rs"]
-mod builder;
-#[path = "../tests/support/file_loans/builder.rs"]
+#[path = "../tests/support/file_loans/factory.rs"]
 mod file_loans;
-#[path = "../tests/support/function_file/builder.rs"]
+#[path = "../tests/support/function_file/factory.rs"]
 mod function_file;
-#[path = "../tests/support/kernel/builder.rs"]
+#[path = "../tests/support/kernel/factory.rs"]
 mod kernel_fixture;
 #[path = "../tests/support/projection/recorder.rs"]
 mod projection;
+#[path = "../tests/support/run/factory.rs"]
+mod run_factory;
 #[path = "../tests/support/tables/fake.rs"]
 mod tables;
-#[path = "../tests/support/operations/builder.rs"]
+#[path = "../tests/support/operations/factory.rs"]
 mod test_operations;
 
 /// Construct replay fixtures and verify the independent oracles.
@@ -90,14 +90,17 @@ fn stop_replay<const POLICY: bool>(suite: &mut Suite, run_dir: &Path) -> Result<
             "operators.stop.bind"
         });
         let (kit, words) = fixtures::bind_words(kit);
-        let tree = builder::empty_tree();
+        let tree = run_factory::empty_tree();
         let selected = (
             ryo_operators::stops::concepts::decision::factory::new(
-                builder::evaluation(scalar_selection::factory::new(recorder.clone()), &recorder),
+                run_factory::evaluation(
+                    scalar_selection::factory::new(recorder.clone()),
+                    &recorder,
+                ),
                 ryo_operators::stops::concepts::sets::factory::new(recorder.clone()),
                 recorder.clone(),
             ),
-            builder::prefix(recorder.clone(), &tree),
+            run_factory::prefix(recorder.clone(), &tree),
         );
         let frame =
             ryo_operators::frame_owner::factory::new(Store::default(), kit.clone(), writes::new);
@@ -121,7 +124,7 @@ fn bucket_replay(suite: &mut Suite, manifest: &Path) -> Result<(), ReplayError> 
             ryo_operators::frame_owner::factory::new(Store::default(), kit.clone(), writes::new);
         let tables = native_tables::factory::new(Off, writers::factory::new(Off));
         let words = fixtures::bind_words(kit);
-        fixtures::bind_scan(builder::empty_tree(), words, (tables, frame))
+        fixtures::bind_scan(run_factory::empty_tree(), words, (tables, frame))
     })?;
     Ok(())
 }
@@ -154,7 +157,7 @@ fn capture_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayErro
     let spans = Capture::manifest(&directory.join("source-matches"));
     let bind = |kit| {
         let words = fixtures::bind_words(kit);
-        fixtures::bind_scan(builder::empty_tree(), words, run_driver::capture_worker)
+        fixtures::bind_scan(run_factory::empty_tree(), words, run_driver::capture_worker)
     };
     suite.run_with::<IsolatedReplay<CaptureReplay, GroupLookups>, _>(&paths, bind)?;
     suite.run_with::<IsolatedReplay<CaptureReplay, DictionaryLookup>, _>(&paths, bind)?;
@@ -176,14 +179,14 @@ fn replay() -> Result<(), ReplayError> {
     paired_policies(&mut suite, &kernels_dir)?;
     let bind_scan = |kit| {
         fixtures::bind_scan(
-            builder::empty_tree(),
+            run_factory::empty_tree(),
             fixtures::bind_words(kit),
             fixtures::services::<ComponentKit, _, _>,
         )
     };
     let bind_worker = |kit| {
         fixtures::bind_scan(
-            builder::empty_tree(),
+            run_factory::empty_tree(),
             fixtures::bind_words(kit),
             fixtures::services::<RecordingKit, _, _>,
         )
@@ -204,7 +207,7 @@ fn replay() -> Result<(), ReplayError> {
         let (kit, words) = fixtures::bind_words(kit);
         (
             ryo_operators::compare::factory::new(
-                builder::evaluation(scalar_selection::factory::new(Off), &Off),
+                run_factory::evaluation(scalar_selection::factory::new(Off), &Off),
                 Off,
             ),
             words,
@@ -213,11 +216,11 @@ fn replay() -> Result<(), ReplayError> {
     })?;
     suite.run_with::<CompareReplay, _>(&scalar_manifest, |kit| {
         ryo_operators::compare::factory::new(
-            builder::evaluation(scalar_selection::factory::new(kit.clone()), &kit),
+            run_factory::evaluation(scalar_selection::factory::new(kit.clone()), &kit),
             kit,
         )
     })?;
-    suite.run_corpus_matrix_with::<CatalogReplay, _>(&run_dir, builder::operator_catalog)?;
+    suite.run_corpus_matrix_with::<CatalogReplay, _>(&run_dir, run_factory::operator_catalog)?;
     suite.run_corpus_matrix_with::<BindingsReplay, _>(&run_dir, |kit| {
         operator_bindings::factory::new(kit.at_point(
             "ryo_operators::operator_catalog::concepts::operator_bindings::service::shape_of",
@@ -226,7 +229,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<ReplacementReplay, _>(&run_dir, |kit| {
         let router_kit = kit.clone();
         let (kit, words) = fixtures::bind_words(kit);
-        let kernels = builder::kernels(words, kit);
+        let kernels = run_factory::kernels(words, kit);
         ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
             kernels.clone(),
             OperatorName::Project,
@@ -264,14 +267,14 @@ fn replay() -> Result<(), ReplayError> {
 fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), ReplayError> {
     let bind_scan = |kit| {
         fixtures::bind_scan(
-            builder::empty_tree(),
+            run_factory::empty_tree(),
             fixtures::bind_words(kit),
             fixtures::services::<ComponentKit, _, _>,
         )
     };
     let bind_worker = |kit| {
         fixtures::bind_scan(
-            builder::empty_tree(),
+            run_factory::empty_tree(),
             fixtures::bind_words(kit),
             active_kernel::workflow,
         )
@@ -287,7 +290,7 @@ fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), Replay
     )?;
     let policies = |kit| {
         fixtures::bind_scan(
-            builder::empty_tree(),
+            run_factory::empty_tree(),
             fixtures::bind_words(kit),
             active_kernel::policy_services,
         )
@@ -486,11 +489,11 @@ kernel_subjects!(
 macro_rules! syntax_case {
     ($suite:ident; SnapshotReplay, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
         syntax_case!($suite; SnapshotReplay, $case, $manifest, $op, $point, |kit: ryo_replay::RecordingKit| {
-            (crate::fixtures::bind_scan(crate::builder::empty_tree(), crate::fixtures::bind_words(kit),crate::fixtures::services), |observer| plan_snapshots(observer))
+            (crate::fixtures::bind_scan(crate::run_factory::empty_tree(), crate::fixtures::bind_words(kit),crate::fixtures::services), |observer| plan_snapshots(observer))
         });
     };
     ($suite:ident; $replay:ident, $case:ident, $manifest:ident, $op:literal, $point:literal) => {
-        syntax_case!($suite; $replay, $case, $manifest, $op, $point, |kit:ryo_replay::RecordingKit| crate::fixtures::bind_scan(crate::builder::empty_tree(), crate::fixtures::bind_words(kit),crate::fixtures::services));
+        syntax_case!($suite; $replay, $case, $manifest, $op, $point, |kit:ryo_replay::RecordingKit| crate::fixtures::bind_scan(crate::run_factory::empty_tree(), crate::fixtures::bind_words(kit),crate::fixtures::services));
     };
     ($suite:ident; $replay:ident, $case:ident, $manifest:ident, $op:literal, $point:literal, $bind:expr) => {
         struct $case;
@@ -508,7 +511,7 @@ fn syntax_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError
     let aliases = Capture::manifest(&directory.join("prefix-aliases"));
     let bind_worker = |kit| {
         fixtures::bind_scan(
-            builder::empty_tree(),
+            run_factory::empty_tree(),
             fixtures::bind_words(kit),
             suites::worker::bind,
         )
@@ -572,7 +575,7 @@ fn syntax_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError
         aliases,
         "run.materialize-prefix",
         "ryo_operators::run::concepts::prefix::service::try_materialize",
-        |kit| fixtures::bind_scan(builder::empty_tree(), fixtures::bind_words(kit), suites::prefix::observed_worker)
+        |kit| fixtures::bind_scan(run_factory::empty_tree(), fixtures::bind_words(kit), suites::prefix::observed_worker)
     );
     struct ProbeUnion;
     impl PrefixTarget for ProbeUnion {
@@ -582,7 +585,7 @@ fn syntax_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError
     }
     suite.run_with::<HitReplay<ProbeUnion, true>, _>(&union, |kit| {
         fixtures::bind_scan(
-            builder::empty_tree(),
+            run_factory::empty_tree(),
             fixtures::bind_words(kit),
             suites::prefix::observed_worker,
         )
@@ -602,14 +605,14 @@ fn edge_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> 
     let edge = Capture::manifest(&directory.join("prefix-edge"));
     suite.run_with::<PrefixMatchReplay, _>(&edge, |kit| {
         fixtures::bind_scan(
-            builder::empty_tree(),
+            run_factory::empty_tree(),
             fixtures::bind_words(kit),
             fixtures::services,
         )
     })?;
     suite.run_with::<StagesReplay, _>(&edge, |kit| {
         fixtures::bind_scan(
-            builder::empty_tree(),
+            run_factory::empty_tree(),
             fixtures::bind_words(kit),
             fixtures::services,
         )
@@ -697,14 +700,14 @@ fn edge_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> 
 /// Use the same worker configuration for the graph and both codec directions.
 fn plan_snapshots(kit: impl Instruments) -> impl SnapshotServicePort + Clone + Send + Sync {
     let trees = kernel_fixture::trees(kit.clone());
-    builder::worker(kit, trees.lookup().clone()).snapshots()
+    run_factory::worker(kit, trees.lookup().clone()).snapshots()
 }
 
 /// Select the worker and output policies independently of union reconstruction.
 fn transfer_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<UnionReplay, _>(directory, |kit| {
         fixtures::bind_scan(
-            builder::empty_tree(),
+            run_factory::empty_tree(),
             fixtures::bind_words(kit),
             active_kernel::workflow,
         )
@@ -737,12 +740,12 @@ fn preparation_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayEr
     suite
         .run_corpus_matrix_with::<DemandReplay<true>, _>(run_dir, kernel_prepare::observed_plan)?;
     suite.run_corpus_matrix_with::<PrepareReplay, _>(run_dir, |kit| {
-        let catalog = builder::relation_catalog(kit.clone());
+        let catalog = run_factory::relation_catalog(kit.clone());
         let (kit, words) = fixtures::bind_words(kit);
         prepare::planner(kit, catalog, words)
     })?;
     suite.run_corpus_matrix_with::<CaptureLogicalReplay, _>(run_dir, |kit| {
-        let catalog = builder::relation_catalog(kit.clone());
+        let catalog = run_factory::relation_catalog(kit.clone());
         let (kit, words) = fixtures::bind_words(kit);
         prepare::planner(
             kit.at_point(
@@ -753,7 +756,7 @@ fn preparation_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayEr
         )
     })?;
     suite.run_corpus_matrix_with::<DemandReplay, _>(run_dir, |kit| {
-        let catalog = builder::relation_catalog(kit.clone());
+        let catalog = run_factory::relation_catalog(kit.clone());
         let (kit, words) = fixtures::bind_words(kit);
         prepare::planner(
             kit.at_point("ryo_operators::prepare::concepts::demands::service::collect_demands"),
@@ -768,7 +771,7 @@ fn preparation_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayEr
 fn paired_policies(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
     let bind = |kit| {
         fixtures::bind_scan(
-            builder::empty_tree(),
+            run_factory::empty_tree(),
             fixtures::bind_words(kit),
             active_kernel::policy_services,
         )

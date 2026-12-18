@@ -77,7 +77,7 @@ pub(crate) fn outcomes(
         .into();
     let mut writer = TestWriter::new(&out_shape);
     {
-        let bindings = crate::builder::paired_columns(Off);
+        let bindings = crate::run_factory::paired_columns(Off);
         let mut active = pairs::open(&bindings, &left_read, &right_read, [], &mut writer);
         pairs::ordered_pair(&mut active).pair_rows(
             &left_input,
@@ -340,7 +340,7 @@ fn distinct_ordinals(
     let mut writer = TestWriter::new(&columns(&[(output_name.as_ref(), CellKind::Number)]));
     let dictionary = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
     {
-        let bindings = crate::builder::paired_columns(Off);
+        let bindings = crate::run_factory::paired_columns(Off);
         let left_reader = lhs.reader();
         let right_reader = rhs.reader();
         let mut active = pairs::open(&bindings, &left_reader, &right_reader, [], &mut writer);

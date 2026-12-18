@@ -3,9 +3,9 @@
 use dhat::{Alloc, HeapStats};
 use std::io::Write;
 use std::process::Command;
-#[path = "support/expansion/builder.rs"]
-mod builder;
-#[path = "support/typing/builder.rs"]
+#[path = "support/expansion/factory.rs"]
+mod factory;
+#[path = "support/typing/factory.rs"]
 mod graph;
 #[path = "support/expansion/fixtures.rs"]
 mod inputs;

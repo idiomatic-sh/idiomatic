@@ -11,7 +11,7 @@ use kernels::service_test as test_kernels;
 use run::service_test::{
     file_loans, kernel_fixture, test_admission, test_dispatch, test_feeds, test_observed,
     test_operations, test_probes, test_streams, test_tables as tables, test_tables,
-    test_worker as builder, test_worker,
+    test_worker as run_factory, test_worker,
 };
 
 /// Select a scoped worker for a single kernel invocation.

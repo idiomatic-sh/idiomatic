@@ -12,17 +12,17 @@ use std::cell::Cell;
 
 #[test]
 fn each_selection_builds_only_the_requested_graph() {
-    let tree = crate::builder::empty_tree();
+    let tree = crate::run_factory::empty_tree();
     let calls = Cell::new((0_usize, 0_usize));
     let codec = |kit| {
         let (codecs, prefixes) = calls.get();
         calls.set((codecs + 1, prefixes));
-        crate::builder::worker(kit, tree.lookup().clone()).snapshots()
+        crate::run_factory::worker(kit, tree.lookup().clone()).snapshots()
     };
     let prefix = |kit| {
         let (codecs, prefixes) = calls.get();
         calls.set((codecs, prefixes + 1));
-        crate::builder::worker(kit, tree.lookup().clone()).prefix()
+        crate::run_factory::worker(kit, tree.lookup().clone()).prefix()
     };
     check(
         super::factory::new(Off, codec, prefix),

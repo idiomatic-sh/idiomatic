@@ -118,7 +118,7 @@ fn hosted_rows() {
     let original = TestTable::from_rows(&shape, &[&[2], &[1]]);
     let plain = test_streams::all_selected();
     let mut worker = test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&plain, &[PlanInput::Hosted(0.into())]),
@@ -159,7 +159,7 @@ fn frontier(held: HeldRows<TestTable>, shape: &Shape) -> Result<Vec<Vec<u64>>, O
         input: 0.into(),
     };
     let mut worker = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &test_streams::all_selected(),
         [PlanInput::Frontier(place)],
@@ -248,7 +248,7 @@ fn rows_by_key() {
     );
     let literal = OperatorCall::Rows(shared);
     let mut worker = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &literal,
         [],
@@ -314,7 +314,7 @@ fn scans_only_the_requested_source() -> Result<(), OperatorFault> {
         ),
     ] {
         let mut worker = test_worker::restore(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &scan,
             [source],
@@ -364,7 +364,7 @@ fn verify_seeded(
     let append = test_streams::extend(vec![("new", number(8))]);
     for (call, expected) in [(&scan, rows), (&append, vec![vec![5, 8], vec![2, 8]])] {
         let mut worker = test_worker::restore_graph(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &[
                 (&scan, &[PlanInput::Relation(0.into())]),

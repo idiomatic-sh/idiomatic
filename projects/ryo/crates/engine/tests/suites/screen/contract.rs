@@ -1,7 +1,7 @@
 //! Public contract tests for `ScreenService`: verdicts, exact certification, soundness, tag cache, and points.
-use crate::program_builder::{base, col_glob_any, select_where};
+use crate::program_factory::{base, col_glob_any, select_where};
 use crate::recorder::PointLog;
-use crate::rule_builder::{
+use crate::rule_factory::{
     SplitEmit, col_eq_text, col_matches, col_ne_text, expr_and, project_cols,
 };
 use crate::screen_fixture::FakeScreenFile;
@@ -17,7 +17,7 @@ use crate::subject::screen::types::{
 };
 use crate::walk_fixture::{FIELD_NAME, KIND_CALL, KIND_FUNC, KIND_ROOT};
 use crate::workers;
-use crate::{program_builder, rule_builder, screen_fixture};
+use crate::{program_factory, rule_factory, screen_fixture};
 use instrumentation::Off;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
@@ -39,7 +39,7 @@ const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 fn prepare_verdict_screens(log: &PointLog) -> (Programs, Screens) {
     let service = screen_fixture::screen_service(log.clone());
     // Rule 0 (B4 Option A): pure identity-preserving Project over exact-eligible Function certifies ExactCandidate.
-    let rule0 = program_builder::local_planned_rule(
+    let rule0 = program_factory::local_planned_rule(
         0_u32,
         vec![base(1_u32), project_cols(0_usize, &["file", "span", "id"])],
         1_usize,
@@ -49,7 +49,7 @@ fn prepare_verdict_screens(log: &PointLog) -> (Programs, Screens) {
     );
     // Rule 1: filtering Select with residual `text != "keep_out"` + Project returns Run (never ExactCandidate),
     // while still skipping empty files in contents via the `target_fn` text witness.
-    let rule1 = program_builder::local_planned_rule(
+    let rule1 = program_factory::local_planned_rule(
         1_u32,
         vec![
             base(0_u32),
@@ -67,8 +67,8 @@ fn prepare_verdict_screens(log: &PointLog) -> (Programs, Screens) {
         0_u32,
         &["span"],
     );
-    let tree_shape = program_builder::catalog_shape(Relation::SyntaxTree);
-    let rule2 = rule_builder::split_planned_rule(
+    let tree_shape = program_factory::catalog_shape(Relation::SyntaxTree);
+    let rule2 = rule_factory::split_planned_rule(
         2_u32,
         vec![
             base(0_u32),
@@ -86,20 +86,20 @@ fn prepare_verdict_screens(log: &PointLog) -> (Programs, Screens) {
             key_cols: &[],
         },
     );
-    let programs = rule_builder::build_mixed_programs(
+    let programs = rule_factory::build_mixed_programs(
         &[
-            program_builder::catalog_plan_relation(Relation::SyntaxTree),
-            program_builder::catalog_plan_relation(Relation::Function),
+            program_factory::catalog_plan_relation(Relation::SyntaxTree),
+            program_factory::catalog_plan_relation(Relation::Function),
         ],
         &[rule0, rule1, rule2],
         &KIND_NAMES,
     );
-    let lang = program_builder::linked_language(
+    let lang = program_factory::linked_language(
         "alpha",
         &KIND_NAMES,
         &[Relation::SyntaxTree, Relation::Function],
     );
-    let (bound, mut owner_dict) = program_builder::bind_programs(
+    let (bound, mut owner_dict) = program_factory::bind_programs(
         &programs,
         Some(&lang),
         &KIND_NAMES,
@@ -321,7 +321,7 @@ fn assert_first_file_locations(
 fn screen_soundness_never_falsely_skips_under_recovered_parse_or_read_in_part() {
     let log = PointLog::default();
     let service = screen_fixture::screen_service(log.clone());
-    let rule_func = program_builder::local_planned_rule(
+    let rule_func = program_factory::local_planned_rule(
         0_u32,
         vec![base(0_u32)],
         0_usize,
@@ -329,14 +329,14 @@ fn screen_soundness_never_falsely_skips_under_recovered_parse_or_read_in_part() 
         2_u32,
         &["span"],
     );
-    let programs = program_builder::build_programs(
-        &[program_builder::catalog_plan_relation(Relation::Function)],
+    let programs = program_factory::build_programs(
+        &[program_factory::catalog_plan_relation(Relation::Function)],
         &[rule_func],
         &KIND_NAMES,
     );
-    let lang = program_builder::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
+    let lang = program_factory::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
     let (bound, mut owner_dict) =
-        program_builder::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
+        program_factory::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
     let offers = [screen_fixture::available_offer(Relation::Function)];
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
@@ -412,7 +412,7 @@ fn screen_soundness_never_falsely_skips_under_recovered_parse_or_read_in_part() 
 fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage() {
     let log = PointLog::default();
     let service = screen_fixture::screen_service(log.clone());
-    let rule_pat = program_builder::local_planned_rule(
+    let rule_pat = program_factory::local_planned_rule(
         0_u32,
         vec![
             base(0_u32),
@@ -429,14 +429,14 @@ fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage
         0_u32,
         &[],
     );
-    let programs = program_builder::build_programs(
-        &[program_builder::catalog_plan_relation(Relation::SyntaxTree)],
+    let programs = program_factory::build_programs(
+        &[program_factory::catalog_plan_relation(Relation::SyntaxTree)],
         &[rule_pat],
         &KIND_NAMES,
     );
-    let lang = program_builder::linked_language("alpha", &KIND_NAMES, &[Relation::SyntaxTree]);
+    let lang = program_factory::linked_language("alpha", &KIND_NAMES, &[Relation::SyntaxTree]);
     let (bound, mut owner_dict) =
-        program_builder::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
+        program_factory::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
     let offers = [screen_fixture::available_offer(Relation::SyntaxTree)];
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
@@ -506,7 +506,7 @@ fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage
 #[test]
 fn screen_crossings_equal_the_cells_read() {
     let service = screen_fixture::screen_service(Off);
-    let rule_exact = program_builder::local_planned_rule(
+    let rule_exact = program_factory::local_planned_rule(
         0_u32,
         vec![base(0_u32), project_cols(0_usize, &["file", "span", "id"])],
         1_usize,
@@ -514,14 +514,14 @@ fn screen_crossings_equal_the_cells_read() {
         0_u32,
         &["span"],
     );
-    let programs = program_builder::build_programs(
-        &[program_builder::catalog_plan_relation(Relation::Function)],
+    let programs = program_factory::build_programs(
+        &[program_factory::catalog_plan_relation(Relation::Function)],
         &[rule_exact],
         &KIND_NAMES,
     );
-    let lang = program_builder::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
+    let lang = program_factory::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
     let (bound, mut owner_dict) =
-        program_builder::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
+        program_factory::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
     let offers = [screen_fixture::available_offer(Relation::Function)];
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
@@ -603,7 +603,7 @@ fn screen_crossings_equal_the_cells_read() {
 fn screen_unclaimed_skips_language_filled_relation_and_runs_engine_relation() {
     let log = PointLog::default();
     let service = screen_fixture::screen_service(log.clone());
-    let rule_func = program_builder::local_planned_rule(
+    let rule_func = program_factory::local_planned_rule(
         0_u32,
         vec![base(0_u32)],
         0_usize,
@@ -611,7 +611,7 @@ fn screen_unclaimed_skips_language_filled_relation_and_runs_engine_relation() {
         2_u32,
         &["span"],
     );
-    let rule_lines = program_builder::local_planned_rule(
+    let rule_lines = program_factory::local_planned_rule(
         1_u32,
         vec![base(1_u32)],
         0_usize,
@@ -619,16 +619,16 @@ fn screen_unclaimed_skips_language_filled_relation_and_runs_engine_relation() {
         0_u32,
         &["span"],
     );
-    let programs = program_builder::build_programs(
+    let programs = program_factory::build_programs(
         &[
-            program_builder::catalog_plan_relation(Relation::Function),
-            program_builder::catalog_plan_relation(Relation::FilesystemLine),
+            program_factory::catalog_plan_relation(Relation::Function),
+            program_factory::catalog_plan_relation(Relation::FilesystemLine),
         ],
         &[rule_func, rule_lines],
         &KIND_NAMES,
     );
     let (bound, mut owner_dict) =
-        program_builder::bind_programs(&programs, None, &KIND_NAMES, &[(0, 0), (1, 1)]);
+        program_factory::bind_programs(&programs, None, &KIND_NAMES, &[(0, 0), (1, 1)]);
     let reqs = ScreenRequirements::for_programs(&programs);
     let screens = screen_fixture::preparation(&service, &screen_fixture::DEMO_IDENTIFIERS)
         .prepare_screens(
@@ -728,22 +728,22 @@ where
 fn child_field_filter_after_parent_edge_join_never_intersects_child_field_with_parent_kind() {
     let log = PointLog::default();
     let service = screen_fixture::screen_service(log.clone());
-    let rule = rule_builder::build_parent_edge_child_field_rule();
-    let programs = rule_builder::build_mixed_programs(
+    let rule = rule_factory::build_parent_edge_child_field_rule();
+    let programs = rule_factory::build_mixed_programs(
         &[
-            program_builder::catalog_plan_relation(Relation::SyntaxTree),
-            program_builder::catalog_plan_relation(Relation::SyntaxChild),
+            program_factory::catalog_plan_relation(Relation::SyntaxTree),
+            program_factory::catalog_plan_relation(Relation::SyntaxChild),
         ],
         &[rule],
         &KIND_NAMES,
     );
-    let lang = program_builder::linked_language(
+    let lang = program_factory::linked_language(
         "alpha",
         &KIND_NAMES,
         &[Relation::SyntaxTree, Relation::SyntaxChild],
     );
     let (bound, mut owner_dict) =
-        program_builder::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
+        program_factory::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
     let offers = [
         screen_fixture::available_offer(Relation::SyntaxTree),
         screen_fixture::available_offer(Relation::SyntaxChild),
@@ -804,15 +804,15 @@ fn child_field_filter_after_parent_edge_join_never_intersects_child_field_with_p
 fn split_crossing_bound_key_on_reordered_fact_projection_filters_raw_catalog_column() {
     let log = PointLog::default();
     let service = screen_fixture::screen_service(log.clone());
-    let rule = rule_builder::build_reordered_fact_keyed_split_rule();
-    let programs = rule_builder::build_mixed_programs(
-        &[program_builder::catalog_plan_relation(Relation::Function)],
+    let rule = rule_factory::build_reordered_fact_keyed_split_rule();
+    let programs = rule_factory::build_mixed_programs(
+        &[program_factory::catalog_plan_relation(Relation::Function)],
         &[rule],
         &KIND_NAMES,
     );
-    let lang = program_builder::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
+    let lang = program_factory::linked_language("alpha", &KIND_NAMES, &[Relation::Function]);
     let (bound, mut owner_dict) =
-        program_builder::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
+        program_factory::bind_programs(&programs, Some(&lang), &KIND_NAMES, &[(0, 0)]);
     let offers = [screen_fixture::available_offer(Relation::Function)];
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);

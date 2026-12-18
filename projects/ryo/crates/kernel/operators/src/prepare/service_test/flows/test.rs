@@ -63,7 +63,7 @@ fn worker(
     OperatorFault,
 > {
     test_streams::file(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         steps,
         &["alpha", "beta"],
@@ -118,11 +118,11 @@ fn emitted(
     for (rule, &root) in (0_u32..).zip(roots) {
         builder.emit(&mut logical, rule.into(), root.into(), 0.into());
     }
-    work.plan = crate::builder::planner(
+    work.plan = crate::run_factory::planner(
         crate::test_worker::kernels(crate::kernel_fixture::symbols(Off), Off),
         crate::kernel_fixture::symbols(Off),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(crate::kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&logical, &[], work.context.symbols())?;

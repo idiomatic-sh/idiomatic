@@ -371,9 +371,9 @@ fn numbered_adapter_matches_local_expected_rows() {
     .expect("fixture");
     let (mut reader, mut store) = (numbered.open_typed(), store_table::open_worker(Off));
 
-    let fn_shape = store.prepare(&crate::catalog_shape(Relation::Function));
-    let link_shape = store.prepare(&crate::catalog_shape(Relation::TokenLink));
-    let diag_shape = store.prepare(&crate::catalog_shape(Relation::SyntaxError));
+    let fn_shape = store.prepare(&crate::catalog::new(Relation::Function));
+    let link_shape = store.prepare(&crate::catalog::new(Relation::TokenLink));
+    let diag_shape = store.prepare(&crate::catalog::new(Relation::SyntaxError));
     let tag = walk_fixture::fixture_tag();
     let tag_shape = store.prepare(&walk_fixture::named_shape(tag));
 
@@ -430,7 +430,7 @@ fn walk_refusals_and_partial_fills() {
     )
     .expect("partial");
     let mut store = store_table::open_worker(Off);
-    let fn_shape = store.prepare(&crate::catalog_shape(Relation::Function));
+    let fn_shape = store.prepare(&crate::catalog::new(Relation::Function));
     let tag = walk_fixture::fixture_tag();
     let tag_shape = store.prepare(&walk_fixture::named_shape(tag));
     let mut reader = partial.open_typed();

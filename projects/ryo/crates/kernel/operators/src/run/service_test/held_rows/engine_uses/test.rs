@@ -36,7 +36,7 @@ fn succeeds() {
             calls.push((test_streams::project(&["node"]), vec![node(0)]));
         }
         let mut worker = test_streams::file(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &calls,
             &["a"],

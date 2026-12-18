@@ -1,6 +1,6 @@
 //! Verify store packing independently of source-to-destination numbering.
 use crate::support::stored_read::fake::StoredColumn;
-use crate::support::tables::builder::*;
+use crate::support::tables::factory::*;
 use crate::support::tables::fake::CountingStore;
 use dhat::Profiler;
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;

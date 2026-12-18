@@ -45,7 +45,7 @@ fn file_axis(
             })
             .to_vec(),
     );
-    let mut tree = crate::builder::empty_tree();
+    let mut tree = crate::run_factory::empty_tree();
     let ids = test_probes::hierarchy(&mut tree);
     let from = TestTable::from_rows(&id, &[&[u64::from(ids[start])]]);
     let domain = admitted
@@ -260,7 +260,7 @@ fn the_selected_element_domain_controls_the_native_walk() {
     let (starts, edges, elements) = walk_shapes();
     let mut outcomes = Vec::new();
     for filter in [true, false] {
-        let mut tree = crate::builder::empty_tree();
+        let mut tree = crate::run_factory::empty_tree();
         let ids = test_probes::hierarchy(&mut tree);
         let selected = domain_select(filter);
         let axis = OperatorCall::Axis(AxisArguments {

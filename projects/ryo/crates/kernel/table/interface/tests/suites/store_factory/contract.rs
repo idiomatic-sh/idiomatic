@@ -1,6 +1,6 @@
 //! `store_factory` contract checks.
 use crate::support::store_factory::fake::Factory;
-use crate::support::tables::builder::*;
+use crate::support::tables::factory::*;
 use ryo_table::table::types::CellKind;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;

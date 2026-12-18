@@ -1,6 +1,6 @@
 //! Construct the observer-backed stop service.
 use super::compare;
-use crate::builder::{Context, Work};
+use crate::run_factory::{Context, Work};
 use ryo_operators::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use ryo_operators::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use ryo_operators::compare::interface::CompareServicePort;
@@ -49,7 +49,7 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 /// Construct the stop service with its observer.
 pub(crate) fn stops_new(bencher: Bencher<'_, '_>, size: u32) {
-    let prefix = crate::builder::prefix(Off, &crate::builder::empty_tree());
+    let prefix = crate::run_factory::prefix(Off, &crate::run_factory::empty_tree());
     bencher
         .with_inputs(|| {
             vec![
@@ -71,7 +71,7 @@ pub(crate) fn stops_new(bencher: Bencher<'_, '_>, size: u32) {
                                 std::hint::black_box(Off),
                                 scalar_selection::factory::new(Off),
                             ),
-                            crate::builder::globs(&Off),
+                            crate::run_factory::globs(&Off),
                             std::hint::black_box(Off),
                         ),
                         ryo_operators::stops::concepts::sets::factory::new(std::hint::black_box(
@@ -99,8 +99,8 @@ pub(crate) fn stopped(bencher: Bencher<'_, '_>, size: u32, empty: bool) {
     let ext = [PlanInput::Relation(0.into())];
     let node = [PlanInput::Node(0.into())];
     let mut work = crate::fixtures::checked(
-        crate::builder::restore_graph(
-            crate::builder::empty_tree(),
+        crate::run_factory::restore_graph(
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &[(&call, &ext), (&call, &node)],
             &[schema],
@@ -110,7 +110,7 @@ pub(crate) fn stopped(bencher: Bencher<'_, '_>, size: u32, empty: bool) {
         "two projections bind",
     );
     drop(crate::fixtures::checked(
-        crate::builder::at(&mut work, 0.into()),
+        crate::run_factory::at(&mut work, 0.into()),
         "driver publishes producer rows",
     ));
     let mut answer =
@@ -294,13 +294,8 @@ impl<
                 StopSample::Worker(create.take().map(|build| build()), work, frame.lend())
             }
             StopStage::Bind(policy) => StopSample::Bound(
-                crate::file_loans::stop_file(
-                    &*policy,
-                    frame.lend(),
-                    &work.input,
-                    &mut work.context,
-                )
-                .stopped(&work.plan, work.node),
+                crate::file_loans::new(&*policy, frame.lend(), &work.input, &mut work.context)
+                    .stopped(&work.plan, work.node),
             ),
         }
     }
@@ -317,7 +312,7 @@ impl<
                 return;
             }
             StopSample::Worker(Some(policy), work, loan) => {
-                crate::file_loans::stop_file(&policy, loan, &work.input, &mut work.context)
+                crate::file_loans::new(&policy, loan, &work.input, &mut work.context)
                     .stopped(&work.plan, work.node)
             }
             StopSample::Bound(answer) => answer,
@@ -368,7 +363,7 @@ where
         kit.clone(),
     );
     let check = ryo_operators::stops::concepts::decision::factory::new(
-        crate::builder::evaluation(selection, &Off),
+        crate::run_factory::evaluation(selection, &Off),
         sets,
         Off,
     );

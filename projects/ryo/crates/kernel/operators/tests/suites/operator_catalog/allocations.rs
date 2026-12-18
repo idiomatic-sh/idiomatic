@@ -13,7 +13,7 @@ fn vocabulary_lookups_borrow_static_spellings() {
         return;
     }
     let _profiler = Profiler::builder().testing().build();
-    let catalog = crate::builder::operator_catalog(Off);
+    let catalog = crate::run_factory::operator_catalog(Off);
     assert_ne!(catalog.operators(), []);
     let before = HeapStats::get();
     for _ in 0_u32..64 {

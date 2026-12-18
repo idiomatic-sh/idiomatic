@@ -1,5 +1,5 @@
 //! Exercise remapping on a checked query fixture.
-use crate::support::syntax::builder;
+use crate::support::syntax::factory;
 use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
@@ -19,7 +19,7 @@ fn allocation_budget() {
     }
     let service = ryo_ryoql::remapping::factory::new(Off);
     let id = QuerySourceId::from(QueryView::from("sample"));
-    let mut program = builder::reader(Off).read(ROOT.into()).expect("root");
+    let mut program = factory::reader(Off).read(ROOT.into()).expect("root");
     let Expression::Select(select) = &mut program.steps[0].expression else {
         panic!("select")
     };

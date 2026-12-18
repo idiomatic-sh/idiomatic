@@ -8,7 +8,7 @@ use ryo_table::table::types::Count;
 #[test]
 fn public_contract() {
     let log = PointLog::default();
-    let negative = crate::completeness_builder::negative(log.clone());
+    let negative = crate::completeness_factory::new(log.clone());
     assert_eq!(negative, OperatorName::Antijoin);
     assert_eq!(log.pair("engine.completeness.sensitivity_of"), (0, 0));
     let policy = crate::subject::completeness::factory::new(log.clone());

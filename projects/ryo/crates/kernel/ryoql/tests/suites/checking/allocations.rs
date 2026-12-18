@@ -1,5 +1,5 @@
 //! Exercise checking on a checked query fixture.
-use crate::support::syntax::builder;
+use crate::support::syntax::factory;
 use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
@@ -24,7 +24,7 @@ fn allocation_budget() {
         hosted: vec![],
         observations: vec![],
     };
-    let program = builder::reader(Off).read(ROOT.into()).expect("root");
+    let program = factory::reader(Off).read(ROOT.into()).expect("root");
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {

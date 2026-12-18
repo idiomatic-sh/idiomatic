@@ -23,7 +23,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 // Self-contained worker-local `Tables` / `StoreFactory` double with column pooling and optional crossing observation.
 
-mod builder;
+mod factory;
 
 /// Allocate one spare for this worker's row lookup.
 pub(crate) fn table(kit: impl Instruments) -> impl TableServicePort {

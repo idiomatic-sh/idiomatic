@@ -37,7 +37,7 @@ use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::interface::RunServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
-use crate::{builder, test_dispatch, test_operations};
+use crate::{run_factory, test_dispatch, test_operations};
 use candidate_cursor::{interface::CandidateRowsServicePort, schema::CandidateStep};
 use flat_eval::interface::{FlatCompilerServicePort, FlatRowsConstructorServicePort};
 use flat_eval::schema::{FlatCheck, FlatProj, FlatVerdict, ScanFilter, SelectScanPlan};
@@ -257,8 +257,8 @@ fn scan_rows(
     let worker = KernelsService::new(
         Off,
         crate::kernels::concepts::recipe_binding::factory::new(
-            &builder::operator_catalog(Off),
-            crate::compare::factory::new(builder::native_evaluation(&Off), Off),
+            &run_factory::operator_catalog(Off),
+            crate::compare::factory::new(run_factory::native_evaluation(&Off), Off),
             crate::compare::concepts::binding::factory::new(
                 Off,
                 crate::kernel_fixture::symbols(Off),

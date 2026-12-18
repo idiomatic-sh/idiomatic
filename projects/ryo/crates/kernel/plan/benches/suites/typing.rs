@@ -1,6 +1,6 @@
 //! Replay typed query checks (accepted corpus queries and a type-mismatch refusal) via `judge`.
 
-use crate::builder;
+use crate::factory;
 use crate::graph as setup;
 use crate::suites::kind_check;
 use instrumentation::Instruments;
@@ -129,7 +129,7 @@ where
             .filter(|verdict| matches!(verdict, Err(PlanError::Refused(_))))
             .count();
         let found = vec![format!("TYPING\taccepted={accepted}\trefused={refused}")];
-        builder::matches_rows(checks, "typing-accepted-and-refused", expected, &found);
+        factory::matches_rows(checks, "typing-accepted-and-refused", expected, &found);
     }
 }
 
@@ -176,7 +176,7 @@ impl<I: Instruments, L: TypingServicePort + 'static> ReplayCase<I, L> for CheckT
         let accepted = actual.iter().filter(|result| result.is_ok()).count();
         let refused = actual.len() - accepted;
         let found = vec![format!("TYPING\taccepted={accepted}\trefused={refused}")];
-        builder::matches_rows(checks, "captured-typed-verdicts", expected, &found);
+        factory::matches_rows(checks, "captured-typed-verdicts", expected, &found);
         checks.check(
             "type-mismatch-control",
             if actual.last().is_some_and(Result::is_err) {
@@ -254,7 +254,7 @@ pub(super) fn verify_typed(
         }
         Err(fault) => format!("{prefix}\trefused={}", fault.error),
     };
-    builder::matches_rows(checks, label, expected, &[row]);
+    factory::matches_rows(checks, label, expected, &[row]);
 }
 
 /// Check the ordered headings of a filtered syntax selection.
@@ -340,7 +340,7 @@ impl<L: TypingServicePort + 'static> ReplayCase<RecordingKit, L> for ConditionTy
             Err(fault) => format!("unexpected refusal: {}", fault.error),
             Ok(_) => String::from("unexpected success"),
         };
-        builder::matches_rows(checks, "condition-refusal", expected, &[row]);
+        factory::matches_rows(checks, "condition-refusal", expected, &[row]);
     }
 }
 

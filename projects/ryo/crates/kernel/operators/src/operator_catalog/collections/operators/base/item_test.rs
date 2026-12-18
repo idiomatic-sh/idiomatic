@@ -73,7 +73,7 @@ fn read_ab(form: TreeForm, projection: &[ColumnNumber]) -> Result<Vec<Vec<u64>>,
         columns: projection,
     });
     let mut work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&OperatorCall::Base(0.into()), &[source])],
         &[shape],
@@ -134,7 +134,7 @@ fn domain_tree_cells_service_test_succeeds() {
         &Err(OperatorFault::ShapeMismatch),
         &read_ab(TreeForm::Elements, &[5.into()]),
     );
-    let catalog_reader = crate::builder::relation_catalog(Off);
+    let catalog_reader = crate::run_factory::relation_catalog(Off);
     let node_tables = [
         Relation::SyntaxTree,
         Relation::SyntaxChild,

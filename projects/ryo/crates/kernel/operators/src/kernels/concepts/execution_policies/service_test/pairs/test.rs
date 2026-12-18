@@ -1,6 +1,5 @@
 //! Exercise both selections through a live kernel invocation and output publication.
 use super::super::{CountingOutputs, TracePolicy};
-use crate::builder;
 use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
@@ -20,6 +19,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::service_test::ScanRecorder;
 use crate::run::types::NodeTable;
+use crate::run_factory;
 use crate::test_tables::TestTable;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -70,12 +70,12 @@ fn traversal_and_membership_use_their_own_selected_readers() {
     let frames = Arc::new(AtomicUsize::default());
     let direct = TracePolicy {
         limit: 1,
-        inner: builder::paired_columns(Off),
+        inner: run_factory::paired_columns(Off),
         calls: Arc::clone(&traversal),
     };
     let nested = TracePolicy {
         limit: 1,
-        inner: builder::paired_columns(Off),
+        inner: run_factory::paired_columns(Off),
         calls: Arc::clone(&membership),
     };
     let loans = Recorder::default();
@@ -172,7 +172,7 @@ impl OrderedPairServicePort for RefuseGroups {
 
 #[test]
 fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
-    let direct = builder::paired_columns(Off);
+    let direct = run_factory::paired_columns(Off);
     let normal = crate::kernels::concepts::ordered_sets_binding::factory::new(
         Off,
         direct.clone(),

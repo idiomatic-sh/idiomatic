@@ -15,7 +15,7 @@ fn binding_and_reusing_file_does_not_allocate() {
     }
     let _session = Profiler::builder().testing().build();
     for rows in [256, 4096] {
-        let mut work = producer::projection(Off, rows, true);
+        let mut work = producer::new(Off, rows, true);
         work.worker.file()(&mut work.input, &mut work.context)
             .run(&work.plan, work.node)
             .unwrap();

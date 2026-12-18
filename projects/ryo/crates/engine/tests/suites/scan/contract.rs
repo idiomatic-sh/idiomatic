@@ -1,12 +1,12 @@
 //! Public contract tests for `ScanService`: local answers, exact fast path, syntax gate, host tables, faults, carry, and partials.
 use crate::fake_store::Store;
 use crate::graph;
-use crate::program_builder::{base, col_glob_any, select_where};
+use crate::program_factory::{base, col_glob_any, select_where};
 use crate::recorder::PointLog;
-use crate::rule_builder::{
+use crate::rule_factory::{
     SplitEmit, antijoin_on, col_eq_text, col_ne_text, expr_and, project_cols,
 };
-use crate::scan_builder::{DemoHost, DemoProjectTables, RecordingSink};
+use crate::scan_factory::{DemoHost, DemoProjectTables, RecordingSink};
 use crate::scan_harness::{LargeTextHost, ScanHarnessSpec};
 use crate::store_recorder::{CrossingSnapshot, Crossings};
 use crate::subject::answers::interface::AnswersServicePort as _;
@@ -24,7 +24,7 @@ use crate::subject::scan::types::{
 use crate::subject::screen::types::ScreenRequirements;
 use crate::walk_fixture::DemoFileProject;
 use crate::{
-    program_builder as plan, rule_builder as rule, scan_builder as file, scan_harness as scan,
+    program_factory as plan, rule_factory as rule, scan_factory as file, scan_harness as scan,
     screen_fixture as screen, walk_fixture as walk,
 };
 use core::fmt::Debug;

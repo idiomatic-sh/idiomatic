@@ -2,11 +2,11 @@
 use super::file_run::ProjectReplay;
 use super::run_driver::{DirectKernel, PartitionCase};
 use super::scalar_selection::SelectReplay;
-use crate::builder::Work;
 use crate::fixtures::{CapturedTable, Invocation, Oracle, select_item};
 use crate::fixtures::{PartitionGraph, Services};
+use crate::run_factory::Work;
 use crate::tables::{Store, TestTable};
-use crate::{builder, fixtures};
+use crate::{fixtures, run_factory};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use op::scalar_bindings::interface::ScalarBindingsServicePort as _;
@@ -245,7 +245,7 @@ impl<
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
+        run_factory::execute(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -318,7 +318,7 @@ impl<
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
+        run_factory::execute(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -385,7 +385,7 @@ impl<
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
+        run_factory::execute(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -512,7 +512,7 @@ impl<
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let output = builder::execute(state)?;
+        let output = run_factory::execute(state)?;
         Ok((output, &state.context.dictionary))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -564,28 +564,31 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
         crate::test_operations::workload(kind, size, Off),
         "registered kernel binds",
     );
-    let check = fixtures::checked(builder::execute(&mut work), "registered kernel executes");
+    let check = fixtures::checked(
+        run_factory::execute(&mut work),
+        "registered kernel executes",
+    );
     assert!(
         !matches!(check, NodeTable::Absent),
         "registered kernel produced no result"
     );
     drop(check);
     work.worker.ended();
-    let kernels = builder::kernels(crate::kernel_fixture::symbols(Off), Off);
+    let kernels = run_factory::kernels(crate::kernel_fixture::symbols(Off), Off);
     let selection = kernels.selected_functions().clone();
     let mut wrapped = ryo_operators::run::factory::new(
         ryo_operators::run_driver::factory::new(
             DirectKernel(kernels, Off),
             ryo_operators::stops::factory::new(
                 ryo_operators::stops::concepts::decision::factory::new(
-                    builder::evaluation(selection, &Off),
+                    run_factory::evaluation(selection, &Off),
                     ryo_operators::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),
-                builder::prefix(Off, &work.input.tree),
+                run_factory::prefix(Off, &work.input.tree),
                 &Off,
             ),
-            builder::evaluator(Off),
+            run_factory::evaluator(Off),
             ryo_operators::fact_selection::factory::new(
                 Off,
                 ryo_operators::write_policy::factory::new,
@@ -605,7 +608,7 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
     );
     wrapped.ended();
     bencher.bench_local(|| {
-        let rows = fixtures::checked(builder::execute(&mut work), "checked kernel executes");
+        let rows = fixtures::checked(run_factory::execute(&mut work), "checked kernel executes");
         drop(std::hint::black_box(rows));
         work.worker.ended();
     });

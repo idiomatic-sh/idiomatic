@@ -1,10 +1,10 @@
 //! Full-file projection replays and isolated native input and grouping stages.
 use super::operator_catalog;
-use crate::builder::{Context, Inputs, Work};
 use crate::fixtures::Oracle;
 use crate::fixtures::Services;
+use crate::run_factory::{Context, Inputs, Work};
 use crate::tables::{Store, TestTable};
-use crate::{builder, fixtures};
+use crate::{fixtures, run_factory};
 use instrumentation::Instruments;
 use instrumentation::MeasurementCount;
 use instrumentation::Off;
@@ -87,7 +87,7 @@ impl<
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
+        run_factory::execute(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -628,7 +628,7 @@ impl<
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
+        run_factory::execute(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -767,7 +767,7 @@ impl<
         Ok(Preparation { prepared, expected })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
+        run_factory::execute(state)
     }
     fn verify<'a>(expected: &Oracle, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

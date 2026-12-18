@@ -79,7 +79,7 @@ fn appending(
     let schema = test_dispatch::numeric_shape(1);
     let source = TestTable::from_rows(&schema, cells);
     let mut work = crate::test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &crate::test_streams::extend(vec![("literal", left), ("bound", right)]),
         [PlanInput::Hosted(0.into())],
@@ -223,7 +223,7 @@ fn the_selected_worker_interns_the_extension_once_in_the_active_file() {
     let shape = test_dispatch::numeric_shape(1);
     let source = TestTable::from_rows(&shape, &[&[7], &[9]]);
     let mut work = crate::test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         words,
         &crate::test_streams::extend(vec![(
             "suffix",

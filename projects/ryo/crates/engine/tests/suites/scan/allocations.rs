@@ -1,7 +1,7 @@
 //! DHAT heap allocation suite proving `ScanServicePort::scan` and `file_inputs` scale without per-entry heap-box overhead.
 use crate::fake_store::{self, Store};
-use crate::program_builder::{base, select_where};
-use crate::scan_builder::{DemoHost, DemoProjectTables, RecordingSink};
+use crate::program_factory::{base, select_where};
+use crate::scan_factory::{DemoHost, DemoProjectTables, RecordingSink};
 use crate::scan_measure::{self, Paths};
 use crate::subject::answers::types::RowKeeping;
 use crate::subject::scan::concepts::catalog_snapshot;
@@ -30,7 +30,7 @@ use crate::subject::screen::types::{
     Completeness, ParseRecovery, PositionWords, ProjectionCoverage, ScreenRequirements,
 };
 use crate::walk_fixture::DemoFileProject;
-use crate::{graph, program_builder, scan_builder, subject, workers};
+use crate::{graph, program_factory, scan_factory, subject, workers};
 use dhat::HeapStats;
 use instrumentation::Off;
 use ryo_language::author::types::{
@@ -130,7 +130,7 @@ fn build_line_one_programs() -> Programs {
             PlanNumber::Whole(WholeNumber::from(1_i64)),
         ))),
     });
-    let rule_line = program_builder::local_planned_rule(
+    let rule_line = program_factory::local_planned_rule(
         0_u32,
         vec![base(0_u32), select_where(0_usize, line_one_cond)],
         1_usize,
@@ -138,8 +138,8 @@ fn build_line_one_programs() -> Programs {
         0_u32,
         &["line"],
     );
-    program_builder::build_programs(
-        &[program_builder::catalog_plan_relation(
+    program_factory::build_programs(
+        &[program_factory::catalog_plan_relation(
             Relation::FilesystemLine,
         )],
         &[rule_line],
@@ -157,14 +157,14 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
     }
     let _profiler = crate::profile("scan/filesystem-line");
 
-    let service = scan_builder::scan_service(Off);
+    let service = scan_factory::scan_service(Off);
     let programs = build_line_one_programs();
     let reqs = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
         programs: &programs,
         requirements: &reqs,
     }];
-    let bindings = [scan_builder::make_scan_binding(0_u32)];
+    let bindings = [scan_factory::make_scan_binding(0_u32)];
     let places = [BindingPlace(Count::from(0_usize))];
     let targets = [ScanTarget {
         language: FileLanguage::Unclaimed,
@@ -177,7 +177,7 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
         .map(|path| SourcePath::from(path.as_str()))
         .collect();
     let hosts: [DemoHost; 0] = [];
-    let shared = scan_builder::prepare(&service, &hosts).share(ScanInputs {
+    let shared = scan_factory::prepare(&service, &hosts).share(ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &[],
@@ -212,7 +212,7 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
             selection: SelectionNumber::from(0_u32),
             rules: &enabled,
         };
-        let file = scan_builder::make_scan_file(
+        let file = scan_factory::make_scan_file(
             (
                 FileId::from(u32::try_from(idx).expect("idx fits u32")),
                 paths[idx],
@@ -225,10 +225,10 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
             &root,
         );
         let scan_outcome =
-            scan_builder::bind(&service, &projects, &observe, &mut sink, worker_scratch)
+            scan_factory::bind(&service, &projects, &observe, &mut sink, worker_scratch)
                 .scan(file, &mut answers);
         assert!(scan_outcome.status.is_ok(), "filesystem.line scan ok");
-        scan_builder::assert_rows(&answers.rules[0].answer, 1_usize, "1 sentinel_hit line");
+        scan_factory::assert_rows(&answers.rules[0].answer, 1_usize, "1 sentinel_hit line");
     };
     scan_one(0_usize, &mut scratch);
     let before_base = HeapStats::get();

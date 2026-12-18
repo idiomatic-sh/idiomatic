@@ -1,6 +1,6 @@
 //! table allocations checks.
 use crate::support::store_factory::fake::Factory;
-use crate::support::tables::builder::*;
+use crate::support::tables::factory::*;
 use dhat::Profiler;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::CellKind;

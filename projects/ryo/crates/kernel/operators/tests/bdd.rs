@@ -25,10 +25,10 @@ use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use tables::TestTable;
-#[path = "support/run/builder.rs"]
-mod builder;
-#[path = "support/kernel/builder.rs"]
+#[path = "support/kernel/factory.rs"]
 mod kernel_fixture;
+#[path = "support/run/factory.rs"]
+mod run_factory;
 #[path = "support/tables/fake.rs"]
 mod tables;
 
@@ -259,11 +259,11 @@ fn plan(input: &str) -> String {
         },
     );
     let mut symbols = kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
-    match builder::planner(
-        builder::kernels(kernel_fixture::symbols(Off), Off),
+    match run_factory::planner(
+        run_factory::kernels(kernel_fixture::symbols(Off), Off),
         kernel_fixture::symbols(Off),
-        builder::relation_catalog(Off),
-        builder::prefix_compiler(kernel_fixture::symbols(Off), Off),
+        run_factory::relation_catalog(Off),
+        run_factory::prefix_compiler(kernel_fixture::symbols(Off), Off),
         Off,
     )
     .prepare(&graph, &[], &mut symbols)
@@ -305,8 +305,8 @@ fn observe(input: &str) -> String {
     } else {
         Vec::new()
     };
-    match builder::restore(
-        builder::empty_tree(),
+    match run_factory::restore(
+        run_factory::empty_tree(),
         kernel_fixture::symbols(Off),
         &select,
         [PlanInput::Relation(0.into())],
@@ -314,7 +314,7 @@ fn observe(input: &str) -> String {
         tables,
         Off,
     )
-    .and_then(|mut work| builder::execute(&mut work))
+    .and_then(|mut work| run_factory::execute(&mut work))
     {
         Ok(NodeTable::Materialized(table)) => {
             assert!(

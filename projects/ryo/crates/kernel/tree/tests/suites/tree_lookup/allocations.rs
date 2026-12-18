@@ -13,7 +13,7 @@ fn cached_offsets_borrow_postings() {
     let trees = crate::trees(Off);
     let mut tree = trees.empty();
     for n in [256, 1024] {
-        crate::builder::token_file(&mut tree, n);
+        crate::factory::token_file(&mut tree, n);
         let warm = trees.lookup().starting_at(tree.as_ref(), 0.into()).count();
         assert_eq!(warm, 2);
         let before = crate::blocks();
@@ -43,7 +43,7 @@ fn recycled_offset_indexes_are_reused_by_shared_lookup_clones() {
     let mut tree = trees.empty();
     let n = 1024_u32;
 
-    crate::builder::token_file(&mut tree, n);
+    crate::factory::token_file(&mut tree, n);
     assert_eq!(
         shared_lookup.starting_at(tree.as_ref(), 0.into()).count(),
         2
@@ -55,7 +55,7 @@ fn recycled_offset_indexes_are_reused_by_shared_lookup_clones() {
         2
     );
 
-    crate::builder::token_file(&mut tree, n);
+    crate::factory::token_file(&mut tree, n);
     let before = crate::blocks();
     let before_live = crate::live_bytes();
     assert_eq!(
@@ -80,7 +80,7 @@ fn recycled_offset_indexes_are_reused_by_shared_lookup_clones() {
     );
 
     tree.clear();
-    crate::builder::token_file(&mut tree, n);
+    crate::factory::token_file(&mut tree, n);
     let before_clear_reuse = crate::blocks();
     let before_clear_live = crate::live_bytes();
     assert_eq!(

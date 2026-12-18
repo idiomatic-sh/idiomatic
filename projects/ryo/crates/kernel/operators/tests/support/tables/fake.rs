@@ -16,7 +16,7 @@ use ryo_table::tables::types::WorkerShare;
 use std::collections::HashMap;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, OnceLock};
-mod builder;
+mod factory;
 
 /// Fail the fixture immediately when an infallible table-port operation asks for
 /// a nonexistent row, column, identity or an exclusively retained allocation.

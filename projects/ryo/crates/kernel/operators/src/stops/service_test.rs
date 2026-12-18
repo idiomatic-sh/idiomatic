@@ -108,7 +108,7 @@ fn stops_no_rows_leaf_only_after_relation_is_already_filled() {
     let table = TestTable::from_rows(&schema, &[]);
     let base = OperatorCall::Base(0.into());
     let mut work = worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &base,
         [PlanInput::Relation(0.into())],
@@ -141,7 +141,7 @@ fn stops_literal_absent_leaf_is_non_filling_and_uses_already_filled_relation() {
     let source = TestTable::from_rows(&schema, &[&[48]]);
     let call = select(equals("name", "field"));
     let mut work = worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &call,
         [PlanInput::Relation(0.into())],
@@ -183,7 +183,7 @@ fn file_path_mismatch_stops_only_the_open_file() {
         ("django/input.py", StopAnswer::Proceed),
     ] {
         let mut work = worker::restore(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &select(equals("file", path)),
             [catalog],
@@ -240,7 +240,7 @@ fn general_file_domain_does_not_falsely_reject_foreign_or_absent_file_rows() {
         probe: ProbeMark::Unmarked,
     });
     let mut work = worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(
             &join_call,
@@ -278,7 +278,7 @@ fn stops_kinds_absent() {
         columns: &[1.into()],
     };
     let mut work = worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[(&select(equals("kind", "Class")), &[PlanInput::Tree(tree)])],
         &[schema],
@@ -312,7 +312,7 @@ fn stops_leaf_order() {
         slot: 0.into(),
     };
     let mut work = worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &select(test),
         [catalog],
@@ -338,7 +338,7 @@ fn a_file_reads_only_the_tests_decided_for_it() {
     let shape = shape(&[("word", CellKind::Number)]);
     for (right, expected) in [(1, StopAnswer::Proceed), (2, StopAnswer::Empty)] {
         let mut worker = worker::restore(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &select(PlanExpression::Compare(RowComparison {
                 comparator: Comparator::Equal,
@@ -386,7 +386,7 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
     let base_sem = OperatorCall::Base(0.into());
     let rare_syntax = select(equals("kind", "RareKind"));
     let mut work_absent = worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&base_sem, &[PlanInput::Relation(0.into())]),
@@ -429,7 +429,7 @@ fn join_short_circuits_on_syntax_without_filling_semantic_relation() {
         right: Box::new(equals("text", "missing_word")),
     }));
     let mut work_runtime = worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&base_sem, &[PlanInput::Relation(0.into())]),
@@ -484,7 +484,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
         columns: vec!["name".to_owned().into()],
     });
     let mut work = worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&base, &[PlanInput::Relation(0.into())]),
@@ -497,7 +497,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     .unwrap();
 
     // Install an empty table into producer node 0 (simulating an empty first worklist seed).
-    worker_tests::publisher(&crate::builder::evaluator(Off), work.worker.frame_mut()).install(
+    worker_tests::publisher(&crate::run_factory::evaluator(Off), work.worker.frame_mut()).install(
         0.into(),
         Publication(NodeTable::Materialized(TableHandle::Owned(empty_seed))),
         StepScope::PerFile,
@@ -509,7 +509,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     );
 
     // Overwrite producer node 0 with a non-empty table without clearing `known` manually.
-    worker_tests::publisher(&crate::builder::evaluator(Off), work.worker.frame_mut()).install(
+    worker_tests::publisher(&crate::run_factory::evaluator(Off), work.worker.frame_mut()).install(
         0.into(),
         Publication(NodeTable::Materialized(TableHandle::Owned(populated_seed))),
         StepScope::PerFile,
@@ -533,7 +533,7 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
     let base_a = OperatorCall::Base(0.into());
     let base_b = OperatorCall::Base(1.into());
     let mut work = worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&base_a, &[PlanInput::Relation(0.into())]),
@@ -615,7 +615,7 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
 
     // Tree input is SingleFileClean -> STOP_FLAG_FILE must be set and stop on mismatched open file.
     let mut clean_work = worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &call,
         [tree_input],
@@ -652,7 +652,7 @@ fn stop_flags_respect_file_domain_general_vs_single_file_clean() {
         &[&[0, 0, 0, u64::from(u32::from(foreign_word))]],
     );
     let mut general_work = worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &call,
         [PlanInput::Relation(0.into())],
@@ -698,7 +698,7 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
     let scan = select(in_kinds);
     let downstream = select(equals("kind", "call"));
     let mut work = worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&scan, &[tree_input]),
@@ -762,9 +762,9 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
 
 #[test]
 fn selected_policy_evaluates_scalars_and_records_file_stops() {
-    let tree = crate::builder::empty_tree();
+    let tree = crate::run_factory::empty_tree();
     let kit = Recorder::default();
-    let evaluation = crate::builder::native_evaluation(&kit);
+    let evaluation = crate::run_factory::native_evaluation(&kit);
     let sets = crate::stops::concepts::sets::factory::new(kit.clone());
     check(
         &super::factory::new(
@@ -773,7 +773,7 @@ fn selected_policy_evaluates_scalars_and_records_file_stops() {
                 sets.clone(),
                 kit.clone(),
             ),
-            crate::builder::prefix(kit.clone(), &tree),
+            crate::run_factory::prefix(kit.clone(), &tree),
             &kit,
         ),
         &evaluation,
@@ -791,7 +791,7 @@ fn check<B>(
     B: SetsBindingServicePort,
 {
     let mut work = worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &select(equals("file", "other.py")),
         [PlanInput::Catalog {
@@ -820,7 +820,7 @@ fn check<B>(
         ),
         StopAnswer::Proceed
     );
-    let mut probe = crate::file_loans::stop_file(
+    let mut probe = crate::file_loans::new(
         service,
         work.worker.frame_owner().lend(),
         &work.input,
@@ -830,7 +830,7 @@ fn check<B>(
     drop(probe);
     work.input.closed = true;
     assert_eq!(
-        crate::file_loans::stop_file(
+        crate::file_loans::new(
             service,
             work.worker.frame_owner().lend(),
             &work.input,

@@ -41,7 +41,7 @@ fn csr_dispatch_indexes_each_matching_kind() {
     let kit = Off;
     let words = crate::kernel_fixture::symbols(kit);
     let dictionary = words.layer(&FrozenDictionary::default());
-    let empty = crate::builder::prefix_compiler(words, kit).compile_program(
+    let empty = crate::run_factory::prefix_compiler(words, kit).compile_program(
         &BoundGraph::default(),
         &[],
         &dictionary,
@@ -131,7 +131,7 @@ fn check(compiler: &impl PrefixCompilationServicePort) {
     }]);
     let args = select_all();
     let work = crate::test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         words,
         &[
             (
@@ -253,7 +253,7 @@ fn kind_filter(args: SelectArguments) -> (PreparedProgram, Dictionary) {
         ..args
     });
     let trees = crate::test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&OperatorCall::Base(0.into()), &[tree]),

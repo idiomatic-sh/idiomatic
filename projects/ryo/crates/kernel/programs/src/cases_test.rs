@@ -18,11 +18,11 @@ fn prepared_fixture_preserves_the_requested_refusals() {
     let ordinals: Vec<_> = refusals.iter().map(|fault| u32::from(fault.rule)).collect();
     assert_eq!(ordinals, [0, 1]);
 }
-#[path = "../tests/support/selection/builder.rs"]
+#[path = "../tests/support/selection/factory.rs"]
 pub(crate) mod composition;
 
-#[path = "../tests/support/graph/builder.rs"]
+#[path = "../tests/support/graph/factory.rs"]
 pub(crate) mod graph;
 
-#[path = "../tests/support/prepare/builder.rs"]
+#[path = "../tests/support/prepare/factory.rs"]
 pub(crate) mod prepare;

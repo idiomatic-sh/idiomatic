@@ -94,7 +94,7 @@ fn physical_probe_right() -> Result<(), OperatorFault> {
         let left = TestTable::from_rows(&shape, &[&[3], &[7]]);
         let right = TestTable::from_rows(&shape, &[&[7]]);
         let mut work = crate::test_worker::restore(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &call,
             [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
@@ -160,7 +160,7 @@ fn composite_multi_key_skewed_first_column_is_exact_and_linear() -> Result<(), O
     let left = TestTable::from_rows(&shape, &left_refs);
     let right = TestTable::from_rows(&shape, &right_refs);
     let mut work = crate::test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &anti,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
@@ -186,7 +186,7 @@ fn composite_multi_key_skewed_first_column_is_exact_and_linear() -> Result<(), O
     let left_big = TestTable::from_rows(&shape, &left_refs);
     let right_small = TestTable::from_rows(&shape, &small_right_refs);
     let mut work_small = crate::test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &anti,
         [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],

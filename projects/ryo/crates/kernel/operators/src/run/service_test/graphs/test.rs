@@ -79,7 +79,7 @@ pub(in crate::run::service_test) fn complete(
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     let schema = shape();
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &closure(partitioned),
         [PlanInput::Relation(0.into())],
@@ -168,7 +168,7 @@ pub(in crate::run::service_test) fn joined(
 > {
     let schema = shape();
     let mut work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&closure(false), &[PlanInput::Relation(1.into())]),
@@ -322,7 +322,7 @@ fn check_graph_fault_order() -> Result<(), OperatorFault> {
     let closed = closure(false);
     let select = join("node", false);
     let mut work = test_worker::using_dictionary(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&driver_filter, &[PlanInput::Relation(0.into())]),
@@ -370,7 +370,7 @@ fn empty_ordinary_join_skips_its_refusing_partner() -> Result<(), OperatorFault>
     let shape = shape();
     for seeds in [Vec::new(), vec![[1, 2, 0]]] {
         let mut run = test_worker::restore(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &join("parent", false),
             [PlanInput::Relation(0.into()), PlanInput::Relation(1.into())],
@@ -403,7 +403,7 @@ fn seeded_select_opens_one_graph_index_on_the_selected_recorder() -> Result<(), 
     let schema = shape();
     let kit = Recorder::default();
     let mut work = test_worker::restore_graph(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &[
             (&closure(false), &[PlanInput::Relation(1.into())]),

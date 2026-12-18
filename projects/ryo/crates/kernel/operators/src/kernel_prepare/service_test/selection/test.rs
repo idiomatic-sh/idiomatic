@@ -147,7 +147,7 @@ fn kernel(choice: Function) -> impl KernelsServicePort<Store, Selection = Prefix
         crate::kernels::concepts::recipe_binding::factory::new(
             &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
             crate::compare::factory::new(
-                crate::builder::evaluation(PrefixChoice(choice), &Off),
+                crate::run_factory::evaluation(PrefixChoice(choice), &Off),
                 Off,
             ),
             crate::compare::concepts::binding::factory::new(Off, words.clone()),
@@ -158,7 +158,7 @@ fn kernel(choice: Function) -> impl KernelsServicePort<Store, Selection = Prefix
             },
             crate::kernels::concepts::select_uniqueness::factory::new(Off),
         ),
-        crate::builder::execution(Off, words),
+        crate::run_factory::execution(Off, words),
     )
 }
 

@@ -32,7 +32,7 @@ use std::collections::BTreeSet;
 
 /// The actual Function and Resolves schema from the same catalog used by the compiler.
 fn shape(relation: Relation) -> Shape {
-    let catalog_reader = crate::builder::relation_catalog(Off);
+    let catalog_reader = crate::run_factory::relation_catalog(Off);
     Shape::from(
         catalog_reader
             .columns(relation)
@@ -110,7 +110,7 @@ fn admission_order_succeeds() {
 fn a_refused_population_on_a_valid_plan_reaches_the_worker() {
     let operation = test_admission::call(Kind::Project, false);
     let mut work = test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &operation,
         [PlanInput::Relation(0.into())],
@@ -229,11 +229,11 @@ fn prepare_catalog(logical: &LogicalProgram<'_>) -> PreparedProgram {
     let symbols = crate::kernel_fixture::symbols(Off);
     let mut words = symbols.layer(&FrozenDictionary::default());
     let kernels = test_worker::kernels(symbols.clone(), Off);
-    crate::builder::planner(
+    crate::run_factory::planner(
         kernels,
         symbols.clone(),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(symbols, Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(symbols, Off),
         Off,
     )
     .prepare(logical, &[], &mut words)

@@ -22,11 +22,11 @@ fn forward_reference_fails_before_graph_allocation() {
     }
     let words = crate::kernel_fixture::symbols(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
-    let prepare = crate::builder::planner(
-        crate::builder::kernels(words.clone(), Off),
+    let prepare = crate::run_factory::planner(
+        crate::run_factory::kernels(words.clone(), Off),
         words.clone(),
-        crate::builder::relation_catalog(Off),
-        crate::builder::prefix_compiler(words, Off),
+        crate::run_factory::relation_catalog(Off),
+        crate::run_factory::prefix_compiler(words, Off),
         Off,
     );
     let builder = ryo_operators::prepare::concepts::logical_program::factory::new(Off);

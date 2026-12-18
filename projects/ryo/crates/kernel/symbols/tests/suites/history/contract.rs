@@ -8,11 +8,11 @@ use ryo_symbols::lookup::types::{
 };
 #[test]
 fn public_contract() {
-    check(&crate::support::intern::builder::symbols(Off));
+    check(&crate::support::intern::factory::symbols(Off));
     let lookup = ryo_symbols::lookup::factory::new(Off, LinearHistory);
     let alternate = ryo_symbols::factory::new(Off, lookup);
     check(&alternate);
-    let indexed = crate::support::intern::builder::symbols(Off);
+    let indexed = crate::support::intern::factory::symbols(Off);
     exchange(&alternate, &indexed);
     exchange(&indexed, &alternate);
 }

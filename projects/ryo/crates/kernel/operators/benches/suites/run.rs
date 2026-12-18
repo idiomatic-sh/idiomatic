@@ -2,11 +2,11 @@
 use super::fact_selection;
 use super::run_driver::{PartitionCase, WorkerCase};
 use super::snapshot::HistoricalWorkerReplay;
-use crate::builder::Work;
 use crate::fixtures::{Invocation, Oracle};
 use crate::fixtures::{PartitionGraph, Services};
+use crate::run_factory::Work;
 use crate::tables::{Store, TestTable};
-use crate::{builder, fixtures};
+use crate::{fixtures, run_factory};
 use divan::Bencher;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::FxHashSet;
@@ -35,14 +35,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Construct the complete file worker driver.
 pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
-    let kernels = builder::kernels(crate::kernel_fixture::symbols(Off), Off);
+    let kernels = run_factory::kernels(crate::kernel_fixture::symbols(Off), Off);
     let stops = ryo_operators::stops::factory::new(
         ryo_operators::stops::concepts::decision::factory::new(
-            builder::evaluation(kernels.selected_functions().clone(), &Off),
+            run_factory::evaluation(kernels.selected_functions().clone(), &Off),
             ryo_operators::stops::concepts::sets::factory::new(Off),
             Off,
         ),
-        builder::prefix(Off, &builder::empty_tree()),
+        run_factory::prefix(Off, &run_factory::empty_tree()),
         &Off,
     );
     bencher
@@ -58,7 +58,7 @@ pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
                     ryo_operators::run_driver::factory::new(
                         items,
                         stop_policy,
-                        builder::evaluator(Off),
+                        run_factory::evaluator(Off),
                         ryo_operators::fact_selection::factory::new(
                             Off,
                             ryo_operators::write_policy::factory::new,
@@ -136,7 +136,7 @@ impl<
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
+        run_factory::execute(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -184,7 +184,7 @@ impl<
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
+        run_factory::execute(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -308,7 +308,7 @@ macro_rules! worker_case {
         }
         $suite.run_with::<HistoricalWorkerReplay<$case>,_>(&Capture::manifest(
             &$directory.join($capture),
-        ),|kit|crate::fixtures::bind_scan(crate::builder::empty_tree(), crate::fixtures::bind_words(kit), crate::fixtures::services))?;
+        ),|kit|crate::fixtures::bind_scan(crate::run_factory::empty_tree(), crate::fixtures::bind_words(kit), crate::fixtures::services))?;
     };
 }
 
@@ -524,7 +524,7 @@ fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), Repla
         &Capture::manifest(&directory.join("worklist")),
         |kit| {
             fixtures::bind_scan(
-                builder::empty_tree(),
+                run_factory::empty_tree(),
                 fixtures::bind_words(kit),
                 fixtures::services,
             )
@@ -534,7 +534,7 @@ fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), Repla
         &Capture::manifest(&directory.join("closure")),
         |kit| {
             fixtures::bind_scan(
-                builder::empty_tree(),
+                run_factory::empty_tree(),
                 fixtures::bind_words(kit),
                 fixtures::services,
             )
@@ -544,7 +544,7 @@ fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), Repla
         &Capture::manifest(&directory.join("closure")),
         |kit| {
             fixtures::bind_scan(
-                builder::empty_tree(),
+                run_factory::empty_tree(),
                 fixtures::bind_words(kit),
                 fixtures::services,
             )
@@ -666,8 +666,8 @@ where
     Words: InternServicePort,
 {
     let sources = (0..data.shapes.len()).map(|ordinal| PlanInput::Supplied(ordinal.into()));
-    let work = builder::restore(
-        builder::empty_tree(),
+    let work = run_factory::restore(
+        run_factory::empty_tree(),
         dictionaries,
         &data.call,
         sources,
@@ -715,7 +715,7 @@ impl<
         )?;
         // Prime a real caller slot. An empty caller cannot expose failed restoration.
         if !matches!(
-            builder::execute(&mut case.prepared).map_err(fixtures::err)?,
+            run_factory::execute(&mut case.prepared).map_err(fixtures::err)?,
             NodeTable::Materialized(_)
         ) {
             return Err(fixtures::err(

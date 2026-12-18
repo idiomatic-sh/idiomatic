@@ -166,7 +166,7 @@ fn physical_text_map_dispatch() {
     for (label, point, call, row) in calls {
         let recorder = Recorder::default();
         let mut worker = crate::test_worker::restore(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &call,
             [PlanInput::Relation(0.into())],
@@ -220,7 +220,7 @@ fn dispatch_preserves_the_prefix_and_checks_every_row_of_the_named_span() {
     let execute = |next: u64| {
         let data = TestTable::from_rows(&schema, &[&[27, first], &[13, next]]);
         let mut work = crate::test_worker::restore(
-            crate::builder::empty_tree(),
+            crate::run_factory::empty_tree(),
             crate::kernel_fixture::symbols(Off),
             &call,
             [PlanInput::Relation(0.into())],

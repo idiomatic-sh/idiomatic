@@ -1,5 +1,5 @@
 //! Exercise rooting on a checked query fixture.
-use crate::support::syntax::builder;
+use crate::support::syntax::factory;
 use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
@@ -14,8 +14,8 @@ fn allocation_budget() {
     if !crate::isolated(concat!(module_path!(), "::allocation_budget")) {
         return;
     }
-    let service = ryo_ryoql::rooting::factory::new(builder::operators(Off), Off);
-    let mut program = builder::reader(Off).read(ROOT.into()).expect("root");
+    let service = ryo_ryoql::rooting::factory::new(factory::operators(Off), Off);
+    let mut program = factory::reader(Off).read(ROOT.into()).expect("root");
     let id = QuerySourceId::from(QueryView::from("sample"));
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();

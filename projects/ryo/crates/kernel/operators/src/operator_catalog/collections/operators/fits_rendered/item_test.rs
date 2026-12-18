@@ -97,7 +97,7 @@ fn dispatch_filters_the_wide_replacement_after_a_tab_but_keeps_it_on_a_fresh_lin
         tab_width: 4.into(),
     });
     let mut work = crate::test_worker::restore(
-        crate::builder::empty_tree(),
+        crate::run_factory::empty_tree(),
         crate::kernel_fixture::symbols(Off),
         &call,
         [PlanInput::Relation(0.into())],
