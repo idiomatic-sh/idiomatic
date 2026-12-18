@@ -1,12 +1,13 @@
 //! [`LoadOutboundPort`] adapter forwarding each group in order to an injected loader closure, with
 //! optional fail-closed on-disk `.ryopack` caching.
 
+use super::schemas;
 use super::types::{DiskCacheProbe, PackFrameBytes, ResolvedGroup, ResolvedPackCache};
 use super::writer;
 use crate::outbound::load::interface::LoadOutboundPort;
 use crate::outbound::load::types::{
-    EncodedPack, LoadCount, LoadGroup, LoadGroups, LoadOutcome, LoadPoint, PackBuildIdentity,
-    PackFrameFault, PackGroupKey,
+    LoadBuildIdentity, LoadCount, LoadGroup, LoadGroupKey, LoadGroups, LoadOutcome, LoadPackBytes,
+    LoadPackFault, LoadPoint, PackKeyBytes,
 };
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
@@ -21,7 +22,7 @@ pub(super) struct LoadProgramsAdapter<L, K, E, D, I> {
     loader: L,
     /// Optional resolved on-disk cache location and build identity.
     cache: Option<ResolvedPackCache>,
-    /// Derives the canonical cache key for one `(PackBuildIdentity, LoadGroup)`.
+    /// Derives the canonical cache key for one `(LoadBuildIdentity, LoadGroup)`.
     key_of: K,
     /// Encodes and frames refusal-free compiled programs for persistence.
     encode: E,
@@ -34,11 +35,11 @@ pub(super) struct LoadProgramsAdapter<L, K, E, D, I> {
 impl<L, K, E, D, I> LoadProgramsAdapter<L, K, E, D, I>
 where
     L: Fn(LoadRequest<'_>) -> LoadedRules + Send + Sync,
-    K: Fn(&PackBuildIdentity, &LoadGroup<'_>) -> PackGroupKey + Send + Sync,
-    E: Fn(&PackBuildIdentity, PackGroupKey, &Programs) -> Result<EncodedPack, PackFrameFault>
+    K: Fn(&LoadBuildIdentity, &LoadGroup<'_>) -> PackKeyBytes + Send + Sync,
+    E: Fn(&LoadBuildIdentity, LoadGroupKey, &Programs) -> Result<LoadPackBytes, LoadPackFault>
         + Send
         + Sync,
-    D: Fn(EncodedPack, &PackBuildIdentity, PackGroupKey) -> Result<Programs, PackFrameFault>
+    D: Fn(LoadPackBytes, &LoadBuildIdentity, LoadGroupKey) -> Result<Programs, LoadPackFault>
         + Send
         + Sync,
     I: Instruments,
@@ -107,9 +108,12 @@ where
                 outcome: None,
             };
         };
-        let key = (self.key_of)(&cache.build, group);
+        let canonical_key = (self.key_of)(&cache.build, group);
+        let key = schemas::hash_canonical_key(canonical_key.0.as_slice());
         let probe = match writer::read_pack_bytes(&cache.directory, key) {
-            Ok(raw) => match (self.decode)(raw, &cache.build, key) {
+            Ok(raw) => match schemas::open_pack(raw)
+                .and_then(|body| (self.decode)(body, &cache.build, key))
+            {
                 Ok(programs) => DiskCacheProbe::Hit(programs),
                 Err(_err) => DiskCacheProbe::Corrupt,
             },
@@ -126,9 +130,10 @@ where
         }
         let compiled = self.load_uncached(group);
         if compiled.refused.is_empty()
-            && let Ok(encoded) = (self.encode)(&cache.build, key, &compiled.programs)
+            && let Ok(body) = (self.encode)(&cache.build, key, &compiled.programs)
+            && let Ok(sealed) = schemas::seal_pack(&body)
         {
-            writer::write_pack_atomic(&cache.directory, key, PackFrameBytes(encoded.0.as_slice()));
+            writer::write_pack_atomic(&cache.directory, key, PackFrameBytes(sealed.0.as_slice()));
         } else if matches!(probe, DiskCacheProbe::Corrupt) {
             writer::remove_pack_file(&cache.directory, key);
         } else {
@@ -144,11 +149,11 @@ where
 impl<L, K, E, D, I> LoadOutboundPort for LoadProgramsAdapter<L, K, E, D, I>
 where
     L: Fn(LoadRequest<'_>) -> LoadedRules + Send + Sync,
-    K: Fn(&PackBuildIdentity, &LoadGroup<'_>) -> PackGroupKey + Send + Sync,
-    E: Fn(&PackBuildIdentity, PackGroupKey, &Programs) -> Result<EncodedPack, PackFrameFault>
+    K: Fn(&LoadBuildIdentity, &LoadGroup<'_>) -> PackKeyBytes + Send + Sync,
+    E: Fn(&LoadBuildIdentity, LoadGroupKey, &Programs) -> Result<LoadPackBytes, LoadPackFault>
         + Send
         + Sync,
-    D: Fn(EncodedPack, &PackBuildIdentity, PackGroupKey) -> Result<Programs, PackFrameFault>
+    D: Fn(LoadPackBytes, &LoadBuildIdentity, LoadGroupKey) -> Result<Programs, LoadPackFault>
         + Send
         + Sync,
     I: Instruments,

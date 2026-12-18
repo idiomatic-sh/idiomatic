@@ -8,9 +8,7 @@ use super::types::{
     DescentDecision, ObservedEntriesCache, ObservedEntriesState, ReadStability,
     UnreadableWalkEntry, WalkItem, WalkedRoot,
 };
-use crate::outbound::corpus::constants::{
-    CANNOT_READ_FILE, MAX_READ_FILE_BYTES, ROOT_NOT_DIRECTORY,
-};
+use crate::outbound::corpus::constants::{MAX_READ_FILE_BYTES, ROOT_NOT_DIRECTORY};
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusOutboundPort;
 #[cfg(unix)]
@@ -18,9 +16,9 @@ use crate::outbound::corpus::types::PermissionBits;
 use crate::outbound::corpus::types::{
     CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
     CorpusOutcome, CorpusPoint, DeviceNumber, DiskMode, EntryIndex, FileExecutable, FileIdentity,
-    FileObservation, FileOrigin, FileSize, FileStat, FileVersion, InodeNumber, Nanoseconds,
-    ObservationStatus, OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes, ReadFailure, ReadOutcome,
-    RootState, SkippedDirectories, Stamp, StampedEntry, StatOutcome,
+    FileOrigin, FileSize, FileStat, FileVersion, InodeNumber, Nanoseconds, ObservationStatus,
+    OwnedCorpusEntry, OwnedFileBytes, ReadFailure, ReadOutcome, RootState, SkippedDirectories,
+    Stamp, StampedEntry, StatOutcome,
 };
 use ignore::{DirEntry, Error, WalkBuilder, WalkState};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
@@ -602,6 +600,7 @@ impl<I: Instruments, C: Borrow<ObservedEntriesCache> + Send + Sync> CorpusOutbou
     fn read(&self, entry: CorpusEntry<'_>) -> Result<FileVersion, CorpusError> {
         let start = self.instruments.enter(CorpusPoint::Read.into());
         let (path, expected_stamp) = match entry {
+            #[cfg(test)]
             CorpusEntry::Listed(path) => (path, None),
             CorpusEntry::Stamped(stamped) => (&stamped.path, Some(&stamped.stamp)),
         };
@@ -654,33 +653,6 @@ impl<I: Instruments, C: Borrow<ObservedEntriesCache> + Send + Sync> CorpusOutbou
         state
     }
 
-    fn missing_contribution(&self, root: &OriginatingRoot, path: &FilePath) -> ReadFailure {
-        let start = self
-            .instruments
-            .enter(CorpusPoint::MissingContribution.into());
-        let (failure, outcome) =
-            match resolve_within_root(Path::new(root.0.as_ref()), Path::new(path.as_ref())) {
-                Some(full) => match File::open(&full) {
-                    Ok(_) => (
-                        ReadFailure::from(CANNOT_READ_FILE.to_owned()),
-                        CorpusOutcome::Opened,
-                    ),
-                    Err(error) => (
-                        ReadFailure::from(error.to_string()),
-                        CorpusOutcome::OpenError,
-                    ),
-                },
-                None => (
-                    ReadFailure::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned()),
-                    CorpusOutcome::OpenError,
-                ),
-            };
-        self.instruments
-            .outcome(CorpusPoint::MissingContribution.into(), outcome.into());
-        self.instruments.leave(start, &[]);
-        failure
-    }
-
     fn stat(&self, path: &FilePath) -> Result<FileStat, CorpusError> {
         let start = self.instruments.enter(CorpusPoint::Stat.into());
         let result = if let Some(given) = self.lookup_beside(path) {
@@ -718,29 +690,6 @@ impl<I: Instruments, C: Borrow<ObservedEntriesCache> + Send + Sync> CorpusOutbou
         result
     }
 
-    fn executable(&self, path: &FilePath) -> Result<FileExecutable, ReadFailure> {
-        let start = self.instruments.enter(CorpusPoint::Executable.into());
-        let result = if let Some(given) = self.lookup_beside(path) {
-            Ok(given.executable)
-        } else if let Some(full) =
-            resolve_within_root(Path::new(self.root.as_ref()), Path::new(path.as_ref()))
-        {
-            std::fs::metadata(&full)
-                .map(|meta| executable_permission(&meta))
-                .map_err(|error| ReadFailure::from(error.to_string()))
-        } else {
-            Err(ReadFailure::from(PATH_ESCAPES_ROOT_MESSAGE.to_owned()))
-        };
-        let outcome = match &result {
-            Ok(_) => CorpusOutcome::Ok,
-            Err(_) => CorpusOutcome::Error,
-        };
-        self.instruments
-            .outcome(CorpusPoint::Executable.into(), outcome.into());
-        self.instruments.leave(start, &[]);
-        result
-    }
-
     fn observe_entry(&self, path: &Path) -> ObservedEntryState {
         let start = self.instruments.enter(CorpusPoint::ObserveEntry.into());
         let cached = self.lock_observed_cache().entries.get(path).copied();
@@ -768,26 +717,5 @@ impl<I: Instruments, C: Borrow<ObservedEntriesCache> + Send + Sync> CorpusOutbou
         );
         self.instruments.leave(start, &[]);
         state
-    }
-
-    fn observed(&self) -> Vec<FileObservation> {
-        let start = self.instruments.enter(CorpusPoint::Observed.into());
-        let observations: Vec<FileObservation> = {
-            let guard = self.lock_observed_cache();
-            let mut entries: Vec<FileObservation> = guard
-                .entries
-                .iter()
-                .map(|(path, &state)| FileObservation {
-                    path: path.clone(),
-                    state,
-                })
-                .collect();
-            entries.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-            entries
-        };
-        let count = u64::try_from(observations.len()).unwrap_or(u64::MAX);
-        self.instruments
-            .leave(start, &entries_out(CountAmount::from(count)));
-        observations
     }
 }

@@ -4,10 +4,10 @@
 pub(crate) const CODEC_HEADER: [u8; 5] = *b"RYQA\x02";
 
 /// Byte width of a truncated cache key matching `KeptKey`.
-pub const DIGEST_KEY_BYTES: usize = 16_usize;
+pub(crate) const DIGEST_KEY_BYTES: usize = 16_usize;
 
 /// Byte width of a full 256-bit content digest.
-pub const CONTENT_DIGEST_BYTES: usize = 32_usize;
+pub(crate) const CONTENT_DIGEST_BYTES: usize = 32_usize;
 
 /// Domain-separation label prefixed into file key hashes.
 pub(crate) const FILE_KEY_DOMAIN: &[u8] = b"file-key";

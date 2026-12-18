@@ -2,11 +2,11 @@
 use super::super::super::errors::CorpusError;
 use super::super::super::interface::CorpusOutboundPort as _;
 use super::super::super::types::{
-    ClosedInventory, FileObservation, FileSize, PathList, ProjectAuthorityInputs, ReadFailure,
-    RepositorySource, RootState,
+    ClosedInventory, FileSize, PathList, ProjectAuthorityInputs, ReadFailure, RepositorySource,
+    RootState,
 };
 use super::CorpusFake;
-use ryo_language::author::types::{FilePath, ObservedEntryState};
+use ryo_language::author::types::FilePath;
 use std::path::PathBuf;
 
 #[test]
@@ -18,12 +18,6 @@ fn passes_contract() {
 fn fake_supports_custom_root_state_and_all_error_variants_format() {
     let fake = CorpusFake::from_files(Vec::new()).with_root_state(RootState::NotADirectory);
     assert_eq!(fake.root(), RootState::NotADirectory);
-
-    let observation = FileObservation {
-        path: PathBuf::from("src/lib.rs"),
-        state: ObservedEntryState::File,
-    };
-    assert_eq!(observation.state, ObservedEntryState::File);
 
     let authority_inputs = [
         ProjectAuthorityInputs {

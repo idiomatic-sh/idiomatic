@@ -1,11 +1,11 @@
 //! Bounded session cache cap and stable measuring-point, count, and outcome literals for the
 //! query execution pipeline.
 
-/// Maximum number of admitted rule/schema groups retained in [`super::types::SessionCache`].
+/// Maximum number of admitted rule/schema groups retained in [`super::types::SessionCacheState`].
 pub(crate) const SESSION_CACHE: usize = 64_usize;
 
 /// Maximum number of per-slot physical disk observations retained in
-/// [`super::types::DiskObservationLog`]; exceeding this cap skips cache publication.
+/// [`super::types::RecordedObservations`]; exceeding this cap skips cache publication.
 pub(crate) const DISK_OBSERVATION_LOG: usize = 65_536_usize;
 
 /// Target upper bound on parallel scan shards submitted to `SchedulerOutboundPort::spread`.
@@ -18,15 +18,9 @@ pub(super) const GIANT_FILE_BYTES: u64 = 512 * 1024;
 pub(super) const MAX_CONCURRENT_GIANT_FILES: usize = 1_usize;
 
 /// Display name for [`super::types::Port::Corpus`].
-pub(super) const PORT_CORPUS: &str = "corpus";
-/// Display name for [`super::types::Port::Language`].
-pub(super) const PORT_LANGUAGE: &str = "language";
+pub(crate) const PORT_CORPUS: &str = "corpus";
 /// Display name for [`super::types::Port::Memory`].
-pub(super) const PORT_MEMORY: &str = "memory";
-/// Display name for [`super::types::Port::Scheduler`].
-pub(super) const PORT_SCHEDULER: &str = "scheduler";
-/// Display name for [`super::types::Port::Store`].
-pub(super) const PORT_STORE: &str = "store";
+pub(crate) const PORT_MEMORY: &str = "memory";
 
 /// Diagnostic message when a given corpus omits a file path.
 pub(super) const MISSING_SOURCE_MESSAGE: &str = "missing source";

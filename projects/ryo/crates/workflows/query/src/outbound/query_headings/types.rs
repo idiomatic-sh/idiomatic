@@ -8,7 +8,7 @@ use std::fmt::{Display, Formatter, Result as FmtResult};
 
 /// One ordered projection column heading for a `query run` table.
 #[derive(Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Heading(pub Box<str>);
+pub(crate) struct Heading(pub Box<str>);
 
 impl From<String> for Heading {
     fn from(name: String) -> Self {
@@ -36,7 +36,7 @@ impl Display for Heading {
 
 /// Diagnostic wording preserved when a query cannot produce headings.
 #[derive(Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Message(pub Box<str>);
+pub(crate) struct Message(pub Box<str>);
 
 impl From<String> for Message {
     fn from(text: String) -> Self {

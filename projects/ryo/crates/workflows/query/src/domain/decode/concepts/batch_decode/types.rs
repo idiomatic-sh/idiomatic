@@ -4,7 +4,7 @@ use ryo_engine::scan::types::RuleOutcome;
 use ryo_table::table::types::Count;
 
 /// Per-file rule outcomes emitted by a scan worker.
-pub struct FileOutcomes<A> {
+pub(crate) struct FileOutcomes<A> {
     /// Zero-based file ordinal within the slot.
     pub file_index: Count,
     /// Rule outcomes produced for this file.
@@ -20,4 +20,4 @@ impl<A> Debug for FileOutcomes<A> {
 
 /// Failure message returned when a rule answer was refused by the engine during decoding.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DecodeRefusal(pub String);
+pub(crate) struct DecodeRefusal(pub String);

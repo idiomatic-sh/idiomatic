@@ -9,8 +9,8 @@ use crate::outbound::corpus::fixtures::fake::NoopInstruments;
 use crate::outbound::corpus::interface::CorpusOutboundPort as _;
 use crate::outbound::corpus::types::{
     CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
-    FileOrigin, FileSize, FileStat, ObservationLimit, ObservationStatus, OriginatingRoot,
-    OwnedCorpusEntry, OwnedFileBytes, PathList, RootState, SkippedDirectories, Stamp, StampedEntry,
+    FileOrigin, FileSize, FileStat, ObservationLimit, ObservationStatus, OwnedCorpusEntry,
+    OwnedFileBytes, PathList, RootState, SkippedDirectories, Stamp, StampedEntry,
 };
 use instrumentation::recording::Recorder;
 use ryo_language::author::types::{FilePath, ObservedEntryState, RootPath};
@@ -94,9 +94,7 @@ fn walked_respects_gitignore_skipped_directories_and_deterministic_sort() {
         .iter()
         .map(|input| match input {
             CorpusInput::Available(OwnedCorpusEntry::Stamped(entry)) => entry.path.as_ref(),
-            CorpusInput::Available(OwnedCorpusEntry::Listed(_))
-            | CorpusInput::ReadFailed { .. }
-            | CorpusInput::Unreadable { .. } => panic!("expected stamped available entry"),
+            CorpusInput::Unreadable { .. } => panic!("expected stamped available entry"),
         })
         .collect();
     assert_eq!(paths, vec![".gitignore", "a/one.rs", "b/two.rs"]);
@@ -123,10 +121,6 @@ fn beside_overrides_read_stat_executable_but_not_observe_entry() {
 
     let stat = adapter.stat(&overlay_path).expect("overlay stat succeeds");
     assert!(matches!(stat, FileStat::Found(entry) if entry.stamp.origin == FileOrigin::Given));
-    assert_eq!(
-        adapter.executable(&overlay_path),
-        Ok(FileExecutable::PosixExecutable)
-    );
     assert_eq!(
         adapter.observe_entry(Path::new("given/only.rs")),
         ObservedEntryState::Missing,
@@ -172,12 +166,6 @@ fn stability_check_directory_stat_root_states_and_recorder_points() {
         .read(CorpusEntry::Stamped(&stale_entry))
         .expect_err("mismatched stamp must yield Unstable");
     assert_eq!(unstable, CorpusError::Unstable { path: one_path });
-
-    let reopened = adapter.missing_contribution(
-        &OriginatingRoot::from(root),
-        &FilePath::from(String::from("a/one.rs")),
-    );
-    assert_eq!(reopened.as_ref(), "cannot read the file");
 
     let file_as_root = RootPath::from(dir.path().join("a/one.rs").to_string_lossy().into_owned());
     let not_dir_adapter = super::factory::new(
@@ -298,8 +286,15 @@ fn ignore_tracks_observation_cap_and_beside_stamp_stability() {
         ObservationStatus::Capped,
         "exceeding observation cap must mark status Capped rather than truncating silently"
     );
-    let visited = capped.observed();
-    assert_eq!(visited.len(), 2_usize);
+    assert_eq!(
+        observations
+            .state
+            .lock()
+            .expect("observation state")
+            .entries
+            .len(),
+        2_usize
+    );
 }
 
 #[test]
@@ -330,7 +325,12 @@ fn default_cache_retains_more_than_65536_observations() {
             .status,
         ObservationStatus::Complete
     );
-    let observed_count = large.observed().len();
+    let observed_count = large_observations
+        .state
+        .lock()
+        .expect("observation state")
+        .entries
+        .len();
     assert_eq!(
         observed_count, count,
         "large disk corpus must not silently truncate at 65,536 observations"
@@ -384,24 +384,10 @@ fn rejects_path_traversal_and_absolute_paths_and_non_regular_files() {
             matches!(adapter.stat(bad), Err(CorpusError::Unreadable { .. })),
             "stat must reject escaping/absolute path {bad:?}"
         );
-        let exec_err = adapter.executable(bad).expect_err(&format!(
-            "executable must reject escaping/absolute path {bad:?}"
-        ));
-        assert!(
-            !exec_err.to_string().is_empty(),
-            "executable error must carry a diagnostic for {bad:?}"
-        );
         assert_eq!(
             adapter.observe_entry(Path::new(bad.as_ref())),
             ObservedEntryState::Unknown,
             "observe_entry must reject escaping/absolute path {bad:?} as Unknown"
-        );
-        assert_eq!(
-            adapter
-                .missing_contribution(&OriginatingRoot::from(root.clone()), bad)
-                .as_ref(),
-            "path must be relative and stay within root",
-            "missing_contribution must refuse escaping/absolute path {bad:?}"
         );
     }
 
@@ -447,9 +433,7 @@ fn parent_gitignore_does_not_hide_corpus_files_and_malformed_gitignore_does_not_
         .iter()
         .filter_map(|input| match input {
             CorpusInput::Available(OwnedCorpusEntry::Stamped(entry)) => Some(entry.path.as_ref()),
-            CorpusInput::Available(OwnedCorpusEntry::Listed(_))
-            | CorpusInput::ReadFailed { .. }
-            | CorpusInput::Unreadable { .. } => None,
+            CorpusInput::Unreadable { .. } => None,
         })
         .collect();
     assert!(

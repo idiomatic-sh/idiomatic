@@ -6,7 +6,7 @@ use super::constants::{
 };
 use super::types::{PackFileName, PackFrameBytes};
 use crate::outbound::load::types::{
-    EncodedPack, PackBuild, PackBuildIdentity, PackCacheDirectory, PackGroupKey,
+    LoadBuildIdentity, LoadGroupKey, LoadPackBytes, PackBuild, PackCacheDirectory,
 };
 use object::{File as ObjectFile, Object as _};
 use std::fs;
@@ -52,7 +52,7 @@ fn sync_packs_dir(_directory: &Path) {}
 
 /// Resolves the build identity once from `build`, inspecting the running executable if requested.
 #[must_use = "use the resolved pack build identity"]
-pub(super) fn resolve_pack_build(build: &PackBuild) -> Option<PackBuildIdentity> {
+pub(super) fn resolve_pack_build(build: &PackBuild) -> Option<LoadBuildIdentity> {
     match build {
         PackBuild::Running => running_pack_build(),
         PackBuild::Explicit(identity) => Some(identity.clone()),
@@ -61,7 +61,7 @@ pub(super) fn resolve_pack_build(build: &PackBuild) -> Option<PackBuildIdentity>
 }
 
 /// Identifies the running executable via its ELF/Mach-O build id, falling back to its full digest.
-fn running_pack_build() -> Option<PackBuildIdentity> {
+fn running_pack_build() -> Option<LoadBuildIdentity> {
     let exe_path = match std::env::current_exe() {
         Ok(path) => path,
         Err(_err) => return None,
@@ -77,7 +77,7 @@ fn running_pack_build() -> Option<PackBuildIdentity> {
         },
         Err(_) => blake3::hash(&exe_bytes),
     };
-    Some(PackBuildIdentity::from(digest.to_hex().to_string()))
+    Some(LoadBuildIdentity::from(digest.to_hex().to_string()))
 }
 
 /// Returns `<cache_dir>/packs`.
@@ -86,7 +86,7 @@ pub(super) fn packs_dir(directory: &PackCacheDirectory) -> PathBuf {
 }
 
 /// Returns `<cache_dir>/packs/<key_hex>.ryopack`.
-pub(super) fn pack_file_path(directory: &PackCacheDirectory, key: PackGroupKey) -> PathBuf {
+pub(super) fn pack_file_path(directory: &PackCacheDirectory, key: LoadGroupKey) -> PathBuf {
     let mut name = PackFileName::from(key).0;
     name.push_str(PACK_FILE_EXTENSION);
     packs_dir(directory).join(name)
@@ -95,8 +95,8 @@ pub(super) fn pack_file_path(directory: &PackCacheDirectory, key: PackGroupKey) 
 /// Reads raw `.ryopack` bytes for `key`, rejecting files larger than [`MAX_PACK_FILE_BYTES`].
 pub(super) fn read_pack_bytes(
     directory: &PackCacheDirectory,
-    key: PackGroupKey,
-) -> IoResult<EncodedPack> {
+    key: LoadGroupKey,
+) -> IoResult<LoadPackBytes> {
     let file = File::open(pack_file_path(directory, key))?;
     let meta = file.metadata()?;
     if meta.len() > MAX_PACK_FILE_BYTES {
@@ -110,11 +110,11 @@ pub(super) fn read_pack_bytes(
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_PACK_FILE_BYTES {
         return Err(Error::from(ErrorKind::InvalidData));
     }
-    Ok(EncodedPack(bytes))
+    Ok(LoadPackBytes(bytes))
 }
 
 /// Best-effort removal of a corrupt `.ryopack` file when recompilation cannot overwrite it.
-pub(super) fn remove_pack_file(directory: &PackCacheDirectory, key: PackGroupKey) {
+pub(super) fn remove_pack_file(directory: &PackCacheDirectory, key: LoadGroupKey) {
     drop(fs::remove_file(pack_file_path(directory, key)));
 }
 
@@ -124,7 +124,7 @@ pub(super) fn remove_pack_file(directory: &PackCacheDirectory, key: PackGroupKey
 /// caching is strictly an optimization over deterministic compilation.
 pub(super) fn write_pack_atomic(
     directory: &PackCacheDirectory,
-    key: PackGroupKey,
+    key: LoadGroupKey,
     frame: PackFrameBytes<'_>,
 ) {
     let dir = packs_dir(directory);

@@ -4,10 +4,8 @@ use super::constants::{
     COUNT_ROWS_IN, COUNT_ROWS_OUT, OUTCOME_CORRUPT, OUTCOME_EPOCH_COMPLETE, OUTCOME_FOUND,
     OUTCOME_MISSING, OUTCOME_REFUSED, POINT_QUERY, POINT_QUERY_ADMIT, POINT_QUERY_CROSS_FILE,
     POINT_QUERY_DECODE, POINT_QUERY_GLOBS, POINT_QUERY_JOB, POINT_QUERY_KEEP, POINT_QUERY_KEPT,
-    POINT_QUERY_LOAD, POINT_QUERY_READ, POINT_QUERY_ROUTE, PORT_CORPUS, PORT_LANGUAGE, PORT_MEMORY,
-    PORT_SCHEDULER, PORT_STORE,
+    POINT_QUERY_LOAD, POINT_QUERY_READ, POINT_QUERY_ROUTE, PORT_CORPUS, PORT_MEMORY,
 };
-use super::errors::PipelineError;
 use crate::domain::admit::types::{
     AdmittedRuleSpec, HostRelation, ObservationBinding, ParameterValue, QueryApplicability,
     ResolvedSourceLanguage, SlotIndex, SourceLanguage,
@@ -16,67 +14,62 @@ use crate::domain::answer_codec::types::{
     ContentDigest, DigestKey, ExecutableFlagTag, FileModeBits, ScopeRuleSeed,
 };
 use crate::domain::decode::concepts::batch_decode::types::FileOutcomes;
-use crate::domain::decode::types::{EmittedRow, Skipped, Unknown};
-use crate::domain::route::types::{ByteLength, FileIndex, OverlayEntry, SourceText};
+use crate::domain::decode::types::DecodedAnswer;
+use crate::domain::route::types::{ByteLength, FileIndex, OverlayEntry, Shard, SourceText};
 use crate::outbound::cache::types::{KeptKey, ScopeIndex};
 use crate::outbound::corpus::types::{
     CorpusListing, FileExecutable, OwnedCorpusEntry, ProjectAuthorityInputs, ReadFailure,
 };
 use crate::outbound::path_globs::types::{Glob, SortedPaths};
 use crate::outbound::query_headings::types::Message;
+use crate::outbound::scheduler::types::SelectedScheduler;
 use crate::outbound::session_report::types::SessionFailureReason;
 use core::fmt::{Display, Formatter, Result as FmtResult};
 use instrumentation::{CountName, OutcomeName, PointName};
-use ryo_engine::{
-    CrossFileAnswer, ExecutablePermission as EngineExecutable, Handover, InputReadFailure,
-    OpenCounters, ScanCounters, ScreenRequirements,
+use ryo_engine::cross_file::types::Handover;
+use ryo_engine::scan::concepts::file_relations::types::CatalogSnapshot;
+use ryo_engine::scan::types::{
+    ExecutablePermission as EngineExecutable, InputReadFailure, OpenCounters, ScanCounters,
 };
-use ryo_language::{
+use ryo_engine::screen::types::ScreenRequirements;
+use ryo_language::author::types::{
     EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState, ProjectSearchScope,
     RootPath,
 };
-use ryo_operators::ParameterName;
-use ryo_plan::lower::types::{ContextObservation, RuleId};
-use ryo_programs::Programs;
+use ryo_operators::operands::types::ParameterName;
+use ryo_plan::lower::schema::RuleId;
+use ryo_plan::lower::types::ContextObservation;
+use ryo_programs::load::types::Programs;
 use ryo_relations::description::types::HostedRelation;
-use ryo_ryoql::{CatalogIdentity, RyoQlQuery};
+use ryo_ryoql::ryo_ql_syntax::schema::{CatalogIdentity, RyoQlQuery};
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Condvar, Mutex};
 
 /// The outbound port named by an I/O failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Port {
+pub(crate) enum Port {
     /// The repository corpus port.
     Corpus,
-    /// A linked language provider port.
-    Language,
     /// The host memory probe port.
     Memory,
-    /// The worker scheduler port.
-    Scheduler,
-    /// The cache or findings store port.
-    Store,
 }
 
 impl Display for Port {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::Corpus => f.write_str(PORT_CORPUS),
-            Self::Language => f.write_str(PORT_LANGUAGE),
             Self::Memory => f.write_str(PORT_MEMORY),
-            Self::Scheduler => f.write_str(PORT_SCHEDULER),
-            Self::Store => f.write_str(PORT_STORE),
         }
     }
 }
 
 /// One in-memory file source supplied directly or beside a disk corpus.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct CaseSource {
+pub(crate) struct CaseSource {
     /// Repository-relative file path.
     pub path: FilePath,
     /// Source file text.
@@ -87,7 +80,7 @@ pub struct CaseSource {
 
 /// Where a query request's source files come from.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Corpus {
+pub(crate) enum Corpus {
     /// Sources held in memory.
     Given(Vec<CaseSource>),
     /// A disk listing over the request root.
@@ -96,7 +89,7 @@ pub enum Corpus {
 
 /// One named query rule inside a `QueryRequest`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NamedQuery {
+pub(crate) struct NamedQuery {
     /// Observation bindings consumed by this rule.
     pub observations: Vec<ObservationBinding>,
     /// Bundled RyoQL query text and modules.
@@ -111,46 +104,37 @@ pub struct NamedQuery {
     pub exclude: Vec<Glob>,
 }
 
-/// Record of a file that could not be read during corpus walking or reading.
+/// Record of an unread file included in a [`PipelineReport`].
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Unreadable {
+pub(crate) struct Unread {
     /// Repository-relative file path.
     pub path: FilePath,
     /// Original failure reason.
     pub reason: ReadFailure,
 }
 
-/// Record of an unread file included in a [`QueryReport`].
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Unread {
-    /// Repository-relative file path.
-    pub path: FilePath,
-    /// Original failure reason.
-    pub reason: ReadFailure,
-}
-
-/// Policy controlling whether unclaimed non-code files are surfaced in [`QueryReport::unread`].
+/// Policy controlling whether unclaimed non-code files are surfaced in [`PipelineReport::unread`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UnclaimedPolicy {
+pub(crate) enum UnclaimedPolicy {
     /// Omit unclaimed files from `unread` (`QueryUseCase` / SDK).
     Ignore,
     /// Report unclaimed non-code files when a rule reads language relations (`RowsUseCase`).
     Report,
 }
 
-/// Output of [`super::interface::PipelineServicePort::execute_checked`] carrying both per-slot results and the
+/// Output of [`super::interface::CheckedPipelineServicePort::execute_checked`] carrying both per-slot results and the
 /// pre-publish gate check outcome.
 #[derive(Debug)]
-pub struct CheckedBatchResult<E2> {
+pub(crate) struct CheckedBatchResult<E1, E2> {
     /// Completed reports or errors in original request order.
-    pub results: Vec<Result<QueryReport, PipelineError>>,
+    pub results: Vec<Result<PipelineReport, E1>>,
     /// Result of the pre-publish gate closure (e.g. post-run memory budget check).
     pub publish_gate: Result<(), E2>,
 }
 
 /// One query execution request over a repository corpus.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CorpusQueryRequest {
+pub(crate) struct CorpusQueryRequest {
     /// Independent authority and inventory for closed readers.
     pub project_inputs: ProjectAuthorityInputs,
     /// Supplied path kinds and completeness for given inventories.
@@ -175,18 +159,14 @@ pub struct CorpusQueryRequest {
 
 /// One query request's completed answer report.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct QueryReport {
-    /// Rows emitted by admitted rules.
-    pub rows: Vec<EmittedRow>,
+pub(crate) struct PipelineReport {
+    /// Decoded rows, skipped rules, and partial-evidence unknowns.
+    pub decoded: DecodedAnswer,
     /// Files that could not be read.
     pub unread: Vec<Unread>,
-    /// Partial-evidence unknowns reported by rules.
-    pub unknowns: Vec<Unknown>,
-    /// Rules skipped on specific files.
-    pub skipped: Vec<Skipped>,
 }
 
-/// One admitted rule/schema group cached across calls in [`SessionCache`].
+/// One admitted rule/schema group cached across calls in [`SessionCacheState`].
 #[derive(Debug)]
 pub(crate) struct CachedAdmission {
     /// Digest key identifying the rule pack, host schema, and linked languages.
@@ -198,7 +178,7 @@ pub(crate) struct CachedAdmission {
 }
 
 /// Cached pair of loaded [`Programs`] and shared [`ScreenRequirements`] returned by
-/// [`super::service::session_cache_get`].
+/// [`super::service::session_state_get`].
 #[derive(Debug)]
 pub(crate) struct CachedProgramGroup {
     /// Lowered shared programs for this compatible group.
@@ -207,7 +187,7 @@ pub(crate) struct CachedProgramGroup {
     pub(crate) requirements: Arc<ScreenRequirements>,
 }
 
-/// One memoized [`CatalogIdentity`] content digest retained across calls in [`SessionCache`].
+/// One memoized [`CatalogIdentity`] content digest retained across calls in [`SessionCacheState`].
 #[derive(Debug)]
 pub(crate) struct CachedCatalogDigest {
     /// Stable value-based identity of the immutable module catalog.
@@ -216,7 +196,7 @@ pub(crate) struct CachedCatalogDigest {
     pub(crate) digest: ContentDigest,
 }
 
-/// Mutable LRU ring state guarded inside [`SessionCache`].
+/// Mutable LRU ring state guarded inside [`super::service::PipelineService`].
 #[derive(Debug, Default)]
 pub(crate) struct SessionCacheState {
     /// Retained admissions ordered least-recently-used first, bounded by
@@ -227,16 +207,9 @@ pub(crate) struct SessionCacheState {
     pub(crate) catalog_digests: VecDeque<CachedCatalogDigest>,
 }
 
-/// Bounded in-session admission cache owned by [`super::interface::PipelineServicePort`].
-#[derive(Debug, Default)]
-pub(crate) struct SessionCache {
-    /// Synchronized LRU cache state capped at [`super::constants::SESSION_CACHE`].
-    pub(crate) state: Mutex<SessionCacheState>,
-}
-
 /// Closed vocabulary of pipeline measuring points mapped to `instrumentation::PointName`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum QueryPoint {
+pub(crate) enum QueryPoint {
     /// `query.query`: whole call.
     Query,
     /// `query.query.admit`: request admission.
@@ -283,7 +256,7 @@ impl From<QueryPoint> for PointName {
 
 /// Closed vocabulary of pipeline measurement count names mapped to `instrumentation::CountName`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum QueryCount {
+pub(crate) enum QueryCount {
     /// Input count (`rows_in`).
     RowsIn,
     /// Output count (`rows_out`).
@@ -301,7 +274,7 @@ impl From<QueryCount> for CountName {
 
 /// Closed vocabulary of pipeline measurement outcomes mapped to `instrumentation::OutcomeName`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum QueryOutcome {
+pub(crate) enum QueryOutcome {
     /// Completed nonempty epoch (`epoch_complete`).
     EpochComplete,
     /// Kept-run scope hit (`found`).
@@ -330,7 +303,7 @@ impl From<QueryOutcome> for OutcomeName {
 
 /// Whether physical disk observation via `CorpusOutboundPort` is allowed for a request slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum DiskAccess {
+pub(crate) enum DiskAccess {
     /// Request reads from disk through `CorpusOutboundPort`.
     Permitted,
     /// Request is backed exclusively by in-memory `Given` sources.
@@ -340,7 +313,7 @@ pub(super) enum DiskAccess {
 /// Distinguishes every read-failure variant so cache keys separate failure kinds and transient
 /// unstable reads are never published.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ReadFailureKind {
+pub(crate) enum ReadFailureKind {
     /// File was absent when read.
     Missing,
     /// File could not be opened or read cleanly.
@@ -363,7 +336,7 @@ pub(super) enum ObservationCompleteness {
 
 /// Whether a finished slot report is sound to publish into the cross-run cache.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PublishEligibility {
+pub(crate) enum PublishEligibility {
     /// Report is deterministic and all external disk observations are recorded.
     Publishable,
     /// Report contains a transient unstable read or unrecordable observation.
@@ -371,18 +344,18 @@ pub(super) enum PublishEligibility {
 }
 
 /// Recorded failure state for an unread effective file version.
-pub(super) struct HeldReadFailure {
+pub(crate) struct HeldReadFailure {
     /// Classification separating missing, unreadable, unstable, and oversized files.
-    pub(super) kind: ReadFailureKind,
+    pub kind: ReadFailureKind,
     /// Engine-compatible failure wording.
-    pub(super) reason: InputReadFailure,
+    pub reason: InputReadFailure,
 }
 
 /// Owned file bytes retained across cache key derivation, scan, and cross-file execution.
-pub(super) struct HeldBytes(pub(super) Vec<u8>);
+pub(crate) struct HeldBytes(pub Vec<u8>);
 
 /// Where a [`HeldFile`]'s bytes live between admission, per-file scanning, and cross-file location.
-pub(super) enum HeldSource {
+pub(crate) enum HeldSource {
     /// Bytes held directly in memory (given sources and overlays).
     Resident(HeldBytes),
     /// Disk file read on demand by workers during scanning and lazily during cross-file location.
@@ -441,11 +414,55 @@ pub(super) struct RecordedObservations {
     pub(super) read_failures: BTreeMap<FileIndex, HeldReadFailure>,
 }
 
-/// Thread-safe recorder capturing every physical disk `observe_entry` probe made during a slot.
-#[derive(Default)]
+/// Bounded in-session LRU cache holding at most [`super::constants::SESSION_CACHE`] admitted program groups.
+pub(super) struct SessionCache {
+    /// Synchronized LRU admission and catalog digest cache state.
+    pub(super) entries: Mutex<SessionCacheState>,
+}
+
+/// Bounded per-slot physical disk observation log capped at [`super::constants::DISK_OBSERVATION_LOG`].
 pub(super) struct DiskObservationLog {
-    /// Synchronized observation state.
+    /// Synchronized observation and read-failure state for one slot.
     pub(super) inner: Mutex<RecordedObservations>,
+}
+
+/// Bounded per-slot scan shard queue capped at [`super::constants::MAX_SCAN_SHARDS`].
+pub(super) struct MaxScanShards {
+    /// Shared FIFO queue of routed scan shards drained across workers.
+    pub(super) queue: Mutex<VecDeque<Shard>>,
+}
+
+/// Bounded per-slot giant-file concurrency gate capped at [`super::constants::MAX_CONCURRENT_GIANT_FILES`].
+pub(super) struct MaxConcurrentGiantFiles {
+    /// Active giant-file permit count and deferred giant-file queue.
+    pub(super) state: Mutex<GiantGateState>,
+    /// Condition variable waking workers draining deferred giant files.
+    pub(super) ready: Condvar,
+    /// Atomic count of deferred giant files waiting in `state`.
+    pub(super) deferred: AtomicUsize,
+}
+
+/// Mode controlling whether a slot project reader consults overlays before physical disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SlotProjectPhase {
+    /// Direct physical disk observation and lazy stamped disk reads.
+    Physical,
+    /// Overlay-first and supplied-inventory observation before physical disk.
+    Overlay,
+}
+
+/// Initialization data for a per-slot project reader.
+pub(crate) struct SlotProjectInit<'a> {
+    /// Paths supplied via `given_sources` or `beside` overlays.
+    pub overlay_paths: &'a BTreeSet<FilePath>,
+    /// Supplied entry inventory in input order.
+    pub given_inventory: &'a GivenProjectInventory,
+    /// Search scope declared on the request.
+    pub search_scope: &'a ProjectSearchScope,
+    /// Whether physical disk observation is permitted after overlay checks.
+    pub disk_access: DiskAccess,
+    /// Admitted slot files sorted by path for stamped lazy reads and digest checks.
+    pub slot_files: &'a [HeldFile],
 }
 
 /// Finalized observation snapshot extracted after a slot finishes executing.
@@ -457,49 +474,49 @@ pub(super) struct FinishedObservations {
 }
 
 /// Per-request state collected during step 1 (inventory and canonical path ordering).
-pub(super) struct ListedSlot {
+pub(crate) struct ListedSlot {
     /// Original request slot index.
-    pub(super) slot: ScopeIndex,
+    pub slot: ScopeIndex,
     /// Original request moved into execution.
-    pub(super) request: CorpusQueryRequest,
+    pub request: CorpusQueryRequest,
     /// Validated UTF-8 root path.
-    pub(super) root: RootPath,
+    pub root: RootPath,
     /// Canonical sorted, deduplicated effective paths after overlay merge.
-    pub(super) paths: SortedPaths,
+    pub paths: SortedPaths,
     /// Overlay files keyed by path (last writer wins).
-    pub(super) overlays: BTreeMap<FilePath, OverlayEntry>,
+    pub overlays: BTreeMap<FilePath, OverlayEntry>,
     /// Whether files may be read from disk via `CorpusOutboundPort`.
-    pub(super) disk_access: DiskAccess,
+    pub disk_access: DiskAccess,
     /// Unread files reported during walk inventory.
-    pub(super) walk_unread: Vec<Unread>,
+    pub walk_unread: Vec<Unread>,
     /// Stamped entries from disk walk when available.
-    pub(super) walk_entries: BTreeMap<FilePath, OwnedCorpusEntry>,
+    pub walk_entries: BTreeMap<FilePath, OwnedCorpusEntry>,
 }
 
 /// Read state for one effective file version retained across cache lookup, scan, and cross-file.
-pub(super) struct HeldFile {
+pub(crate) struct HeldFile {
     /// Repository-relative path.
-    pub(super) path: FilePath,
+    pub path: FilePath,
     /// Resident bytes, deferred disk entry, or unavailable marker.
-    pub(super) source: HeldSource,
+    pub source: HeldSource,
     /// Failure record if reading failed during admission.
-    pub(super) failure: Option<HeldReadFailure>,
+    pub failure: Option<HeldReadFailure>,
     /// Effective executable permission for the engine.
-    pub(super) executable: EngineExecutable,
+    pub executable: EngineExecutable,
     /// Native mode bits for cache key derivation.
-    pub(super) mode_bits: FileModeBits,
+    pub mode_bits: FileModeBits,
     /// Executable tag (`0` = no, `1` = yes, `2` = unknown/unsupported).
-    pub(super) executable_tag: ExecutableFlagTag,
+    pub executable_tag: ExecutableFlagTag,
     /// Content digest of resident bytes or deterministic stamp digest for deferred disk files.
-    pub(super) content: ContentDigest,
+    pub content: ContentDigest,
 }
 
 /// Compiled include and exclude globs for one rule.
-pub(super) struct RuleGlobs<G> {
+pub(crate) struct RuleGlobs<G> {
     /// Rule-level include globs.
-    pub(super) include: G,
+    pub include: G,
     /// Rule-level exclude globs.
-    pub(super) exclude: G,
+    pub exclude: G,
 }
 
 /// Compiled request-level and per-rule globs for one admitted slot.
@@ -511,90 +528,90 @@ pub(super) struct CompiledSlotGlobs<G> {
 }
 
 /// Admitted runnable slot ready for cache lookup, rule loading, and scanning.
-pub(super) struct AdmittedSlot<G> {
+pub(crate) struct AdmittedSlot<G> {
     /// Listed slot metadata.
-    pub(super) listed: ListedSlot,
+    pub listed: ListedSlot,
     /// Resolved target language mode.
-    pub(super) source_language: ResolvedSourceLanguage,
+    pub source_language: ResolvedSourceLanguage,
     /// Validated host declarations.
-    pub(super) hosted: Vec<HostedRelation>,
+    pub hosted: Vec<HostedRelation>,
     /// Pure rule specs in deterministic `RuleId` order.
-    pub(super) specs: Vec<AdmittedRuleSpec>,
+    pub specs: Vec<AdmittedRuleSpec>,
     /// Pre-derived rule seeds shared between scope keying and admission keying.
-    pub(super) rule_seeds: Vec<ScopeRuleSeed>,
+    pub rule_seeds: Vec<ScopeRuleSeed>,
     /// Resolved observation bindings per rule.
-    pub(super) observations: Vec<Vec<ContextObservation>>,
+    pub observations: Vec<Vec<ContextObservation>>,
     /// Compiled request-level include glob filter.
-    pub(super) request_globs: G,
+    pub request_globs: G,
     /// Compiled per-rule include and exclude filters.
-    pub(super) rule_globs: Vec<RuleGlobs<G>>,
+    pub rule_globs: Vec<RuleGlobs<G>>,
     /// Retained effective file versions in canonical path order.
-    pub(super) files: Vec<HeldFile>,
+    pub files: Vec<HeldFile>,
     /// Derived scope key for `CacheOutboundPort`.
-    pub(super) scope_key: KeptKey,
+    pub scope_key: KeptKey,
 }
 
 /// Loaded rule group paired with its resident `Programs` and shared `ScreenRequirements`.
-pub(super) struct LoadedGroupState {
+pub(crate) struct LoadedGroupState {
     /// Loaded programs.
-    pub(super) programs: Programs,
+    pub programs: Programs,
     /// Shared screen requirements cache passed to `ScanLoad`.
-    pub(super) requirements: Arc<ScreenRequirements>,
+    pub requirements: Arc<ScreenRequirements>,
 }
 
 /// Completed report plus cache-publication metadata for one executed slot.
-pub(super) struct ExecutedSlotReport {
-    /// Decoded query report prior to merging walk-time unread records.
-    pub(super) report: QueryReport,
+pub(crate) struct ExecutedSlotReport {
+    /// Decoded pipeline report prior to merging walk-time unread records.
+    pub report: PipelineReport,
     /// Disk entry observations made during execution for hit-time re-validation.
-    pub(super) observed_entries: Vec<EntryObservation>,
+    pub observed_entries: Vec<EntryObservation>,
     /// Whether this report is sound to publish into the cross-run cache.
-    pub(super) eligibility: PublishEligibility,
+    pub eligibility: PublishEligibility,
 }
 
 /// Accumulated batch counters merged into [`crate::outbound::session_report::types::RoundTally`].
 #[derive(Default)]
-pub(super) struct BatchCounters {
+pub(crate) struct BatchCounters {
     /// Distinct programs count.
-    pub(super) programs: Count,
+    pub programs: Count,
     /// Distinct bindings count.
-    pub(super) bindings: Count,
+    pub bindings: Count,
     /// Distinct sources count.
-    pub(super) sources: Count,
+    pub sources: Count,
     /// Physical reads count.
-    pub(super) reads: Count,
+    pub reads: Count,
     /// Lent files count.
-    pub(super) files: Count,
+    pub files: Count,
     /// Skipped rule evaluations.
-    pub(super) skipped: Count,
+    pub skipped: Count,
     /// Evaluated rules.
-    pub(super) evaluated: Count,
+    pub evaluated: Count,
     /// Productive rules.
-    pub(super) productive: Count,
+    pub productive: Count,
     /// Refused files.
-    pub(super) refused_files: Count,
+    pub refused_files: Count,
     /// Certified pairs.
-    pub(super) certified: Count,
+    pub certified: Count,
     /// Empty evaluations.
-    pub(super) empty: Count,
+    pub empty: Count,
     /// Literal positions.
-    pub(super) literal_positions: Count,
+    pub literal_positions: Count,
     /// Distinct pairs.
-    pub(super) distinct_pairs: Count,
+    pub distinct_pairs: Count,
     /// Visit projects.
-    pub(super) visit_projects: Count,
+    pub visit_projects: Count,
     /// Step runs.
-    pub(super) step_runs: Count,
+    pub step_runs: Count,
     /// Nodes made.
-    pub(super) nodes_made: Count,
+    pub nodes_made: Count,
     /// First-time requirement program derivations counted during `ScanWorkers::share`.
-    pub(super) requirement_programs: Count,
+    pub requirement_programs: Count,
     /// Prepared requirement bindings counted during `ScanWorkers::share`.
-    pub(super) requirement_bindings: Count,
+    pub requirement_bindings: Count,
     /// Certified exact witness roots proved during `ScanWorkers::share`.
-    pub(super) bound_proofs: Count,
+    pub bound_proofs: Count,
     /// Cache read/publish failure reasons surfaced into `RoundTally::reasons`.
-    pub(super) cache_reasons: BTreeMap<SessionFailureReason, Count>,
+    pub cache_reasons: BTreeMap<SessionFailureReason, Count>,
 }
 
 /// One pending slot awaiting `LoadOutboundPort::load` paired with its session cache key.
@@ -619,23 +636,13 @@ pub(super) struct ExtractedInventory {
 /// Aggregated outcomes and worker handovers produced by parallel scan shards.
 pub(super) struct ScanShardOutputs<S: WorkerTablesServicePort> {
     /// All per-file outcomes sorted by file index.
-    pub(super) file_outcomes: Vec<FileOutcomes<S>>,
+    pub(super) file_outcomes: Vec<FileOutcomes<S::Answers>>,
     /// Sealed worker handovers for cross-file evaluation.
     pub(super) handovers: Vec<Handover<S>>,
     /// Worker-time read failures observed when reading deferred disk files.
     pub(super) read_failures: BTreeMap<FileIndex, HeldReadFailure>,
     /// Per-file content digests computed in parallel by workers for cross-file read verification.
     pub(super) file_digests: BTreeMap<FileIndex, ContentDigest>,
-}
-
-/// Per-file and cross-file execution outputs decoded into a slot [`QueryReport`].
-pub(super) struct ExecutedSlotOutputs<'a, S: WorkerTablesServicePort> {
-    /// Ordered per-file outcomes from parallel scan shards.
-    pub(super) file_outcomes: &'a [FileOutcomes<S>],
-    /// Closed cross-file rule answers produced by the cross-file phase.
-    pub(super) closed_answers: &'a [CrossFileAnswer<S>],
-    /// Worker-time read failures observed when reading deferred disk files.
-    pub(super) worker_failures: &'a BTreeMap<FileIndex, HeldReadFailure>,
 }
 
 /// The earliest failed scan in canonical file order, independent of worker scheduling.
@@ -651,7 +658,7 @@ pub(super) struct ShardWorkerResult<S: WorkerTablesServicePort> {
     /// Earliest failed scan in this worker batch. A failure invalidates the slot.
     pub(super) scan_failure: Option<WorkerScanFailure>,
     /// Per-file outcomes collected by this worker.
-    pub(super) file_outcomes: Vec<FileOutcomes<S>>,
+    pub(super) file_outcomes: Vec<FileOutcomes<S::Answers>>,
     /// Sealed worker handover.
     pub(super) handover: Handover<S>,
     /// Accumulated scan counters for this worker.
@@ -666,7 +673,83 @@ pub(super) struct ShardWorkerResult<S: WorkerTablesServicePort> {
     pub(super) file_digests: Vec<WorkerFileDigest>,
 }
 
-/// Synchronized concurrency state for [`GiantFileGate`].
+/// Domain services and captured relation metadata shared by one query pipeline session.
+pub(crate) struct PipelineDomain<Ad, Ac, Ki, Bd, Rt, Ep, Cat> {
+    /// Request admission and compatible-group partitioning.
+    pub(crate) admit: Ad,
+    /// Answer payload framing and scope/file key derivation.
+    pub(crate) answer_codec: Ac,
+    /// Rule/catalog/host/project key input hashing.
+    pub(crate) key_inputs: Ki,
+    /// Batched per-file and cross-file answer decoding.
+    pub(crate) batch_decode: Bd,
+    /// Overlay merging, shard packing, and request host table building.
+    pub(crate) route: Rt,
+    /// Language preparation, rule packing, slot scheduling, and shard routing.
+    pub(crate) engine_plan: Ep,
+    /// Static relation catalog for project scope and provenance queries.
+    pub(crate) catalog: Cat,
+    /// Pre-captured catalog metadata snapshot for scan vocabulary construction.
+    pub(crate) catalog_snapshot: CatalogSnapshot,
+}
+
+/// Selected storage adapters (corpus and cache) bundled for static-dispatch pipeline wiring.
+pub(crate) struct SelectedStorage<DiskCo, MemCo, DiscCa, MemCa, FileCa> {
+    /// Selected repository file corpus adapter.
+    pub(crate) corpus: SelectedCorpus<DiskCo, MemCo>,
+    /// Selected cross-run cache adapter.
+    pub(crate) cache: SelectedCache<DiscCa, MemCa, FileCa>,
+}
+
+/// Selected runtime adapters (session report, refusal, and scheduler) bundled for static-dispatch wiring.
+pub(crate) struct SelectedRuntime<OffSr, LineSr, NodeSr, Rf, RfFn, SeqSh, RaySh> {
+    /// Selected per-round tally reporter.
+    pub(crate) session_report: SelectedSessionReport<OffSr, LineSr, NodeSr>,
+    /// Selected refused-query attribution port or closure.
+    pub(crate) refusal: SelectedRefusal<Rf, RfFn>,
+    /// Selected worker scheduler.
+    pub(crate) scheduler: SelectedScheduler<SeqSh, RaySh>,
+}
+
+/// Core non-dispatched engine and port collaborators passed to [`super::factory::new`].
+pub(crate) struct CorePipelineParts<Cf, Sc, Lg, Ld, Pg> {
+    /// Per-file scan engine.
+    pub(crate) scan: Sc,
+    /// Cross-file evaluation engine.
+    pub(crate) cross_file: Cf,
+    /// Linked languages port.
+    pub(crate) language: Lg,
+    /// Compatible-group rule loader.
+    pub(crate) load: Ld,
+    /// Path glob matcher.
+    pub(crate) path_globs: Pg,
+}
+
+/// Collaborator ports and engine services owned by one pipeline session.
+pub(crate) struct PipelineParts<Cf, Sc, Lg, Ld, Pg, Co, Ca, Sr, Rf, Sh> {
+    /// Per-file scan engine.
+    pub(crate) scan: Sc,
+    /// Cross-file evaluation engine.
+    pub(crate) cross_file: Cf,
+    /// Linked languages port.
+    pub(crate) language: Lg,
+    /// Compatible-group rule loader.
+    pub(crate) load: Ld,
+    /// Repository file corpus.
+    pub(crate) corpus: Co,
+    /// Path glob matcher.
+    pub(crate) path_globs: Pg,
+    /// Cross-run cache port.
+    pub(crate) cache: Ca,
+    /// Per-round tally reporter.
+    pub(crate) session_report: Sr,
+    /// Refused-query attribution port.
+    pub(crate) refusal: Rf,
+    /// Worker scheduler.
+    pub(crate) scheduler: Sh,
+}
+
+/// Synchronized concurrency state for giant-file admission bounding during parallel scan.
 #[derive(Default)]
 pub(super) struct GiantGateState {
     /// Number of workers currently expanding a giant file.
@@ -675,29 +758,42 @@ pub(super) struct GiantGateState {
     pub(super) deferred: VecDeque<FileIndex>,
 }
 
-/// Bounded per-run admission gate capping concurrent expansion of giant files across workers
-/// without blocking workers while normal files remain.
-pub(super) struct GiantFileGate {
-    /// Maximum concurrent workers allowed to expand giant files at once (always `>= 1`).
-    pub(super) limit: Count,
-    /// Fast lock-free count of queued deferred giant files to avoid mutex traffic on normal files.
-    pub(super) deferred_count: AtomicUsize,
-    /// Guarded active permit count and deferred giant-file queue.
-    pub(super) state: Mutex<GiantGateState>,
-    /// Condition variable signaled when a permit is released or the deferred queue empties.
-    pub(super) ready: Condvar,
+/// Static dispatch over the workflow's selected cache adapters without trait objects.
+#[derive(Debug)]
+pub(crate) enum SelectedCache<D, M, F> {
+    /// Discard-only cache adapter.
+    Discard(D),
+    /// In-memory cache adapter.
+    Memory(M),
+    /// Persistent on-disk file cache adapter.
+    File(F),
 }
 
-/// RAII concurrency permit returned by [`GiantFileGate`] that releases its slot on drop.
-pub(super) struct GiantFilePermit<'g> {
-    /// Owning per-run gate released when this permit leaves scope.
-    pub(super) gate: &'g GiantFileGate,
+/// Static dispatch over the workflow's selected corpus adapters without trait objects.
+#[derive(Debug)]
+pub(crate) enum SelectedCorpus<I, M> {
+    /// On-disk ignore-walked corpus adapter.
+    Disk(I),
+    /// In-memory corpus adapter.
+    Memory(M),
 }
 
-/// Deferred giant file paired with the concurrency permit acquired to scan it.
-pub(super) struct AdmittedGiantFile<'g> {
-    /// Canonical file index popped from the deferred giant-file queue.
-    pub(super) file_index: FileIndex,
-    /// RAII permit held for the duration of scanning `file_index`.
-    pub(super) permit: GiantFilePermit<'g>,
+/// Static dispatch over the workflow's selected session-report adapters without trait objects.
+#[derive(Debug)]
+pub(crate) enum SelectedSessionReport<O, C, N> {
+    /// Silent no-op session reporter.
+    Off(O),
+    /// Cumulative check-session-line reporter.
+    CheckSessionLine(C),
+    /// Tracing node-counters event reporter.
+    NodeCountersEvent(N),
+}
+
+/// Static dispatch between the default refusal port adapter and a caller-supplied refusal hook.
+#[derive(Debug)]
+pub(crate) enum SelectedRefusal<U, F> {
+    /// Default unspanned refusal port adapter.
+    Port(U),
+    /// Caller-supplied refusal attribution closure.
+    Custom(F),
 }

@@ -20,10 +20,10 @@ use std::collections::BTreeSet;
 
 /// Owned parser configuration identity string retained on [`PreparedLanguage`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct OwnedLanguageConfig(pub Box<str>);
+pub(crate) struct OwnedLanguageConfig(pub Box<str>);
 
 /// Prepared language metadata derived once from linked connections for a batch.
-pub struct PreparedLanguage {
+pub(crate) struct PreparedLanguage {
     /// Provider name.
     pub name: LanguageName,
     /// Provider build identifier.
@@ -49,7 +49,7 @@ impl Debug for PreparedLanguage {
 
 /// Owned rule-pack columns grouped by shared module catalog before borrowing into `LoadGroups`.
 #[derive(Debug)]
-pub struct OwnedRulePack {
+pub(crate) struct OwnedRulePack {
     /// Shared module catalog for all rules in this pack.
     pub modules: QueryModuleCatalog,
     /// Ordered rule identifiers.
@@ -66,7 +66,7 @@ pub struct OwnedRulePack {
 
 /// Owned rule packs paired with their validated host declarations for one load group.
 #[derive(Debug)]
-pub struct OwnedRuleGroup<'a> {
+pub(crate) struct OwnedRuleGroup<'a> {
     /// Distinct module-catalog packs inside this group.
     pub packs: Vec<OwnedRulePack>,
     /// Validated host relation declarations shared by the group.
@@ -75,13 +75,13 @@ pub struct OwnedRuleGroup<'a> {
 
 /// Selected file indices for one rule after evaluating request and rule globs.
 #[derive(Debug)]
-pub struct SelectedRuleFiles {
+pub(crate) struct SelectedRuleFiles {
     /// File indices visible to the rule.
     pub files: BTreeSet<FileIndex>,
 }
 
 /// Interned per-file enabled-rule selections paired with packed worker shards.
-pub struct RoutedShards {
+pub(crate) struct RoutedShards {
     /// Deduplicated unique enabled-rule lists indexed by [`SelectionNumber`].
     pub selections: Vec<Vec<EnabledRule>>,
     /// Interned [`SelectionNumber`] for each file ordinal in canonical path order.
@@ -100,7 +100,7 @@ impl Debug for RoutedShards {
 /// Routing policy parameters for
 /// [`super::interface::EnginePlanServicePort::build_routed_shards_with_keeping`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RoutingPolicy<'a> {
+pub(crate) struct RoutingPolicy<'a> {
     /// Target shard count budget.
     pub shard_budget: ShardBudget,
     /// Per-rule row keeping policy.
@@ -110,15 +110,13 @@ pub struct RoutingPolicy<'a> {
 }
 
 /// Prepared per-slot engine bindings and cross-file schedule.
-pub struct SlotExecutionPlan {
+pub(crate) struct SlotExecutionPlan {
     /// Scan bindings in ordinal order.
     pub scan_bindings: Vec<ScanBinding>,
     /// All binding places in ordinal order.
     pub all_places: Vec<BindingPlace>,
     /// Rules requiring cross-file evaluation.
     pub closed_rules: Vec<ClosedRule>,
-    /// Rule ordinals in slot order.
-    pub rule_ordinals: Vec<RuleOrdinal>,
 }
 
 impl Debug for SlotExecutionPlan {
@@ -131,11 +129,11 @@ impl Debug for SlotExecutionPlan {
 /// Per-file byte length fed into
 /// [`super::interface::EnginePlanServicePort::build_routed_shards_with_keeping`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RouteFileLength(pub ByteLength);
+pub(crate) struct RouteFileLength(pub ByteLength);
 
 /// Whether cross-file project notes require opening readers for present languages with zero enabled rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NotesRequirement {
+pub(crate) enum NotesRequirement {
     /// No cross-file rules require project notes; omit languages with zero enabled rules.
     Unwanted,
     /// Cross-file rules require project notes; retain present languages even with zero enabled rules.
@@ -145,7 +143,7 @@ pub enum NotesRequirement {
 /// Owned per-language scan target carrying only the sorted, deduplicated [`BindingPlace`]s
 /// actually enabled on at least one file of `language`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OwnedScanTarget {
+pub(crate) struct OwnedScanTarget {
     /// Target language or unclaimed marker.
     pub language: FileLanguage,
     /// Sorted, deduplicated bindings enabled on at least one file of `language`.

@@ -30,9 +30,12 @@ impl<S: Subscriber> Layer<S> for Events {
         let formatter = format::debug_fn(|writer, field, value| {
             writer.write_fmt(format_args!("{}={value:?}\n", field.name()))
         });
-        formatter
-            .format_fields(Writer::new(&mut rendered), event)
-            .expect("write fields into a string");
+        assert!(
+            formatter
+                .format_fields(Writer::new(&mut rendered), event)
+                .is_ok(),
+            "write fields into a string"
+        );
         let mut fields: Vec<_> = rendered.lines().collect();
         fields.sort_unstable();
         let metadata = event.metadata();

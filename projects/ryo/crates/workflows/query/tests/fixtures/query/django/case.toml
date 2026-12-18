@@ -30,8 +30,8 @@ workload = "Replay django edit-invalidation query execution across all 25 query 
 "query.build_routed_shards_with_keeping" = "src/domain/route/concepts/engine_plan/service.rs"
 "query.merge_overlays" = "src/domain/route/service.rs"
 "query.partition_compatible_groups" = "src/domain/admit/service.rs"
-"query.rows.report" = "src/inbound/use_cases/rows/service.rs"
-"query.rows.request" = "src/inbound/use_cases/rows/service.rs"
+"query.rows.report" = "src/inbound/use_cases/query/use_case.rs"
+"query.rows.request" = "src/inbound/use_cases/query/use_case.rs"
 "query.memory.unbounded" = "src/outbound/memory/adapters/sysinfo/adapter.rs"
 "query.memory.bytes" = "src/outbound/memory/adapters/sysinfo/adapter.rs"
 "query.memory" = "src/outbound/memory/adapters/sysinfo/adapter.rs"
@@ -39,7 +39,7 @@ workload = "Replay django edit-invalidation query execution across all 25 query 
 "query.corpus.ignore" = "src/outbound/corpus/adapters/ignore/adapter.rs"
 "query.corpus.memory" = "src/outbound/corpus/adapters/memory/adapter.rs"
 "query.query" = "src/inbound/use_cases/query/use_case.rs"
-"query.rows" = "src/inbound/use_cases/rows/use_case.rs"
+"query.rows" = "src/inbound/use_cases/query/use_case.rs"
 "query.pipeline" = "src/application/pipeline/service.rs"
 "query.spread" = "src/application/spread/service.rs"
 "query.cache.discard" = "src/outbound/cache/adapters/discard/adapter.rs"
@@ -75,10 +75,6 @@ workload = "Replay django edit-invalidation query execution across all 25 query 
 "query.budget.exceeds" = 1
 "query.pipeline" = 1
 "query.spread" = 1
-"query.admit" = 1
-"query.answer_codec" = 1
-"query.decode" = 1
-"query.route" = 1
 "query.load" = 1
 "query.memory" = 1
 "query.path_globs" = 1
@@ -116,7 +112,9 @@ sha256 = "439f78b19c29d68fd998ca5554a91d4a1cc78ace5deff6332e5e2f7d6c4832a3"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "ed48806674e1debe1f5e00cbd0b8687eb49aa2873056097f1c839ba78ebaf7c2"
+sha256 = "c9433b69428b2f768d4a55b079f3a16f1bc3c50cfa70a7bbf7e2eca42454b1c1"
+
+
 
 [[points]]
 operation = "query.budget"
@@ -126,11 +124,24 @@ counts = {}
 outcomes = { exceeds = 1, fits = 1 }
 
 [[points]]
-operation = "query.cache.discard"
-point = "cache.keep"
+operation = "query.budget.exceeds"
+point = "query.budget.check"
 calls = 1
 counts = {}
-outcomes = { unchanged = 1 }
+outcomes = { exceeds = 1 }
+
+[[points]]
+operation = "query.budget.fits"
+point = "query.budget.check"
+calls = 1
+counts = {}
+outcomes = { fits = 1 }
+
+[[points]]
+operation = "query.build_routed_shards_with_keeping"
+point = "query.build_routed_shards_with_keeping"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "query.cache.discard"
@@ -143,121 +154,22 @@ outcomes = { empty = 1 }
 operation = "query.cache.file"
 point = "cache.keep"
 calls = 1
-counts = { scopes = 3 }
+counts = { scopes = 1 }
 outcomes = { written = 1 }
-
-[[points]]
-operation = "query.cache.file"
-point = "cache.keep.encode"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.cache.file"
-point = "cache.keep.io"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.cache.file"
-point = "cache.read"
-calls = 1
-counts = { scopes = 3 }
-outcomes = { loaded = 1 }
-
-[[points]]
-operation = "query.cache.file"
-point = "cache.read.decode"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.cache.file"
-point = "cache.read.io"
-calls = 1
-counts = {}
 
 [[points]]
 operation = "query.cache.memory"
 point = "cache.keep"
 calls = 1
-counts = { scopes = 3 }
+counts = { scopes = 1 }
 outcomes = { written = 1 }
 
 [[points]]
-operation = "query.cache.memory"
-point = "cache.read"
-calls = 1
-counts = { scopes = 3 }
-outcomes = { loaded = 1 }
-
-[[points]]
-operation = "query.corpus.ignore"
-point = "corpus.executable"
-calls = 3
-counts = {}
-outcomes = { ok = 3 }
-
-[[points]]
 operation = "query.corpus.ignore"
 point = "corpus.inventory"
 calls = 1
 counts = { entries_out = 3 }
 outcomes = { ok = 1 }
-
-[[points]]
-operation = "query.corpus.ignore"
-point = "corpus.inventory.walk"
-calls = 1
-counts = { entries_out = 3 }
-
-[[points]]
-operation = "query.corpus.ignore"
-point = "corpus.missing_contribution"
-calls = 1
-counts = {}
-outcomes = { open_error = 1 }
-
-[[points]]
-operation = "query.corpus.ignore"
-point = "corpus.observe_entry"
-calls = 3
-counts = {}
-outcomes = { file = 3 }
-
-[[points]]
-operation = "query.corpus.ignore"
-point = "corpus.observed"
-calls = 1
-counts = { entries_out = 3 }
-
-[[points]]
-operation = "query.corpus.ignore"
-point = "corpus.read"
-calls = 3
-counts = {}
-outcomes = { read = 3 }
-
-[[points]]
-operation = "query.corpus.ignore"
-point = "corpus.root"
-calls = 1
-counts = {}
-outcomes = { usable = 1 }
-
-[[points]]
-operation = "query.corpus.ignore"
-point = "corpus.stat"
-calls = 3
-counts = {}
-outcomes = { found = 3 }
-
-[[points]]
-operation = "query.corpus.memory"
-point = "corpus.executable"
-calls = 3
-counts = {}
-outcomes = { ok = 3 }
 
 [[points]]
 operation = "query.corpus.memory"
@@ -267,49 +179,8 @@ counts = { entries_out = 3 }
 outcomes = { ok = 1 }
 
 [[points]]
-operation = "query.corpus.memory"
-point = "corpus.missing_contribution"
-calls = 1
-counts = {}
-outcomes = { open_error = 1 }
-
-[[points]]
-operation = "query.corpus.memory"
-point = "corpus.observe_entry"
-calls = 3
-counts = {}
-outcomes = { file = 3 }
-
-[[points]]
-operation = "query.corpus.memory"
-point = "corpus.observed"
-calls = 1
-counts = { entries_out = 0 }
-
-[[points]]
-operation = "query.corpus.memory"
-point = "corpus.read"
-calls = 3
-counts = {}
-outcomes = { read = 3 }
-
-[[points]]
-operation = "query.corpus.memory"
-point = "corpus.root"
-calls = 1
-counts = {}
-outcomes = { usable = 1 }
-
-[[points]]
-operation = "query.corpus.memory"
-point = "corpus.stat"
-calls = 3
-counts = {}
-outcomes = { found = 3 }
-
-[[points]]
-operation = "query.load"
-point = "load.group"
+operation = "query.decode_slot_answers"
+point = "query.decode_slot_answers"
 calls = 1
 counts = {}
 
@@ -328,109 +199,33 @@ counts = {}
 outcomes = { ok = 1 }
 
 [[points]]
-operation = "query.memory"
-point = "memory.resident_bytes"
+operation = "query.memory.bytes"
+point = "memory.budget"
 calls = 1
 counts = {}
 outcomes = { ok = 1 }
+
+[[points]]
+operation = "query.memory.unbounded"
+point = "memory.budget"
+calls = 1
+counts = {}
+outcomes = { ok = 1 }
+
+[[points]]
+operation = "query.merge_overlays"
+point = "query.merge_overlays"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.partition_compatible_groups"
+point = "query.partition_compatible_groups"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "query.path_globs"
-point = "path_globs.compile"
-calls = 2
-counts = { globs_in = 1 }
-outcomes = { ok = 2 }
-
-[[points]]
-operation = "query.path_globs"
-point = "path_globs.parse"
-calls = 1
-counts = {}
-outcomes = { ok = 1 }
-
-[[points]]
-operation = "query.path_globs"
-point = "path_globs.select"
-calls = 1
-counts = { paths_in = 3, selected_out = 3 }
-outcomes = { ok = 1 }
-
-[[points]]
-operation = "query.pipeline"
-point = "cross_file.project_population"
-calls = 1
-counts = { rows_out = 0 }
-
-[[points]]
-operation = "query.pipeline"
-point = "cache.keep"
-calls = 1
-counts = { scopes = 1 }
-outcomes = { written = 1 }
-
-[[points]]
-operation = "query.pipeline"
-point = "cache.read"
-calls = 1
-counts = { scopes = 0 }
-outcomes = { empty = 1 }
-
-[[points]]
-operation = "query.pipeline"
-point = "corpus.inventory"
-calls = 1
-counts = { entries_out = 3 }
-outcomes = { ok = 1 }
-
-[[points]]
-operation = "query.pipeline"
-point = "corpus.inventory.walk"
-calls = 1
-counts = { entries_out = 3 }
-
-[[points]]
-operation = "query.pipeline"
-point = "corpus.observe_entry"
-calls = 3
-counts = {}
-outcomes = { file = 3 }
-
-[[points]]
-operation = "query.pipeline"
-point = "corpus.read"
-calls = 3
-counts = {}
-outcomes = { read = 3 }
-
-[[points]]
-operation = "query.pipeline"
-point = "corpus.root"
-calls = 1
-counts = {}
-outcomes = { usable = 1 }
-
-[[points]]
-operation = "query.pipeline"
-point = "load.group"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.pipeline"
-point = "load.groups"
-calls = 1
-counts = { groups = 1 }
-outcomes = { loaded = 1 }
-
-[[points]]
-operation = "query.pipeline"
-point = "path_globs.compile"
-calls = 3
-counts = { globs_in = 1 }
-outcomes = { ok = 3 }
-
-[[points]]
-operation = "query.pipeline"
 point = "path_globs.select"
 calls = 1
 counts = { paths_in = 3, selected_out = 3 }
@@ -444,92 +239,16 @@ counts = { rows_in = 1, rows_out = 1 }
 outcomes = { epoch_complete = 1 }
 
 [[points]]
-operation = "query.pipeline"
-point = "query.query.admit"
-calls = 1
-counts = { rows_in = 1 }
-
-[[points]]
-operation = "query.pipeline"
-point = "query.query.decode"
-calls = 1
-counts = { rows_out = 3 }
-
-[[points]]
-operation = "query.pipeline"
-point = "query.query.globs"
+operation = "query.project_digest"
+point = "query.project_digest"
 calls = 1
 counts = {}
 
 [[points]]
-operation = "query.pipeline"
-point = "query.query.job"
-calls = 3
-counts = { rows_in = 3 }
-
-[[points]]
-operation = "query.pipeline"
-point = "query.query.keep"
-calls = 1
-counts = { rows_out = 1 }
-
-[[points]]
-operation = "query.pipeline"
-point = "query.query.kept"
-calls = 1
-counts = { rows_out = 0 }
-outcomes = { missing = 1 }
-
-[[points]]
-operation = "query.pipeline"
-point = "query.query.load"
-calls = 1
-counts = { rows_out = 1 }
-
-[[points]]
-operation = "query.pipeline"
-point = "query.query.read"
-calls = 3
-counts = {}
-
-[[points]]
-operation = "query.pipeline"
-point = "query.query.route"
-calls = 1
-counts = { rows_in = 3, rows_out = 3 }
-
-[[points]]
-operation = "query.pipeline"
-point = "scheduler.job"
+operation = "query.project_rows"
+point = "query.project_rows"
 calls = 1
 counts = {}
-
-[[points]]
-operation = "query.pipeline"
-point = "scheduler.on_owner"
-calls = 1
-counts = {}
-outcomes = { ran = 1 }
-
-[[points]]
-operation = "query.pipeline"
-point = "scheduler.spread"
-calls = 1
-counts = { jobs_in = 1, workers_out = 1 }
-outcomes = { ran = 1 }
-
-[[points]]
-operation = "query.pipeline"
-point = "session_report.round"
-calls = 1
-counts = {}
-outcomes = { dropped = 1 }
-
-[[points]]
-operation = "query.query"
-point = "cross_file.project_population"
-calls = 2
-counts = { rows_out = 0 }
 
 [[points]]
 operation = "query.query"
@@ -605,6 +324,85 @@ outcomes = { usable = 2 }
 
 [[points]]
 operation = "query.query"
+point = "cross_file.project_population"
+calls = 2
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "query.query"
+point = "cross_file.receive"
+calls = 2
+counts = { rows_in = 0 }
+
+[[points]]
+operation = "query.query"
+point = "execute.close"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "execute.open"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "execute.open.host_tables"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "execute.open.seeded"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "execute.open.tree"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "execute.scan"
+calls = 6
+counts = { rows_in = 6, rows_out = 6 }
+
+[[points]]
+operation = "query.query"
+point = "execute.scan.bind"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "execute.scan.demand"
+calls = 6
+counts = {}
+outcomes = { computed = 2, reused = 4 }
+
+[[points]]
+operation = "query.query"
+point = "execute.share"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "execute.share.catalog"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "execute.share.upfront"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
 point = "load.group"
 calls = 2
 counts = {}
@@ -618,10 +416,23 @@ outcomes = { loaded = 2 }
 
 [[points]]
 operation = "query.query"
+point = "operators.stop.policy"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "query.query"
 point = "path_globs.compile"
 calls = 6
 counts = { globs_in = 2 }
 outcomes = { ok = 6 }
+
+[[points]]
+operation = "query.query"
+point = "path_globs.parse"
+calls = 2
+counts = {}
+outcomes = { ok = 2 }
 
 [[points]]
 operation = "query.query"
@@ -632,10 +443,53 @@ outcomes = { ok = 2 }
 
 [[points]]
 operation = "query.query"
+point = "programs.bind"
+calls = 2
+counts = { rows_in = 2, rows_out = 2 }
+
+[[points]]
+operation = "query.query"
+point = "programs.bind.rule"
+calls = 2
+counts = {}
+outcomes = { accepted = 2 }
+
+[[points]]
+operation = "query.query"
+point = "query.build_routed_shards_with_keeping"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
 point = "query.call"
 calls = 2
 counts = {}
 outcomes = { completed = 2 }
+
+[[points]]
+operation = "query.query"
+point = "query.decode_slot_answers"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "query.merge_overlays"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "query.partition_compatible_groups"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "query.project_digest"
+calls = 2
+counts = {}
 
 [[points]]
 operation = "query.query"
@@ -701,6 +555,24 @@ counts = { rows_in = 6, rows_out = 6 }
 
 [[points]]
 operation = "query.query"
+point = "query.scope_key"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "ryo_programs::bind::concepts::classification::service::classify_bindings"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "ryo_programs::bind::concepts::merge::service::publish_entries"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
 point = "scheduler.job"
 calls = 2
 counts = {}
@@ -721,10 +593,70 @@ outcomes = { ran = 2 }
 
 [[points]]
 operation = "query.query"
+point = "screen.prepare.arrange"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "screen.prepare.bind_atoms"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "screen.prepare.bind_clauses"
+calls = 2
+counts = { rows_in = 2 }
+
+[[points]]
+operation = "query.query"
+point = "screen.prepare.compact"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "screen.prepare.live"
+calls = 2
+counts = { rows_in = 2 }
+
+[[points]]
+operation = "query.query"
+point = "screen.prepare.proof"
+calls = 2
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "query.query"
+point = "screen.prepare.roots"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.query"
+point = "screen.prepare.rows_and_skips"
+calls = 2
+counts = { rows_out = 2 }
+
+[[points]]
+operation = "query.query"
+point = "screen.prepare_screens"
+calls = 2
+counts = { rows_in = 2, rows_out = 2 }
+
+[[points]]
+operation = "query.query"
 point = "session_report.round"
 calls = 2
 counts = {}
 outcomes = { recorded = 2 }
+
+[[points]]
+operation = "query.query"
+point = "symbols.intern"
+calls = 106
+counts = {}
 
 [[points]]
 operation = "query.query_headings"
@@ -739,38 +671,6 @@ point = "refusal.explain"
 calls = 1
 counts = {}
 outcomes = { unspanned = 1 }
-
-[[points]]
-operation = "query.rows"
-point = "cross_file.project_population"
-calls = 1
-counts = { rows_out = 0 }
-
-[[points]]
-operation = "query.rows"
-point = "query.rows.request"
-calls = 1
-counts = {}
-outcomes = { Succeeded = 1 }
-
-[[points]]
-operation = "query.rows.request"
-point = "query.rows.request"
-calls = 1
-counts = {}
-outcomes = { Succeeded = 1 }
-
-[[points]]
-operation = "query.rows"
-point = "query.rows.report"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.rows.report"
-point = "query.rows.report"
-calls = 1
-counts = {}
 
 [[points]]
 operation = "query.rows"
@@ -840,6 +740,85 @@ outcomes = { usable = 1 }
 
 [[points]]
 operation = "query.rows"
+point = "cross_file.project_population"
+calls = 1
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "query.rows"
+point = "cross_file.receive"
+calls = 1
+counts = { rows_in = 0 }
+
+[[points]]
+operation = "query.rows"
+point = "execute.close"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "execute.open"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "execute.open.host_tables"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "execute.open.seeded"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "execute.open.tree"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "execute.scan"
+calls = 3
+counts = { rows_in = 3, rows_out = 3 }
+
+[[points]]
+operation = "query.rows"
+point = "execute.scan.bind"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "execute.scan.demand"
+calls = 3
+counts = {}
+outcomes = { computed = 1, reused = 2 }
+
+[[points]]
+operation = "query.rows"
+point = "execute.share"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "execute.share.catalog"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "execute.share.upfront"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
 point = "load.group"
 calls = 1
 counts = {}
@@ -867,6 +846,12 @@ outcomes = { ok = 2 }
 
 [[points]]
 operation = "query.rows"
+point = "operators.stop.policy"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "query.rows"
 point = "path_globs.compile"
 calls = 3
 counts = { globs_in = 0 }
@@ -878,6 +863,55 @@ point = "path_globs.select"
 calls = 1
 counts = { paths_in = 3, selected_out = 3 }
 outcomes = { ok = 1 }
+
+[[points]]
+operation = "query.rows"
+point = "programs.bind"
+calls = 1
+counts = { rows_in = 1, rows_out = 1 }
+
+[[points]]
+operation = "query.rows"
+point = "programs.bind.rule"
+calls = 1
+counts = {}
+outcomes = { accepted = 1 }
+
+[[points]]
+operation = "query.rows"
+point = "query.build_routed_shards_with_keeping"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "query.decode_slot_answers"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "query.merge_overlays"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "query.partition_compatible_groups"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "query.project_digest"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "query.project_rows"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "query.rows"
@@ -956,10 +990,41 @@ counts = {}
 
 [[points]]
 operation = "query.rows"
+point = "query.rows.report"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "query.rows.request"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "query.rows"
+point = "query.scope_key"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
 point = "query_headings.resolve"
 calls = 1
 counts = { headings = 0 }
 outcomes = { resolved = 1 }
+
+[[points]]
+operation = "query.rows"
+point = "ryo_programs::bind::concepts::classification::service::classify_bindings"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "ryo_programs::bind::concepts::merge::service::publish_entries"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "query.rows"
@@ -983,56 +1048,103 @@ outcomes = { ran = 1 }
 
 [[points]]
 operation = "query.rows"
+point = "screen.prepare.arrange"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "screen.prepare.bind_atoms"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "screen.prepare.bind_clauses"
+calls = 1
+counts = { rows_in = 1 }
+
+[[points]]
+operation = "query.rows"
+point = "screen.prepare.compact"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "screen.prepare.live"
+calls = 1
+counts = { rows_in = 1 }
+
+[[points]]
+operation = "query.rows"
+point = "screen.prepare.proof"
+calls = 1
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "query.rows"
+point = "screen.prepare.roots"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "query.rows"
+point = "screen.prepare.rows_and_skips"
+calls = 1
+counts = { rows_out = 1 }
+
+[[points]]
+operation = "query.rows"
+point = "screen.prepare_screens"
+calls = 1
+counts = { rows_in = 1, rows_out = 1 }
+
+[[points]]
+operation = "query.rows"
 point = "session_report.round"
 calls = 1
 counts = {}
 outcomes = { recorded = 1 }
 
 [[points]]
-operation = "query.scheduler.rayon_over"
-point = "scheduler.job"
-calls = 3
+operation = "query.rows"
+point = "symbols.intern"
+calls = 53
 counts = {}
 
 [[points]]
-operation = "query.scheduler.rayon_over"
-point = "scheduler.off_owner_job"
-calls = 3
-counts = {}
-
-[[points]]
-operation = "query.scheduler.rayon_over"
-point = "scheduler.on_owner"
+operation = "query.rows.report"
+point = "query.rows.report"
 calls = 1
 counts = {}
-outcomes = { ran = 1 }
+
+[[points]]
+operation = "query.rows.request"
+point = "query.rows.request"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "query.scheduler.rayon_over"
 point = "scheduler.spread"
 calls = 1
-counts = { jobs_in = 3, workers_out = 2 }
-outcomes = { ran = 1 }
-
-[[points]]
-operation = "query.scheduler.sequential"
-point = "scheduler.job"
-calls = 3
-counts = {}
-
-[[points]]
-operation = "query.scheduler.sequential"
-point = "scheduler.on_owner"
-calls = 1
-counts = {}
+counts = { jobs_in = 2, workers_out = 2 }
 outcomes = { ran = 1 }
 
 [[points]]
 operation = "query.scheduler.sequential"
 point = "scheduler.spread"
 calls = 1
-counts = { jobs_in = 3, workers_out = 1 }
+counts = { jobs_in = 1, workers_out = 1 }
 outcomes = { ran = 1 }
+
+[[points]]
+operation = "query.scope_key"
+point = "query.scope_key"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "query.session_report.check_session_line"
@@ -1062,209 +1174,6 @@ calls = 1
 counts = { shards_in = 2 }
 outcomes = { completed = 1 }
 
-[[points]]
-operation = "query.spread"
-point = "scheduler.job"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "query.spread"
-point = "scheduler.off_owner_job"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "query.spread"
-point = "scheduler.spread"
-calls = 1
-counts = { jobs_in = 2, workers_out = 2 }
-outcomes = { ran = 1 }
-
-[[points]]
-operation = "query.budget.fits"
-point = "query.budget.check"
-calls = 1
-counts = {}
-outcomes = { fits = 1 }
-
-[[points]]
-operation = "query.budget.exceeds"
-point = "query.budget.check"
-calls = 1
-counts = {}
-outcomes = { exceeds = 1 }
-
-[[points]]
-operation = "query.memory.bytes"
-point = "memory.budget"
-calls = 1
-counts = {}
-outcomes = { ok = 1 }
-
-[[points]]
-operation = "query.memory.unbounded"
-point = "memory.budget"
-calls = 1
-counts = {}
-outcomes = { ok = 1 }
-
-[[points]]
-operation = "query.pipeline"
-point = "query.partition_compatible_groups"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.query"
-point = "query.partition_compatible_groups"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "query.rows"
-point = "query.partition_compatible_groups"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.partition_compatible_groups"
-point = "query.partition_compatible_groups"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.pipeline"
-point = "query.merge_overlays"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.query"
-point = "query.merge_overlays"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "query.rows"
-point = "query.merge_overlays"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.merge_overlays"
-point = "query.merge_overlays"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.pipeline"
-point = "query.build_routed_shards_with_keeping"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.query"
-point = "query.build_routed_shards_with_keeping"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "query.rows"
-point = "query.build_routed_shards_with_keeping"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.build_routed_shards_with_keeping"
-point = "query.build_routed_shards_with_keeping"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.pipeline"
-point = "query.decode_slot_answers"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.query"
-point = "query.decode_slot_answers"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "query.rows"
-point = "query.decode_slot_answers"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.decode_slot_answers"
-point = "query.decode_slot_answers"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.rows"
-point = "query.project_rows"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.project_rows"
-point = "query.project_rows"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.query"
-point = "query.project_digest"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "query.rows"
-point = "query.project_digest"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.pipeline"
-point = "query.project_digest"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.project_digest"
-point = "query.project_digest"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.query"
-point = "query.scope_key"
-calls = 2
-counts = {}
-
-[[points]]
-operation = "query.rows"
-point = "query.scope_key"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.pipeline"
-point = "query.scope_key"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.scope_key"
-point = "query.scope_key"
-calls = 1
-counts = {}
-
 [expected_outputs]
 "query.scope_key" = ["query.pipeline summary", "query.persisted scope key"]
 "query.project_digest" = ["query.pipeline summary", "query.persisted scope key"]
@@ -1284,10 +1193,6 @@ counts = {}
 "query.budget.exceeds" = ["budget verdict"]
 "query.pipeline" = ["query.pipeline summary"]
 "query.spread" = ["query.spread summary"]
-"query.admit" = ["query.admit summary"]
-"query.answer_codec" = ["query.answer_codec summary"]
-"query.decode" = ["query.decode summary"]
-"query.route" = ["query.route summary"]
 "query.load" = ["query.load summary"]
 "query.memory" = ["query.memory summary"]
 "query.path_globs" = ["query.path_globs summary"]
@@ -1296,8 +1201,8 @@ counts = {}
 "query.cache.discard" = ["query.cache.discard summary"]
 "query.cache.file" = ["query.cache.file summary"]
 "query.cache.memory" = ["query.cache.memory summary"]
-"query.corpus.ignore" = ["walked inventory", "missing contribution", "file 0", "file 1", "file 2", "observed entries"]
-"query.corpus.memory" = ["walked inventory", "missing contribution", "file 0", "file 1", "file 2", "observed entries"]
+"query.corpus.ignore" = ["walked inventory", "file 0", "file 1", "file 2"]
+"query.corpus.memory" = ["walked inventory", "file 0", "file 1", "file 2"]
 "query.scheduler.rayon_over" = ["query.scheduler.rayon_over summary"]
 "query.scheduler.sequential" = ["query.scheduler.sequential summary"]
 "query.session_report.check_session_line" = ["query.session_report.check_session_line summary"]

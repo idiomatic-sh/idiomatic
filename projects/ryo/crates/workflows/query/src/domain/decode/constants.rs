@@ -1,7 +1,7 @@
 //! Constants for answer decoding and tabular row projection.
 
 /// Default maximum row count kept by `rows` when the caller uses [`super::types::RowLimit::default`].
-pub const DEFAULT_ROW_LIMIT: usize = 20_usize;
+pub(crate) const DEFAULT_ROW_LIMIT: usize = 20_usize;
 
 /// Raw sentinel word indicating a null cell in `StoredRead` answer tables.
 pub(crate) const NULL_CELL_WORD: u64 = u64::MAX;

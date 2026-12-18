@@ -1,8 +1,8 @@
 //! Unit tests for pure answer decoding and tabular `rows` projection.
 use super::interface::{DecodeServicePort, DecodeTableServicePort as _};
 use super::types::{
-    Cell, CellNode, CellNumber, CellSymbol, EmittedColumn, EmittedRow, NodeFile, QueryPlurality,
-    RowKey, RowLimit, Slot,
+    CellNode, CellNumber, CellSymbol, DecodedCell, EmittedColumn, EmittedRow, NodeFile,
+    QueryPlurality, RowKey, RowLimit, Slot,
 };
 use crate::domain::admit::types::FlagState;
 use instrumentation::Off;
@@ -59,7 +59,10 @@ fn rule_id(name: &str) -> RuleId {
 }
 
 /// Shared contract checker exercising stored answer decoding and row projection.
-fn check<D: DecodeServicePort>(decode: &D) {
+fn check<D>(decode: &D)
+where
+    D: DecodeServicePort,
+{
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("num".to_owned()),
@@ -105,7 +108,7 @@ fn check<D: DecodeServicePort>(decode: &D) {
     assert_eq!(
         decoded.first().map(|row| (&row.subject, row.place)),
         Some((
-            &Slot::Value(Cell::Number(CellNumber::from(-7_i64))),
+            &Slot::Value(DecodedCell::Number(CellNumber::from(-7_i64))),
             Place::At {
                 line: Line::from(4_u32),
                 column: LineColumn::from(9_u32),
@@ -118,7 +121,7 @@ fn check<D: DecodeServicePort>(decode: &D) {
             .first()
             .and_then(|row| row.columns.get(1_usize))
             .map(|col| &col.value),
-        Some(&Slot::Value(Cell::Flag(FlagState::Raised))),
+        Some(&Slot::Value(DecodedCell::Flag(FlagState::Raised))),
         "flag column decodes non-zero as Raised"
     );
     assert_eq!(
@@ -126,7 +129,7 @@ fn check<D: DecodeServicePort>(decode: &D) {
             .first()
             .and_then(|row| row.columns.get(2_usize))
             .map(|col| &col.value),
-        Some(&Slot::Value(Cell::Span(ByteSpan {
+        Some(&Slot::Value(DecodedCell::Span(ByteSpan {
             start: Offset::from(10_u32),
             end: Offset::from(25_u32),
         }))),
@@ -135,7 +138,7 @@ fn check<D: DecodeServicePort>(decode: &D) {
     assert_eq!(
         decoded.get(1_usize).map(|row| (&row.subject, row.place)),
         Some((
-            &Slot::Value(Cell::Number(CellNumber::from(-1_i64))),
+            &Slot::Value(DecodedCell::Number(CellNumber::from(-1_i64))),
             Place::Missing,
         )),
         "u64::MAX on CellKind::Number decodes as integer -1, and (0, 0) decodes to Place::Missing"
@@ -158,7 +161,10 @@ fn decodes_stored_answers_with_trailing_coordinates_and_null_cells() {
 
 #[test]
 fn decodes_negative_one_number_distinct_from_null_sentinels() {
-    fn verify<D: DecodeServicePort>(decode: &D) {
+    fn verify<D>(decode: &D)
+    where
+        D: DecodeServicePort,
+    {
         let shape = Shape::from(vec![
             ShapeColumn {
                 name: ColumnName::from("num".to_owned()),
@@ -210,7 +216,7 @@ fn decodes_negative_one_number_distinct_from_null_sentinels() {
         let row = decoded.first().expect("one decoded row");
         assert_eq!(
             row.subject,
-            Slot::Value(Cell::Number(CellNumber::from(-1_i64))),
+            Slot::Value(DecodedCell::Number(CellNumber::from(-1_i64))),
             "integer -1 must never decode as Slot::Nothing"
         );
         assert_eq!(
@@ -259,11 +265,11 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
             columns: vec![
                 EmittedColumn {
                     name: ColumnName::from("path".to_owned()),
-                    value: Slot::Value(Cell::Symbol(CellSymbol::from("a.txt"))),
+                    value: Slot::Value(DecodedCell::Symbol(CellSymbol::from("a.txt"))),
                 },
                 EmittedColumn {
                     name: ColumnName::from("kind".to_owned()),
-                    value: Slot::Value(Cell::Symbol(CellSymbol::from("decl"))),
+                    value: Slot::Value(DecodedCell::Symbol(CellSymbol::from("decl"))),
                 },
             ],
         },
@@ -274,7 +280,7 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
             place: Place::Missing,
             columns: vec![EmittedColumn {
                 name: ColumnName::from("name".to_owned()),
-                value: Slot::Value(Cell::Symbol(CellSymbol::from("foo"))),
+                value: Slot::Value(DecodedCell::Symbol(CellSymbol::from("foo"))),
             }],
         },
     ];
@@ -306,12 +312,12 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
     assert_eq!(
         table.rows.first().map(|row| &row.cells),
         Some(&vec![
-            Slot::Value(Cell::Symbol(CellSymbol::from("1"))),
-            Slot::Value(Cell::Symbol(CellSymbol::from("a.txt"))),
-            Slot::Value(Cell::Symbol(CellSymbol::from("decl"))),
+            Slot::Value(DecodedCell::Symbol(CellSymbol::from("1"))),
+            Slot::Value(DecodedCell::Symbol(CellSymbol::from("a.txt"))),
+            Slot::Value(DecodedCell::Symbol(CellSymbol::from("decl"))),
             Slot::Nothing,
-            Slot::Value(Cell::Number(CellNumber::from(2_i64))),
-            Slot::Value(Cell::Number(CellNumber::from(5_i64))),
+            Slot::Value(DecodedCell::Number(CellNumber::from(2_i64))),
+            Slot::Value(DecodedCell::Number(CellNumber::from(5_i64))),
         ]),
         "missing name cell fills with Slot::Nothing"
     );
@@ -335,7 +341,10 @@ fn projects_rows_with_heading_union_plurality_and_limit_truncation() {
 
 #[test]
 fn decodes_node_cells_with_typed_node_id_and_unknown_file_state() {
-    fn verify<D: DecodeServicePort>(decode: &D) {
+    fn verify<D>(decode: &D)
+    where
+        D: DecodeServicePort,
+    {
         let shape = Shape::from(vec![ShapeColumn {
             name: ColumnName::from("node".to_owned()),
             kind: CellKind::Node,
@@ -365,11 +374,11 @@ fn decodes_node_cells_with_typed_node_id_and_unknown_file_state() {
         assert_eq!(decoded.len(), 2_usize);
         assert_eq!(
             decoded.first().map(|row| &row.subject),
-            Some(&Slot::Value(Cell::Node(CellNode {
+            Some(&Slot::Value(DecodedCell::Node(CellNode {
                 id: NodeId::from(unknown_node),
                 file: NodeFile::Unknown,
             }))),
-            "node cell preserves typed Cell::Node with Unknown file state"
+            "node cell preserves typed DecodedCell::Node with Unknown file state"
         );
         assert_eq!(
             decoded.get(1_usize).map(|row| &row.subject),

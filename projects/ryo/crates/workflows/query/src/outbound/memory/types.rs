@@ -8,7 +8,7 @@ use instrumentation::{OutcomeName, PointName};
 
 /// Quantity of memory measured in bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct MemoryBytes(pub u64);
+pub(crate) struct MemoryBytes(pub u64);
 
 impl From<u64> for MemoryBytes {
     #[inline]
@@ -32,7 +32,7 @@ impl Display for MemoryBytes {
 
 /// Diagnostic text explaining why a memory probe failed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct MemoryFailure(pub String);
+pub(crate) struct MemoryFailure(pub String);
 
 impl From<String> for MemoryFailure {
     #[inline]
@@ -63,7 +63,7 @@ impl Display for MemoryFailure {
 
 /// Share of total host memory expressed in basis points (`0..=10_000`, where `10_000` is 100%).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BudgetBasisPoints(pub u16);
+pub(crate) struct BudgetBasisPoints(pub u16);
 
 impl From<u16> for BudgetBasisPoints {
     #[inline]
@@ -88,7 +88,7 @@ impl Display for BudgetBasisPoints {
 /// Memory budget policy injected into a [`super::interface::MemoryOutboundPort`] adapter at construction.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MemoryBudget {
+pub(crate) enum MemoryBudget {
     /// No memory cap is imposed (`u64::MAX` bytes).
     Unbounded,
     /// Use all currently available machine memory.
@@ -147,4 +147,18 @@ impl From<MemoryOutcome> for OutcomeName {
             }
         }
     }
+}
+
+/// Static dispatch between the live memory port and deterministic fixed test readings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SelectedMemory<M> {
+    /// Live [`super::interface::MemoryOutboundPort`] adapter.
+    Port(M),
+    /// Deterministic fixed budget and resident-byte readings (or failure diagnostics).
+    Fixed {
+        /// Fixed budget reading or unreadable failure.
+        budget: Result<MemoryBytes, MemoryFailure>,
+        /// Fixed resident-bytes reading or unreadable failure.
+        resident: Result<MemoryBytes, MemoryFailure>,
+    },
 }

@@ -1,36 +1,42 @@
-//! Replay the `cache/file` outbound adapter across all four corpora.
+//! Replay the `cache/file` outbound adapter across all four corpora via `ryo_query::factory::new`.
+use crate::fixtures;
+use crate::fixtures::ReplayProgramsLoad;
 use crate::outbound::corpus::memory;
 use crate::outbound::corpus::memory::CorpusFixture;
-use instrumentation::Instruments;
-use ryo_query::outbound::cache::factory as cache_factory;
-use ryo_query::outbound::cache::interface::CacheOutboundPort as _;
-use ryo_query::outbound::cache::types::{
-    BuildIdentity, CacheBuild, CacheDirectory, CacheLocation, Kept, KeptEntry, KeptKey, KeptRecord,
-    KeptScope,
+use instrumentation::Off;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::schema::RuleId;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
+use ryo_query::inbound::use_cases::query::types::{
+    CacheSelection, CorpusSelection, QueryBuildTag, QueryConfig, SchedulerSelection,
+    SessionReportSelection,
 };
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use std::marker::PhantomData;
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use tempfile::TempDir;
 
 /// Prepared state for [`FileReplay`].
-pub(crate) struct FileState<I> {
+pub(crate) struct FileState {
     /// Decoded corpus fixture.
     fixture: CorpusFixture,
     /// Temporary cache root directory.
     cache_dir: TempDir,
-    /// Recording measurement kit.
-    kit: I,
+    /// Component-selected kit observing `cache.keep`.
+    kit: ComponentKit,
 }
 
-/// Replay case for `cache::factory::file` (`CacheOutboundPort::{keep, read}`).
-pub(crate) struct FileReplay<I>(PhantomData<I>);
+/// Replay case for the `cache/file` outbound adapter executed via `ryo_query::factory::new`.
+pub(crate) struct FileReplay;
 
-impl<I> ReplayCase<I> for FileReplay<I>
-where
-    I: Instruments + 'static,
-{
+impl ReplayCase<RecordingKit> for FileReplay {
     const OPERATION: OperationId = OperationId::new("query.cache.file");
-    type Prepared = FileState<I>;
+    type Prepared = FileState;
     type Expected = Vec<String>;
     type Output<'a>
         = Result<Vec<String>, ReplayError>
@@ -39,7 +45,7 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture = memory::load_corpus(capture)?;
         let expected = memory::expected_lines(capture, "query.cache.file\t")?;
@@ -48,53 +54,57 @@ where
             prepared: FileState {
                 fixture,
                 cache_dir,
-                kit,
+                kit: kit.at_point("cache.keep"),
             },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let adapter = cache_factory::file(
-            CacheLocation {
-                directory: CacheDirectory::from(state.cache_dir.path().to_path_buf()),
-                build: CacheBuild::Explicit(BuildIdentity::from("replay-file-cache")),
+        let config = QueryConfig {
+            cache: CacheSelection::FileExplicit {
+                directory: state.cache_dir.path().to_path_buf(),
+                build: QueryBuildTag("replay-file-cache".to_owned()),
             },
+            corpus: CorpusSelection::Memory {
+                files: memory::memory_corpus_files(&state.fixture),
+                inventory: GivenProjectInventory::default(),
+            },
+            scheduler: SchedulerSelection::Sequential,
+            session_report: SessionReportSelection::Off,
+            ..QueryConfig::default()
+        };
+        let (cold_uc, cold_scans) = fixtures::build_replay_use_case(
+            ReplayProgramsLoad::new(),
+            config.clone(),
+            None,
             state.kit.clone(),
         );
-        let scopes: Vec<KeptEntry> = state
+        let id = RuleId::try_from(WrittenText::from("cache_probe".to_owned()))
+            .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+        let mut rules = BTreeMap::new();
+        let _prev = rules.insert(id, memory::make_query_rule("filesystem.line-count")?);
+        let request = memory::walked_request(PathBuf::from("file-cache"), rules);
+        let cold_report = cold_uc
+            .query(request.clone())
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let (warm_uc, warm_scans) =
+            fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, Off);
+        let warm_report = warm_uc
+            .query(request)
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let exact_match = cold_report == warm_report
+            && cold_scans.load(Ordering::SeqCst) == state.fixture.files.len()
+            && warm_scans.load(Ordering::SeqCst) == 0_usize;
+        let total_bytes: usize = state
             .fixture
             .files
             .iter()
-            .enumerate()
-            .map(|(ix, file)| {
-                let mut key = [0_u8; 16];
-                key[0] = u8::try_from(ix).unwrap_or(u8::MAX);
-                key[1] = 2_u8;
-                KeptEntry {
-                    key: KeptKey::from(key),
-                    scope: KeptScope {
-                        whole: KeptRecord::from(file.bytes()),
-                    },
-                }
-            })
-            .collect();
-        let kept = Kept { scopes };
-        adapter
-            .keep(&kept)
-            .map_err(|err| ReplayError::new(err.to_string()))?;
-        let read_back = adapter
-            .read()
-            .map_err(|err| ReplayError::new(err.to_string()))?;
-        let total_bytes: usize = read_back
-            .scopes
-            .iter()
-            .map(|entry| entry.scope.whole.0.len())
+            .map(|file| file.bytes().len())
             .sum();
-        let exact_match = read_back == kept;
         Ok(vec![format!(
             "query.cache.file\tscopes={}\tbytes={total_bytes}\tmatch={exact_match}",
-            read_back.scopes.len()
+            state.fixture.files.len()
         )])
     }
 

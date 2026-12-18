@@ -15,19 +15,10 @@ pub(crate) const POINT_CORPUS_ROOT: &[u8] = b"corpus.root";
 /// Measuring point covering `CorpusOutboundPort::stat`.
 pub(crate) const POINT_CORPUS_STAT: &[u8] = b"corpus.stat";
 
-/// Measuring point covering `CorpusOutboundPort::executable`.
-pub(crate) const POINT_CORPUS_EXECUTABLE: &[u8] = b"corpus.executable";
-
 /// Measuring point covering `CorpusOutboundPort::observe_entry`.
 pub(crate) const POINT_CORPUS_OBSERVE_ENTRY: &[u8] = b"corpus.observe_entry";
 
-/// Measuring point covering `CorpusOutboundPort::observed`.
-pub(crate) const POINT_CORPUS_OBSERVED: &[u8] = b"corpus.observed";
-
-/// Measuring point covering `CorpusOutboundPort::missing_contribution`.
-pub(crate) const POINT_CORPUS_MISSING_CONTRIBUTION: &[u8] = b"corpus.missing_contribution";
-
-/// Count name for entries produced by `inventory` or `observed`.
+/// Count name for entries produced by `inventory`.
 pub(crate) const COUNT_ENTRIES_OUT: &[u8] = b"entries_out";
 
 /// Outcome name for a successful inventory call.
@@ -74,15 +65,6 @@ pub(crate) const OUTCOME_OTHER: &[u8] = b"other";
 
 /// Outcome name for observing an unknown entry state.
 pub(crate) const OUTCOME_UNKNOWN: &[u8] = b"unknown";
-
-/// Outcome name for a missing-contribution reopen that succeeded unexpectedly.
-pub(crate) const OUTCOME_OPENED: &[u8] = b"opened";
-
-/// Outcome name for a missing-contribution reopen that failed with a host error.
-pub(crate) const OUTCOME_OPEN_ERROR: &[u8] = b"open_error";
-
-/// Fallback refusal text when reopening a missing contribution succeeds.
-pub(crate) const CANNOT_READ_FILE: &str = "cannot read the file";
 
 /// Refusal text when a root path is not a directory during a walked inventory.
 pub(crate) const ROOT_NOT_DIRECTORY: &str = "it is a file, not a directory";

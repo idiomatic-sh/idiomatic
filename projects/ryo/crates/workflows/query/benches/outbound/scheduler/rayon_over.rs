@@ -1,33 +1,39 @@
-//! Replay the `scheduler/rayon_over` outbound adapter across all four corpora.
+//! Replay the `scheduler/rayon_over` outbound adapter across all four corpora via
+//! `ryo_query::factory::new`.
+use crate::fixtures;
+use crate::fixtures::ReplayProgramsLoad;
 use crate::outbound::corpus::memory;
 use crate::outbound::corpus::memory::CorpusFixture;
-use instrumentation::Instruments;
-use ryo_query::outbound::scheduler::factory as scheduler_factory;
-use ryo_query::outbound::scheduler::factory::SharedPoolConnection;
-use ryo_query::outbound::scheduler::interface::SchedulerOutboundPort as _;
-use ryo_query::outbound::scheduler::types::WorkersAsked;
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use std::marker::PhantomData;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::schema::RuleId;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase as _;
+use ryo_query::inbound::use_cases::query::types::{
+    CacheSelection, CorpusSelection, QueryConfig, QueryWorkers, SchedulerSelection,
+    SessionReportSelection,
+};
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 /// Prepared state for [`RayonOverReplay`].
-pub(crate) struct RayonOverState<I> {
+pub(crate) struct RayonOverState {
     /// Decoded corpus fixture.
     fixture: CorpusFixture,
-    /// Shared Rayon thread pool handle.
-    pool: SharedPoolConnection,
-    /// Recording measurement kit.
-    kit: I,
+    /// Component-selected kit observing `scheduler.spread`.
+    kit: ComponentKit,
 }
 
-/// Replay case for `scheduler::factory::rayon_over` (`SchedulerOutboundPort::{on_owner, spread}`).
-pub(crate) struct RayonOverReplay<I>(PhantomData<I>);
+/// Replay case for the `scheduler/rayon_over` outbound adapter executed via
+/// `ryo_query::factory::new`.
+pub(crate) struct RayonOverReplay;
 
-impl<I> ReplayCase<I> for RayonOverReplay<I>
-where
-    I: Instruments + 'static,
-{
+impl ReplayCase<RecordingKit> for RayonOverReplay {
     const OPERATION: OperationId = OperationId::new("query.scheduler.rayon_over");
-    type Prepared = RayonOverState<I>;
+    type Prepared = RayonOverState;
     type Expected = Vec<String>;
     type Output<'a>
         = Result<Vec<String>, ReplayError>
@@ -36,35 +42,54 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture = memory::load_corpus(capture)?;
         let expected = memory::expected_lines(capture, "query.scheduler.rayon_over\t")?;
-        let pool = SharedPoolConnection::new(WorkersAsked::from(2_u32));
         Ok(Preparation {
-            prepared: RayonOverState { fixture, pool, kit },
+            prepared: RayonOverState {
+                fixture,
+                kit: kit.at_point("scheduler.spread"),
+            },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let adapter = scheduler_factory::rayon_over(state.pool.clone(), state.kit.clone());
-        let jobs: Vec<usize> = state
-            .fixture
-            .files
+        let config = QueryConfig {
+            cache: CacheSelection::Discard,
+            corpus: CorpusSelection::Memory {
+                files: memory::memory_corpus_files(&state.fixture),
+                inventory: GivenProjectInventory::default(),
+            },
+            scheduler: SchedulerSelection::Rayon(QueryWorkers(2_u32)),
+            session_report: SessionReportSelection::Off,
+            ..QueryConfig::default()
+        };
+        let (uc, _scans) = fixtures::build_replay_use_case(
+            ReplayProgramsLoad::new(),
+            config,
+            None,
+            state.kit.clone(),
+        );
+        let id = RuleId::try_from(WrittenText::from("sched_probe".to_owned()))
+            .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+        let mut rules = BTreeMap::new();
+        let _prev = rules.insert(id, memory::make_query_rule("filesystem.line-count")?);
+        let request = memory::walked_request(PathBuf::from("rayon"), rules);
+        let report = uc
+            .query(request)
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let mut ordered: Vec<String> = report
+            .rows
             .iter()
-            .map(|file| file.bytes().len())
+            .map(|row| format!("{:?}", row.subject))
             .collect();
-        let owner_count = adapter
-            .on_owner(|| jobs.len())
-            .map_err(|err| ReplayError::new(err.to_string()))?;
-        let spread = adapter
-            .spread(jobs, |_job, len| len)
-            .map_err(|err| ReplayError::new(err.to_string()))?;
-        let ordered: Vec<String> = spread.values.iter().map(ToString::to_string).collect();
+        ordered.sort();
         Ok(vec![format!(
-            "query.scheduler.rayon_over\towner_jobs={owner_count}\toutputs={}\tvalues={}",
-            spread.values.len(),
+            "query.scheduler.rayon_over\tfiles={}\toutputs={}\tvalues={}",
+            state.fixture.files.len(),
+            ordered.len(),
             ordered.join(",")
         )])
     }

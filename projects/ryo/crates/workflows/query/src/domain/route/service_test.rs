@@ -6,6 +6,7 @@ use super::types::{
     BindingCount, ByteLength, FileIndex, OverlayEntry, RouteFile, ShardBudget, ShardWeight,
     SourceText,
 };
+use crate::cases_test::route as route_factory;
 use crate::domain::admit::factory as admit_factory;
 use crate::domain::admit::types::{HostCell, HostNumber, HostRelation, HostRow, HostText};
 use instrumentation::Off;
@@ -35,10 +36,6 @@ use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellWord, ColumnName, Count, ShapeColumn};
 use std::collections::{BTreeMap, HashMap};
-
-#[cfg(test)]
-#[path = "../../../tests/support/tables/fake.rs"]
-pub(crate) mod fake_store;
 
 /// Builds a canonical relation catalog for unit test schemas.
 fn test_catalog() -> impl CatalogServicePort {
@@ -79,13 +76,13 @@ fn check(route: &impl RouteServicePort) {
 
 #[test]
 fn file_weight_clamps_zeros_and_saturates_overflow() {
-    let route = super::factory::new(Off);
+    let route = route_factory::new(Off);
     check(&route);
 }
 
 #[test]
 fn merges_overlays_preserving_base_order_and_last_writer_wins() {
-    let route = super::factory::new(Off);
+    let route = route_factory::new(Off);
     let base = vec![
         FilePath::from("a.txt".to_owned()),
         FilePath::from("b.txt".to_owned()),
@@ -130,7 +127,7 @@ fn merges_overlays_preserving_base_order_and_last_writer_wins() {
 
 #[test]
 fn packs_shards_by_descending_weight_into_least_loaded_bins() {
-    let route = super::factory::new(Off);
+    let route = route_factory::new(Off);
     let files = vec![
         RouteFile {
             index: FileIndex::from(0_usize),
@@ -179,7 +176,7 @@ fn packs_shards_by_descending_weight_into_least_loaded_bins() {
 
 #[test]
 fn request_hosts_fills_file_number_and_text_columns() {
-    let route = super::factory::new(Off);
+    let route = route_factory::new(Off);
     let mut path_index = BTreeMap::new();
     let _prev = path_index.insert(FilePath::from("x.txt".to_owned()), FileId::from(4_u32));
     let hosts = route.build_request_hosts(
@@ -337,7 +334,7 @@ fn build_slot_plan_binds_proved_per_file_rule_as_file_slice_with_zero_closed_rul
         test_catalog(),
         ryo_relations::description::factory::new(Off),
         admit_factory::new(Off),
-        super::factory::new(Off),
+        route_factory::new(Off),
         Off,
     );
     let loaded = build_proved_sliceable_programs();

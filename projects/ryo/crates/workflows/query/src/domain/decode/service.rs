@@ -2,9 +2,9 @@
 use super::constants::{COLUMN_HEADING, LINE_HEADING, NULL_CELL_WORD, RULE_HEADING};
 use super::interface::{DecodeServicePort, DecodeTableServicePort};
 use super::types::{
-    Cell, CellNode, CellNumber, CellSymbol, DecodePoint, DecodedAnswer, EmittedColumn, EmittedRow,
-    NodeFile, ProjectedRows, QueryPlurality, RowKey, RowLimit, SkipReason, Skipped, Slot,
-    TabularRow, Unknown, UnknownExplanation,
+    CellNode, CellNumber, CellSymbol, DecodePoint, DecodedAnswer, DecodedCell, EmittedColumn,
+    EmittedRow, NodeFile, ProjectedRows, QueryPlurality, RowKey, RowLimit, SkipReason, Skipped,
+    Slot, TabularRow, Unknown, UnknownExplanation,
 };
 use crate::domain::admit::types::FlagState;
 use instrumentation::Instruments;
@@ -79,7 +79,7 @@ where
                 }
                 match self.answers.path(words, word) {
                     AnswerWord::Known(text) => {
-                        Slot::Value(Cell::File(FilePath::from(String::from(text))))
+                        Slot::Value(DecodedCell::File(FilePath::from(String::from(text))))
                     }
                     AnswerWord::Unknown => Slot::Nothing,
                 }
@@ -90,7 +90,7 @@ where
                 }
                 match self.answers.text(words, word) {
                     AnswerWord::Known(text) => {
-                        Slot::Value(Cell::Symbol(CellSymbol::from(String::from(text))))
+                        Slot::Value(DecodedCell::Symbol(CellSymbol::from(String::from(text))))
                     }
                     AnswerWord::Unknown => Slot::Nothing,
                 }
@@ -106,7 +106,7 @@ where
                         }
                         AnswerWord::Unknown => NodeFile::Unknown,
                     };
-                    Slot::Value(Cell::Node(CellNode {
+                    Slot::Value(DecodedCell::Node(CellNode {
                         id: NodeId::from(raw),
                         file,
                     }))
@@ -118,17 +118,19 @@ where
                 }
                 let start = u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX);
                 let end = u32::try_from(raw & u64::from(u32::MAX)).unwrap_or(u32::MAX);
-                Slot::Value(Cell::Span(ByteSpan {
+                Slot::Value(DecodedCell::Span(ByteSpan {
                     start: Offset::from(start),
                     end: Offset::from(end),
                 }))
             }
-            CellKind::Number => Slot::Value(Cell::Number(CellNumber::from(raw.cast_signed()))),
+            CellKind::Number => {
+                Slot::Value(DecodedCell::Number(CellNumber::from(raw.cast_signed())))
+            }
             CellKind::Flag => {
                 if raw == NULL_CELL_WORD {
                     Slot::Nothing
                 } else {
-                    Slot::Value(Cell::Flag(if raw == 0_u64 {
+                    Slot::Value(DecodedCell::Flag(if raw == 0_u64 {
                         FlagState::Lowered
                     } else {
                         FlagState::Raised
@@ -380,7 +382,7 @@ where
                     .collect();
                 let mut cells = Vec::with_capacity(columns.len());
                 if plurality == QueryPlurality::Several {
-                    cells.push(Slot::Value(Cell::Symbol(CellSymbol::from(
+                    cells.push(Slot::Value(DecodedCell::Symbol(CellSymbol::from(
                         item.rule.to_string(),
                     ))));
                 }
@@ -392,12 +394,12 @@ where
                 }
                 match item.place {
                     Place::At { line, column } => {
-                        cells.push(Slot::Value(Cell::Number(CellNumber::from(i64::from(
-                            u32::from(line),
-                        )))));
-                        cells.push(Slot::Value(Cell::Number(CellNumber::from(i64::from(
-                            u32::from(column),
-                        )))));
+                        cells.push(Slot::Value(DecodedCell::Number(CellNumber::from(
+                            i64::from(u32::from(line)),
+                        ))));
+                        cells.push(Slot::Value(DecodedCell::Number(CellNumber::from(
+                            i64::from(u32::from(column)),
+                        ))));
                     }
                     Place::Missing => {
                         cells.push(Slot::Nothing);

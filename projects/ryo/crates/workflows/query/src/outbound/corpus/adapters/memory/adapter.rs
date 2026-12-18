@@ -2,16 +2,14 @@
 
 use super::constants::{CANONICAL_SEPARATOR, CANONICAL_SEPARATOR_STR};
 use super::types::UnknownObservations;
-use crate::outbound::corpus::constants::{
-    CANNOT_READ_FILE, FILE_NOT_IN_CORPUS, MAX_READ_FILE_BYTES,
-};
+use crate::outbound::corpus::constants::{FILE_NOT_IN_CORPUS, MAX_READ_FILE_BYTES};
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::{
     CorpusCount, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
-    CorpusOutcome, CorpusPoint, EntryIndex, FileExecutable, FileObservation, FileOrigin, FileSize,
-    FileStat, FileVersion, ObservationStatus, OriginatingRoot, OwnedCorpusEntry, ReadFailure,
-    ReadOutcome, RootState, Stamp, StampedEntry, StatOutcome,
+    CorpusOutcome, CorpusPoint, EntryIndex, FileOrigin, FileSize, FileStat, FileVersion,
+    ObservationStatus, OwnedCorpusEntry, ReadFailure, ReadOutcome, RootState, Stamp, StampedEntry,
+    StatOutcome,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
@@ -246,6 +244,7 @@ impl<I: Instruments, C: Borrow<UnknownObservations> + Send + Sync> CorpusOutboun
     fn read(&self, entry: CorpusEntry<'_>) -> Result<FileVersion, CorpusError> {
         let start = self.instruments.enter(CorpusPoint::Read.into());
         let (path, expected_stamp) = match entry {
+            #[cfg(test)]
             CorpusEntry::Listed(path) => (path, None),
             CorpusEntry::Stamped(stamped) => (&stamped.path, Some(&stamped.stamp)),
         };
@@ -292,28 +291,6 @@ impl<I: Instruments, C: Borrow<UnknownObservations> + Send + Sync> CorpusOutboun
         RootState::Usable
     }
 
-    fn missing_contribution(&self, root: &OriginatingRoot, path: &FilePath) -> ReadFailure {
-        let _: &OriginatingRoot = root;
-        let start = self
-            .instruments
-            .enter(CorpusPoint::MissingContribution.into());
-        let (failure, outcome) = if self.by_path.contains_key(path) {
-            (
-                ReadFailure::from(CANNOT_READ_FILE.to_owned()),
-                CorpusOutcome::Opened,
-            )
-        } else {
-            (
-                ReadFailure::from(FILE_NOT_IN_CORPUS.to_owned()),
-                CorpusOutcome::OpenError,
-            )
-        };
-        self.instruments
-            .outcome(CorpusPoint::MissingContribution.into(), outcome.into());
-        self.instruments.leave(start, &[]);
-        failure
-    }
-
     fn stat(&self, path: &FilePath) -> Result<FileStat, CorpusError> {
         let start = self.instruments.enter(CorpusPoint::Stat.into());
         let file_stat = match self.lookup(path) {
@@ -332,22 +309,6 @@ impl<I: Instruments, C: Borrow<UnknownObservations> + Send + Sync> CorpusOutboun
             .outcome(CorpusPoint::Stat.into(), outcome.into());
         self.instruments.leave(start, &[]);
         Ok(file_stat)
-    }
-
-    fn executable(&self, path: &FilePath) -> Result<FileExecutable, ReadFailure> {
-        let start = self.instruments.enter(CorpusPoint::Executable.into());
-        let result = match self.lookup(path) {
-            Some(file) => Ok(file.executable),
-            None => Err(ReadFailure::from(FILE_NOT_IN_CORPUS.to_owned())),
-        };
-        let outcome = match &result {
-            Ok(_) => CorpusOutcome::Ok,
-            Err(_) => CorpusOutcome::Error,
-        };
-        self.instruments
-            .outcome(CorpusPoint::Executable.into(), outcome.into());
-        self.instruments.leave(start, &[]);
-        result
     }
 
     fn observe_entry(&self, path: &Path) -> ObservedEntryState {
@@ -377,36 +338,5 @@ impl<I: Instruments, C: Borrow<UnknownObservations> + Send + Sync> CorpusOutboun
         );
         self.instruments.leave(start, &[]);
         state
-    }
-
-    fn observed(&self) -> Vec<FileObservation> {
-        let start = self.instruments.enter(CorpusPoint::Observed.into());
-        let observations: Vec<FileObservation> = {
-            let guard = self
-                .unknown_observations
-                .borrow()
-                .state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let mut entries: Vec<FileObservation> = guard
-                .paths
-                .iter()
-                .map(|path| FileObservation {
-                    path: path.clone(),
-                    state: ObservedEntryState::Unknown,
-                })
-                .collect();
-            entries.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-            entries
-        };
-        let count = u64::try_from(observations.len()).unwrap_or(u64::MAX);
-        self.instruments.leave(
-            start,
-            &[MeasurementCount {
-                name: CorpusCount::EntriesOut.into(),
-                value: CountAmount::from(count),
-            }],
-        );
-        observations
     }
 }

@@ -20,6 +20,7 @@ use ryo_engine::screen::types::{Availability, Numbering, Offered, RelationOffer,
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
 use ryo_language::connection::types::{Coverage, Recognition};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
@@ -324,7 +325,10 @@ where
                 language: LanguageNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)),
                 kinds: prep.kinds.as_slice(),
                 fields: prep.fields.as_slice(),
-                words: conn.as_ref().walk.source_words(),
+                word_columns: match conn.as_ref().walk.source_words() {
+                    SourceWords::Declared { columns, .. } => columns,
+                    SourceWords::Undeclared => &[],
+                },
                 relations: prep.offers.as_slice(),
             })
             .collect()
@@ -333,8 +337,8 @@ where
 
 impl<C, D, A, R, I> EnginePlanServicePort for EnginePlanService<C, D, A, R, I>
 where
-    C: CatalogServicePort,
-    D: DescriptionServicePort,
+    C: CatalogServicePort + Send + Sync,
+    D: DescriptionServicePort + Send + Sync,
     A: AdmitServicePort,
     R: RouteServicePort,
     I: Instruments,
@@ -431,11 +435,9 @@ where
         let mut scan_bindings = Vec::with_capacity(rules_len);
         let mut all_places = Vec::with_capacity(rules_len);
         let mut closed_rules = Vec::new();
-        let mut rule_ordinals = Vec::with_capacity(rules_len);
 
         for idx in 0_usize..rules_len {
             let ordinal = RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX));
-            rule_ordinals.push(ordinal);
             let place = BindingPlace(Count::from(idx));
             all_places.push(place);
             let hosted_refs: Box<[HostSource]> = ProgramHostedView::from((programs, ordinal))
@@ -497,7 +499,6 @@ where
             scan_bindings,
             all_places,
             closed_rules,
-            rule_ordinals,
         }
     }
 

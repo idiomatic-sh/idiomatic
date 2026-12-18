@@ -10,7 +10,7 @@ use ryo_programs::load::types::Programs;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 
 /// Pure batched decoding of per-file rule outcomes and cross-file answers for a request slot.
-pub trait BatchDecodeServicePort: Send + Sync {
+pub(crate) trait BatchDecodeServicePort: Send + Sync {
     /// Measurement recorder bound to this batch decoder.
     type Kit: Instruments;
 
@@ -26,7 +26,7 @@ pub trait BatchDecodeServicePort: Send + Sync {
 }
 
 /// Decodes a single bound slot's per-file and cross-file answers.
-pub trait SlotDecodeServicePort {
+pub(crate) trait SlotDecodeServicePort {
     /// Decodes all bound per-file outcomes and cross-file answers for one slot into a single
     /// [`DecodedAnswer`], returning [`DecodeRefusal`] if any rule answered `RuleAnswer::Refused`.
     ///

@@ -65,7 +65,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 build,
             }
         },
-        expect: Expect::Value(DecodedSnapshot {
+        expect: Expect::Value(|| DecodedSnapshot {
             count: 0_usize,
             first_key: None,
             last_key: None,
@@ -84,7 +84,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 build,
             }
         },
-        expect: Expect::Value(DecodedSnapshot {
+        expect: Expect::Value(|| DecodedSnapshot {
             count: 2_usize,
             first_key: Some(KeptKey([1_u8; 16])),
             last_key: Some(KeptKey([2_u8; 16])),
@@ -103,7 +103,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 build,
             }
         },
-        expect: Expect::Value(DecodedSnapshot {
+        expect: Expect::Value(|| DecodedSnapshot {
             count: MAX_KEPT_SCOPES,
             first_key: Some(KeptKey([2_u8; 16])),
             last_key: Some(KeptKey([9_u8; 16])),
@@ -116,7 +116,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             bytes: KeptRecord::from(vec![0_u8; 10]),
             build: BuildIdentity::from("build-one"),
         },
-        expect: Expect::Error(KeptFileSchemaError::TooShort),
+        expect: Expect::Error(|| KeptFileSchemaError::TooShort),
     },
     Case {
         name: CaseName("corrupted_checksum_refused"),
@@ -137,7 +137,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 build,
             }
         },
-        expect: Expect::Error(KeptFileSchemaError::ChecksumMismatch),
+        expect: Expect::Error(|| KeptFileSchemaError::ChecksumMismatch),
     },
     Case {
         name: CaseName("different_build_refused"),
@@ -155,7 +155,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 build: BuildIdentity::from("build-two"),
             }
         },
-        expect: Expect::Error(KeptFileSchemaError::BuildMismatch),
+        expect: Expect::Error(|| KeptFileSchemaError::BuildMismatch),
     },
     Case {
         name: CaseName("invalid_magic_header_refused"),
@@ -167,7 +167,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 build: BuildIdentity::from("build-one"),
             }
         },
-        expect: Expect::Error(KeptFileSchemaError::InvalidHeader),
+        expect: Expect::Error(|| KeptFileSchemaError::InvalidHeader),
     },
     Case {
         name: CaseName("altered_header_revision_refused"),
@@ -181,7 +181,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 build: BuildIdentity::from("build-one"),
             }
         },
-        expect: Expect::Error(KeptFileSchemaError::InvalidHeader),
+        expect: Expect::Error(|| KeptFileSchemaError::InvalidHeader),
     },
     Case {
         name: CaseName("invalid_utf8_build_refused"),
@@ -195,7 +195,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 build: BuildIdentity::from("build-one"),
             }
         },
-        expect: Expect::Error(KeptFileSchemaError::InvalidUtf8),
+        expect: Expect::Error(|| KeptFileSchemaError::InvalidUtf8),
     },
     Case {
         name: CaseName("trailing_bytes_refused"),
@@ -216,7 +216,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 build,
             }
         },
-        expect: Expect::Error(KeptFileSchemaError::Truncated),
+        expect: Expect::Error(|| KeptFileSchemaError::Truncated),
     },
 ];
 

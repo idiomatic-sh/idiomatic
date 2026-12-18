@@ -2,9 +2,9 @@
 //! pruning, selection interning, and request-place assignment.
 use super::interface::EnginePlanServicePort;
 use super::types::{NotesRequirement, RouteFileLength, RoutingPolicy, SelectedRuleFiles};
+use crate::cases_test::route as route_factory;
 use crate::domain::admit::factory as admit_factory;
 use crate::domain::admit::types::{AdmittedRuleSpec, QueryApplicability};
-use crate::domain::route::factory as route_factory;
 use crate::domain::route::types::{ByteLength, FileIndex, ShardBudget};
 use instrumentation::Off;
 use ryo_engine::answers::types::RowKeeping;

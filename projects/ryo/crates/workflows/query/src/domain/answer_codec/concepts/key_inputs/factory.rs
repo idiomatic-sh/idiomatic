@@ -7,7 +7,7 @@ use instrumentation::Instruments;
 
 /// Bind the selected answer codec and measurement recorder for key-input hashing.
 #[must_use = "supply the constructed KeyInputsServicePort to dependent services"]
-pub fn new<C, I>(codec: C, instruments: I) -> impl KeyInputsServicePort + Clone
+pub(crate) fn new<C, I>(codec: C, instruments: I) -> impl KeyInputsServicePort + Clone
 where
     C: AnswerCodecServicePort + Clone,
     I: Instruments,

@@ -42,23 +42,22 @@ fn range_search_cost(range_count: PrefixCount, path_count: PathCount) -> SearchC
 }
 
 /// Extracts sorted, non-overlapping fixed prefixes when every pattern permits safe prefix bounds.
-fn extract_prefixes(globs: &[Glob]) -> Option<Vec<PathPrefix>> {
+fn extract_prefixes(globs: &[Glob]) -> Vec<PathPrefix> {
     if !cfg!(unix) || globs.is_empty() {
-        return None;
+        return Vec::new();
     }
     let mut prefixes = Vec::<PathPrefix>::with_capacity(globs.len());
     for glob in globs {
         let pattern = glob.as_ref();
         if pattern.contains(PREFIX_DISALLOWED_CHARS) {
-            return None;
+            return Vec::new();
         }
-        let prefix = pattern
-            .split(PREFIX_STOP_CHARS)
-            .next()
-            .unwrap_or_default()
-            .trim_end_matches(PATH_SEPARATOR);
+        let Some(first) = pattern.split(PREFIX_STOP_CHARS).next() else {
+            return Vec::new();
+        };
+        let prefix = first.trim_end_matches(PATH_SEPARATOR);
         if prefix.is_empty() {
-            return None;
+            return Vec::new();
         }
         prefixes.push(PathPrefix(Box::<str>::from(prefix)));
     }
@@ -72,7 +71,7 @@ fn extract_prefixes(globs: &[Glob]) -> Option<Vec<PathPrefix>> {
             distinct.push(prefix);
         }
     }
-    Some(distinct)
+    distinct
 }
 
 /// Returns whether `filter` matches `path` under `empty_policy`.
@@ -292,7 +291,7 @@ impl<I: Instruments> PathGlobsOutboundPort for PathGlobsGlobsetAdapter<I> {
             match build_result {
                 Ok(()) => match builder.build() {
                     Ok(set) => {
-                        let prefixes = extract_prefixes(globs).unwrap_or_else(Vec::new);
+                        let prefixes = extract_prefixes(globs);
                         Ok(CompiledPathGlobs::Patterns { set, prefixes })
                     }
                     Err(error) => Err(PathGlobsError::BadGlob {

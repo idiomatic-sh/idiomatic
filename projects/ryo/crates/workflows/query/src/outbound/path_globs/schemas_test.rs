@@ -35,31 +35,31 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("recursive_wildcard_glob_succeeds"),
         word: Word::Succeeds,
         input: || "src/**/*.txt",
-        expect: Expect::Value(AcceptedGlob::Recursive),
+        expect: Expect::Value(|| AcceptedGlob::Recursive),
     },
     Case {
         name: CaseName("brace_alternation_glob_succeeds"),
         word: Word::Succeeds,
         input: || "{src,tests}/*.txt",
-        expect: Expect::Value(AcceptedGlob::BraceAlternation),
+        expect: Expect::Value(|| AcceptedGlob::BraceAlternation),
     },
     Case {
         name: CaseName("unclosed_character_class_refused"),
         word: Word::Refuses,
         input: || "[unclosed",
-        expect: Expect::Error(RefusedGlob::BadGlobNamed),
+        expect: Expect::Error(|| RefusedGlob::BadGlobNamed),
     },
     Case {
         name: CaseName("unclosed_brace_group_refused"),
         word: Word::Refuses,
         input: || "{a,b",
-        expect: Expect::Error(RefusedGlob::BadGlobNamed),
+        expect: Expect::Error(|| RefusedGlob::BadGlobNamed),
     },
     Case {
         name: CaseName("inverted_character_range_refused"),
         word: Word::Refuses,
         input: || "src/[z-a].txt",
-        expect: Expect::Error(RefusedGlob::BadGlobNamed),
+        expect: Expect::Error(|| RefusedGlob::BadGlobNamed),
     },
 ];
 

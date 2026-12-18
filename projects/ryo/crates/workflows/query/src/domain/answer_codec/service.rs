@@ -14,7 +14,7 @@ use super::types::{
 };
 use crate::domain::admit::types::FlagState;
 use crate::domain::decode::types::{
-    Cell, CellNode, CellNumber, CellSymbol, EmittedColumn, EmittedRow, NodeFile, RowKey,
+    CellNode, CellNumber, CellSymbol, DecodedCell, EmittedColumn, EmittedRow, NodeFile, RowKey,
     SkipDetail, SkipReason, Skipped, Slot, Unknown, UnknownExplanation,
 };
 use instrumentation::Instruments;
@@ -156,11 +156,11 @@ impl FrameWriter {
         match slot {
             Slot::Nothing => self.write_tag(DiscriminantTag(TAG_SLOT_NOTHING)),
             Slot::Value(cell) => match cell {
-                Cell::File(path) => {
+                DecodedCell::File(path) => {
                     self.write_tag(DiscriminantTag(TAG_CELL_FILE));
                     self.write_bytes(EncodedSlice(path.as_ref().as_bytes()));
                 }
-                Cell::Node(node) => {
+                DecodedCell::Node(node) => {
                     self.write_tag(DiscriminantTag(TAG_CELL_NODE));
                     self.write_node_id(node.id);
                     match &node.file {
@@ -171,20 +171,20 @@ impl FrameWriter {
                         }
                     }
                 }
-                Cell::Span(span) => {
+                DecodedCell::Span(span) => {
                     self.write_tag(DiscriminantTag(TAG_CELL_SPAN));
                     self.write_offset(span.start);
                     self.write_offset(span.end);
                 }
-                Cell::Symbol(text) => {
+                DecodedCell::Symbol(text) => {
                     self.write_tag(DiscriminantTag(TAG_CELL_SYMBOL));
                     self.write_bytes(EncodedSlice(text.as_ref().as_bytes()));
                 }
-                Cell::Number(number) => {
+                DecodedCell::Number(number) => {
                     self.write_tag(DiscriminantTag(TAG_CELL_NUMBER));
                     self.write_number(*number);
                 }
-                Cell::Flag(flag) => {
+                DecodedCell::Flag(flag) => {
                     self.write_tag(DiscriminantTag(TAG_CELL_FLAG));
                     self.write_tag(DiscriminantTag(u8::from(*flag == FlagState::Raised)));
                 }
@@ -235,9 +235,9 @@ fn decode_slot(cursor: &mut FrameCursor<'_>) -> Result<Slot, AnswerCodecError> {
     let tag = cursor.read_tag()?;
     match tag.0 {
         TAG_SLOT_NOTHING => Ok(Slot::Nothing),
-        TAG_CELL_FILE => Ok(Slot::Value(Cell::File(FilePath::from(String::from(
-            cursor.read_text()?,
-        ))))),
+        TAG_CELL_FILE => Ok(Slot::Value(DecodedCell::File(FilePath::from(
+            String::from(cursor.read_text()?),
+        )))),
         TAG_CELL_NODE => {
             let id = cursor.read_node_id()?;
             let has_file = cursor.read_tag()?;
@@ -246,22 +246,22 @@ fn decode_slot(cursor: &mut FrameCursor<'_>) -> Result<Slot, AnswerCodecError> {
                 1_u8 => NodeFile::Known(FilePath::from(String::from(cursor.read_text()?))),
                 _ => return Err(AnswerCodecError::InvalidTag { tag: has_file }),
             };
-            Ok(Slot::Value(Cell::Node(CellNode { id, file })))
+            Ok(Slot::Value(DecodedCell::Node(CellNode { id, file })))
         }
         TAG_CELL_SPAN => {
             let start = cursor.read_offset()?;
             let end = cursor.read_offset()?;
-            Ok(Slot::Value(Cell::Span(ByteSpan { start, end })))
+            Ok(Slot::Value(DecodedCell::Span(ByteSpan { start, end })))
         }
-        TAG_CELL_SYMBOL => Ok(Slot::Value(Cell::Symbol(CellSymbol::from(String::from(
-            cursor.read_text()?,
-        ))))),
-        TAG_CELL_NUMBER => Ok(Slot::Value(Cell::Number(cursor.read_number()?))),
+        TAG_CELL_SYMBOL => Ok(Slot::Value(DecodedCell::Symbol(CellSymbol::from(
+            String::from(cursor.read_text()?),
+        )))),
+        TAG_CELL_NUMBER => Ok(Slot::Value(DecodedCell::Number(cursor.read_number()?))),
         TAG_CELL_FLAG => {
             let flag_tag = cursor.read_tag()?;
             match flag_tag.0 {
-                0_u8 => Ok(Slot::Value(Cell::Flag(FlagState::Lowered))),
-                1_u8 => Ok(Slot::Value(Cell::Flag(FlagState::Raised))),
+                0_u8 => Ok(Slot::Value(DecodedCell::Flag(FlagState::Lowered))),
+                1_u8 => Ok(Slot::Value(DecodedCell::Flag(FlagState::Raised))),
                 _ => Err(AnswerCodecError::InvalidTag { tag: flag_tag }),
             }
         }
@@ -749,6 +749,7 @@ where
         digest_slice(bytes)
     }
 
+    #[cfg(test)]
     fn derive_file_key(&self, seed: &FileKeySeed) -> DigestKey {
         derive_file_key_digest(seed)
     }

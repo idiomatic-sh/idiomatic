@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 /// Owned text cell inside a caller-supplied host relation.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct HostText(pub String);
+pub(crate) struct HostText(pub String);
 
 impl From<String> for HostText {
     #[inline]
@@ -55,7 +55,7 @@ impl Display for HostText {
 
 /// Signed integer cell inside a caller-supplied host relation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct HostNumber(pub i64);
+pub(crate) struct HostNumber(pub i64);
 
 impl From<i64> for HostNumber {
     #[inline]
@@ -79,7 +79,7 @@ impl Display for HostNumber {
 
 /// Zero-based row ordinal within a caller-supplied host relation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct HostRowNumber(pub usize);
+pub(crate) struct HostRowNumber(pub usize);
 
 impl From<usize> for HostRowNumber {
     #[inline]
@@ -103,7 +103,7 @@ impl Display for HostRowNumber {
 
 /// Boolean flag state exposed in parameter and decoded cell vocabularies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum FlagState {
+pub(crate) enum FlagState {
     /// Raised (true).
     Raised,
     /// Lowered (false).
@@ -121,7 +121,7 @@ impl Display for FlagState {
 
 /// One typed cell in a caller-supplied [`HostRow`].
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum HostCell {
+pub(crate) enum HostCell {
     /// Repository-relative file path cell.
     File(FilePath),
     /// Signed 64-bit integer cell.
@@ -132,14 +132,14 @@ pub enum HostCell {
 
 /// One row of a caller-supplied [`HostRelation`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct HostRow {
+pub(crate) struct HostRow {
     /// Cells in declared column order.
     pub cells: Vec<HostCell>,
 }
 
 /// One caller-supplied host relation carrying its schema and rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HostRelation {
+pub(crate) struct HostRelation {
     /// Relation name referenced in queries.
     pub name: HostRelationName,
     /// Declared columns and kinds.
@@ -150,7 +150,7 @@ pub struct HostRelation {
 
 /// Which language reads a request's files.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub enum SourceLanguage {
+pub(crate) enum SourceLanguage {
     /// Recognize each file's language from linked connections.
     #[default]
     Recognized,
@@ -160,7 +160,7 @@ pub enum SourceLanguage {
 
 /// When a query rule applies to a scanned file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum QueryApplicability {
+pub(crate) enum QueryApplicability {
     /// Run regardless of syntax recovery errors.
     #[default]
     Always,
@@ -170,7 +170,7 @@ pub enum QueryApplicability {
 
 /// Text value passed inside a rule parameter.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ParameterText(pub String);
+pub(crate) struct ParameterText(pub String);
 
 impl From<String> for ParameterText {
     #[inline]
@@ -208,7 +208,7 @@ impl Display for ParameterText {
 
 /// Signed integer value passed inside a rule parameter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ParameterNumber(pub i64);
+pub(crate) struct ParameterNumber(pub i64);
 
 impl From<i64> for ParameterNumber {
     #[inline]
@@ -232,11 +232,11 @@ impl Display for ParameterNumber {
 
 /// Ordered sequence of integer parameter values.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ParameterNumbers(pub Vec<ParameterNumber>);
+pub(crate) struct ParameterNumbers(pub Vec<ParameterNumber>);
 
 /// One cell inside a [`ParameterTable`] entry.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ParameterCell {
+pub(crate) enum ParameterCell {
     /// Flag cell.
     Flag(FlagState),
     /// Signed integer cell.
@@ -247,14 +247,14 @@ pub enum ParameterCell {
 
 /// One keyed record row inside a `list<table>` parameter value.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ParameterTable {
+pub(crate) struct ParameterTable {
     /// Field entries keyed by column name in deterministic order.
     pub entries: BTreeMap<ColumnName, ParameterCell>,
 }
 
 /// Typed parameter value supplied to a query rule.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ParameterValue {
+pub(crate) enum ParameterValue {
     /// Boolean flag.
     Flag(FlagState),
     /// Signed integer.
@@ -273,7 +273,7 @@ pub enum ParameterValue {
 
 /// Which producing rules feed an [`ObservationBinding`].
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ProducerSelection {
+pub(crate) enum ProducerSelection {
     /// All compatible rules present in the request other than the consumer itself.
     All,
     /// Explicit ordered list of producing rule identifiers.
@@ -282,7 +282,7 @@ pub enum ProducerSelection {
 
 /// Observation input bound on a consuming query rule.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ObservationBinding {
+pub(crate) struct ObservationBinding {
     /// Written observation name consumed by the rule.
     pub name: ObservationName,
     /// Producer output name read from each producing rule.
@@ -295,7 +295,7 @@ pub struct ObservationBinding {
 
 /// Canonical glob pattern spelling retained on an admitted rule for producer compatibility checks.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PatternSpelling(pub Box<str>);
+pub(crate) struct PatternSpelling(pub Box<str>);
 
 impl From<String> for PatternSpelling {
     #[inline]
@@ -320,7 +320,7 @@ impl AsRef<str> for PatternSpelling {
 
 /// Zero-based runnable request slot index inside a query batch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SlotIndex(pub usize);
+pub(crate) struct SlotIndex(pub usize);
 
 impl From<usize> for SlotIndex {
     #[inline]
@@ -338,7 +338,7 @@ impl From<SlotIndex> for usize {
 
 /// Owned diagnostic message carried by [`RefusalDisposition`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DiagnosticText(pub Box<str>);
+pub(crate) struct DiagnosticText(pub Box<str>);
 
 impl From<String> for DiagnosticText {
     #[inline]
@@ -369,7 +369,7 @@ impl Display for DiagnosticText {
 
 /// One column's canonical schema entry inside [`RelationSchemaEntry`].
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ColumnSchemaEntry {
+pub(crate) struct ColumnSchemaEntry {
     /// Column name.
     pub name: HostText,
     /// Declared host cell kind.
@@ -378,7 +378,7 @@ pub struct ColumnSchemaEntry {
 
 /// One relation's canonical schema entry inside [`HostSchemaKey`].
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RelationSchemaEntry {
+pub(crate) struct RelationSchemaEntry {
     /// Host relation name.
     pub name: HostText,
     /// Ordered column schema entries.
@@ -387,7 +387,7 @@ pub struct RelationSchemaEntry {
 
 /// One request slot paired with its validated host relation declarations for partitioning.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SlotHosted {
+pub(crate) struct SlotHosted {
     /// Zero-based batch slot index.
     pub slot: SlotIndex,
     /// Validated host relation declarations for this slot.
@@ -405,7 +405,7 @@ pub(super) enum ProducerCompatibility {
 
 /// Pure rule admission descriptor decoupled from outbound glob storage.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AdmittedRuleSpec {
+pub(crate) struct AdmittedRuleSpec {
     /// Rule identifier.
     pub id: RuleId,
     /// Bundled RyoQL query.
@@ -424,14 +424,14 @@ pub struct AdmittedRuleSpec {
 
 /// Canonical host-declaration signature used to partition requests into compatible load groups.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct HostSchemaKey {
+pub(crate) struct HostSchemaKey {
     /// Sorted relation declarations represented by canonical schema entries.
     pub relations: Vec<RelationSchemaEntry>,
 }
 
 /// One compatible load group collecting request slots that share identical host declarations.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CompatibleGroup {
+pub(crate) struct CompatibleGroup {
     /// Canonical schema key identifying this group.
     pub key: HostSchemaKey,
     /// Validated host relation declarations shared by every slot in this group.
@@ -442,7 +442,7 @@ pub struct CompatibleGroup {
 
 /// Resolved target language mode for a request after checking linked connections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ResolvedSourceLanguage {
+pub(crate) enum ResolvedSourceLanguage {
     /// Recognize each file's language per file.
     Recognized,
     /// Fixed linked language ordinal.
@@ -451,7 +451,7 @@ pub enum ResolvedSourceLanguage {
 
 /// Classification of a load-time [`ryo_programs::load::errors::RuleRefusal`] for error mapping.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RefusalDisposition {
+pub(crate) enum RefusalDisposition {
     /// Rule lacked a required parameter (`MissingParameter`).
     MissingParameter,
     /// Rule compared an unknown syntax kind (`Unrunnable` directly without calling `RefusalOutboundPort`).
@@ -468,7 +468,7 @@ pub enum RefusalDisposition {
 
 /// Mapping from a rule identifier to its assigned load ordinal within a request.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RuleOrdinalMap {
+pub(crate) struct RuleOrdinalMap {
     /// Ordered rule identifiers matching ordinals `0..ids.len()`.
     pub ids: Vec<RuleId>,
     /// Reverse lookup from rule identifier to assigned ordinal.

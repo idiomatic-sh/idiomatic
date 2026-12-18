@@ -20,7 +20,7 @@ use ryo_programs::load::types::Programs;
 use ryo_table::table::types::Count;
 
 /// Pure engine-plan preparation, rule-pack grouping, slot scheduling, and shard routing.
-pub trait EnginePlanServicePort: Send + Sync {
+pub(crate) trait EnginePlanServicePort: Send + Sync {
     /// Bind the linked languages port for operations that inspect linked language connections.
     type Languages<'a, L>: From<(&'a Self, &'a L)> + LanguagePlanServicePort
     where
@@ -77,7 +77,7 @@ pub trait EnginePlanServicePort: Send + Sync {
 }
 
 /// Language-aware engine-plan operations bound to a borrowed [`LanguagePortServicePort`].
-pub trait LanguagePlanServicePort {
+pub(crate) trait LanguagePlanServicePort {
     /// Builds prepared language metadata from the bound linked language connections.
     fn prepare_languages(&self) -> Vec<PreparedLanguage>;
 

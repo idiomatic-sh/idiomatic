@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 /// Root directory under which precompiled `.ryopack` files are stored in a `packs/` subdirectory.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PackCacheDirectory(pub PathBuf);
+pub(crate) struct PackCacheDirectory(pub PathBuf);
 
 impl From<PathBuf> for PackCacheDirectory {
     fn from(path: PathBuf) -> Self {
@@ -32,21 +32,21 @@ impl AsRef<Path> for PackCacheDirectory {
 
 /// Explicit binary build identity string scoping precompiled `.ryopack` files.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct PackBuildIdentity(pub String);
+pub(crate) struct LoadBuildIdentity(pub String);
 
-impl From<String> for PackBuildIdentity {
+impl From<String> for LoadBuildIdentity {
     fn from(value: String) -> Self {
         Self(value)
     }
 }
 
-impl From<&str> for PackBuildIdentity {
+impl From<&str> for LoadBuildIdentity {
     fn from(value: &str) -> Self {
         Self(value.to_owned())
     }
 }
 
-impl AsRef<str> for PackBuildIdentity {
+impl AsRef<str> for LoadBuildIdentity {
     fn as_ref(&self) -> &str {
         self.0.as_str()
     }
@@ -54,18 +54,18 @@ impl AsRef<str> for PackBuildIdentity {
 
 /// How the precompiled rule-pack cache identifies the running binary build.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PackBuild {
+pub(crate) enum PackBuild {
     /// Inspect the running executable's ELF/Mach-O build ID, falling back to its full BLAKE3 hash.
     Running,
     /// Use a caller-supplied build identity (for deterministic tests and cross-build invalidation).
-    Explicit(PackBuildIdentity),
+    Explicit(LoadBuildIdentity),
     /// Disable on-disk pack caching (e.g. when the cache directory or build identity is unavailable).
     Unavailable,
 }
 
 /// On-disk location and build identity policy for the precompiled `.ryopack` rule-pack cache.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PackCacheLocation {
+pub(crate) struct PackCacheLocation {
     /// Cache root directory hosting the `packs/` subdirectory.
     pub directory: PackCacheDirectory,
     /// Binary build identity policy scoping cached packs.
@@ -74,24 +74,28 @@ pub struct PackCacheLocation {
 
 /// Whether on-disk `.ryopack` precompiled rule-pack caching is enabled for a [`super::interface::LoadOutboundPort`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PackCachePolicy {
+pub(crate) enum PackCachePolicy {
     /// Disable on-disk pack caching and always lower fresh.
     Disabled,
     /// Persist and restore refusal-free compiled rule packs inside the configured cache location.
     Enabled(PackCacheLocation),
 }
 
-/// Canonical 32-byte `blake3` key uniquely identifying one `(PackBuildIdentity, LoadGroup)`.
+/// Canonical 32-byte `blake3` key uniquely identifying one `(LoadBuildIdentity, LoadGroup)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct PackGroupKey(pub(crate) [u8; 32]);
+pub(crate) struct LoadGroupKey(pub(crate) [u8; 32]);
+
+/// Canonical serialized key bytes hashed by the adapter into a [`LoadGroupKey`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PackKeyBytes(pub(crate) Vec<u8>);
 
 /// Owned encoded `.ryopack` frame bytes ready for atomic persistence.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct EncodedPack(pub(crate) Vec<u8>);
+pub(crate) struct LoadPackBytes(pub(crate) Vec<u8>);
 
 /// Why an on-disk `.ryopack` frame was rejected as corrupt, incompatible, or invalid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PackFrameFault {
+pub(crate) enum LoadPackFault {
     /// One relation ordinal was not representable or did not identify the original relation.
     InvalidOrdinal,
     /// A group with refusals cannot be persisted.
@@ -118,7 +122,7 @@ pub(crate) enum PackFrameFault {
 
 /// One rule supplied inside a [`LoadPack`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LoadRule<'a> {
+pub(crate) struct LoadRule<'a> {
     /// Rule identifier.
     pub rule: &'a RuleId,
     /// Whether this rule is reported or only observed by another rule.
@@ -137,7 +141,7 @@ pub struct LoadRule<'a> {
 
 /// Rules sharing one module catalog inside a [`LoadGroup`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LoadPack<'a> {
+pub(crate) struct LoadPack<'a> {
     /// Shared module catalog parsed once.
     pub modules: &'a QueryModuleCatalog,
     /// Rules belonging to `modules`.
@@ -146,7 +150,7 @@ pub struct LoadPack<'a> {
 
 /// One compatible rule/schema group lowered together in a single `ryo_programs::load::interface::LoadServicePort::load` call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LoadGroup<'a> {
+pub(crate) struct LoadGroup<'a> {
     /// Packs grouped by module catalog.
     pub packs: &'a [LoadPack<'a>],
     /// Referenced host declarations shared by this group.
@@ -157,7 +161,7 @@ pub struct LoadGroup<'a> {
 
 /// Ordered admission envelope of missing compatible rule/schema groups for one call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LoadGroups<'a> {
+pub(crate) struct LoadGroups<'a> {
     /// Missing compatible groups in first-occurrence order.
     pub groups: &'a [LoadGroup<'a>],
 }

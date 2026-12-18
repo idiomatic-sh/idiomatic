@@ -1,41 +1,31 @@
 # idiomatic-sh-ryo-query
 
-This workflow selects repository files, runs RyoQL queries and returns findings or table rows.
+This workflow runs RyoQL query batches and tabular row projections over repository corpora with warm findings caching, `.ryopack` rule caching, memory-budget checks, and session reporting.
 
 ## Usage example
 
-Import `QueryFactoryServicePort` from `ryo_query::inbound::use_cases::query::interface` for the construction methods. The factory owns its inputs and returns a private implementation. Callers no longer name `factory::Query`.
-
-For findings, use `PipelineEnv` and `PipelineParts` from `inbound::use_cases::query::types` in place of `QueryEnv` and `QueryPorts`. Supply the recorder in `PipelineParts::instruments` and call `factory::new(parts).bind_findings()`. For tables, import `RowsEnv` and `RowsPorts` from `inbound::use_cases::rows::types` and call `factory::new((ports, kit)).bind_rows()`. Both replace the earlier `bind_pipeline()` chains.
-
-To supply a pipeline directly, use `factory::new((pipeline, kit)).query()` or `factory::new((pipeline, memory, headings, kit)).rows()`. The same use cases run with either selection.
-
 ```rust
-use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
-use ryo_engine::cross_file::interface::RuleBudgetServicePort as _;
-use ryo_engine::BudgetCheck;
-use ryo_language::FilePath;
-use ryo_operators::RuleOrdinal;
-use ryo_query::outbound::memory::factory::sysinfo;
-use ryo_query::{MemoryBudget, MemoryOutboundPort as _};
-use ryo_query::outbound::path_globs::factory::globset;
-use ryo_query::{Glob, GlobPathOrdinal, GlobSchema, PathGlobsOutboundPort, SortedPaths};
+use ryo_query::inbound::use_cases::query::errors::QueryError;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::{
+    BatchQueryRequest, MaxRows, QueryConfig, RunReport, RunRequest, SessionReportOutput,
+};
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
+use std::path::PathBuf;
 
-let memory = sysinfo(MemoryBudget::Unbounded, instrumentation::Off);
-let limit = memory.budget().unwrap();
-let guard = ryo_query::factory::new((memory, limit, instrumentation::Off)).budget();
-assert_eq!(guard.check(RuleOrdinal::from(0_u32)), Ok(BudgetCheck::Fits));
+fn run_rows_preview(
+    query_workflow: &impl QueryUseCase,
+    root: PathBuf,
+    queries: Vec<RyoQlQuery>,
+) -> Result<(RunReport, SessionReportOutput), QueryError> {
+    let report = query_workflow.rows(RunRequest {
+        root,
+        queries,
+        limit: MaxRows::default(),
+    })?;
+    Ok((report, query_workflow.session_report()))
+}
 
-let paths = SortedPaths::from(vec![
-    FilePath::from("README.md".to_owned()),
-    FilePath::from("src/lib.rs".to_owned()),
-]);
-let filters = globset(instrumentation::Off);
-let pattern = Glob::try_from(GlobSchema("src/*.rs".to_owned())).unwrap();
-let include = filters.compile(&[pattern]).unwrap();
-let exclude = filters.compile(&[]).unwrap();
-let mut selected = Vec::new();
-filters.select(&paths, &[&include], &exclude, &mut selected);
-
-assert_eq!(selected, vec![GlobPathOrdinal(1)]);
+let _default_config = QueryConfig::default();
+let _run_batch: fn(&BatchQueryRequest) = |_req| {};
 ```

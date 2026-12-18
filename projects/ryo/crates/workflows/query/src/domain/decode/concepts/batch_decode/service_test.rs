@@ -11,12 +11,16 @@ use ryo_engine::scan::errors::FileRefusal;
 use ryo_engine::scan::types::{BindingPlace, RequestPlace, RuleAnswer, RuleOutcome};
 use ryo_language::author::types::{FilePath, ToolMessage};
 use ryo_operators::operator_catalog::types::OperatorCall;
-use ryo_operators::prepare::types::{PreparedProgram, RuleOrdinal, StepScope};
+use ryo_operators::prepare::interface::PrepareServicePort as _;
+use ryo_operators::prepare::types::{RuleOrdinal, StepScope};
 use ryo_operators::steps::types::{RelationInput, StepNumber};
 use ryo_plan::expansion::types::{EmitSubject, PlanEmit, PlanRelation, RelationSource, RuleEmit};
 use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::interface::LowerServicePort as _;
 use ryo_plan::lower::schema::RuleId;
-use ryo_plan::lower::types::{BindingSlice, Plan, PlannedRule};
+use ryo_plan::lower::types::{
+    BindingNumber, BindingSlice, LogicalInputs, Plan, PlannedRule, WorkerRule,
+};
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_programs::load::types::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
@@ -26,7 +30,8 @@ use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::RelationName;
 use ryo_ryoql::query_tokens::types::QueryView;
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{
@@ -84,10 +89,29 @@ fn sample_programs() -> Programs {
         rules: vec![planned],
         unplanned: Vec::new(),
     };
+    let dict_svc = crate::cases_test::catalog::dictionaries(Off);
+    let mut dict = dict_svc.layer(&FrozenDictionary::default());
+    let absent = dict_svc.reserve(&mut dict, TextBytes::from(&[][..]));
+    let lower = crate::cases_test::plan::lower(Off);
+    let prepare =
+        crate::cases_test::plan::prepare(crate::cases_test::catalog::dictionaries(Off), Off);
+    let worker = [WorkerRule {
+        rule: RuleOrdinal::from(0_u32),
+        given: Vec::new(),
+        binding: BindingNumber(Count::from(0_usize)),
+        slice: BindingSlice::Ordinary,
+    }];
+    let graph = lower.logical(&plan, &worker);
+    let inputs = LogicalInputs::from(&graph);
+    let logical = lower.program(&inputs);
+    let prepared = prepare
+        .prepare(&logical, &[], &mut dict)
+        .expect("prepare batch_decode rule");
+    let frozen = dict_svc.freeze(dict);
     let entry = LoadEntry {
         rule: RuleOrdinal::from(0_u32),
         result: Ok(AdmittedRule {
-            plan: PreparedProgram::default(),
+            plan: prepared,
             bases: Box::new([]),
             hosted: Box::new([]),
             admission: Admission {
@@ -109,8 +133,8 @@ fn sample_programs() -> Programs {
         }),
     };
     Programs::from(ProgramParts {
-        symbols: FrozenDictionary::default(),
-        absent: TextId::from(0_u32),
+        symbols: frozen,
+        absent,
         catalogs: vec![plan],
         rules: vec![entry],
     })
@@ -133,7 +157,10 @@ fn sample_spec() -> AdmittedRuleSpec {
 }
 
 /// Shared contract checker exercising per-file syntax skip, cross-file extras, and refusals.
-fn check<B: BatchDecodeServicePort>(batch: &B) {
+fn check<B>(batch: &B)
+where
+    B: BatchDecodeServicePort,
+{
     let programs = sample_programs();
     let specs = [sample_spec()];
     let paths = [FilePath::from("src/a.txt".to_owned())];
@@ -157,7 +184,7 @@ fn check<B: BatchDecodeServicePort>(batch: &B) {
     let decoded = B::Session::from((batch, &file_outcomes[..], &closed_answers[..]))
         .decode_slot_answers(&paths, &specs, &programs)
         .expect("non-refused answers must decode");
-    assert!(decoded.rows.is_empty());
+    assert_eq!(decoded.rows, Vec::new());
     assert_eq!(decoded.skipped.len(), 2_usize);
     assert_eq!(
         decoded.skipped[0].path,
@@ -180,7 +207,7 @@ fn check<B: BatchDecodeServicePort>(batch: &B) {
         .decode_slot_answers(&paths, &specs, &programs)
         .expect_err("refused answer must surface DecodeRefusal");
     assert!(
-        matches!(refusal, DecodeRefusal(ref msg) if msg.contains("boom")),
+        matches!(&refusal, DecodeRefusal(msg) if msg.contains("boom")),
         "refusal message must preserve engine wording"
     );
 }

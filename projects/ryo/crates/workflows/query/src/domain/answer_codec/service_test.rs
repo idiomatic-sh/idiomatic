@@ -8,7 +8,7 @@ use super::types::{
 };
 use crate::domain::admit::types::FlagState;
 use crate::domain::decode::types::{
-    Cell, CellNode, CellNumber, CellSymbol, EmittedColumn, EmittedRow, NodeFile, RowKey,
+    CellNode, CellNumber, CellSymbol, DecodedCell, EmittedColumn, EmittedRow, NodeFile, RowKey,
     SkipReason, Skipped, Slot, Unknown, UnknownExplanation,
 };
 use instrumentation::Off;
@@ -29,13 +29,13 @@ fn check(codec: &impl AnswerCodecServicePort) {
     let payload = ScopePayload {
         emitted_rows: vec![EmittedRow {
             rule: rule_id("rule_a"),
-            subject: Slot::Value(Cell::File(FilePath::from("src/a.txt".to_owned()))),
+            subject: Slot::Value(DecodedCell::File(FilePath::from("src/a.txt".to_owned()))),
             key: RowKey(vec![
-                Slot::Value(Cell::Node(CellNode {
+                Slot::Value(DecodedCell::Node(CellNode {
                     id: NodeId::from(99_u64),
                     file: NodeFile::Known(FilePath::from("src/a.txt".to_owned())),
                 })),
-                Slot::Value(Cell::Node(CellNode {
+                Slot::Value(DecodedCell::Node(CellNode {
                     id: NodeId::from(100_u64),
                     file: NodeFile::Unknown,
                 })),
@@ -48,22 +48,22 @@ fn check(codec: &impl AnswerCodecServicePort) {
             columns: vec![
                 EmittedColumn {
                     name: ColumnName::from("span".to_owned()),
-                    value: Slot::Value(Cell::Span(ByteSpan {
+                    value: Slot::Value(DecodedCell::Span(ByteSpan {
                         start: Offset::from(1_u32),
                         end: Offset::from(8_u32),
                     })),
                 },
                 EmittedColumn {
                     name: ColumnName::from("flag".to_owned()),
-                    value: Slot::Value(Cell::Flag(FlagState::Raised)),
+                    value: Slot::Value(DecodedCell::Flag(FlagState::Raised)),
                 },
                 EmittedColumn {
                     name: ColumnName::from("num".to_owned()),
-                    value: Slot::Value(Cell::Number(CellNumber::from(-42_i64))),
+                    value: Slot::Value(DecodedCell::Number(CellNumber::from(-42_i64))),
                 },
                 EmittedColumn {
                     name: ColumnName::from("sym".to_owned()),
-                    value: Slot::Value(Cell::Symbol(CellSymbol::from("ident"))),
+                    value: Slot::Value(DecodedCell::Symbol(CellSymbol::from("ident"))),
                 },
             ],
         }],

@@ -6,7 +6,7 @@ use ryo_table::table::types::Count;
 
 /// Why pure request admission refused a request before execution.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum AdmitError {
+pub(crate) enum AdmitError {
     /// Two host relations in the same request share a name.
     #[error("duplicate host relation `{}`", name.as_ref())]
     DuplicateHostRelation {

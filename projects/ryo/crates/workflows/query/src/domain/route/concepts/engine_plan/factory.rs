@@ -10,7 +10,7 @@ use ryo_relations::description::interface::DescriptionServicePort;
 
 /// Bind relation metadata, admission, routing, and measurement recorder for engine planning.
 #[must_use = "supply the constructed EnginePlanServicePort to dependent services"]
-pub fn new<C, D, A, R, I>(
+pub(crate) fn new<C, D, A, R, I>(
     catalog: C,
     description: D,
     admit: A,
@@ -18,8 +18,8 @@ pub fn new<C, D, A, R, I>(
     instruments: I,
 ) -> impl EnginePlanServicePort
 where
-    C: CatalogServicePort,
-    D: DescriptionServicePort,
+    C: CatalogServicePort + Send + Sync,
+    D: DescriptionServicePort + Send + Sync,
     A: AdmitServicePort,
     R: RouteServicePort,
     I: Instruments,

@@ -1,111 +1,79 @@
-//! Replay the `decode` domain service across all four corpora.
-use crate::fake_store::TestTable as ReplayAnswers;
-use crate::outbound::corpus::memory;
-use crate::outbound::corpus::memory::CorpusFixture;
-use instrumentation::Instruments;
-use ryo_engine::AnswerWords;
-use ryo_language::FilePath;
-use ryo_operators::StepNumber;
-use ryo_plan::lower::types::{EmitSubject, PlanEmit, RuleId, WrittenText};
-use ryo_query::domain::decode::service as decode;
-use ryo_query::domain::decode::types::{QueryPlurality, RowLimit};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, CellWord, ColumnName, ShapeColumn};
-use std::marker::PhantomData;
+//! Replay the `decode` domain service and its `batch_decode` concept across all four corpora.
+use crate::application::pipeline::PipelineReplay;
+use crate::inbound::use_cases::query::RowsReplay;
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
+};
 
-/// Prepared state for [`DecodeReplay`].
-pub(crate) struct DecodeState {
-    /// Decoded corpus fixture.
-    fixture: CorpusFixture,
-}
+/// One production call of `query.decode_slot_answers` (`domain/decode/concepts/batch_decode`).
+pub(crate) struct SlotDecoderReplay;
 
-/// Replay case for the `decode` domain service.
-pub(crate) struct DecodeReplay<I>(PhantomData<I>);
-
-impl<I> ReplayCase<I> for DecodeReplay<I>
+impl<Bind> ReplayCase<RecordingKit, (RecordingKit, Bind)> for SlotDecoderReplay
 where
-    I: Instruments + 'static,
+    PipelineReplay: ReplayCase<RecordingKit, (ComponentKit, Bind), Expected = Vec<String>>,
 {
-    const OPERATION: OperationId = OperationId::new("query.decode");
-    type Prepared = DecodeState;
+    const OPERATION: OperationId = OperationId::new("query.decode_slot_answers");
+    type Prepared = <PipelineReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Prepared;
     type Expected = Vec<String>;
     type Output<'a>
-        = Result<Vec<String>, ReplayError>
+        = <PipelineReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Output<'a>
     where
         Self::Prepared: 'a;
 
     fn prepare(
         capture: &Capture,
-        _kit: I,
+        (kit, bind): (RecordingKit, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = memory::load_corpus(capture)?;
-        let expected = memory::expected_lines(capture, "query.decode\t")?;
-        Ok(Preparation {
-            prepared: DecodeState { fixture },
-            expected,
-        })
+        PipelineReplay::prepare(capture, (kit.at_point("query.decode_slot_answers"), bind))
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let rule = RuleId::try_from(WrittenText::from("decode_rule".to_owned()))
-            .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-        let emit = PlanEmit {
-            step: StepNumber::from(0_usize),
-            subject: EmitSubject::from("lines".to_owned()),
-            key: vec![ColumnName::from("lines".to_owned())],
-            subject_column: ColumnNumber::from(0_u32),
-        };
-        let shape = Shape::from(vec![ShapeColumn {
-            name: ColumnName::from("lines".to_owned()),
-            kind: CellKind::Number,
-        }]);
-        let words = AnswerWords::new();
-        let mut all_rows = Vec::new();
-        let mut skipped_total = 0_usize;
-        for file in &state.fixture.files {
-            let path = FilePath::from(file.path.clone());
-            let answers = ReplayAnswers {
-                kinds: vec![CellKind::Number],
-                rows: vec![(
-                    vec![CellWord::from(
-                        u64::try_from(file.lines).unwrap_or(u64::MAX),
-                    )],
-                    1_u32,
-                    1_u32,
-                )],
-                index: Vec::new(),
-            };
-            let mut decoded =
-                decode::decode_rows_answer(&rule, &path, &emit, &shape, &answers, &words, &[]);
-            decode::append_cross_file_extras(&rule, &[], &[], &mut decoded);
-            all_rows.extend(decoded.rows);
-            let empty = decode::decode_empty_answer(&rule, &path, &[]);
-            skipped_total += empty.skipped.len();
-        }
-        let syntax = decode::decode_syntax_rejected(&rule, &FilePath::from("bad.src".to_owned()));
-        skipped_total += syntax.skipped.len();
-        let projected = decode::project_rows(
-            &[vec![ColumnName::from("lines".to_owned())]],
-            &all_rows,
-            RowLimit::from(2_usize),
-            QueryPlurality::One,
-        );
-        Ok(vec![format!(
-            "query.decode\temitted={}\tprojected={}\tcols={}\tskipped={skipped_total}",
-            all_rows.len(),
-            projected.rows.len(),
-            projected.columns.len(),
-        )])
+        <PipelineReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::run(state)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        match actual {
-            Ok(rows) => memory::matches_rows(checks, "query.decode summary", expected, &rows),
-            Err(err) => checks.check("query.decode summary", Err(err)),
-        }
+        <PipelineReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::verify(
+            expected, actual, checks,
+        );
+    }
+}
+
+/// One production call of `query.project_rows` (`domain/decode`).
+pub(crate) struct RowProjectorReplay;
+
+impl<Bind> ReplayCase<RecordingKit, (RecordingKit, Bind)> for RowProjectorReplay
+where
+    RowsReplay: ReplayCase<RecordingKit, (ComponentKit, Bind), Expected = Vec<String>>,
+{
+    const OPERATION: OperationId = OperationId::new("query.project_rows");
+    type Prepared = <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Prepared;
+    type Expected = Vec<String>;
+    type Output<'a>
+        = <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Output<'a>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        (kit, bind): (RecordingKit, Bind),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        RowsReplay::prepare(capture, (kit.at_point("query.project_rows"), bind))
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::run(state)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        <RowsReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::verify(
+            expected, actual, checks,
+        );
     }
 }

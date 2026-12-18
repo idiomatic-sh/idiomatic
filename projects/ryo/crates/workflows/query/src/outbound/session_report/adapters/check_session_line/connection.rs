@@ -85,22 +85,23 @@ pub(super) fn format_buffer(buffer: &TallyBuffer) -> SessionReportText {
     let mut out = String::new();
     for (reason, count) in &totals.reasons {
         let clean = sanitize_reason(reason);
-        let _: FmtResult = writeln!(out, "{PREFIX_UNANSWERED}\t{}\t{clean}", usize::from(*count));
+        let _written: FmtResult =
+            writeln!(out, "{PREFIX_UNANSWERED}\t{}\t{clean}", usize::from(*count));
     }
-    let _: FmtResult = writeln!(
+    let _written_epoch: FmtResult = writeln!(
         out,
         "{PREFIX_ADMISSION_EPOCH} reused_binding_entries={}",
         usize::from(latest.reused_binding_entries)
     );
     if totals.multi_call_epoch == MultiCallEpoch::MultiCall {
-        let _: FmtResult = writeln!(
+        let _written_rounds: FmtResult = writeln!(
             out,
             "{PREFIX_TM_ROUND_COUNTS} epochs={} bulk_screen_files={}",
             usize::from(totals.rounds),
             usize::from(latest.bulk_screen_files)
         );
     }
-    let _: FmtResult = writeln!(
+    let _written_live: FmtResult = writeln!(
         out,
         "{PREFIX_CHECK_SESSION_LIVE} calls={} requests={} \
          failed_calls={} programs={} bindings={} sources={} reads={} parses={} \

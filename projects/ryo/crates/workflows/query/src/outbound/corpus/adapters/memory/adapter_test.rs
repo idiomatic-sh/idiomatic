@@ -9,8 +9,8 @@ use crate::outbound::corpus::fixtures::fake::NoopInstruments;
 use crate::outbound::corpus::interface::CorpusOutboundPort as _;
 use crate::outbound::corpus::types::{
     CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
-    FileObservation, FileOrigin, FileSize, ObservationLimit, ObservationStatus, OwnedCorpusEntry,
-    OwnedFileBytes, Stamp, StampedEntry,
+    FileOrigin, FileSize, ObservationLimit, ObservationStatus, OwnedCorpusEntry, OwnedFileBytes,
+    Stamp, StampedEntry,
 };
 use ryo_language::author::types::{
     EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState,
@@ -96,20 +96,6 @@ fn completeness_and_unknown_observations_tracking() {
     assert_eq!(
         partial.observe_entry(Path::new("c/unknown.rs")),
         ObservedEntryState::Unknown
-    );
-    let observed = partial.observed();
-    assert_eq!(
-        observed,
-        vec![
-            FileObservation {
-                path: Path::new("c/unknown.rs").to_path_buf(),
-                state: ObservedEntryState::Unknown,
-            },
-            FileObservation {
-                path: Path::new("z/unknown.rs").to_path_buf(),
-                state: ObservedEntryState::Unknown,
-            },
-        ]
     );
 
     let complete = super::factory::new(
@@ -281,8 +267,15 @@ fn memory_enforces_max_read_file_bytes_and_stamp_stability_and_non_silent_cap() 
         ObservationStatus::Capped,
         "exceeding observation cap must mark status Capped rather than truncating silently"
     );
-    let seen = adapter.observed();
-    assert_eq!(seen.len(), 2_usize);
+    assert_eq!(
+        observations
+            .state
+            .lock()
+            .expect("observation state")
+            .paths
+            .len(),
+        2_usize
+    );
 }
 
 #[test]
@@ -313,7 +306,12 @@ fn default_cache_retains_more_than_65536_observations() {
             .status,
         ObservationStatus::Complete
     );
-    let observed_count = large.observed().len();
+    let observed_count = large_observations
+        .state
+        .lock()
+        .expect("observation state")
+        .paths
+        .len();
     assert_eq!(
         observed_count, count,
         "large corpus must not silently truncate at 65,536 observations"

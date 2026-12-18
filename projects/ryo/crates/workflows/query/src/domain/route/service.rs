@@ -5,10 +5,14 @@ use super::types::{
     ShardBudget, ShardWeight,
 };
 use crate::domain::admit::types::{HostCell, HostRelation};
+use core::marker::PhantomData;
 use instrumentation::Instruments;
 use ryo_engine::host_tables::interface::HostTablesServicePort;
 use ryo_engine::host_tables::types::HostValue;
+use ryo_engine::project_tables::interface::ProjectTablesServicePort;
 use ryo_engine::scan::errors::FileRefusal;
+use ryo_engine::scan_family::interface::ScanFamilyServicePort;
+use ryo_engine::whole_file_openers::interface::WholeFileOpenersServicePort;
 use ryo_language::author::types::{FilePath, ToolMessage};
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_relations::cells::types::FileId;
@@ -17,7 +21,10 @@ use ryo_relations::terms::types::Symbol;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ColumnName, ShapeColumn};
+use ryo_table::tables::interface::TablesServicePort;
+use ryo_tree::locate::interface::LocateServicePort;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// Converts a [`HostKind`] to the corresponding engine [`CellKind`].
 #[must_use = "use the mapped CellKind when building hosted table shapes"]
@@ -109,28 +116,82 @@ impl HostTablesServicePort for RequestHostsReader {
     }
 }
 
-/// Pure file routing and host-table construction service.
-#[derive(Clone, Debug)]
-pub(super) struct RouteService<I> {
+/// Pure file routing and host-table construction service bound to its engine scan family.
+pub(super) struct RouteService<F, P: 'static, L, O, I> {
+    /// Static per-language syntax reader openers shared with the scan family handle.
+    openers: Arc<O>,
     /// Measurement adapter bound by the composing root.
     instruments: I,
+    /// Table store factory type witness.
+    stores: PhantomData<F>,
+    /// Shared-reference project tables type witness (requires only `P: Sync`).
+    project: PhantomData<&'static P>,
+    /// Line/column locator type witness.
+    locate: PhantomData<L>,
 }
 
-impl<I> RouteService<I>
-where
-    I: Instruments,
-{
-    /// Bind this service to the caller's measurement adapter.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<F, P: 'static, L, O, I: Clone> Clone for RouteService<F, P, L, O, I> {
+    fn clone(&self) -> Self {
+        Self {
+            openers: Arc::clone(&self.openers),
+            instruments: self.instruments.clone(),
+            stores: PhantomData,
+            project: PhantomData,
+            locate: PhantomData,
+        }
     }
 }
 
-impl<I> RouteServicePort for RouteService<I>
+impl<F, P: 'static, L, O, I> RouteService<F, P, L, O, I>
 where
     I: Instruments,
 {
+    /// Bind this service to the caller's language openers and measurement adapter.
+    pub(super) fn new(openers: O, instruments: I) -> Self {
+        Self {
+            openers: Arc::new(openers),
+            instruments,
+            stores: PhantomData,
+            project: PhantomData,
+            locate: PhantomData,
+        }
+    }
+}
+
+impl<F, P, L, O, I> ScanFamilyServicePort for RouteService<F, P, L, O, I>
+where
+    F: TablesServicePort + Send + Sync,
+    P: ProjectTablesServicePort<I> + 'static,
+    L: LocateServicePort + Clone + Send + Sync,
+    O: WholeFileOpenersServicePort<Instruments = I> + Send + Sync,
+    I: Instruments,
+{
+    type Host = <Self as RouteServicePort>::Host;
+    type Project = P;
+    type Stores = F;
+    type Locate = L;
+    type Openers = O;
+    type Instruments = I;
+
+    fn openers(&self) -> &Self::Openers {
+        self.openers.as_ref()
+    }
+}
+
+impl<F, P, L, O, I> RouteServicePort for RouteService<F, P, L, O, I>
+where
+    F: TablesServicePort + Send + Sync,
+    P: ProjectTablesServicePort<I> + 'static,
+    L: LocateServicePort + Clone + Send + Sync,
+    O: WholeFileOpenersServicePort<Instruments = I> + Send + Sync,
+    I: Instruments,
+{
     type Host = RequestHostsReader;
+    type ScanFamily = Self;
+
+    fn scan_family(&self) -> Self::ScanFamily {
+        self.clone()
+    }
 
     fn file_weight(&self, length: ByteLength, distinct_bindings: BindingCount) -> ShardWeight {
         compute_file_weight(length, distinct_bindings)

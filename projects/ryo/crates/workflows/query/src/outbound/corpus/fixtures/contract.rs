@@ -4,9 +4,9 @@ use super::super::errors::CorpusError;
 use super::super::interface::CorpusOutboundPort;
 use super::super::types::{
     CorpusEntry, CorpusInput, CorpusInventory, CorpusListing, FileExecutable, FileSize, FileStat,
-    OriginatingRoot, OwnedCorpusEntry, PathList, RootState, Stamp, StampedEntry,
+    OwnedCorpusEntry, PathList, RootState, Stamp, StampedEntry,
 };
-use ryo_language::author::types::{FilePath, ObservedEntryState, RootPath};
+use ryo_language::author::types::{FilePath, ObservedEntryState};
 use std::path::Path;
 
 /// Verifies `root`, `inventory` (walked and listed), and `read` behavior.
@@ -138,28 +138,6 @@ fn check_metadata_and_observations(adapter: &impl CorpusOutboundPort) {
         FileStat::Missing,
         "stat on absent path must answer FileStat::Missing"
     );
-
-    assert_eq!(
-        adapter
-            .executable(&one_path)
-            .expect("executable check on seeded file succeeds"),
-        version.stamp.executable,
-        "executable permission must match read stamp"
-    );
-    assert!(
-        adapter.executable(&missing_path).is_err(),
-        "executable check on missing file must return ReadFailure"
-    );
-
-    let contrib_reason = adapter.missing_contribution(
-        &OriginatingRoot::from(RootPath::from(String::from("/nonexistent-contract-root"))),
-        &missing_path,
-    );
-    assert!(
-        !contrib_reason.as_ref().is_empty(),
-        "missing_contribution must produce non-empty refusal text"
-    );
-
     assert_eq!(
         adapter.observe_entry(Path::new("a/one.rs")),
         ObservedEntryState::File,
@@ -169,13 +147,6 @@ fn check_metadata_and_observations(adapter: &impl CorpusOutboundPort) {
         adapter.observe_entry(Path::new("a")),
         ObservedEntryState::Directory,
         "observe_entry must report Directory for parent directory"
-    );
-    let visited = adapter.observed();
-    let mut sorted = visited.clone();
-    sorted.sort_by(|left, right| left.path.cmp(&right.path));
-    assert_eq!(
-        visited, sorted,
-        "observed must return entries in sorted native-path order"
     );
 }
 

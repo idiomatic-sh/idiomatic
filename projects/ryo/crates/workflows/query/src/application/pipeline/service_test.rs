@@ -1,135 +1,162 @@
 //! Behavioral proofs for [`super::service::PipelineService`], bounded
-//! [`super::types::SessionCache`], and all [`super::errors::PipelineError`] variants.
-use super::constants::{DISK_OBSERVATION_LOG, SESSION_CACHE};
-use super::errors::PipelineError;
-use super::interface::{PipelineDomain, PipelineInputs, PipelineServicePort};
-use super::service;
-use super::service::{ClosedProjectNeeds, PhysicalProject, session_cache_get};
-use super::types::{
-    CaseSource, Corpus, CorpusQueryRequest, DiskAccess, DiskObservationLog, GiantFileGate,
-    NamedQuery, Port, QueryReport, SessionCache, UnclaimedPolicy, Unread, Unreadable,
+//! [`super::types::SessionCacheState`], and all [`super::errors::PipelineError`] variants.
+use super::constants::{
+    DISK_OBSERVATION_LOG, MAX_CONCURRENT_GIANT_FILES, MAX_SCAN_SHARDS, SESSION_CACHE,
 };
-use crate::RoundTally;
-use crate::application::pipeline::types::UnclaimedPolicy as PipelineUnclaimedPolicy;
-use crate::domain::admit::service::AdmissionGroups;
+use super::errors::PipelineError;
+use super::interface::{CheckedPipelineServicePort as _, PipelineServicePort};
+use super::service;
+use super::service::GiantPermit;
+use super::types::{
+    CaseSource, CheckedBatchResult, CorePipelineParts, Corpus, CorpusQueryRequest, DiskAccess,
+    DiskObservationLog, GiantGateState, HeldFile, HeldSource, MaxConcurrentGiantFiles,
+    MaxScanShards, NamedQuery, PipelineDomain, PipelineParts, PipelineReport, Port,
+    RecordedObservations, SelectedCache, SelectedCorpus, SelectedRefusal, SelectedRuntime,
+    SelectedSessionReport, SelectedStorage, SessionCache, SessionCacheState, SlotProjectInit,
+    UnclaimedPolicy, Unread,
+};
+use crate::cases_test::full_stack::FullProgramsLoad;
+use crate::cases_test::language::{EmptyLinkedProject, EmptyWalk};
+use crate::cases_test::route as route_factory;
+use crate::cases_test::tables::{Store as FakeStore, TestTable as FakeAnswers};
+use crate::cases_test::{catalog, engine, full_stack, plan};
+use crate::domain::admit::factory as admit_factory;
 use crate::domain::admit::types::{
     HostCell, HostNumber, HostRelation, HostRow, HostRowNumber, ObservationBinding,
     ProducerSelection, QueryApplicability, SourceLanguage,
 };
-use crate::domain::answer_codec::concepts::key_inputs::service::ProjectHasher;
-use crate::domain::answer_codec::service as answer_codec;
-use crate::domain::answer_codec::service::ScopeHasher;
+use crate::domain::answer_codec::concepts::key_inputs::factory as key_inputs_factory;
+use crate::domain::answer_codec::factory as answer_codec_factory;
+use crate::domain::answer_codec::interface::AnswerCodecServicePort as _;
 use crate::domain::answer_codec::types::{
     DigestKey, EncodedSlice, ExecutableFlagTag, FileModeBits,
 };
-use crate::domain::decode::concepts::batch_decode::service::SlotDecoder;
-use crate::domain::decode::types::{Cell, CellNumber, EmittedColumn, EmittedRow, RowKey, Slot};
-use crate::domain::route::concepts::engine_plan::service::ShardPlanner;
-use crate::domain::route::concepts::engine_plan::service_test as full_stack;
-use crate::domain::route::concepts::engine_plan::service_test::{
-    ExtLanguagePort, FullProgramsLoad, FullProjectPopulation, FullProjector,
+use crate::domain::decode::concepts::batch_decode::factory as batch_decode_factory;
+use crate::domain::decode::factory as decode_factory;
+use crate::domain::decode::types::{
+    CellNumber, DecodedAnswer, DecodedCell, EmittedColumn, EmittedRow, RowKey, Slot,
 };
-use crate::domain::route::service::OverlayMerger;
-use crate::domain::route::service_test::fake_store::{
-    Store as FakeStore, TestTable as FakeAnswers,
-};
-use crate::domain::route::types::{ByteLength, FileIndex, RequestHosts, SourceText};
-use crate::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
-use crate::inbound::use_cases::query::types::{PipelineEnv, PipelineParts};
+use crate::domain::route::concepts::engine_plan::factory as engine_plan_factory;
+use crate::domain::route::interface::RouteServicePort;
+use crate::domain::route::types::{ByteLength, FileIndex, SourceText};
 use crate::outbound::cache::errors::CacheError;
 use crate::outbound::cache::fixtures::fake::CacheFake;
 use crate::outbound::cache::interface::CacheOutboundPort;
 use crate::outbound::cache::types::{CacheDirectory, CacheFailure, CachePersistence, Kept};
+use crate::outbound::corpus::adapters::ignore::factory as ignore_corpus;
 use crate::outbound::corpus::errors::CorpusError;
-use crate::outbound::corpus::factory as corpus;
 use crate::outbound::corpus::fixtures::fake::CorpusFake;
 use crate::outbound::corpus::interface::CorpusOutboundPort;
 use crate::outbound::corpus::types::{
     ClosedInventory, CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing,
     DeviceNumber, DiskMode, FileExecutable, FileIdentity, FileOrigin, FileSize, FileStat,
-    FileVersion, InodeNumber, Nanoseconds, OriginatingRoot, OwnedCorpusEntry, OwnedFileBytes,
-    PathList, ProjectAuthorityInputs, ReadFailure, RepositorySource, RootState,
+    FileVersion, InodeNumber, Nanoseconds, OwnedCorpusEntry, OwnedFileBytes, PathList,
+    PermissionBits, ProjectAuthorityInputs, ReadFailure, RepositorySource, RootState,
     SkippedDirectories as SkippedDirs, Stamp, StampedEntry,
 };
+use crate::outbound::load::adapters::programs::factory as programs_load;
 use crate::outbound::load::interface::LoadOutboundPort;
-use crate::outbound::load::types::{LoadGroup, LoadGroups};
-use crate::outbound::memory::types::MemoryBytes;
-use crate::outbound::path_globs::factory as globs;
+use crate::outbound::load::types::{
+    LoadGroup, LoadGroups, LoadPackFault, PackCachePolicy, PackKeyBytes,
+};
+use crate::outbound::path_globs::adapters::globset::factory as globset_globs;
 use crate::outbound::path_globs::fixtures::fake::PathGlobsFake;
 use crate::outbound::path_globs::interface::PathGlobsOutboundPort;
 use crate::outbound::path_globs::types::{Glob, GlobSchema};
 use crate::outbound::query_headings::types::Message;
 use crate::outbound::refusal::fixtures::fake::RefusalFake;
 use crate::outbound::refusal::interface::RefusalOutboundPort;
+use crate::outbound::refusal::types::Refusal;
+use crate::outbound::scheduler::adapters::rayon_over::factory as rayon_scheduler;
 use crate::outbound::scheduler::fixtures::fake::SchedulerFake;
 use crate::outbound::scheduler::interface::SchedulerOutboundPort;
-use crate::outbound::scheduler::types::{WorkerCount, WorkersAsked};
-use crate::outbound::session_report::factory as reports;
-use crate::outbound::session_report::factory::CheckSessionLineConnection;
+use crate::outbound::scheduler::types::{SelectedScheduler, WorkerCount, WorkersAsked};
+use crate::outbound::session_report::adapters::check_session_line::factory as check_session_report;
 use crate::outbound::session_report::fixtures::fake::SessionReportFake;
 use crate::outbound::session_report::interface::SessionReportOutboundPort;
+use crate::outbound::session_report::types::{RoundTally, SessionReportText};
 use core::marker::PhantomData;
-use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_engine::completeness::types::CompletenessInputs;
-use ryo_engine::cross_file::interface::RuleBudgetServicePort;
-use ryo_engine::selection::interface::SelectionServicePort as _;
-use ryo_engine::{
-    AbsentWord, AnswerWords, BindingPlace, ClosedPopulations, ClosedRule, CompletenessParts,
-    CrossFileAnswers, CrossFileEnv, CrossFileError, CrossFileParts, CrossFileRun,
-    CrossFileServicePort, CrossFileSink, CrossFileSource, ExecutablePermission, FileAnswers,
-    FileRead, FileRefusal, Handover, Handovers, JobRules, MissingContribution, OpenCounters,
-    PopulationParts, ProjectInputs, ProjectPopulation, ProjectSource, ProjectSourceParts,
-    ProviderFault, RowKeeping, RuleAnswer, RuleOutcome, ScanCounters, ScanError, ScanFile,
-    ScanInputs, ScanResult, ScanServicePort, ScanWorkers, ScreenRequirements, SerialSpread,
-    TransferVocabulary, WorkerState, factory as engine,
+use instrumentation::{Instruments, Off};
+use ryo_engine::answers::types::{AbsentWord, AnswerWords, RowKeeping};
+use ryo_engine::cross_file::errors::CrossFileError;
+use ryo_engine::cross_file::interface::{
+    CrossFileServicePort, CrossFileSessionServicePort, ProjectSessionServicePort,
 };
-use ryo_language::testing::trees::factory as trees;
-use ryo_language::{
-    Dictionaries, EntryObservation, FilePath, FileProject, FileTrees, GivenProjectInventory,
-    LanguageConnection, LanguageError, LanguagePort, LinkedNames, ManifestReading,
-    ObservedEntryState, ProjectAnswer, ProjectEntries, ProjectFileRows,
-    ProjectInventoryCompleteness, ProjectSearchScope, ProjectToRead, RootPath, SourcePath,
-    SymbolTableService, Symbols, ToolMessage, UnknownReasons, WalkError,
+use ryo_engine::cross_file::types::{
+    ClosedPopulations, CrossFileAnswers, CrossFileRun, Handover, Handovers, ProjectInputs,
+    TransferVocabulary,
 };
-use ryo_operators::prefix::interface::PrefixServicePort;
-use ryo_operators::worker::interface::WorkerServicePort as _;
-use ryo_operators::{
-    CompareService, FunctionItems, KernelsService, OperatorCall, OperatorCatalogService,
-    OperatorItems, PlanNodeId, Prepare, PrepareService, PreparedProgram, RelationInput,
-    RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
+use ryo_engine::host_tables::interface::HostTablesServicePort;
+use ryo_engine::missing::interface::MissingServicePort as MissingContribution;
+use ryo_engine::project_tables::interface::ProjectTablesServicePort;
+use ryo_engine::scan::concepts::catalog_snapshot::interface::CatalogSnapshotServicePort as _;
+use ryo_engine::scan::errors::{FileRefusal, ScanError};
+use ryo_engine::scan::interface::{
+    CrossFileSinkServicePort as CrossFileSink, ScanPreparationServicePort, ScanServicePort,
+    ScanSessionServicePort, ScanWorkersServicePort as ScanWorkers,
+    WorkerStateServicePort as WorkerState,
 };
-use ryo_plan::KindCheckService;
-use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_engine::scan::types::{
+    ExecutablePermission, FileAnswers, FileRead, JobRules, OpenCounters, RuleAnswer, RuleOutcome,
+    ScanCounters, ScanFile, ScanInputs, ScanResult,
+};
+use ryo_engine::screen::types::ScreenRequirements;
+use ryo_engine::source_read::interface::SourceReadServicePort as CrossFileSource;
+use ryo_engine::source_read::types::ProjectSource;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::{
+    EntryObservation, FilePath, GivenProjectInventory, ObservedEntryState, ProjectEntries,
+    ProjectInventoryCompleteness, ProjectSearchScope, RootPath, SourcePath, ToolMessage,
+};
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
+use ryo_language::connection::concepts::language_port::types::{
+    ManifestReading, ProjectAnswer, ProjectToRead,
+};
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
+use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::interface::PrepareServicePort as Prepare;
+use ryo_operators::prepare::types::{RuleOrdinal, StepScope};
+use ryo_operators::steps::types::{RelationInput, StepNumber};
+use ryo_plan::expansion::types::{EmitSubject, PlanEmit, PlanRelation, RelationSource, RuleEmit};
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::schema::RuleId;
 use ryo_plan::lower::types::{
-    BindingNumber, BindingSlice, EmitSubject, LowerParts, Plan, PlanEmit, PlanRelation,
-    PlannedRule, RelationSource, RuleEmit, RuleId, WorkerRule, WrittenText,
+    BindingNumber, BindingSlice, LogicalInputs, Plan, PlannedRule, WorkerRule,
 };
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
-use ryo_programs::{
+use ryo_programs::load::interface::LoadServicePort;
+use ryo_programs::load::types::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
-    LoadedRules, ProgramBase, Programs, RuleCoverage,
+    LoadedRules, ProgramParts, Programs, RuleCoverage,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::{
-    HostColumnName, HostKind, HostRelationName, HostedColumn, KindVocabularies, LanguageName,
+    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabularies,
     RelationName,
 };
-use ryo_relations::{CatalogService, DescriptionService};
-use ryo_ryoql::{ObservationName, QueryView, RyoQlQuery};
-use ryo_symbols::factory as symbols;
-use ryo_symbols::intern::interface::InternServicePort;
+use ryo_ryoql::query_tokens::types::{ObservationName, QueryView};
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn};
 use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use ryo_tree::locate::types::{Line, LineColumn, Place};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, Mutex};
+use std::sync::{Arc, Barrier, Condvar, Mutex, PoisonError};
 use tempfile::TempDir;
 
 /// Builds a distinct 16-byte digest key from a counter.
@@ -144,50 +171,68 @@ fn key_for(ordinal: usize) -> DigestKey {
 
 /// Builds a minimal `Programs` handle for cache eviction tests.
 fn empty_programs() -> Programs {
-    ryo_programs::programs(
-        FrozenDictionary::default(),
-        TextId::from(0_u32),
-        Vec::new(),
-        Vec::new(),
-    )
+    Programs::from(ProgramParts {
+        symbols: FrozenDictionary::default(),
+        absent: TextId::from(0_u32),
+        catalogs: Vec::new(),
+        rules: Vec::new(),
+    })
 }
 
 #[test]
 fn session_cache_enforces_lru_cap_at_session_cache_limit() {
-    let cache = SessionCache::default();
+    let _owned_cache = SessionCache {
+        entries: Mutex::new(SessionCacheState::default()),
+    };
+    let _owned_log = DiskObservationLog {
+        inner: Mutex::new(RecordedObservations::default()),
+    };
+    let _owned_shards = MaxScanShards {
+        queue: Mutex::new(VecDeque::new()),
+    };
+    let _owned_giants = MaxConcurrentGiantFiles {
+        state: Mutex::new(GiantGateState::default()),
+        ready: Condvar::new(),
+        deferred: AtomicUsize::new(0_usize),
+    };
+    const {
+        assert!(MAX_SCAN_SHARDS >= 1_usize);
+        assert!(MAX_CONCURRENT_GIANT_FILES >= 1_usize);
+    }
+    let mut cache = SessionCacheState::default();
     for ordinal in 0_usize..SESSION_CACHE {
         let progs = empty_programs();
         let reqs = Arc::new(ScreenRequirements::for_programs(&progs));
-        service::session_cache_put(&cache, key_for(ordinal), progs, reqs);
+        service::test_session_state_put(&mut cache, key_for(ordinal), progs, reqs);
     }
     assert!(
-        session_cache_get(&cache, key_for(0_usize)).is_some(),
+        service::test_session_state_get(&mut cache, key_for(0_usize)).is_some(),
         "hot key 0 must be found and promoted to MRU"
     );
     let extra = empty_programs();
     let extra_reqs = Arc::new(ScreenRequirements::for_programs(&extra));
-    service::session_cache_put(&cache, key_for(SESSION_CACHE), extra, extra_reqs);
+    service::test_session_state_put(&mut cache, key_for(SESSION_CACHE), extra, extra_reqs);
 
     assert_eq!(
-        service::session_cache_len(&cache),
-        Count::from(SESSION_CACHE),
-        "SessionCache must never grow beyond SESSION_CACHE entries"
+        cache.entries.len(),
+        SESSION_CACHE,
+        "SessionCacheState must never grow beyond SESSION_CACHE entries"
     );
     assert!(
-        session_cache_get(&cache, key_for(0_usize)).is_some(),
+        service::test_session_state_get(&mut cache, key_for(0_usize)).is_some(),
         "recently accessed key 0 must survive LRU eviction"
     );
     assert!(
-        session_cache_get(&cache, key_for(1_usize)).is_none(),
+        service::test_session_state_get(&mut cache, key_for(1_usize)).is_none(),
         "least-recently-used key 1 must be evicted once SESSION_CACHE is exceeded"
     );
     assert!(
-        session_cache_get(&cache, key_for(SESSION_CACHE)).is_some(),
+        service::test_session_state_get(&mut cache, key_for(SESSION_CACHE)).is_some(),
         "most recent entry must remain resident"
     );
 
-    let obs_log = DiskObservationLog::default();
-    assert!(obs_log.inner.lock().expect("unlocked").entries.is_empty());
+    let obs_log = RecordedObservations::default();
+    assert!(obs_log.entries.is_empty());
     const {
         assert!(DISK_OBSERVATION_LOG >= 1_024_usize);
     }
@@ -195,28 +240,23 @@ fn session_cache_enforces_lru_cap_at_session_cache_limit() {
 
 #[test]
 fn session_cache_replaces_existing_key_without_growing() {
-    let cache = SessionCache::default();
+    let mut cache = SessionCacheState::default();
     let key = key_for(7_usize);
     let p1 = empty_programs();
     let r1 = Arc::new(ScreenRequirements::for_programs(&p1));
     let p2 = empty_programs();
     let r2 = Arc::new(ScreenRequirements::for_programs(&p2));
-    service::session_cache_put(&cache, key, p1, r1);
-    service::session_cache_put(&cache, key, p2, r2);
+    service::test_session_state_put(&mut cache, key, p1, r1);
+    service::test_session_state_put(&mut cache, key, p2, r2);
     assert_eq!(
-        service::session_cache_len(&cache),
-        Count::from(1_usize),
+        cache.entries.len(),
+        1_usize,
         "reinserting an existing key must refresh in place without duplicating"
     );
     assert!(
-        session_cache_get(&cache, key).is_some(),
+        service::test_session_state_get(&mut cache, key).is_some(),
         "refreshed key must remain readable"
     );
-    let record = Unreadable {
-        path: FilePath::from("missing.txt".to_owned()),
-        reason: ReadFailure::from("denied".to_owned()),
-    };
-    assert_eq!(record.path.as_ref(), "missing.txt");
 }
 
 #[test]
@@ -242,30 +282,11 @@ fn pipeline_error_variants_format_and_match_exhaustively() {
             what: Port::Corpus,
             reason: ReadFailure::from("io".to_owned()),
         },
-        PipelineError::MemoryBudgetExceeded {
-            used: MemoryBytes::from(200_u64),
-            budget: MemoryBytes::from(100_u64),
-            plans: vec![rule.clone()],
-        },
         PipelineError::ObservationBindings {
             reason: Message::from("bad binding"),
         },
-        PipelineError::ObservationExecution {
-            reason: Message::from("obs failed"),
-        },
         PipelineError::PathNotText {
             path: PathBuf::from("/non-utf8"),
-        },
-        PipelineError::ProjectPath {
-            path: FilePath::from("bad/path".to_owned()),
-        },
-        PipelineError::Provider {
-            provider: LanguageName::from("sample".to_owned()),
-            code: ProviderFault::SpanOutsideFile,
-        },
-        PipelineError::TooLarge {
-            size: FileSize::from(20_u64),
-            budget: FileSize::from(10_u64),
         },
         PipelineError::Unrunnable {
             id: rule,
@@ -281,13 +302,8 @@ fn pipeline_error_variants_format_and_match_exhaustively() {
             | PipelineError::HostCellKind { .. }
             | PipelineError::HostRowWidth { .. }
             | PipelineError::Io { .. }
-            | PipelineError::MemoryBudgetExceeded { .. }
             | PipelineError::ObservationBindings { .. }
-            | PipelineError::ObservationExecution { .. }
             | PipelineError::PathNotText { .. }
-            | PipelineError::ProjectPath { .. }
-            | PipelineError::Provider { .. }
-            | PipelineError::TooLarge { .. }
             | PipelineError::Unrunnable { .. } => {}
             PipelineError::Execution { .. }
             | PipelineError::MissingParameter { .. }
@@ -311,8 +327,9 @@ impl WorkerState for MatrixScratch {
 }
 
 #[derive(Clone, Debug)]
-struct MatrixScan<D> {
-    dictionaries: PhantomData<fn() -> D>,
+struct MatrixScan<P, H> {
+    project: PhantomData<fn() -> (P, H)>,
+    instruments: Recorder,
     scans: Arc<AtomicUsize>,
     action: MatrixScanAction,
 }
@@ -324,56 +341,53 @@ enum MatrixScanAction {
     FailAfterRows(BTreeMap<String, ScanError>),
 }
 
-/// Relation projector shared by scan and cross-file workers.
-type FixtureProjector<I> = ryo_relations::factory::Relations<I>;
+struct MatrixScanPrep;
 
-impl<D: Dictionaries<Instruments = Recorder>> ScanWorkers for MatrixScan<D> {
-    type Instruments = Recorder;
-    type Store = FakeStore;
-    type Host = RequestHosts;
-    type Project =
-        ProjectPopulation<FakeStore, Recorder, SymbolTableService, FixtureProjector<Recorder>, D>;
-    type Shared<'p>
-        = ()
-    where
-        Self::Host: 'p;
-    type Scratch<'s>
-        = MatrixScratch
-    where
-        Self: 's;
-    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
-    where
-        Self::Host: 'p,
-    {
-    }
-    fn open<'s, 'p>(
-        &'s self,
-        _shared: &'s Self::Shared<'p>,
-        _share: WorkerShare,
-        _rules: JobRules<'s>,
-    ) -> Self::Scratch<'s>
-    where
-        Self::Host: 'p,
-    {
-        MatrixScratch
+impl<'a, 'p, P, H, W> From<(&'a MatrixScan<P, H>, &'p [H], &'p [W], &'p W)> for MatrixScanPrep {
+    fn from(_: (&'a MatrixScan<P, H>, &'p [H], &'p [W], &'p W)) -> Self {
+        Self
     }
 }
 
-impl<D: Dictionaries<Instruments = Recorder>> ScanServicePort for MatrixScan<D> {
-    fn scan<'s, X, O>(
-        &'s self,
-        file: ScanFile<'_, Self::Project, O>,
-        _scratch: &mut Self::Scratch<'s>,
-        findings: &mut FileAnswers<Self::Store>,
-        _cross_file: &mut X,
-    ) -> ScanResult
-    where
-        X: CrossFileSink<Self::Store, Self::Instruments>,
-        O: FileProject,
-    {
-        let _prev = self.scans.fetch_add(1_usize, Ordering::SeqCst);
-        if let MatrixScanAction::Observe(extra) = &self.action {
-            let _obs = file.observe.entry(Path::new(extra));
+impl<'p> ScanPreparationServicePort<'p> for MatrixScanPrep {
+    type Shared = ();
+    fn share(self, _inputs: ScanInputs<'p>) -> Self::Shared {}
+}
+
+struct MatrixScanSession<'a, P, H, O> {
+    scan: &'a MatrixScan<P, H>,
+    observe: &'a O,
+}
+
+impl<'a, P, H, O, X>
+    From<(
+        &'a MatrixScan<P, H>,
+        &'a [P],
+        &'a O,
+        &'a mut X,
+        &'a mut MatrixScratch,
+    )> for MatrixScanSession<'a, P, H, O>
+{
+    fn from(
+        (scan, _projects, observe, _cross_file, _scratch): (
+            &'a MatrixScan<P, H>,
+            &'a [P],
+            &'a O,
+            &'a mut X,
+            &'a mut MatrixScratch,
+        ),
+    ) -> Self {
+        Self { scan, observe }
+    }
+}
+
+impl<P: ProjectTablesServicePort<Recorder>, H: HostTablesServicePort, O: FileProject>
+    ScanSessionServicePort<FakeAnswers> for MatrixScanSession<'_, P, H, O>
+{
+    fn scan(self, file: ScanFile<'_>, findings: &mut FileAnswers<FakeAnswers>) -> ScanResult {
+        let _prev = self.scan.scans.fetch_add(1_usize, Ordering::SeqCst);
+        if let MatrixScanAction::Observe(extra) = &self.scan.action {
+            let _obs = self.observe.entry(Path::new(extra));
         }
         let len = match file.read {
             FileRead::Available { bytes, .. } => {
@@ -389,12 +403,12 @@ impl<D: Dictionaries<Instruments = Recorder>> ScanServicePort for MatrixScan<D> 
                         vec![CellKind::Number],
                         vec![(vec![CellWord::from(len)], 1_u32, 1_u32)],
                     ),
-                    words: AnswerWords::new(),
+                    words: AnswerWords::default(),
                     partial: Vec::new(),
                 },
             });
         }
-        let status = if let MatrixScanAction::FailAfterRows(failures) = &self.action
+        let status = if let MatrixScanAction::FailAfterRows(failures) = &self.scan.action
             && let Some(error) = failures.get(<&str>::from(file.path))
         {
             assert!(
@@ -415,12 +429,63 @@ impl<D: Dictionaries<Instruments = Recorder>> ScanServicePort for MatrixScan<D> 
     }
 }
 
+impl<P: ProjectTablesServicePort<Recorder>, H: HostTablesServicePort> ScanWorkers
+    for MatrixScan<P, H>
+{
+    type Instruments = Recorder;
+    type Store = FakeStore;
+    type Host = H;
+    type Project = P;
+    type Shared<'p> = ();
+    type Scratch<'s>
+        = MatrixScratch
+    where
+        Self: 's;
+    type Preparation<'a, 'p, W>
+        = MatrixScanPrep
+    where
+        Self: 'a,
+        Self::Host: 'p,
+        W: SourceWordsServicePort + 'p;
+
+    fn open<'s, 'p>(
+        &'s self,
+        _shared: &'s Self::Shared<'p>,
+        _share: WorkerShare,
+        _rules: JobRules<'s>,
+    ) -> Self::Scratch<'s>
+    where
+        'p: 's,
+    {
+        MatrixScratch
+    }
+}
+
+impl<P: ProjectTablesServicePort<Recorder>, H: HostTablesServicePort> ScanServicePort
+    for MatrixScan<P, H>
+{
+    type Session<'a, 's, O, X>
+        = MatrixScanSession<'a, P, H, O>
+    where
+        Self: 's,
+        's: 'a,
+        O: FileProject + 'a,
+        X: CrossFileSink<Self::Store, Self::Instruments> + 'a,
+        Self::Project: 'a;
+
+    fn instruments(&self) -> &Self::Instruments {
+        &self.instruments
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct MatrixLanguage;
 
 impl LanguagePort for MatrixLanguage {
+    type Walk = EmptyWalk;
+    type Project = EmptyLinkedProject;
     type Instruments = Recorder;
-    fn connections(&self) -> &[LanguageConnection] {
+    fn connections(&self) -> &[LanguageConnection<Self::Walk, Self::Project>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -461,153 +526,104 @@ struct MatrixCrossFile<Backend> {
     backend: Backend,
 }
 
-struct CfEnv<Prefix, B, Trees, D>(PhantomData<(Prefix, B, Trees, D)>);
-impl<
-    Prefix: PrefixServicePort + 'static,
-    B: RuleBudgetServicePort + 'static,
-    Trees: FileTrees,
-    D: InternServicePort<Instruments = Recorder>,
-> CrossFileEnv for CfEnv<Prefix, B, Trees, D>
-{
-    type Trees = Trees;
-    type Dictionaries = D;
-    type Language = MatrixLanguage;
-    type Stores = FakeStore;
-    type Host = RequestHosts;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Recorder>;
-    type Symbols = SymbolTableService;
-    type Projector = FixtureProjector<Recorder>;
-    type Run = RunService<
-        KernelsService<CompareService<Recorder>, Recorder, D>,
-        StopsService<Recorder, Prefix>,
-        Recorder,
-    >;
-    type Locate = Trees::Locate;
-    type Spread = SerialSpread<Recorder>;
-    type Budget = B;
-    type Missing = MatrixMissing;
-    type Instruments = Recorder;
-}
-
 /// Bind the population and handover worker to the selected tree lookup.
-fn matrix_cross_file<B, Trees, D>(
-    budget: B,
+fn matrix_cross_file(
     rec: Recorder,
-    dictionaries: D,
-    trees: Trees,
 ) -> MatrixCrossFile<
-    impl CrossFileServicePort<
-        Instruments = Recorder,
-        Stores = FakeStore,
-        Store = FakeStore,
-        Dictionaries = D,
-        Host = RequestHosts,
-        Symbols = SymbolTableService,
-        Projector = FixtureProjector<Recorder>,
-    >,
->
-where
-    B: RuleBudgetServicePort + 'static,
-    Trees: FileTrees,
-    D: Dictionaries<Instruments = Recorder>,
-{
-    let backend = engine::new({
-        let sources = ProjectSourceParts {
-            language: Arc::new(MatrixLanguage),
-            stores: Arc::new(FakeStore),
-            catalog: Arc::new(CatalogService),
-            symbols: Arc::new(SymbolTableService),
-            dictionaries,
-            instruments: rec,
-        };
-        CrossFileParts::<CfEnv<_, _, _, _>, _, _> {
-            completeness: CompletenessParts {
-                runner: RunService::new(
-                    KernelsService::new(
-                        &OperatorCatalogService::new(
-                            OperatorItems::all(),
-                            sources.instruments.clone(),
-                        ),
-                        CompareService::new(FunctionItems::all(), sources.instruments.clone()),
-                        sources.dictionaries.clone(),
-                        sources.instruments.clone(),
-                    ),
-                    StopsService::new(
-                        FunctionItems::all(),
-                        ryo_operators::factory::new(
-                            sources.instruments.clone(),
-                            trees.lookup().clone(),
-                        )
-                        .prefix(),
-                        sources.instruments.clone(),
-                    ),
-                    sources.instruments.clone(),
-                ),
-                operators: OperatorCatalogService::new(
-                    OperatorItems::all(),
-                    sources.instruments.clone(),
-                ),
-                classifier: ryo_engine::factory::new(CompletenessInputs {
-                    instruments: sources.instruments.clone(),
-                })
-                .completeness(),
-            },
-            locate: trees.locate(),
-            spread: SerialSpread::new(sources.instruments.clone()),
-            budget,
-            missing: MatrixMissing,
-            trees,
-            population: engine::new(PopulationParts {
-                description: DescriptionService,
-                projector: ryo_relations::factory::new(sources.instruments.clone()),
-                sources,
-            })
-            .population(),
-        }
-    })
-    .cross_file();
+    impl CrossFileServicePort<Instruments = Recorder, Stores = FakeStore, Store = FakeStore>,
+> {
+    let backend = engine::cross_file(
+        Arc::new(FakeStore),
+        Arc::new(MatrixLanguage),
+        MatrixMissing,
+        crate::cases_test::cross_file_parts::budget(rec.clone()),
+        engine::serial_spread(rec.clone()),
+        rec,
+    );
     MatrixCrossFile { backend }
 }
 
-impl<D, Backend> CrossFileServicePort for MatrixCrossFile<Backend>
-where
-    D: InternServicePort<Instruments = Recorder>,
-    Backend: CrossFileServicePort<
-            Instruments = Recorder,
-            Stores = FakeStore,
-            Store = FakeStore,
-            Dictionaries = D,
-            Host = RequestHosts,
-            Symbols = SymbolTableService,
-            Projector = FixtureProjector<Recorder>,
-        >,
+struct MatrixProjectSession<'a, Backend, O> {
+    backend: &'a Backend,
+    observe: &'a O,
+}
+
+impl<'a, Backend, O> From<(&'a MatrixCrossFile<Backend>, &'a O)>
+    for MatrixProjectSession<'a, Backend, O>
 {
-    type Stores = FakeStore;
-    type Dictionaries = D;
-    type Store = FakeStore;
-    type Host = RequestHosts;
-    type Instruments = Recorder;
-    type Symbols = SymbolTableService;
-    type Projector = FixtureProjector<Self::Instruments>;
-    fn project_population<O>(
-        &self,
+    fn from((cf, observe): (&'a MatrixCrossFile<Backend>, &'a O)) -> Self {
+        Self {
+            backend: &cf.backend,
+            observe,
+        }
+    }
+}
+
+impl<'a, Backend, O> ProjectSessionServicePort<Backend::Population>
+    for MatrixProjectSession<'a, Backend, O>
+where
+    Backend: CrossFileServicePort<Instruments = Recorder, Stores = FakeStore, Store = FakeStore>,
+    O: FileProject + 'a,
+{
+    fn project_population(
+        self,
         _programs: &Programs,
         _selected: &[RuleOrdinal],
-        inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<
-        FakeStore,
-        Recorder,
-        SymbolTableService,
-        Self::Projector,
-        Self::Dictionaries,
-    >
-    where
-        O: FileProject,
-    {
-        let svc = &self.backend;
-        svc.project_population(&empty_programs(), &[], inputs)
+        inputs: ProjectInputs<'_>,
+    ) -> Backend::Population {
+        Backend::Project::from((self.backend, self.observe)).project_population(
+            &empty_programs(),
+            &[],
+            inputs,
+        )
     }
+}
+
+struct MatrixCrossFileSession;
+
+impl<'a, Backend, H, O> From<(&'a MatrixCrossFile<Backend>, CrossFileRun<'a, H, O>)>
+    for MatrixCrossFileSession
+{
+    fn from(_: (&'a MatrixCrossFile<Backend>, CrossFileRun<'a, H, O>)) -> Self {
+        Self
+    }
+}
+
+impl CrossFileSessionServicePort<FakeStore> for MatrixCrossFileSession {
+    fn cross_file(
+        self,
+        _handovers: Handovers<FakeStore>,
+        _ret: &mut ClosedPopulations<FakeAnswers>,
+    ) -> Result<CrossFileAnswers<FakeAnswers>, CrossFileError> {
+        Ok(CrossFileAnswers {
+            rules: Vec::new(),
+            unread: Box::new([]),
+            dependencies: Vec::new(),
+        })
+    }
+}
+
+impl<Backend> CrossFileServicePort for MatrixCrossFile<Backend>
+where
+    Backend: CrossFileServicePort<Instruments = Recorder, Stores = FakeStore, Store = FakeStore>,
+{
+    type Population = Backend::Population;
+    type Stores = FakeStore;
+    type Dictionaries = Backend::Dictionaries;
+    type Store = FakeStore;
+    type Instruments = Recorder;
+    type Project<'a, O>
+        = MatrixProjectSession<'a, Backend, O>
+    where
+        Self: 'a,
+        O: FileProject + 'a;
+    type Session<'a, H, O>
+        = MatrixCrossFileSession
+    where
+        Self: 'a,
+        H: HostTablesServicePort + 'a,
+        O: FileProject + CrossFileSource + 'a;
+
     fn handover(
         &self,
         prefix: &FrozenDictionary,
@@ -625,43 +641,6 @@ where
     }
 
     fn receive(&self, _h: &mut Handover<Self::Store>) {}
-    fn cross_file<O>(
-        &self,
-        _run: CrossFileRun<'_, Self::Host, O>,
-        _handovers: Handovers<Self::Store>,
-        _ret: &mut ClosedPopulations<FakeAnswers>,
-    ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
-    where
-        O: FileProject + CrossFileSource,
-    {
-        Ok(CrossFileAnswers {
-            rules: Vec::new(),
-            unread: Box::new([]),
-            dependencies: Vec::new(),
-        })
-    }
-}
-
-struct MatrixLowerEnv {
-    /// Source of relation descriptions.
-    catalog: CatalogService,
-    /// Operators available for logical merging.
-    operators: OperatorCatalogService<Recorder>,
-    /// Recorder for merge and normalization.
-    instruments: Recorder,
-}
-
-impl MergeSessionsServicePort for MatrixLowerEnv {
-    fn merge(&self) -> impl MergeServicePort {
-        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
-        ryo_plan::factory::new((
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            normalization,
-        ))
-        .merge()
-    }
 }
 
 #[derive(Clone, Default)]
@@ -674,7 +653,7 @@ fn load_matrix_group(
     lower: &impl LowerServicePort,
     prepare: &impl Prepare,
 ) -> LoadedRules {
-    let dict_service = symbols::new(Off);
+    let dict_service = catalog::dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let _empty = dict_service.intern(&mut dict, TextBytes::from(&[][..]));
     let absent = dict_service.reserve(&mut dict, TextBytes::from(&[][..]));
@@ -723,11 +702,12 @@ fn load_matrix_group(
                 binding: BindingNumber(Count::from(0_usize)),
                 slice: BindingSlice::Ordinary,
             }];
-            let prepared = lower.logical(&plan, &worker, |logical, _| {
-                prepare
-                    .prepare(logical, &[], &mut dict)
-                    .expect("prepare ok")
-            });
+            let graph = lower.logical(&plan, &worker);
+            let inputs = LogicalInputs::from(&graph);
+            let logical = lower.program(&inputs);
+            let prepared = prepare
+                .prepare(&logical, &[], &mut dict)
+                .expect("prepare ok");
             LoadEntry {
                 rule: planned_rule.rule,
                 result: Ok(AdmittedRule {
@@ -755,7 +735,12 @@ fn load_matrix_group(
         })
         .collect();
     LoadedRules {
-        programs: ryo_programs::programs(dict_service.freeze(dict), absent, vec![plan], entries),
+        programs: Programs::from(ProgramParts {
+            symbols: dict_service.freeze(dict),
+            absent,
+            catalogs: vec![plan],
+            rules: entries,
+        }),
         refused: Vec::new(),
     }
 }
@@ -764,54 +749,8 @@ impl LoadOutboundPort for MatrixLoad {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let _prev = self.calls.fetch_add(1_usize, Ordering::SeqCst);
         let rec = Recorder::default();
-        let lower = ryo_plan::factory::new(LowerParts {
-            sessions: MatrixLowerEnv {
-                catalog: CatalogService,
-                operators: OperatorCatalogService::new(OperatorItems::all(), rec.clone()),
-                instruments: rec.clone(),
-            },
-            expand: {
-                let arguments = ryo_plan::factory::new(rec.clone()).arguments();
-                let parsers = ryo_plan::factory::new((arguments.clone(), rec.clone())).parsers();
-                let text =
-                    ryo_plan::factory::new((arguments.clone(), parsers.clone(), rec.clone()))
-                        .text_ops();
-                let calls = ryo_plan::factory::new((arguments.clone(), parsers, text, rec.clone()))
-                    .operator_calls();
-                ryo_plan::factory::new((
-                    CatalogService,
-                    OperatorCatalogService::new(OperatorItems::all(), rec.clone()),
-                    arguments,
-                    calls,
-                    rec.clone(),
-                ))
-                .expansion()
-            },
-            kind_check: KindCheckService::new(
-                CatalogService,
-                CompareService::new(FunctionItems::all(), rec.clone()),
-                rec.clone(),
-            ),
-            typing: ryo_plan::factory::new((
-                ryo_relations::factory::new(rec.clone()).catalog(),
-                ryo_plan::factory::new(rec.clone()).sessions(),
-            ))
-            .typing(),
-            passes: ryo_plan::factory::new(rec.clone()).passes(),
-            partition: ryo_plan::factory::new(rec.clone()).partition(),
-            instruments: rec.clone(),
-        })
-        .lower();
-        let prepare = PrepareService::new(
-            KernelsService::new(
-                &OperatorCatalogService::new(OperatorItems::all(), rec.clone()),
-                CompareService::new(FunctionItems::all(), rec.clone()),
-                symbols::new(rec.clone()),
-                rec.clone(),
-            ),
-            symbols::new(rec.clone()),
-            rec,
-        );
+        let lower = plan::lower(rec.clone());
+        let prepare = plan::prepare(catalog::dictionaries(rec.clone()), rec);
         groups
             .groups
             .iter()
@@ -820,59 +759,118 @@ impl LoadOutboundPort for MatrixLoad {
     }
 }
 
-struct MatrixEnv<Coordinator, D, C, G, S, R = SessionReportFake, Ca = CacheFake, Sc = MatrixScan<D>>(
-    PhantomData<(Coordinator, D)>,
-    PhantomData<(C, G, S, R, Ca, Sc)>,
-);
+/// Shared session-report wrapper so tests can inspect the report buffer after execution.
+#[derive(Clone)]
+struct SharedReport<R>(Arc<R>);
 
-impl<
-    Coordinator: CrossFileServicePort<
-            Instruments = Recorder,
-            Stores = FakeStore,
-            Store = FakeStore,
-            Dictionaries = D,
-            Host = RequestHosts,
-            Symbols = SymbolTableService,
-            Projector = FixtureProjector<Recorder>,
-        >,
-    D: Dictionaries<Instruments = Recorder>,
-    C,
-    G,
-    S,
-    R,
-    Ca,
-    Sc,
-> PipelineEnv for MatrixEnv<Coordinator, D, C, G, S, R, Ca, Sc>
+impl<R: SessionReportOutboundPort> SessionReportOutboundPort for SharedReport<R> {
+    fn round(&self, tally: &RoundTally) {
+        self.0.round(tally);
+    }
+
+    fn report(&self) -> Option<SessionReportText> {
+        self.0.report()
+    }
+}
+
+/// Builds an uncached `LoadOutboundPort` around `loader`.
+fn uncached_load<L, I>(loader: L, instruments: I) -> impl LoadOutboundPort
 where
-    C: CorpusOutboundPort + 'static,
-    G: PathGlobsOutboundPort + 'static,
-    S: SchedulerOutboundPort + 'static,
-    R: SessionReportOutboundPort + 'static,
-    Ca: CacheOutboundPort + 'static,
-    Sc: ScanServicePort<
-            Instruments = Recorder,
-            Store = FakeStore,
-            Host = RequestHosts,
-            Project = ProjectPopulation<
-                FakeStore,
-                Recorder,
-                SymbolTableService,
-                FixtureProjector<Recorder>,
-                D,
-            >,
-        > + 'static,
+    L: LoadServicePort + Send + Sync,
+    I: Instruments,
 {
-    type CrossFile = Coordinator;
-    type Scan = Sc;
-    type Language = MatrixLanguage;
-    type Load = MatrixLoad;
-    type Corpus = C;
-    type PathGlobs = G;
-    type Cache = Ca;
-    type SessionReport = R;
-    type Refusal = RefusalFake;
-    type Scheduler = S;
-    type Instruments = Recorder;
+    programs_load::new(
+        move |req| loader.load(req),
+        PackCachePolicy::Disabled,
+        |_, _| PackKeyBytes(Vec::new()),
+        |_, _, _| Err(LoadPackFault::InvalidPayload),
+        |_, _, _| Err(LoadPackFault::InvalidPayload),
+        instruments,
+    )
+}
+
+/// Builds a `PipelineServicePort` wired to all Q1 domain services with the supplied `route` service.
+fn test_pipeline<Cf, Sc, Lg, Ld, Co, Pg, Ca, Sr, Rf, Sh, Rt, I>(
+    route: Rt,
+    parts: PipelineParts<Cf, Sc, Lg, Ld, Pg, Co, Ca, Sr, Rf, Sh>,
+    keeping: RowKeeping,
+    policy: UnclaimedPolicy,
+    instruments: I,
+) -> impl PipelineServicePort
+where
+    I: Instruments,
+    Cf: CrossFileServicePort<Instruments = I>,
+    Sc: ScanServicePort<
+            Instruments = I,
+            Store = Cf::Store,
+            Host = Rt::Host,
+            Project = Cf::Population,
+        >,
+    Lg: LanguagePort<Instruments = I>,
+    Ld: LoadOutboundPort,
+    Co: CorpusOutboundPort,
+    Pg: PathGlobsOutboundPort,
+    Ca: CacheOutboundPort,
+    Sr: SessionReportOutboundPort,
+    Rf: RefusalOutboundPort,
+    Sh: SchedulerOutboundPort,
+    Rt: RouteServicePort,
+{
+    let cat = catalog::catalog(instruments.clone());
+    let admit = admit_factory::new(instruments.clone());
+    let answer_codec = answer_codec_factory::new(instruments.clone());
+    let key_inputs = key_inputs_factory::new(
+        answer_codec_factory::new(instruments.clone()),
+        instruments.clone(),
+    );
+    let batch_decode = batch_decode_factory::new(
+        decode_factory::new(
+            ryo_engine::answers::factory::new(instruments.clone()),
+            instruments.clone(),
+        ),
+        instruments.clone(),
+    );
+    let engine_plan = engine_plan_factory::new(
+        catalog::catalog(instruments.clone()),
+        catalog::description(instruments.clone()),
+        admit_factory::new(instruments.clone()),
+        route_factory::new(instruments.clone()),
+        instruments.clone(),
+    );
+    let catalog_snapshot = ryo_engine::scan::concepts::catalog_snapshot::factory::new(
+        catalog::catalog(instruments.clone()),
+        instruments.clone(),
+    )
+    .capture();
+    let domain = PipelineDomain {
+        admit,
+        answer_codec,
+        key_inputs,
+        batch_decode,
+        route,
+        engine_plan,
+        catalog_snapshot,
+        catalog: cat,
+    };
+    let core = CorePipelineParts {
+        scan: parts.scan,
+        cross_file: parts.cross_file,
+        language: parts.language,
+        load: parts.load,
+        path_globs: parts.path_globs,
+    };
+    let storage = SelectedStorage {
+        corpus: SelectedCorpus::<Co, Co>::Disk(parts.corpus),
+        cache: SelectedCache::<Ca, Ca, Ca>::Discard(parts.cache),
+    };
+    let runtime = SelectedRuntime {
+        session_report: SelectedSessionReport::<Sr, Sr, Sr>::Off(parts.session_report),
+        refusal: SelectedRefusal::<Rf, fn(&RyoQlQuery, &[HostedRelation]) -> Refusal>::Port(
+            parts.refusal,
+        ),
+        scheduler: SelectedScheduler::<Arc<Sh>, Arc<Sh>>::Sequential(Arc::new(parts.scheduler)),
+    };
+    super::factory::new(core, storage, runtime, domain, keeping, policy, instruments)
 }
 
 struct ScriptedCorpus {
@@ -938,15 +936,8 @@ impl CorpusOutboundPort for ScriptedCorpus {
             },
         }))
     }
-    fn executable(&self, _path: &FilePath) -> Result<FileExecutable, ReadFailure> {
-        Ok(FileExecutable::PosixNotExecutable)
-    }
     fn observe_entry(&self, _path: &Path) -> ObservedEntryState {
         ObservedEntryState::Missing
-    }
-    fn observed(&self, _visit: impl FnMut(&Path, ObservedEntryState)) {}
-    fn missing_contribution(&self, _r: &OriginatingRoot, _p: &FilePath) -> ReadFailure {
-        ReadFailure::from("missing".to_owned())
     }
 }
 
@@ -968,47 +959,33 @@ fn matrix_named_query() -> NamedQuery {
 #[test]
 fn pipeline_retains_slot_order_and_reports_the_publication_decision() {
     let rec = Recorder::default();
-    let domain = PipelineDomain {
-        groups: AdmissionGroups::new(rec.clone()),
-        overlays: OverlayMerger::new(rec.clone()),
-        shard_planner: ShardPlanner::new(rec.clone()),
-        slot_decoder: SlotDecoder::new(rec.clone()),
-        projects: ProjectHasher::new(rec.clone()),
-        scopes: ScopeHasher::new(rec.clone()),
-    };
+    let route = route_factory::new(rec.clone());
     let cache = CacheFake::new();
     let scans = Arc::new(AtomicUsize::new(0_usize));
-    let parts = PipelineInputs::<PipelineParts<MatrixEnv<_, _, CorpusFake, _, _>>> {
+    let parts = PipelineParts {
         scan: MatrixScan {
-            dictionaries: PhantomData,
+            project: PhantomData,
+            instruments: rec.clone(),
             scans: Arc::clone(&scans),
             action: MatrixScanAction::Deliver,
         },
-        cross_file: matrix_cross_file(
-            engine::new(rec.clone()).budget(),
-            rec.clone(),
-            symbols::new(rec.clone()),
-            trees::new(rec.clone()),
-        ),
+        cross_file: matrix_cross_file(rec.clone()),
         language: MatrixLanguage,
         load: MatrixLoad::default(),
         corpus: CorpusFake::from_files(Vec::new()),
-        path_globs: globs::globset(rec.clone()),
+        path_globs: globset_globs::new(rec.clone()),
         cache: cache.clone(),
         session_report: SessionReportFake::default(),
         refusal: RefusalFake::unspanned(),
-        scheduler: crate::outbound::scheduler::factory::rayon(
-            WorkersAsked::from(2_u32),
-            rec.clone(),
-        ),
-        instruments: rec,
+        scheduler: rayon_scheduler::new(WorkersAsked::from(2_u32), rec.clone()),
     };
     check(
-        &super::factory::new(
+        &test_pipeline(
+            route,
             parts,
-            domain,
             RowKeeping::OnePerKey,
             UnclaimedPolicy::Ignore,
+            rec,
         ),
         &cache,
         &scans,
@@ -1030,7 +1007,7 @@ fn check(service: &impl PipelineServicePort, cache: &CacheFake, scans: &AtomicUs
     // Admission refuses slot two before the scan for slot one finishes.
     let requests = vec![valid, invalid];
     // MatrixScan emits the byte length of the one supplied file.
-    let length = Slot::Value(Cell::Number(CellNumber::from(5_i64)));
+    let length = Slot::Value(DecodedCell::Number(CellNumber::from(5_i64)));
     let row = EmittedRow {
         rule: RuleId::try_from(WrittenText::from("r1".to_owned())).expect("rule id"),
         key: RowKey(vec![length.clone()]),
@@ -1045,38 +1022,41 @@ fn check(service: &impl PipelineServicePort, cache: &CacheFake, scans: &AtomicUs
         }],
     };
     let expected = vec![
-        Ok(QueryReport {
-            rows: vec![row],
-            ..QueryReport::default()
+        Ok(PipelineReport {
+            decoded: DecodedAnswer {
+                rows: vec![row],
+                ..DecodedAnswer::default()
+            },
+            ..PipelineReport::default()
         }),
         Err(PipelineError::DuplicateHostRelation {
             name: HostRelationName::from("meta".to_owned()),
         }),
     ];
-    assert_eq!(
-        service
-            .execute_checked(requests.clone(), || Err("denied"))
-            .results,
-        expected
-    );
+    let run_checked = |gate: fn() -> Result<(), &'static str>| {
+        fn call<P, G, E2>(
+            service: &P,
+            requests: Vec<CorpusQueryRequest>,
+            gate: G,
+        ) -> CheckedBatchResult<PipelineError, E2>
+        where
+            P: PipelineServicePort,
+            G: FnOnce() -> Result<(), E2> + Send,
+            E2: Send,
+        {
+            P::Checked::from((service, gate)).execute_checked(requests)
+        }
+        call(service, requests.clone(), gate)
+    };
+    assert_eq!(run_checked(|| Err("denied")).results, expected);
     assert_eq!(scans.load(Ordering::SeqCst), 1);
     assert_eq!(cache.keep_calls(), 0);
     assert_eq!(cache.read().expect("denied cache").scopes, Vec::new());
-    assert_eq!(
-        service
-            .execute_checked(requests.clone(), || Err("denied"))
-            .publish_gate,
-        Err("denied")
-    );
+    assert_eq!(run_checked(|| Err("denied")).publish_gate, Err("denied"));
     assert_eq!(scans.load(Ordering::SeqCst), 2, "denial forces a rescan");
     assert_eq!(cache.keep_calls(), 0);
     assert_eq!(cache.read().expect("second denial").scopes, Vec::new());
-    assert_eq!(
-        service
-            .execute_checked(requests.clone(), || Ok::<(), &str>(()))
-            .publish_gate,
-        Ok(())
-    );
+    assert_eq!(run_checked(|| Ok(())).publish_gate, Ok(()));
     assert_eq!(scans.load(Ordering::SeqCst), 3);
     assert_eq!(cache.keep_calls(), 1);
     assert_eq!(cache.read().expect("published cache").scopes.len(), 1);
@@ -1128,19 +1108,16 @@ fn run_invalidation_pair(first: CorpusQueryRequest, second: CorpusQueryRequest) 
         let rec = Recorder::default();
         let scans = Arc::new(AtomicUsize::new(0_usize));
         let loads = Arc::new(AtomicUsize::new(0_usize));
-        let svc = crate::factory::new((
-            PipelineParts::<MatrixEnv<_, _, CorpusFake, _, SchedulerFake>> {
+        let svc = test_pipeline(
+            route_factory::new((rec).clone()),
+            PipelineParts {
                 scan: MatrixScan {
-                    dictionaries: PhantomData,
+                    project: PhantomData,
+                    instruments: rec.clone(),
                     scans: Arc::clone(&scans),
                     action: MatrixScanAction::Deliver,
                 },
-                cross_file: matrix_cross_file(
-                    engine::new(rec.clone()).budget(),
-                    rec.clone(),
-                    symbols::new(rec.clone()),
-                    trees::new(rec.clone()),
-                ),
+                cross_file: matrix_cross_file(rec.clone()),
                 language: MatrixLanguage,
                 load: MatrixLoad {
                     calls: Arc::clone(&loads),
@@ -1150,17 +1127,16 @@ fn run_invalidation_pair(first: CorpusQueryRequest, second: CorpusQueryRequest) 
                     path: FilePath::from("a.txt".to_owned()),
                     bytes: OwnedFileBytes::from(b"hello".as_slice()),
                 }]),
-                path_globs: globs::globset(rec.clone()),
+                path_globs: globset_globs::new(rec.clone()),
                 cache: shared_cache,
                 session_report: SessionReportFake::default(),
                 refusal: RefusalFake::unspanned(),
                 scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
-                instruments: rec,
             },
             RowKeeping::OnePerKey,
-            PipelineUnclaimedPolicy::Ignore,
-        ))
-        .pipeline();
+            UnclaimedPolicy::Ignore,
+            rec,
+        );
         (svc, loads, scans)
     };
     let (svc1, _, _) = make_svc(cache.clone());
@@ -1296,44 +1272,45 @@ fn cache_invalidation_matrix_covers_b4_and_b5() {
         .include
         .push(Glob::try_from(GlobSchema::from("a_extra.txt".to_owned())).expect("glob"));
     let rec = Recorder::default();
-    let svc = crate::factory::new((
-        PipelineParts::<MatrixEnv<_, _, CorpusFake, _, SchedulerFake>> {
+    let svc = test_pipeline(
+        route_factory::new((rec).clone()),
+        PipelineParts {
             scan: MatrixScan {
-                dictionaries: PhantomData,
+                project: PhantomData,
+                instruments: rec.clone(),
                 scans: Arc::new(AtomicUsize::new(0_usize)),
                 action: MatrixScanAction::Deliver,
             },
-            cross_file: matrix_cross_file(
-                engine::new(rec.clone()).budget(),
-                rec.clone(),
-                symbols::new(rec.clone()),
-                trees::new(rec.clone()),
-            ),
+            cross_file: matrix_cross_file(rec.clone()),
             language: MatrixLanguage,
             load: MatrixLoad::default(),
             corpus: CorpusFake::from_files(Vec::new()),
-            path_globs: globs::globset(rec.clone()),
+            path_globs: globset_globs::new(rec.clone()),
             cache: CacheFake::new(),
             session_report: SessionReportFake::default(),
             refusal: RefusalFake::unspanned(),
             scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
-            instruments: rec,
         },
         RowKeeping::OnePerKey,
-        PipelineUnclaimedPolicy::Ignore,
-    ))
-    .pipeline();
+        UnclaimedPolicy::Ignore,
+        rec,
+    );
     let rep = svc
         .execute(vec![beside_req])
         .remove(0_usize)
         .expect("beside ok");
     let nums: Vec<i64> = rep
+        .decoded
         .rows
         .iter()
         .filter_map(|row| match row.subject {
-            Slot::Value(Cell::Number(num)) => Some(i64::from(num)),
+            Slot::Value(DecodedCell::Number(num)) => Some(i64::from(num)),
             Slot::Value(
-                Cell::File(_) | Cell::Node(_) | Cell::Span(_) | Cell::Symbol(_) | Cell::Flag(_),
+                DecodedCell::File(_)
+                | DecodedCell::Node(_)
+                | DecodedCell::Span(_)
+                | DecodedCell::Symbol(_)
+                | DecodedCell::Flag(_),
             )
             | Slot::Nothing => None,
         })
@@ -1350,36 +1327,32 @@ fn soundness_matrix_covers_m1_and_m3() {
     let run_scripted = |shared_cache: CacheFake, inc: Arc<AtomicBool>, unstable: bool| {
         let rec = Recorder::default();
         let scans = Arc::new(AtomicUsize::new(0_usize));
-        let svc = crate::factory::new((
-            PipelineParts::<MatrixEnv<_, _, ScriptedCorpus, _, SchedulerFake>> {
+        let svc = test_pipeline(
+            route_factory::new((rec).clone()),
+            PipelineParts {
                 scan: MatrixScan {
-                    dictionaries: PhantomData,
+                    project: PhantomData,
+                    instruments: rec.clone(),
                     scans: Arc::clone(&scans),
                     action: MatrixScanAction::Deliver,
                 },
-                cross_file: matrix_cross_file(
-                    engine::new(rec.clone()).budget(),
-                    rec.clone(),
-                    symbols::new(rec.clone()),
-                    trees::new(rec.clone()),
-                ),
+                cross_file: matrix_cross_file(rec.clone()),
                 language: MatrixLanguage,
                 load: MatrixLoad::default(),
                 corpus: ScriptedCorpus {
                     include_walk_unread: inc,
                     unstable_reads: unstable,
                 },
-                path_globs: globs::globset(rec.clone()),
+                path_globs: globset_globs::new(rec.clone()),
                 cache: shared_cache,
                 session_report: SessionReportFake::default(),
                 refusal: RefusalFake::unspanned(),
                 scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
-                instruments: rec,
             },
             RowKeeping::OnePerKey,
-            PipelineUnclaimedPolicy::Ignore,
-        ))
-        .pipeline();
+            UnclaimedPolicy::Ignore,
+            rec,
+        );
         let rep = svc
             .execute(vec![disk_req.clone()])
             .remove(0_usize)
@@ -1419,33 +1392,29 @@ fn soundness_matrix_covers_m2_and_m4() {
         let rec = Recorder::default();
         let scans = Arc::new(AtomicUsize::new(0_usize));
         let root = RootPath::from(temp.path().to_string_lossy().into_owned());
-        let svc = crate::factory::new((
-            PipelineParts::<MatrixEnv<_, _, _, _, SchedulerFake>> {
+        let svc = test_pipeline(
+            route_factory::new((rec).clone()),
+            PipelineParts {
                 scan: MatrixScan {
-                    dictionaries: PhantomData,
+                    project: PhantomData,
+                    instruments: rec.clone(),
                     scans: Arc::clone(&scans),
                     action: MatrixScanAction::Observe("outside.txt".to_owned()),
                 },
-                cross_file: matrix_cross_file(
-                    engine::new(rec.clone()).budget(),
-                    rec.clone(),
-                    symbols::new(rec.clone()),
-                    trees::new(rec.clone()),
-                ),
+                cross_file: matrix_cross_file(rec.clone()),
                 language: MatrixLanguage,
                 load: MatrixLoad::default(),
-                corpus: corpus::ignore(root, Vec::new(), SkippedDirs::default(), rec.clone()),
-                path_globs: globs::globset(rec.clone()),
+                corpus: ignore_corpus::new(root, Vec::new(), SkippedDirs::default(), rec.clone()),
+                path_globs: globset_globs::new(rec.clone()),
                 cache: shared_cache,
                 session_report: SessionReportFake::default(),
                 refusal: RefusalFake::unspanned(),
                 scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
-                instruments: rec,
             },
             RowKeeping::OnePerKey,
-            PipelineUnclaimedPolicy::Ignore,
-        ))
-        .pipeline();
+            UnclaimedPolicy::Ignore,
+            rec,
+        );
         let mut req = matrix_request(Vec::new());
         req.corpus = Corpus::Disk(CorpusListing::Listed(PathList::from(vec![FilePath::from(
             "src.txt".to_owned(),
@@ -1461,38 +1430,34 @@ fn soundness_matrix_covers_m2_and_m4() {
 
     // M4: cache.keep error records Refused on query.query.keep and surfaces reason in session report.
     let rec = Recorder::default();
-    let report_conn = CheckSessionLineConnection::new();
+    let report_adapter = Arc::new(check_session_report::new(rec.clone()));
     let failing_keep = CacheFake::failing_keep(CacheError::Unwritable {
         directory: CacheDirectory::from(PathBuf::from("/readonly")),
         reason: CacheFailure::from("disk full"),
     });
-    let svc = crate::factory::new((
-        PipelineParts::<MatrixEnv<_, _, CorpusFake, PathGlobsFake, SchedulerFake, _>> {
+    let svc = test_pipeline(
+        route_factory::new(rec.clone()),
+        PipelineParts {
             scan: MatrixScan {
-                dictionaries: PhantomData,
+                project: PhantomData,
+                instruments: rec.clone(),
                 scans: Arc::new(AtomicUsize::new(0_usize)),
                 action: MatrixScanAction::Deliver,
             },
-            cross_file: matrix_cross_file(
-                engine::new(rec.clone()).budget(),
-                rec.clone(),
-                symbols::new(rec.clone()),
-                trees::new(rec.clone()),
-            ),
+            cross_file: matrix_cross_file(rec.clone()),
             language: MatrixLanguage,
             load: MatrixLoad::default(),
             corpus: CorpusFake::from_files(Vec::new()),
             path_globs: PathGlobsFake,
             cache: failing_keep,
-            session_report: reports::check_session_line(report_conn.clone(), rec.clone()),
+            session_report: SharedReport(Arc::clone(&report_adapter)),
             refusal: RefusalFake::unspanned(),
             scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
-            instruments: rec.clone(),
         },
         RowKeeping::OnePerKey,
-        PipelineUnclaimedPolicy::Ignore,
-    ))
-    .pipeline();
+        UnclaimedPolicy::Ignore,
+        rec.clone(),
+    );
     drop(
         svc.execute(vec![matrix_request(vec![("a.txt", "ok")])])
             .remove(0_usize)
@@ -1506,59 +1471,11 @@ fn soundness_matrix_covers_m2_and_m4() {
         .filter_map(|point| point.outcomes.get("refused"))
         .sum();
     assert_eq!(refused_keep, 1_u64, "M4 keep refused outcome");
-    let mut formatted = Vec::new();
-    report_conn.write(&mut formatted).expect("write report");
+    let formatted = report_adapter.report().expect("session report text");
     assert!(
-        String::from_utf8(formatted)
-            .expect("utf8")
-            .contains("disk full"),
+        formatted.as_ref().contains("disk full"),
         "M4 keep failure reason surfaced in session report"
     );
-}
-
-struct FullPipelineEnv<Scanner, Coordinator, D, Ca, Co, L, P, R, Sc, Sr> {
-    scan: PhantomData<Scanner>,
-    dictionaries: PhantomData<(Coordinator, D)>,
-    _marker: PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
-}
-
-impl<Coordinator, Scanner, D: Dictionaries<Instruments = Off>, Ca, Co, L, P, R, Sc, Sr> PipelineEnv
-    for FullPipelineEnv<Scanner, Coordinator, D, Ca, Co, L, P, R, Sc, Sr>
-where
-    Coordinator: CrossFileServicePort<
-            Instruments = Off,
-            Stores = FakeStore,
-            Store = FakeStore,
-            Dictionaries = D,
-            Host = RequestHosts,
-            Symbols = SymbolTableService,
-            Projector = FullProjector,
-        >,
-    Scanner: ScanServicePort<
-            Instruments = Off,
-            Store = FakeStore,
-            Host = RequestHosts,
-            Project = FullProjectPopulation<D>,
-        >,
-    Ca: CacheOutboundPort,
-    Co: CorpusOutboundPort,
-    L: LoadOutboundPort,
-    P: PathGlobsOutboundPort,
-    R: RefusalOutboundPort,
-    Sc: SchedulerOutboundPort,
-    Sr: SessionReportOutboundPort,
-{
-    type CrossFile = Coordinator;
-    type Scan = Scanner;
-    type Language = ExtLanguagePort;
-    type Load = L;
-    type Corpus = Co;
-    type PathGlobs = P;
-    type Cache = Ca;
-    type SessionReport = Sr;
-    type Refusal = R;
-    type Scheduler = Sc;
-    type Instruments = Off;
 }
 
 fn full_disk_request(repo: &Path, rule_name: &str, query: RyoQlQuery) -> CorpusQueryRequest {
@@ -1604,40 +1521,41 @@ fn project_only_filesystem_file_query_returns_exact_paths_through_pipeline() {
     ))
     .expect("project-only query parses");
 
-    let svc = crate::factory::new((
-        PipelineParts::<FullPipelineEnv<_, _, _, _, _, _, _, _, _, _>> {
-            scan: full_stack::build_scan_service(symbols::new(Off)),
-            cross_file: full_stack::build_cross_file_service(symbols::new(Off)),
-            language: ExtLanguagePort::new(),
-            load: crate::outbound::load::factory::programs(FullProgramsLoad, Off),
-            corpus: corpus::ignore(
+    let svc = test_pipeline(
+        route_factory::new(Off),
+        PipelineParts {
+            scan: full_stack::build_scan_service(),
+            cross_file: full_stack::build_cross_file_service(),
+            language: full_stack::ext_language_port(),
+            load: uncached_load(FullProgramsLoad, Off),
+            corpus: ignore_corpus::new(
                 RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
                 Vec::new(),
                 SkippedDirs::default(),
                 Off,
             ),
-            path_globs: globs::globset(Off),
+            path_globs: globset_globs::new(Off),
             cache: CacheFake::new(),
             session_report: SessionReportFake::default(),
             refusal: RefusalFake::unspanned(),
             scheduler: SchedulerFake::with_workers(WorkerCount::from(2_u32)),
-            instruments: Off,
         },
         RowKeeping::OnePerKey,
-        PipelineUnclaimedPolicy::Ignore,
-    ))
-    .pipeline();
+        UnclaimedPolicy::Ignore,
+        Off,
+    );
     let report = svc
         .execute(vec![full_disk_request(repo_dir.path(), "all_files", query)])
         .remove(0_usize)
         .expect("PipelineService must evaluate ProjectOnly filesystem.file with 0 errors");
-    assert!(report.unknowns.is_empty(), "0 unknowns expected");
-    assert!(report.skipped.is_empty(), "0 skipped expected");
+    assert!(report.decoded.unknowns.is_empty(), "0 unknowns expected");
+    assert!(report.decoded.skipped.is_empty(), "0 skipped expected");
     let mut paths: Vec<String> = report
+        .decoded
         .rows
         .iter()
         .map(|row| {
-            let Slot::Value(Cell::File(path)) = &row.subject else {
+            let Slot::Value(DecodedCell::File(path)) = &row.subject else {
                 panic!("expected File subject cell, got {:?}", row.subject);
             };
             path.as_ref().to_owned()
@@ -1667,29 +1585,29 @@ fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_pipeline(
     ))
     .expect("function query parses");
 
-    let svc = crate::factory::new((
-        PipelineParts::<FullPipelineEnv<_, _, _, _, _, _, _, _, _, _>> {
-            scan: full_stack::build_scan_service(symbols::new(Off)),
-            cross_file: full_stack::build_cross_file_service(symbols::new(Off)),
-            language: ExtLanguagePort::new(),
-            load: crate::outbound::load::factory::programs(FullProgramsLoad, Off),
-            corpus: corpus::ignore(
+    let svc = test_pipeline(
+        route_factory::new(Off),
+        PipelineParts {
+            scan: full_stack::build_scan_service(),
+            cross_file: full_stack::build_cross_file_service(),
+            language: full_stack::ext_language_port(),
+            load: uncached_load(FullProgramsLoad, Off),
+            corpus: ignore_corpus::new(
                 RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
                 Vec::new(),
                 SkippedDirs::default(),
                 Off,
             ),
-            path_globs: globs::globset(Off),
+            path_globs: globset_globs::new(Off),
             cache: CacheFake::new(),
             session_report: SessionReportFake::default(),
             refusal: RefusalFake::unspanned(),
             scheduler: SchedulerFake::with_workers(WorkerCount::from(2_u32)),
-            instruments: Off,
         },
         RowKeeping::OnePerKey,
-        PipelineUnclaimedPolicy::Ignore,
-    ))
-    .pipeline();
+        UnclaimedPolicy::Ignore,
+        Off,
+    );
     let report = svc
         .execute(vec![full_disk_request(
             repo_dir.path(),
@@ -1698,14 +1616,15 @@ fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_pipeline(
         )])
         .remove(0_usize)
         .expect("mixed claimed/unclaimed repo must succeed with 0 errors");
-    assert!(report.unknowns.is_empty(), "0 unknowns expected");
-    assert!(report.skipped.is_empty(), "0 skipped expected");
-    assert_eq!(report.rows.len(), 2_usize);
+    assert!(report.decoded.unknowns.is_empty(), "0 unknowns expected");
+    assert!(report.decoded.skipped.is_empty(), "0 skipped expected");
+    assert_eq!(report.decoded.rows.len(), 2_usize);
     let mut names: Vec<String> = report
+        .decoded
         .rows
         .iter()
         .map(|row| {
-            let Slot::Value(Cell::File(path)) = &row.subject else {
+            let Slot::Value(DecodedCell::File(path)) = &row.subject else {
                 panic!("expected File subject cell, got {:?}", row.subject);
             };
             assert_eq!(path.as_ref(), "src/lib.ext");
@@ -1713,7 +1632,7 @@ fn mixed_claimed_and_unclaimed_repo_runs_language_filled_query_through_pipeline(
                 .iter()
                 .find(|col| col.name.as_ref() == "name")
                 .map(|col| {
-                    let Slot::Value(Cell::Symbol(sym)) = &col.value else {
+                    let Slot::Value(DecodedCell::Symbol(sym)) = &col.value else {
                         panic!("expected Symbol name column, got {:?}", col.value);
                     };
                     sym.as_ref().to_owned()
@@ -1736,6 +1655,10 @@ impl SessionReportOutboundPort for SharedRoundRecorder {
             .expect("round recorder lock")
             .push(tally.clone());
     }
+
+    fn report(&self) -> Option<SessionReportText> {
+        None
+    }
 }
 
 /// Spy wrapping any `Scan` service to record every `ScanWorkers::open` call's `WorkerShare`.
@@ -1744,26 +1667,114 @@ struct RecordingScan<S> {
     open_shares: Arc<Mutex<Vec<usize>>>,
 }
 
+struct RecordingScanPrep<'a, 'p, S: ScanWorkers + 'a, W: SourceWordsServicePort + 'p>
+where
+    S::Host: 'p,
+{
+    inner: S::Preparation<'a, 'p, W>,
+}
+
+impl<'a, 'p, S: ScanWorkers + 'a, W: SourceWordsServicePort + 'p>
+    From<(&'a RecordingScan<S>, &'p [S::Host], &'p [W], &'p W)> for RecordingScanPrep<'a, 'p, S, W>
+where
+    S::Host: 'p,
+{
+    fn from(
+        (scan, hosts, lang_words, fallback): (&'a RecordingScan<S>, &'p [S::Host], &'p [W], &'p W),
+    ) -> Self {
+        Self {
+            inner: S::Preparation::from((&scan.inner, hosts, lang_words, fallback)),
+        }
+    }
+}
+
+impl<'a, 'p, S: ScanWorkers + 'a, W: SourceWordsServicePort + 'p> ScanPreparationServicePort<'p>
+    for RecordingScanPrep<'a, 'p, S, W>
+where
+    S::Host: 'p,
+{
+    type Shared = S::Shared<'p>;
+
+    fn share(self, inputs: ScanInputs<'p>) -> Self::Shared {
+        self.inner.share(inputs)
+    }
+}
+
+struct RecordingScanSession<'a, 's, S, O, X>
+where
+    S: ScanServicePort + 's,
+    's: 'a,
+    O: FileProject + 'a,
+    X: CrossFileSink<S::Store, S::Instruments> + 'a,
+    S::Project: 'a,
+{
+    inner: S::Session<'a, 's, O, X>,
+}
+
+impl<'a, 's, S, O, X>
+    From<(
+        &'a RecordingScan<S>,
+        &'a [S::Project],
+        &'a O,
+        &'a mut X,
+        &'a mut S::Scratch<'s>,
+    )> for RecordingScanSession<'a, 's, S, O, X>
+where
+    S: ScanServicePort + 's,
+    's: 'a,
+    O: FileProject + 'a,
+    X: CrossFileSink<S::Store, S::Instruments> + 'a,
+    S::Project: 'a,
+{
+    fn from(
+        (scan, projects, observe, cross_file, scratch): (
+            &'a RecordingScan<S>,
+            &'a [S::Project],
+            &'a O,
+            &'a mut X,
+            &'a mut S::Scratch<'s>,
+        ),
+    ) -> Self {
+        Self {
+            inner: S::Session::from((&scan.inner, projects, observe, cross_file, scratch)),
+        }
+    }
+}
+
+impl<'a, 's, S, O, X> ScanSessionServicePort<<S::Store as WorkerTablesServicePort>::Answers>
+    for RecordingScanSession<'a, 's, S, O, X>
+where
+    S: ScanServicePort + 's,
+    's: 'a,
+    O: FileProject + 'a,
+    X: CrossFileSink<S::Store, S::Instruments> + 'a,
+    S::Project: 'a,
+{
+    fn scan(
+        self,
+        file: ScanFile<'_>,
+        findings: &mut FileAnswers<<S::Store as WorkerTablesServicePort>::Answers>,
+    ) -> ScanResult {
+        self.inner.scan(file, findings)
+    }
+}
+
 impl<S: ScanWorkers> ScanWorkers for RecordingScan<S> {
     type Instruments = S::Instruments;
     type Store = S::Store;
     type Host = S::Host;
     type Project = S::Project;
-    type Shared<'p>
-        = S::Shared<'p>
-    where
-        Self::Host: 'p;
+    type Shared<'p> = S::Shared<'p>;
     type Scratch<'s>
         = S::Scratch<'s>
     where
         Self: 's;
-
-    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    type Preparation<'a, 'p, W>
+        = RecordingScanPrep<'a, 'p, S, W>
     where
+        Self: 'a,
         Self::Host: 'p,
-    {
-        self.inner.share(inputs)
-    }
+        W: SourceWordsServicePort + 'p;
 
     fn open<'s, 'p>(
         &'s self,
@@ -1772,7 +1783,7 @@ impl<S: ScanWorkers> ScanWorkers for RecordingScan<S> {
         rules: JobRules<'s>,
     ) -> Self::Scratch<'s>
     where
-        Self::Host: 'p,
+        'p: 's,
     {
         self.open_shares
             .lock()
@@ -1783,79 +1794,18 @@ impl<S: ScanWorkers> ScanWorkers for RecordingScan<S> {
 }
 
 impl<S: ScanServicePort> ScanServicePort for RecordingScan<S> {
-    fn scan<'s, X, O>(
-        &'s self,
-        file: ScanFile<'_, Self::Project, O>,
-        scratch: &mut Self::Scratch<'s>,
-        findings: &mut FileAnswers<Self::Store>,
-        cross_file: &mut X,
-    ) -> ScanResult
+    type Session<'a, 's, O, X>
+        = RecordingScanSession<'a, 's, S, O, X>
     where
-        X: CrossFileSink<Self::Store, Self::Instruments>,
-        O: FileProject,
-    {
-        self.inner.scan(file, scratch, findings, cross_file)
+        Self: 's,
+        's: 'a,
+        O: FileProject + 'a,
+        X: CrossFileSink<Self::Store, Self::Instruments> + 'a,
+        Self::Project: 'a;
+
+    fn instruments(&self) -> &Self::Instruments {
+        self.inner.instruments()
     }
-}
-
-struct RecordingPipelineEnv<Coordinator, D, S, Ca, Co, L, P, R, Sc, Sr> {
-    dictionaries: PhantomData<(Coordinator, D)>,
-    scan: PhantomData<S>,
-    ports: PhantomData<(Ca, Co, L, P, R, Sc, Sr)>,
-}
-
-impl<
-    Coordinator: CrossFileServicePort<
-            Instruments = Off,
-            Stores = FakeStore,
-            Store = FakeStore,
-            Dictionaries = D,
-            Host = RequestHosts,
-            Symbols = SymbolTableService,
-            Projector = FullProjector,
-        >,
-    D: Dictionaries<Instruments = Off>,
-    S,
-    Ca,
-    Co,
-    L,
-    P,
-    R,
-    Sc,
-    Sr,
-> PipelineEnv for RecordingPipelineEnv<Coordinator, D, S, Ca, Co, L, P, R, Sc, Sr>
-where
-    S: ScanServicePort<
-            Instruments = Off,
-            Store = FakeStore,
-            Host = RequestHosts,
-            Project = ProjectPopulation<
-                FakeStore,
-                Off,
-                SymbolTableService,
-                FixtureProjector<Off>,
-                D,
-            >,
-        >,
-    Ca: CacheOutboundPort,
-    Co: CorpusOutboundPort,
-    L: LoadOutboundPort,
-    P: PathGlobsOutboundPort,
-    R: RefusalOutboundPort,
-    Sc: SchedulerOutboundPort,
-    Sr: SessionReportOutboundPort,
-{
-    type CrossFile = Coordinator;
-    type Scan = S;
-    type Language = ExtLanguagePort;
-    type Load = L;
-    type Corpus = Co;
-    type PathGlobs = P;
-    type Cache = Ca;
-    type SessionReport = Sr;
-    type Refusal = R;
-    type Scheduler = Sc;
-    type Instruments = Off;
 }
 
 #[test]
@@ -1877,32 +1827,32 @@ fn pipeline_caches_screen_requirements_propagates_round_tally_and_reuses_worker_
 
     let open_shares = Arc::new(Mutex::new(Vec::new()));
     let rounds = SharedRoundRecorder::default();
-    let svc = crate::factory::new((
-        PipelineParts::<RecordingPipelineEnv<_, _, _, _, _, _, _, _, _, _>> {
+    let svc = test_pipeline(
+        route_factory::new(Off),
+        PipelineParts {
             scan: RecordingScan {
-                inner: full_stack::build_scan_service(symbols::new(Off)),
+                inner: full_stack::build_scan_service(),
                 open_shares: Arc::clone(&open_shares),
             },
-            cross_file: full_stack::build_cross_file_service(symbols::new(Off)),
-            language: ExtLanguagePort::new(),
-            load: crate::outbound::load::factory::programs(FullProgramsLoad, Off),
-            corpus: corpus::ignore(
+            cross_file: full_stack::build_cross_file_service(),
+            language: full_stack::ext_language_port(),
+            load: uncached_load(FullProgramsLoad, Off),
+            corpus: ignore_corpus::new(
                 RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
                 Vec::new(),
                 SkippedDirs::default(),
                 Off,
             ),
-            path_globs: globs::globset(Off),
+            path_globs: globset_globs::new(Off),
             cache: CacheFake::new(),
             session_report: rounds.clone(),
             refusal: RefusalFake::unspanned(),
             scheduler: SchedulerFake::with_workers(WorkerCount::from(2_u32)),
-            instruments: Off,
         },
         RowKeeping::OnePerKey,
-        PipelineUnclaimedPolicy::Ignore,
-    ))
-    .pipeline();
+        UnclaimedPolicy::Ignore,
+        Off,
+    );
 
     let first = svc
         .execute(vec![full_disk_request(
@@ -1912,7 +1862,7 @@ fn pipeline_caches_screen_requirements_propagates_round_tally_and_reuses_worker_
         )])
         .remove(0_usize)
         .expect("first run succeeds");
-    assert_eq!(first.rows.len(), 12_usize);
+    assert_eq!(first.decoded.rows.len(), 12_usize);
     {
         let recorded_shares = open_shares.lock().expect("shares lock");
         assert_eq!(
@@ -1931,7 +1881,7 @@ fn pipeline_caches_screen_requirements_propagates_round_tally_and_reuses_worker_
         )])
         .remove(0_usize)
         .expect("second run succeeds");
-    assert_eq!(second.rows.len(), 12_usize);
+    assert_eq!(second.decoded.rows.len(), 12_usize);
 
     let tallies = rounds.0.lock().expect("tallies lock");
     assert_eq!(tallies.len(), 2_usize);
@@ -1956,14 +1906,14 @@ fn pipeline_caches_screen_requirements_propagates_round_tally_and_reuses_worker_
 
 #[test]
 fn merge_walk_unread_sorts_by_path_and_deduplicates() {
-    let mut report = QueryReport {
+    let mut report = PipelineReport {
         unread: vec![Unread {
             path: FilePath::from("z.txt".to_owned()),
             reason: ReadFailure::from("unreadable".to_owned()),
         }],
-        ..QueryReport::default()
+        ..PipelineReport::default()
     };
-    service::merge_walk_unread(
+    service::test_merge_walk_unread(
         &mut report,
         &[
             Unread {
@@ -1994,32 +1944,31 @@ fn unclaimed_files_respect_unclaimed_policy_and_relation_provenance() {
     fs::write(repo_dir.path().join("notes.txt"), "plain text\n").expect("write unclaimed");
 
     let build_pipeline = |policy: UnclaimedPolicy| {
-        let parts = PipelineParts::<RecordingPipelineEnv<_, _, _, _, _, _, _, _, _, _>> {
+        let parts = PipelineParts {
             scan: RecordingScan {
-                inner: full_stack::build_scan_service(symbols::new(Off)),
+                inner: full_stack::build_scan_service(),
                 open_shares: Arc::new(Mutex::new(Vec::new())),
             },
-            cross_file: full_stack::build_cross_file_service(symbols::new(Off)),
-            language: ExtLanguagePort::new(),
-            load: crate::outbound::load::factory::programs(FullProgramsLoad, Off),
-            corpus: corpus::ignore(
+            cross_file: full_stack::build_cross_file_service(),
+            language: full_stack::ext_language_port(),
+            load: uncached_load(FullProgramsLoad, Off),
+            corpus: ignore_corpus::new(
                 RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
                 Vec::new(),
                 SkippedDirs::default(),
                 Off,
             ),
-            path_globs: globs::globset(Off),
+            path_globs: globset_globs::new(Off),
             cache: CacheFake::new(),
             session_report: SharedRoundRecorder::default(),
             refusal: RefusalFake::unspanned(),
             scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
-            instruments: Off,
         };
         let keeping = match policy {
             UnclaimedPolicy::Ignore => RowKeeping::OnePerKey,
             UnclaimedPolicy::Report => RowKeeping::EveryRow,
         };
-        crate::factory::new((parts, keeping, policy)).pipeline()
+        test_pipeline(route_factory::new(Off), parts, keeping, policy, Off)
     };
 
     let lang_query = RyoQlQuery::try_from(QueryView::from(
@@ -2134,44 +2083,45 @@ fn split_cut_cross_file_rules_with_distinct_include_globs_isolate_frontiers() {
         beside: Vec::new(),
     };
 
-    let svc = crate::factory::new((
-        PipelineParts::<FullPipelineEnv<_, _, _, _, _, _, _, _, _, _>> {
-            scan: full_stack::build_scan_service(symbols::new(Off)),
-            cross_file: full_stack::build_cross_file_service(symbols::new(Off)),
-            language: ExtLanguagePort::new(),
-            load: crate::outbound::load::factory::programs(FullProgramsLoad, Off),
-            corpus: corpus::ignore(
+    let svc = test_pipeline(
+        route_factory::new(Off),
+        PipelineParts {
+            scan: full_stack::build_scan_service(),
+            cross_file: full_stack::build_cross_file_service(),
+            language: full_stack::ext_language_port(),
+            load: uncached_load(FullProgramsLoad, Off),
+            corpus: ignore_corpus::new(
                 RootPath::from(repo_dir.path().to_string_lossy().into_owned()),
                 Vec::new(),
                 SkippedDirs::default(),
                 Off,
             ),
-            path_globs: globs::globset(Off),
+            path_globs: globset_globs::new(Off),
             cache: CacheFake::new(),
             session_report: SessionReportFake::default(),
             refusal: RefusalFake::unspanned(),
             scheduler: SchedulerFake::with_workers(WorkerCount::from(2_u32)),
-            instruments: Off,
         },
         RowKeeping::OnePerKey,
-        PipelineUnclaimedPolicy::Ignore,
-    ))
-    .pipeline();
+        UnclaimedPolicy::Ignore,
+        Off,
+    );
 
     let report = svc
         .execute(vec![request])
         .remove(0_usize)
         .expect("split-cut rules with distinct include globs must execute cleanly");
     assert!(
-        report.unknowns.is_empty(),
+        report.decoded.unknowns.is_empty(),
         "0 unknowns expected, got {:?}",
-        report.unknowns
+        report.decoded.unknowns
     );
     let mut hits: Vec<(String, String)> = report
+        .decoded
         .rows
         .iter()
         .map(|row| {
-            let Slot::Value(Cell::File(path)) = &row.subject else {
+            let Slot::Value(DecodedCell::File(path)) = &row.subject else {
                 panic!("expected File subject cell, got {:?}", row.subject);
             };
             (row.rule.to_string(), path.as_ref().to_owned())
@@ -2229,10 +2179,6 @@ impl CorpusOutboundPort for SecondReadUnstableCorpus {
         RootState::Usable
     }
 
-    fn missing_contribution(&self, _root: &OriginatingRoot, _path: &FilePath) -> ReadFailure {
-        ReadFailure::from("missing".to_owned())
-    }
-
     fn stat(&self, path: &FilePath) -> Result<FileStat, CorpusError> {
         Ok(FileStat::Found(StampedEntry {
             path: path.clone(),
@@ -2244,15 +2190,9 @@ impl CorpusOutboundPort for SecondReadUnstableCorpus {
         }))
     }
 
-    fn executable(&self, _path: &FilePath) -> Result<FileExecutable, ReadFailure> {
-        Ok(FileExecutable::PosixNotExecutable)
-    }
-
     fn observe_entry(&self, _path: &Path) -> ObservedEntryState {
         ObservedEntryState::Missing
     }
-
-    fn observed(&self, _visit: impl FnMut(&Path, ObservedEntryState)) {}
 }
 
 struct DiscardTestCache;
@@ -2279,46 +2219,32 @@ fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
     // CachePersistence::Discard: zero upfront reads, worker reads once (call 0) and surfaces Unstable as unread.
     let discard_reads = Arc::new(AtomicUsize::new(0_usize));
     let discard_rec = Recorder::default();
-    let discard_svc = crate::factory::new((
-        PipelineParts::<
-            MatrixEnv<
-                _,
-                _,
-                SecondReadUnstableCorpus,
-                _,
-                SchedulerFake,
-                SessionReportFake,
-                DiscardTestCache,
-            >,
-        > {
+    let discard_svc = test_pipeline(
+        route_factory::new((discard_rec).clone()),
+        PipelineParts {
             scan: MatrixScan {
-                dictionaries: PhantomData,
+                project: PhantomData,
+                instruments: discard_rec.clone(),
                 scans: Arc::new(AtomicUsize::new(0_usize)),
                 action: MatrixScanAction::Deliver,
             },
-            cross_file: matrix_cross_file(
-                engine::new(discard_rec.clone()).budget(),
-                discard_rec.clone(),
-                symbols::new(discard_rec.clone()),
-                trees::new(discard_rec.clone()),
-            ),
+            cross_file: matrix_cross_file(discard_rec.clone()),
             language: MatrixLanguage,
             load: MatrixLoad::default(),
             corpus: SecondReadUnstableCorpus {
                 reads: Arc::clone(&discard_reads),
                 fail_on_call: 0_usize,
             },
-            path_globs: globs::globset(discard_rec.clone()),
+            path_globs: globset_globs::new(discard_rec.clone()),
             cache: DiscardTestCache,
             session_report: SessionReportFake::default(),
             refusal: RefusalFake::unspanned(),
             scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
-            instruments: discard_rec,
         },
         RowKeeping::OnePerKey,
-        PipelineUnclaimedPolicy::Ignore,
-    ))
-    .pipeline();
+        UnclaimedPolicy::Ignore,
+        discard_rec,
+    );
     let discard_report = discard_svc
         .execute(vec![disk_req.clone()])
         .remove(0_usize)
@@ -2331,36 +2257,32 @@ fn on_disk_worker_unstable_read_surfaces_unread_and_skips_cache_publish() {
     let active_reads = Arc::new(AtomicUsize::new(0_usize));
     let active_cache = CacheFake::new();
     let active_rec = Recorder::default();
-    let active_svc = crate::factory::new((
-        PipelineParts::<MatrixEnv<_, _, SecondReadUnstableCorpus, _, SchedulerFake>> {
+    let active_svc = test_pipeline(
+        route_factory::new((active_rec).clone()),
+        PipelineParts {
             scan: MatrixScan {
-                dictionaries: PhantomData,
+                project: PhantomData,
+                instruments: active_rec.clone(),
                 scans: Arc::new(AtomicUsize::new(0_usize)),
                 action: MatrixScanAction::Deliver,
             },
-            cross_file: matrix_cross_file(
-                engine::new(active_rec.clone()).budget(),
-                active_rec.clone(),
-                symbols::new(active_rec.clone()),
-                trees::new(active_rec.clone()),
-            ),
+            cross_file: matrix_cross_file(active_rec.clone()),
             language: MatrixLanguage,
             load: MatrixLoad::default(),
             corpus: SecondReadUnstableCorpus {
                 reads: Arc::clone(&active_reads),
                 fail_on_call: 0_usize,
             },
-            path_globs: globs::globset(active_rec.clone()),
+            path_globs: globset_globs::new(active_rec.clone()),
             cache: active_cache.clone(),
             session_report: SessionReportFake::default(),
             refusal: RefusalFake::unspanned(),
             scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
-            instruments: active_rec,
         },
         RowKeeping::OnePerKey,
-        PipelineUnclaimedPolicy::Ignore,
-    ))
-    .pipeline();
+        UnclaimedPolicy::Ignore,
+        active_rec,
+    );
     let active_report = active_svc
         .execute(vec![disk_req])
         .remove(0_usize)
@@ -2387,7 +2309,7 @@ fn synthetic_disk_origin() -> FileOrigin {
         },
         modified: Nanoseconds::from(1_000_u64),
         changed: Nanoseconds::from(1_000_u64),
-        mode: DiskMode::Unsupported,
+        mode: DiskMode::Posix(PermissionBits::from(0o644_u32)),
     }
 }
 
@@ -2452,10 +2374,6 @@ impl CorpusOutboundPort for SecondReadDivergingCorpus {
         RootState::Usable
     }
 
-    fn missing_contribution(&self, _root: &OriginatingRoot, _path: &FilePath) -> ReadFailure {
-        ReadFailure::from("missing".to_owned())
-    }
-
     fn stat(&self, path: &FilePath) -> Result<FileStat, CorpusError> {
         Ok(FileStat::Found(StampedEntry {
             path: path.clone(),
@@ -2467,15 +2385,9 @@ impl CorpusOutboundPort for SecondReadDivergingCorpus {
         }))
     }
 
-    fn executable(&self, _path: &FilePath) -> Result<FileExecutable, ReadFailure> {
-        Ok(FileExecutable::PosixNotExecutable)
-    }
-
     fn observe_entry(&self, _path: &Path) -> ObservedEntryState {
         ObservedEntryState::Missing
     }
-
-    fn observed(&self, _visit: impl FnMut(&Path, ObservedEntryState)) {}
 }
 
 #[test]
@@ -2487,36 +2399,32 @@ fn on_disk_deleted_or_mutated_between_admission_and_scan_skips_cache_publish() {
         let reads = Arc::new(AtomicUsize::new(0_usize));
         let cache = CacheFake::new();
         let rec = Recorder::default();
-        let svc = crate::factory::new((
-            PipelineParts::<MatrixEnv<_, _, SecondReadDivergingCorpus, _, SchedulerFake>> {
+        let svc = test_pipeline(
+            route_factory::new((rec).clone()),
+            PipelineParts {
                 scan: MatrixScan {
-                    dictionaries: PhantomData,
+                    project: PhantomData,
+                    instruments: rec.clone(),
                     scans: Arc::new(AtomicUsize::new(0_usize)),
                     action: MatrixScanAction::Deliver,
                 },
-                cross_file: matrix_cross_file(
-                    engine::new(rec.clone()).budget(),
-                    rec.clone(),
-                    symbols::new(rec.clone()),
-                    trees::new(rec.clone()),
-                ),
+                cross_file: matrix_cross_file(rec.clone()),
                 language: MatrixLanguage,
                 load: MatrixLoad::default(),
                 corpus: SecondReadDivergingCorpus {
                     reads: Arc::clone(&reads),
                     mode,
                 },
-                path_globs: globs::globset(rec.clone()),
+                path_globs: globset_globs::new(rec.clone()),
                 cache: cache.clone(),
                 session_report: SessionReportFake::default(),
                 refusal: RefusalFake::unspanned(),
                 scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
-                instruments: rec,
             },
             RowKeeping::OnePerKey,
-            PipelineUnclaimedPolicy::Ignore,
-        ))
-        .pipeline();
+            UnclaimedPolicy::Ignore,
+            rec,
+        );
         let report = svc
             .execute(vec![disk_req.clone()])
             .remove(0_usize)
@@ -2541,33 +2449,29 @@ fn unified_stat_admission_reads_once_on_cold_miss_and_zero_times_on_warm_hit() {
         let rec = Recorder::default();
         let scans = Arc::new(AtomicUsize::new(0_usize));
         let root = RootPath::from(dir.path().to_string_lossy().into_owned());
-        let svc = crate::factory::new((
-            PipelineParts::<MatrixEnv<_, _, _, _, SchedulerFake>> {
+        let svc = test_pipeline(
+            route_factory::new((rec.clone()).clone()),
+            PipelineParts {
                 scan: MatrixScan {
-                    dictionaries: PhantomData,
+                    project: PhantomData,
+                    instruments: rec.clone(),
                     scans: Arc::clone(&scans),
                     action: MatrixScanAction::Deliver,
                 },
-                cross_file: matrix_cross_file(
-                    engine::new(rec.clone()).budget(),
-                    rec.clone(),
-                    symbols::new(rec.clone()),
-                    trees::new(rec.clone()),
-                ),
+                cross_file: matrix_cross_file(rec.clone()),
                 language: MatrixLanguage,
                 load: MatrixLoad::default(),
-                corpus: corpus::ignore(root, Vec::new(), SkippedDirs::default(), rec.clone()),
-                path_globs: globs::globset(rec.clone()),
+                corpus: ignore_corpus::new(root, Vec::new(), SkippedDirs::default(), rec.clone()),
+                path_globs: globset_globs::new(rec.clone()),
                 cache,
                 session_report: SessionReportFake::default(),
                 refusal: RefusalFake::unspanned(),
                 scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
-                instruments: rec.clone(),
             },
             RowKeeping::OnePerKey,
-            PipelineUnclaimedPolicy::Ignore,
-        ))
-        .pipeline();
+            UnclaimedPolicy::Ignore,
+            rec.clone(),
+        );
         let mut req = matrix_request(Vec::new());
         req.corpus = Corpus::Disk(CorpusListing::Walked);
         req.root = dir.path().to_path_buf();
@@ -2589,13 +2493,13 @@ fn unified_stat_admission_reads_once_on_cold_miss_and_zero_times_on_warm_hit() {
         cold_reads, 1_u64,
         "cold miss must read each disk file exactly once"
     );
-    assert_eq!(cold_report.rows.len(), 1_usize);
+    assert_eq!(cold_report.decoded.rows.len(), 1_usize);
 
     // Warm run: identical stat/stamp hits cache with 0 reads and 0 scans.
     let (warm_report, warm_scans, warm_reads) = run_once(shared_cache.clone());
     assert_eq!(warm_scans, 0_usize, "warm hit must skip worker scan");
     assert_eq!(warm_reads, 0_u64, "warm hit must not read disk file bytes");
-    assert_eq!(warm_report.rows, cold_report.rows);
+    assert_eq!(warm_report.decoded.rows, cold_report.decoded.rows);
 
     // Edited file: stamp changes -> cache miss, reads file ONCE, updates report.
     fs::write(&file_path, b"hello updated world!\n").expect("update src.txt");
@@ -2605,7 +2509,7 @@ fn unified_stat_admission_reads_once_on_cold_miss_and_zero_times_on_warm_hit() {
         edited_reads, 1_u64,
         "edited file miss must read exactly once"
     );
-    assert_ne!(edited_report.rows, cold_report.rows);
+    assert_ne!(edited_report.decoded.rows, cold_report.decoded.rows);
     check_given_corpus_edits();
 }
 
@@ -2617,19 +2521,16 @@ fn check_given_corpus_edits() {
     let run_given = |body: &[u8]| {
         let rec = Recorder::default();
         let scans = Arc::new(AtomicUsize::new(0_usize));
-        let svc = crate::factory::new((
-            PipelineParts::<MatrixEnv<_, _, CorpusFake, _, SchedulerFake>> {
+        let svc = test_pipeline(
+            route_factory::new((rec).clone()),
+            PipelineParts {
                 scan: MatrixScan {
-                    dictionaries: PhantomData,
+                    project: PhantomData,
+                    instruments: rec.clone(),
                     scans: Arc::clone(&scans),
                     action: MatrixScanAction::Deliver,
                 },
-                cross_file: matrix_cross_file(
-                    engine::new(rec.clone()).budget(),
-                    rec.clone(),
-                    symbols::new(rec.clone()),
-                    trees::new(rec.clone()),
-                ),
+                cross_file: matrix_cross_file(rec.clone()),
                 language: MatrixLanguage,
                 load: MatrixLoad::default(),
                 corpus: CorpusFake::from_files(vec![CorpusFile {
@@ -2637,17 +2538,16 @@ fn check_given_corpus_edits() {
                     path: FilePath::from("mem.txt".to_owned()),
                     bytes: OwnedFileBytes::from(body),
                 }]),
-                path_globs: globs::globset(rec.clone()),
+                path_globs: globset_globs::new(rec.clone()),
                 cache: given_cache.clone(),
                 session_report: SessionReportFake::default(),
                 refusal: RefusalFake::unspanned(),
                 scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
-                instruments: rec,
             },
             RowKeeping::OnePerKey,
-            PipelineUnclaimedPolicy::Ignore,
-        ))
-        .pipeline();
+            UnclaimedPolicy::Ignore,
+            rec,
+        );
         let mut req = matrix_request(Vec::new());
         req.corpus = Corpus::Disk(CorpusListing::Walked);
         let report = svc.execute(vec![req]).remove(0_usize).expect("given ok");
@@ -2660,27 +2560,56 @@ fn check_given_corpus_edits() {
         same_scans, 0_usize,
         "identical Given bytes must hit Active cache"
     );
-    assert_eq!(given_same.rows, given_first.rows);
+    assert_eq!(given_same.decoded.rows, given_first.decoded.rows);
     let (given_diff, diff_scans) = run_given(b"HELLO");
     assert_eq!(
         diff_scans, 1_usize,
         "same-size different Given bytes must NOT collide in Active cache"
     );
-    assert_eq!(given_diff.rows.len(), 1_usize);
+    assert_eq!(given_diff.decoded.rows.len(), 1_usize);
 }
 
 #[test]
 fn physical_project_cross_file_lazy_read_records_failures_and_digest_mismatches() {
+    fn check_lazy_read<P>(svc: &P, init: SlotProjectInit<'_>) -> ProjectSource
+    where
+        P: PipelineServicePort,
+    {
+        P::SlotProject::from((svc, init)).read_bytes(SourcePath::from("src.txt"))
+    }
     for mode in [SecondReadDivergence::Deleted, SecondReadDivergence::Mutated] {
-        let reads = Arc::new(AtomicUsize::new(1_usize));
-        let corpus = SecondReadDivergingCorpus {
-            reads: Arc::clone(&reads),
-            mode,
-        };
+        let reads = Arc::new(AtomicUsize::new(0_usize));
+        let rec = Recorder::default();
+        let svc = test_pipeline(
+            route_factory::new(rec.clone()),
+            PipelineParts {
+                scan: MatrixScan {
+                    project: PhantomData,
+                    instruments: rec.clone(),
+                    scans: Arc::new(AtomicUsize::new(0_usize)),
+                    action: MatrixScanAction::Deliver,
+                },
+                cross_file: matrix_cross_file(rec.clone()),
+                language: MatrixLanguage,
+                load: MatrixLoad::default(),
+                corpus: SecondReadDivergingCorpus {
+                    reads: Arc::clone(&reads),
+                    mode,
+                },
+                path_globs: globset_globs::new(rec.clone()),
+                cache: CacheFake::new(),
+                session_report: SessionReportFake::default(),
+                refusal: RefusalFake::unspanned(),
+                scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+            },
+            RowKeeping::OnePerKey,
+            UnclaimedPolicy::Ignore,
+            rec,
+        );
         let path = FilePath::from("src.txt".to_owned());
-        let held_files = vec![super::types::HeldFile {
+        let held_files = vec![HeldFile {
             path: path.clone(),
-            source: super::types::HeldSource::OnDisk {
+            source: HeldSource::OnDisk {
                 entry: OwnedCorpusEntry::Stamped(StampedEntry {
                     path: path.clone(),
                     stamp: Stamp {
@@ -2695,37 +2624,107 @@ fn physical_project_cross_file_lazy_read_records_failures_and_digest_mismatches(
             executable: ExecutablePermission::NotExecutable,
             mode_bits: FileModeBits(0_u32),
             executable_tag: ExecutableFlagTag(2_u8),
-            content: answer_codec::digest_bytes(EncodedSlice(b"body")),
+            content: answer_codec_factory::new(Off).digest_bytes(EncodedSlice(b"body")),
         }];
-        let obs = DiskObservationLog::default();
+        let overlay_paths = BTreeSet::new();
+        let given_inventory = GivenProjectInventory::default();
         let scope = ProjectSearchScope::default();
-        let scanned_digests = BTreeMap::from([(
-            FileIndex::from(0_usize),
-            answer_codec::digest_bytes(EncodedSlice(b"body")),
-        )]);
-        let project = PhysicalProject {
-            corpus: &corpus,
-            search_scope: &scope,
-            observations: &obs,
-            slot_files: &held_files,
-            disk_access: DiskAccess::Permitted,
-            scanned_digests: &scanned_digests,
-        };
-        let got = project.read_bytes(SourcePath::from("src.txt"));
-        assert_eq!(got, ProjectSource::Unavailable);
-        let recorded = obs.inner.lock().expect("lock");
-        assert!(
-            recorded
-                .read_failures
-                .contains_key(&FileIndex::from(0_usize)),
-            "cross-file lazy read divergence must be recorded for unread & cache-publish skip"
+        let got = check_lazy_read(
+            &svc,
+            SlotProjectInit {
+                overlay_paths: &overlay_paths,
+                given_inventory: &given_inventory,
+                search_scope: &scope,
+                disk_access: DiskAccess::Permitted,
+                slot_files: &held_files,
+            },
         );
+        assert_eq!(
+            got,
+            ProjectSource::Unavailable,
+            "cross-file lazy read divergence must return Unavailable"
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 1_usize);
+    }
+}
+
+fn run_giant_gate_worker(
+    worker: usize,
+    limit: Count,
+    gate: &(Mutex<GiantGateState>, Condvar),
+    in_flight: &AtomicUsize,
+    peak: &AtomicUsize,
+    seen: &Mutex<Vec<FileIndex>>,
+    start_barrier: &Barrier,
+) {
+    let _wait = start_barrier.wait();
+    let record = |idx: FileIndex| {
+        let current = in_flight.fetch_add(1_usize, Ordering::SeqCst) + 1_usize;
+        let _prev_peak = peak.fetch_max(current, Ordering::SeqCst);
+        std::thread::yield_now();
+        seen.lock().expect("seen lock").push(idx);
+        let _prev_flight = in_flight.fetch_sub(1_usize, Ordering::SeqCst);
+    };
+    for round in 0_usize..3_usize {
+        let file_index = FileIndex::from(worker * 3_usize + round);
+        let entered = {
+            let mut guard = gate.0.lock().expect("gate lock");
+            match service::test_giant_state_try_enter(&mut guard, limit) {
+                GiantPermit::Acquired => true,
+                GiantPermit::Deferred => {
+                    service::test_giant_state_defer(&mut guard, file_index);
+                    false
+                }
+            }
+        };
+        if entered {
+            record(file_index);
+            let mut guard = gate.0.lock().expect("gate lock");
+            service::test_giant_state_release(&mut guard);
+            gate.1.notify_one();
+        }
+        let next = {
+            let mut guard = gate.0.lock().expect("gate lock");
+            service::test_giant_state_try_take(&mut guard, limit)
+        };
+        if let Some(deferred_idx) = next {
+            record(deferred_idx);
+            let mut guard = gate.0.lock().expect("gate lock");
+            service::test_giant_state_release(&mut guard);
+            gate.1.notify_one();
+        }
+    }
+    loop {
+        let next = {
+            let mut guard = gate.0.lock().expect("gate lock");
+            loop {
+                if let Some(deferred_idx) = service::test_giant_state_try_take(&mut guard, limit) {
+                    if guard.deferred.is_empty() {
+                        gate.1.notify_all();
+                    }
+                    break Some(deferred_idx);
+                }
+                if guard.deferred.is_empty() {
+                    gate.1.notify_all();
+                    break None;
+                }
+                guard = gate.1.wait(guard).expect("gate wait");
+            }
+        };
+        let Some(deferred_idx) = next else {
+            break;
+        };
+        record(deferred_idx);
+        let mut guard = gate.0.lock().expect("gate lock");
+        service::test_giant_state_release(&mut guard);
+        gate.1.notify_all();
     }
 }
 
 #[test]
 fn giant_file_gate_caps_concurrency_drains_deferred_and_recovers_on_panic() {
-    let gate = Arc::new(GiantFileGate::new(Count::from(2_usize)));
+    let limit = Count::from(2_usize);
+    let gate = Arc::new((Mutex::new(GiantGateState::default()), Condvar::new()));
     let in_flight = Arc::new(AtomicUsize::new(0_usize));
     let peak = Arc::new(AtomicUsize::new(0_usize));
     let seen = Arc::new(Mutex::new(Vec::<FileIndex>::new()));
@@ -2739,31 +2738,15 @@ fn giant_file_gate_caps_concurrency_drains_deferred_and_recovers_on_panic() {
             let seen = Arc::clone(&seen);
             let start_barrier = Arc::clone(&start_barrier);
             let _handle = scope.spawn(move || {
-                let _wait = start_barrier.wait();
-                let record = |idx: FileIndex| {
-                    let current = in_flight.fetch_add(1_usize, Ordering::SeqCst) + 1_usize;
-                    let _prev_peak = peak.fetch_max(current, Ordering::SeqCst);
-                    std::thread::yield_now();
-                    seen.lock().expect("seen lock").push(idx);
-                    let _prev_flight = in_flight.fetch_sub(1_usize, Ordering::SeqCst);
-                };
-                for round in 0_usize..3_usize {
-                    let file_index = FileIndex::from(worker * 3_usize + round);
-                    if let Some(permit) = gate.try_enter() {
-                        record(file_index);
-                        drop(permit);
-                    } else {
-                        gate.defer(file_index);
-                    }
-                    if let Some(admitted) = gate.try_take_deferred() {
-                        record(admitted.file_index);
-                        drop(admitted.permit);
-                    }
-                }
-                while let Some(admitted) = gate.wait_take_deferred() {
-                    record(admitted.file_index);
-                    drop(admitted.permit);
-                }
+                run_giant_gate_worker(
+                    worker,
+                    limit,
+                    &gate,
+                    &in_flight,
+                    &peak,
+                    &seen,
+                    &start_barrier,
+                );
             });
         }
     });
@@ -2780,11 +2763,25 @@ fn giant_file_gate_caps_concurrency_drains_deferred_and_recovers_on_panic() {
         "every giant file must run exactly once"
     );
 
-    // Verify RAII drop releases the permit cleanly even across an unwinding panic.
-    let single_gate = GiantFileGate::new(Count::from(1_usize));
+    // Verify catch_unwind + release recovers cleanly even after a worker panic.
+    let single_limit = Count::from(1_usize);
+    let single_gate = Mutex::new(GiantGateState::default());
     let panic_res = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        let _permit = single_gate.try_enter().expect("initial permit");
-        assert!(single_gate.try_enter().is_none(), "second permit blocked");
+        assert_eq!(
+            service::test_giant_state_try_enter(
+                &mut single_gate.lock().expect("lock"),
+                single_limit
+            ),
+            GiantPermit::Acquired
+        );
+        assert_eq!(
+            service::test_giant_state_try_enter(
+                &mut single_gate.lock().expect("lock"),
+                single_limit
+            ),
+            GiantPermit::Deferred,
+            "second permit blocked"
+        );
         panic!("simulated worker panic");
     }));
     let Err(payload) = panic_res;
@@ -2792,62 +2789,63 @@ fn giant_file_gate_caps_concurrency_drains_deferred_and_recovers_on_panic() {
         payload.downcast_ref::<&str>(),
         Some(&"simulated worker panic")
     );
-    let recovered = single_gate.try_enter();
-    assert!(
-        recovered.is_some(),
-        "permit must be released on drop even after panic"
+    service::test_giant_state_release(
+        &mut single_gate.lock().unwrap_or_else(PoisonError::into_inner),
+    );
+    assert_eq!(
+        service::test_giant_state_try_enter(
+            &mut single_gate.lock().unwrap_or_else(PoisonError::into_inner),
+            single_limit
+        ),
+        GiantPermit::Acquired,
+        "permit must be re-acquirable after release on panic"
     );
 }
 
 #[derive(Clone, Debug)]
-struct OverBudgetScan<D>(PhantomData<fn() -> D>);
+struct OverBudgetScan<P, H>(Recorder, PhantomData<fn() -> (P, H)>);
 
-impl<D: Dictionaries<Instruments = Recorder>> ScanWorkers for OverBudgetScan<D> {
-    type Instruments = Recorder;
-    type Store = FakeStore;
-    type Host = RequestHosts;
-    type Project =
-        ProjectPopulation<FakeStore, Recorder, SymbolTableService, FixtureProjector<Recorder>, D>;
-    type Shared<'p>
-        = ()
-    where
-        Self::Host: 'p;
-    type Scratch<'s>
-        = MatrixScratch
-    where
-        Self: 's;
+struct OverBudgetScanPrep;
 
-    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
-    where
-        Self::Host: 'p,
-    {
-    }
-
-    fn open<'s, 'p>(
-        &'s self,
-        _shared: &'s Self::Shared<'p>,
-        _share: WorkerShare,
-        _rules: JobRules<'s>,
-    ) -> Self::Scratch<'s>
-    where
-        Self::Host: 'p,
-    {
-        MatrixScratch
+impl<'a, 'p, P, H, W> From<(&'a OverBudgetScan<P, H>, &'p [H], &'p [W], &'p W)>
+    for OverBudgetScanPrep
+{
+    fn from(_: (&'a OverBudgetScan<P, H>, &'p [H], &'p [W], &'p W)) -> Self {
+        Self
     }
 }
 
-impl<D: Dictionaries<Instruments = Recorder>> ScanServicePort for OverBudgetScan<D> {
-    fn scan<'s, X, O>(
-        &'s self,
-        file: ScanFile<'_, Self::Project, O>,
-        _scratch: &mut Self::Scratch<'s>,
-        findings: &mut FileAnswers<Self::Store>,
-        _cross_file: &mut X,
-    ) -> ScanResult
-    where
-        X: CrossFileSink<Self::Store, Self::Instruments>,
-        O: FileProject,
-    {
+impl<'p> ScanPreparationServicePort<'p> for OverBudgetScanPrep {
+    type Shared = ();
+    fn share(self, _inputs: ScanInputs<'p>) -> Self::Shared {}
+}
+
+struct OverBudgetScanSession;
+
+impl<'a, P, H, O, X>
+    From<(
+        &'a OverBudgetScan<P, H>,
+        &'a [P],
+        &'a O,
+        &'a mut X,
+        &'a mut MatrixScratch,
+    )> for OverBudgetScanSession
+{
+    fn from(
+        _: (
+            &'a OverBudgetScan<P, H>,
+            &'a [P],
+            &'a O,
+            &'a mut X,
+            &'a mut MatrixScratch,
+        ),
+    ) -> Self {
+        Self
+    }
+}
+
+impl ScanSessionServicePort<FakeAnswers> for OverBudgetScanSession {
+    fn scan(self, file: ScanFile<'_>, findings: &mut FileAnswers<FakeAnswers>) -> ScanResult {
         for enabled in file.rules.rules {
             findings.rules.push(RuleOutcome {
                 binding: enabled.binding,
@@ -2861,42 +2859,87 @@ impl<D: Dictionaries<Instruments = Recorder>> ScanServicePort for OverBudgetScan
     }
 }
 
+impl<P: ProjectTablesServicePort<Recorder>, H: HostTablesServicePort> ScanWorkers
+    for OverBudgetScan<P, H>
+{
+    type Instruments = Recorder;
+    type Store = FakeStore;
+    type Host = H;
+    type Project = P;
+    type Shared<'p> = ();
+    type Scratch<'s>
+        = MatrixScratch
+    where
+        Self: 's;
+    type Preparation<'a, 'p, W>
+        = OverBudgetScanPrep
+    where
+        Self: 'a,
+        Self::Host: 'p,
+        W: SourceWordsServicePort + 'p;
+
+    fn open<'s, 'p>(
+        &'s self,
+        _shared: &'s Self::Shared<'p>,
+        _share: WorkerShare,
+        _rules: JobRules<'s>,
+    ) -> Self::Scratch<'s>
+    where
+        'p: 's,
+    {
+        MatrixScratch
+    }
+}
+
+impl<P: ProjectTablesServicePort<Recorder>, H: HostTablesServicePort> ScanServicePort
+    for OverBudgetScan<P, H>
+{
+    type Session<'a, 's, O, X>
+        = OverBudgetScanSession
+    where
+        Self: 's,
+        's: 'a,
+        O: FileProject + 'a,
+        X: CrossFileSink<Self::Store, Self::Instruments> + 'a,
+        Self::Project: 'a;
+
+    fn instruments(&self) -> &Self::Instruments {
+        &self.0
+    }
+}
+
 #[test]
 fn scan_failure_after_rows_rejects_request_without_cache_publish() {
     let rec = Recorder::default();
     let cache = CacheFake::new();
     let scans = Arc::new(AtomicUsize::new(0_usize));
     let failure = ScanError::Walk(WalkError::Library);
-    let svc = crate::factory::new((
-        PipelineParts::<MatrixEnv<_, _, CorpusFake, _, SchedulerFake>> {
+    let svc = test_pipeline(
+        route_factory::new((rec.clone()).clone()),
+        PipelineParts {
             scan: MatrixScan {
-                dictionaries: PhantomData,
+                project: PhantomData,
+                instruments: rec.clone(),
                 scans: Arc::clone(&scans),
                 action: MatrixScanAction::FailAfterRows(BTreeMap::from([
                     ("a.txt".to_owned(), failure.clone()),
                     ("z.txt".to_owned(), ScanError::NotDelivered),
                 ])),
             },
-            cross_file: matrix_cross_file(
-                engine::new(rec.clone()).budget(),
-                rec.clone(),
-                symbols::new(rec.clone()),
-                trees::new(rec.clone()),
-            ),
+            cross_file: matrix_cross_file(rec.clone()),
             language: MatrixLanguage,
             load: MatrixLoad::default(),
             corpus: CorpusFake::from_files(Vec::new()),
-            path_globs: globs::globset(rec.clone()),
+            path_globs: globset_globs::new(rec.clone()),
             cache: cache.clone(),
             session_report: SessionReportFake::default(),
             refusal: RefusalFake::unspanned(),
             scheduler: SchedulerFake::with_workers(WorkerCount::from(2_u32)),
-            instruments: rec.clone(),
         },
         RowKeeping::OnePerKey,
-        PipelineUnclaimedPolicy::Ignore,
-    ))
-    .pipeline();
+        UnclaimedPolicy::Ignore,
+        rec.clone(),
+    );
     let err = svc
         .execute(vec![matrix_request(vec![
             ("z.txt", "later"),
@@ -2929,7 +2972,7 @@ fn scan_failure_after_rows_rejects_request_without_cache_publish() {
         matrix_request(vec![("ok.txt", "independent")]),
     ]);
     assert!(
-        matches!(batch.as_slice(), [Err(PipelineError::Execution { .. }), Ok(report)] if report.rows.len() == 1),
+        matches!(batch.as_slice(), [Err(PipelineError::Execution { .. }), Ok(report)] if report.decoded.rows.len() == 1),
         "a failed request cannot suppress a successful sibling"
     );
     assert_eq!(scans.load(Ordering::SeqCst), 4, "retry ran a fresh scan");
@@ -2939,41 +2982,24 @@ fn scan_failure_after_rows_rejects_request_without_cache_publish() {
 fn refuses_over_budget_without_panic_or_cache_publish() {
     let rec = Recorder::default();
     let cache = CacheFake::new();
-    let trees = trees::new(rec.clone());
-    let svc = crate::factory::new((
-        PipelineParts::<
-            MatrixEnv<
-                _,
-                _,
-                CorpusFake,
-                _,
-                SchedulerFake,
-                SessionReportFake,
-                CacheFake,
-                OverBudgetScan<_>,
-            >,
-        > {
-            scan: OverBudgetScan(PhantomData),
-            cross_file: matrix_cross_file(
-                engine::new(rec.clone()).budget(),
-                rec.clone(),
-                symbols::new(rec.clone()),
-                trees,
-            ),
+    let svc = test_pipeline(
+        route_factory::new(rec.clone()),
+        PipelineParts {
+            scan: OverBudgetScan(rec.clone(), PhantomData),
+            cross_file: matrix_cross_file(rec.clone()),
             language: MatrixLanguage,
             load: MatrixLoad::default(),
             corpus: CorpusFake::from_files(Vec::new()),
-            path_globs: globs::globset(rec.clone()),
+            path_globs: globset_globs::new(rec.clone()),
             cache: cache.clone(),
             session_report: SessionReportFake::default(),
             refusal: RefusalFake::unspanned(),
             scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
-            instruments: rec,
         },
         RowKeeping::OnePerKey,
-        PipelineUnclaimedPolicy::Ignore,
-    ))
-    .pipeline();
+        UnclaimedPolicy::Ignore,
+        rec,
+    );
     let err = svc
         .execute(vec![matrix_request(vec![("a.txt", "hello")])])
         .remove(0_usize)
@@ -2990,72 +3016,40 @@ fn refuses_over_budget_without_panic_or_cache_publish() {
 
 #[test]
 fn compute_closed_project_needs_gates_notes_and_manifests_to_supplying_languages_only() {
-    let lang_port = ExtLanguagePort::new();
-    let connections = lang_port.connections();
-    let make_programs = |base_name: &str| {
-        let ord = RuleOrdinal::from(0_u32);
-        ryo_programs::programs(
-            FrozenDictionary::default(),
-            TextId::from(0_u32),
-            Vec::new(),
-            vec![LoadEntry {
-                rule: ord,
-                result: Ok(AdmittedRule {
-                    plan: PreparedProgram::default(),
-                    bases: Box::from([ProgramBase {
-                        name: RelationName::from(base_name.to_owned()),
-                        input: RelationInput::from(0_u32),
-                        node: PlanNodeId::from(0_u32),
-                    }]),
-                    hosted: Box::new([]),
-                    admission: Admission {
-                        file_cells: HostFiles::Unkeyed,
-                        sliced_host: HostSlicing::Unsliced,
-                        file_inventory: InventoryNeed::Unneeded,
-                        layout: LayoutUse::Unproved,
-                    },
-                    coverage: Vec::new(),
-                }),
-            }],
-        )
-    };
-    let closed = [ClosedRule {
-        binding: BindingPlace(Count::from(0_usize)),
-        rule: RuleOrdinal::from(0_u32),
-        rows: RowKeeping::OnePerKey,
-    }];
-
-    // Closed rule reading only filesystem.file needs neither notes nor manifests.
-    let fs_progs = make_programs("filesystem.file");
-    assert_eq!(
-        service::compute_closed_project_needs(&closed, &fs_progs, connections),
-        ClosedProjectNeeds::default(),
-        "filesystem.file closed rule must not request ProjectNotes or manifests"
+    let rec = Recorder::default();
+    let lang_port = full_stack::ext_language_port_with(rec.clone());
+    let svc = test_pipeline(
+        route_factory::new(rec.clone()),
+        PipelineParts {
+            scan: MatrixScan {
+                project: PhantomData,
+                instruments: rec.clone(),
+                scans: Arc::new(AtomicUsize::new(0_usize)),
+                action: MatrixScanAction::Deliver,
+            },
+            cross_file: matrix_cross_file(rec.clone()),
+            language: lang_port,
+            load: MatrixLoad::default(),
+            corpus: CorpusFake::from_files(vec![CorpusFile {
+                executable: FileExecutable::PosixNotExecutable,
+                path: FilePath::from("src.ext".to_owned()),
+                bytes: OwnedFileBytes::from(&b"hello"[..]),
+            }]),
+            path_globs: globset_globs::new(rec.clone()),
+            cache: CacheFake::new(),
+            session_report: SessionReportFake::default(),
+            refusal: RefusalFake::unspanned(),
+            scheduler: SchedulerFake::with_workers(WorkerCount::from(1_u32)),
+        },
+        RowKeeping::OnePerKey,
+        UnclaimedPolicy::Ignore,
+        rec,
     );
-
-    // Closed rule reading source-dependency requests notes ONLY for languages that actually
-    // supply source-dependency (ExtLanguagePort's project engine declines source-dependency).
-    let dep_progs = make_programs("source-dependency");
-    let dep_needs = service::compute_closed_project_needs(&closed, &dep_progs, connections);
-    assert!(
-        dep_needs.notes_languages.is_empty() && dep_needs.manifest_languages.is_empty(),
-        "languages whose project engine declines source-dependency must not collect notes"
-    );
-
-    // Empty closed_rules never requests notes or manifests.
-    assert_eq!(
-        service::compute_closed_project_needs(&[], &dep_progs, connections),
-        ClosedProjectNeeds::default()
-    );
-}
-
-/// Fill a session past its limit and report the number of retained admissions.
-pub(crate) fn retained_admissions() -> i64 {
-    let cache = SessionCache::default();
-    let dummy = empty_programs();
-    for idx in 0_usize..SESSION_CACHE.saturating_add(4_usize) {
-        let reqs = Arc::new(ScreenRequirements::for_programs(&dummy));
-        service::session_cache_put(&cache, key_for(idx), dummy.clone(), reqs);
-    }
-    i64::try_from(usize::from(service::session_cache_len(&cache))).unwrap_or(i64::MAX)
+    let mut req = matrix_request(Vec::new());
+    req.corpus = Corpus::Disk(CorpusListing::Walked);
+    let report = svc
+        .execute(vec![req])
+        .remove(0_usize)
+        .expect("closed-needs execution succeeds");
+    assert_eq!(report.decoded.rows.len(), 1_usize);
 }

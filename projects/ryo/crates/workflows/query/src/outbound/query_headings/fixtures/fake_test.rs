@@ -36,15 +36,4 @@ fn passes_contract_and_matches_all_heading_error_variants() {
     let msg = Message::from("unknown relation");
     assert_eq!(msg.as_ref(), "unknown relation");
     assert_eq!(msg.to_string(), "unknown relation");
-
-    let refused_fake = QueryHeadingsFake::answering(Err(QueryHeadingsError::Refused {
-        reason: msg.clone(),
-    }));
-    let refused_err = refused_fake
-        .headings(&query)
-        .expect_err("refused error returned");
-    assert!(
-        matches!(&refused_err, QueryHeadingsError::Refused { reason } if reason == &msg),
-        "expected QueryHeadingsError::Refused, got {refused_err:?}"
-    );
 }

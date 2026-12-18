@@ -10,7 +10,7 @@ use ryo_relations::description::types::HostedRelation;
 use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 
 /// Deterministic hashing for scope and admission key inputs.
-pub trait KeyInputsServicePort: Send + Sync {
+pub(crate) trait KeyInputsServicePort: Send + Sync {
     /// Computes a deterministic length-prefixed digest over a [`QueryModuleCatalog`]'s sources.
     fn catalog_digest(&self, catalog: &QueryModuleCatalog) -> ContentDigest;
 

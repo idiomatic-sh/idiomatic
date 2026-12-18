@@ -5,7 +5,8 @@ use super::types::ResolvedPackCache;
 use super::writer;
 use crate::outbound::load::interface::LoadOutboundPort;
 use crate::outbound::load::types::{
-    EncodedPack, LoadGroup, PackBuildIdentity, PackCachePolicy, PackFrameFault, PackGroupKey,
+    LoadBuildIdentity, LoadGroup, LoadGroupKey, LoadPackBytes, LoadPackFault, PackCachePolicy,
+    PackKeyBytes,
 };
 use instrumentation::Instruments;
 use ryo_programs::load::types::{LoadRequest, LoadedRules, Programs};
@@ -22,11 +23,11 @@ pub(crate) fn new<L, K, E, D, I>(
 ) -> impl LoadOutboundPort
 where
     L: Fn(LoadRequest<'_>) -> LoadedRules + Send + Sync,
-    K: Fn(&PackBuildIdentity, &LoadGroup<'_>) -> PackGroupKey + Send + Sync,
-    E: Fn(&PackBuildIdentity, PackGroupKey, &Programs) -> Result<EncodedPack, PackFrameFault>
+    K: Fn(&LoadBuildIdentity, &LoadGroup<'_>) -> PackKeyBytes + Send + Sync,
+    E: Fn(&LoadBuildIdentity, LoadGroupKey, &Programs) -> Result<LoadPackBytes, LoadPackFault>
         + Send
         + Sync,
-    D: Fn(EncodedPack, &PackBuildIdentity, PackGroupKey) -> Result<Programs, PackFrameFault>
+    D: Fn(LoadPackBytes, &LoadBuildIdentity, LoadGroupKey) -> Result<Programs, LoadPackFault>
         + Send
         + Sync,
     I: Instruments,

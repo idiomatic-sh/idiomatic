@@ -12,7 +12,7 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ColumnName;
 
 /// Pure answer decoding and tabular row projection contract.
-pub trait DecodeServicePort: Send + Sync {
+pub(crate) trait DecodeServicePort: Send + Sync {
     /// Bind one stored answer table for decoding under this decoder's answer-word resolver.
     type Table<'a, T>: From<(&'a Self, &'a T)> + DecodeTableServicePort
     where
@@ -51,7 +51,7 @@ pub trait DecodeServicePort: Send + Sync {
 }
 
 /// Decodes a single bound stored answer table.
-pub trait DecodeTableServicePort {
+pub(crate) trait DecodeTableServicePort {
     /// Decodes all rows of the bound answer table using a single read guard on `words`.
     fn decode_answers(
         &self,

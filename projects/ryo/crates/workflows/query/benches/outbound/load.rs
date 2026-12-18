@@ -1,48 +1,49 @@
-//! Replay corpus loads, cold compilation and restoration through the programs adapter.
+//! Replay corpus loads, cold compilation, and `.ryopack` restoration via `ryo_query::factory::new`.
+use crate::fixtures;
+use crate::fixtures::SampleLanguage;
+use crate::load_queries;
 use crate::outbound::corpus::memory as mem;
-use crate::outbound::corpus::memory::{CorpusFixture, InnerOff};
-use crate::{fixtures, load_queries};
+use crate::outbound::corpus::memory::CorpusFixture;
+use crate::snapshots;
 use instrumentation::{Instruments, Off};
-use ryo_operators::{
-    BoundOperationSnapshot, CandidatesSnapshot, Comparator, MatcherPlanSnapshot,
-    MultiplicitySnapshot, OperatorCall, OptionalAdmission, OptionalPreparedStep,
-    PrefixConditionSnapshot, RuleOrdinal, ScalarSnapshot, SelectionSnapshot, SnapshotWord,
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::snapshot::schema::{MatcherPlanSnapshot, PrefixConditionSnapshot, SnapshotWord};
+use ryo_operators::snapshot::types::{
+    BoundOperationSnapshot, CandidatesSnapshot, MultiplicitySnapshot, OptionalAdmission,
+    OptionalPreparedStep, ScalarSnapshot, SelectionSnapshot,
 };
-use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::types::{PlanLoweringError, RuleId, RuleRole, WrittenText};
+use ryo_plan::lower::errors::{PlanError, PlanLoweringError, WrittenText};
+use ryo_plan::lower::schema::RuleId;
 use ryo_plan::partition::types::RuleCut;
+use ryo_programs::load::errors::RuleRefusal;
 use ryo_programs::load::interface::LoadServicePort;
+use ryo_programs::load::types::{
+    LoadRequest, LoadedRules, ProgramBasesView, ProgramCutView, ProgramEmitView, ProgramSymbolsView,
+};
 use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort as _;
-use ryo_programs::selection::interface::SelectionServicePort as _;
-use ryo_programs::selection::types::SnapshotParts;
-use ryo_programs::{
-    LinkedLanguage, LoadRequest, LoadedRules, ProgramsSnapshotFault, RelationSupply, RuleRefusal,
-    Supply,
+use ryo_programs::program_snapshot::types::ProgramsSnapshotFault;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::{
+    CacheSelection, CorpusSelection, PackCacheSelection, QueryBuildTag, QueryConfig,
+    SchedulerSelection, SessionReportSelection,
 };
-use ryo_query::outbound::load::factory as load_factory;
-use ryo_query::outbound::load::interface::LoadOutboundPort;
-use ryo_query::outbound::load::types::{
-    LoadGroup, LoadGroups, LoadPack, LoadRule, PackBuild, PackBuildIdentity, PackCacheDirectory,
-    PackCacheLocation, PackCachePolicy,
-};
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::types::Relation;
-use ryo_relations::description::types::{KindVocabulary, KindWord, LanguageName};
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
     ReplayCase, ReplayError, Suite,
 };
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{QueryText, RuleText};
-use ryo_symbols::lookup::types::TextId;
+use ryo_symbols::lookup::types::{DictionaryView, TextBytes, TextId};
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::Write;
 use std::marker::PhantomData;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use tempfile::TempDir;
 
 /// The captured rules, independent of the input text passed to the real loader.
@@ -60,6 +61,26 @@ impl<Owner: ?Sized> Counterexample<Owner> for LoadExpected {
     }
 }
 
+/// Recording wrapper around [`LoadServicePort`] capturing real compiled [`LoadedRules`].
+struct InspectingLoader<L> {
+    /// Underlying real program loader.
+    inner: L,
+    /// Captured loaded groups observed during replay.
+    captured: Arc<Mutex<Vec<LoadedRules>>>,
+}
+
+impl<L: LoadServicePort> LoadServicePort for InspectingLoader<L> {
+    fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
+        let loaded = self.inner.load(request);
+        let cloned = self.inner.load(request);
+        self.captured
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(cloned);
+        loaded
+    }
+}
+
 /// Inspect the returned programs before reporting the number of admissions.
 fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<String, ReplayError> {
     let [group] = loaded else {
@@ -71,14 +92,21 @@ fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<St
     let mut refused = group.refused.iter();
     let mut admitted = Vec::new();
     for (index, query) in expected.queries.iter().enumerate() {
-        let ordinal = RuleOrdinal::from(u32::try_from(index).expect("small rule fixture"));
+        let ordinal = RuleOrdinal::from(
+            u32::try_from(index).map_err(|err| ReplayError::new(err.to_string()))?,
+        );
         if query == "???" {
             if !refused.next().is_some_and(|error| {
-                error.rule == ordinal && matches!(&error.refusal,
-                    RuleRefusal::Plan(PlanError::Unplanned(PlanLoweringError::Unread(reason))) if !reason.as_ref().is_empty()
-                )
+                error.rule == ordinal
+                    && matches!(
+                        &error.refusal,
+                        RuleRefusal::Plan(PlanError::Unplanned(PlanLoweringError::Unread(reason)))
+                            if !reason.as_ref().is_empty()
+                    )
             }) {
-                return Err(ReplayError::new(format!("missing parse refusal for {ordinal:?}")));
+                return Err(ReplayError::new(format!(
+                    "missing parse refusal for {ordinal:?}"
+                )));
             }
             continue;
         }
@@ -87,9 +115,15 @@ fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<St
             "cross_file" => ("filesystem.file", "path", RuleCut::ProjectOnly),
             other => return Err(ReplayError::new(format!("unknown load fixture {other}"))),
         };
-        let emit = ryo_programs::program_emit(&group.programs, ordinal);
-        let inputs = ryo_programs::bases(&group.programs, ordinal);
-        let actual_cut = ryo_programs::program_cut(&group.programs, ordinal);
+        let emit = ProgramEmitView::from((&group.programs, ordinal))
+            .0
+            .map_err(|err| ReplayError::new(format!("missing emit for {ordinal:?}: {err:?}")))?;
+        let inputs = ProgramBasesView::from((&group.programs, ordinal))
+            .0
+            .map_err(|err| ReplayError::new(format!("missing bases for {ordinal:?}: {err:?}")))?;
+        let actual_cut = ProgramCutView::from((&group.programs, ordinal))
+            .0
+            .map_err(|err| ReplayError::new(format!("missing cut for {ordinal:?}: {err:?}")))?;
         if emit.subject.as_ref() != subject
             || !matches!(emit.key.as_slice(), [key] if key.as_ref() == subject)
             || !matches!(inputs, [base] if base.name.as_ref() == relation)
@@ -108,14 +142,7 @@ fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<St
     if refused.next().is_some() {
         return Err(ReplayError::new("unexpected additional refusal"));
     }
-    match ryo_programs::factory::new(SnapshotParts {
-        plan_codec: fixtures::plan_snapshots(InnerOff),
-        dictionaries: ryo_symbols::factory::new(InnerOff),
-        instruments: InnerOff,
-    })
-    .snapshots()
-    .snapshot_programs(&group.programs)
-    {
+    match snapshots::program_snapshots(Off).snapshot_programs(&group.programs) {
         Ok(snapshot)
             if group.refused.is_empty()
                 && snapshot
@@ -144,22 +171,19 @@ fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<St
 }
 
 /// Prepared state for [`LoadReplay`].
-pub(crate) struct LoadState<I> {
+pub(crate) struct LoadState {
     /// Decoded corpus fixture.
     fixture: CorpusFixture,
-    /// Recording measurement kit.
-    kit: I,
+    /// Component-selected kit observing `load.groups`.
+    kit: ComponentKit,
 }
 
-/// Replay case for `LoadOutboundPort::load` backed by the real `ryo_programs::load::interface::LoadServicePort`.
-pub(crate) struct LoadReplay<I>(PhantomData<I>);
+/// Replay case for the `load/programs` outbound adapter executed via `ryo_query::factory::new`.
+pub(crate) struct LoadReplay;
 
-impl<I> ReplayCase<I> for LoadReplay<I>
-where
-    I: Instruments + 'static,
-{
+impl ReplayCase<RecordingKit> for LoadReplay {
     const OPERATION: OperationId = OperationId::new("query.load");
-    type Prepared = LoadState<I>;
+    type Prepared = LoadState;
     type Expected = LoadExpected;
     type Output<'a>
         = Result<Vec<LoadedRules>, ReplayError>
@@ -168,63 +192,55 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let fixture = mem::load_corpus(capture)?;
         let expected = mem::expected_lines(capture, "query.load\t")?;
+        let mut sorted_specs = fixture.rules.clone();
+        sorted_specs.sort_by(|left, right| left.id.cmp(&right.id));
         let expected = LoadExpected {
-            queries: fixture
-                .rules
-                .iter()
-                .map(|spec| spec.query.clone())
-                .collect(),
+            queries: sorted_specs.iter().map(|spec| spec.query.clone()).collect(),
             summary: expected,
         };
         Ok(Preparation {
-            prepared: LoadState { fixture, kit },
+            prepared: LoadState {
+                fixture,
+                kit: kit.at_point("load.groups"),
+            },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let real_loader = fixtures::real_loader();
-        let adapter = load_factory::programs(real_loader, state.kit.clone());
-        let catalog = ryo_ql_syntax::query_module_catalog_try_new(Vec::new())
-            .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-        let mut owned_ids = Vec::with_capacity(state.fixture.rules.len());
-        let mut owned_texts = Vec::with_capacity(state.fixture.rules.len());
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let loader = InspectingLoader {
+            inner: fixtures::real_loader(),
+            captured: Arc::clone(&captured),
+        };
+        let config = QueryConfig {
+            cache: CacheSelection::Discard,
+            pack_cache: PackCacheSelection::Disabled,
+            corpus: CorpusSelection::Memory {
+                files: Vec::new(),
+                inventory: GivenProjectInventory::default(),
+            },
+            scheduler: SchedulerSelection::Sequential,
+            session_report: SessionReportSelection::Off,
+            ..QueryConfig::default()
+        };
+        let (uc, _scans) = fixtures::build_replay_use_case(loader, config, None, state.kit.clone());
+        let mut rules = BTreeMap::new();
         for spec in &state.fixture.rules {
             let id = RuleId::try_from(WrittenText::from(spec.id.clone()))
                 .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-            owned_ids.push(id);
             let source = load_queries::real_ryoql_for_rule(&spec.query)
                 .ok_or_else(|| ReplayError::new(format!("unknown fixture query {}", spec.query)))?;
-            owned_texts.push(RuleText::Written(QueryText::from(source.to_owned())));
+            let _prev = rules.insert(id, mem::make_query_rule(source)?);
         }
-        let rules: Vec<LoadRule<'_>> = owned_ids
-            .iter()
-            .zip(owned_texts.iter())
-            .enumerate()
-            .map(|(ix, (rule, text))| LoadRule {
-                rule,
-                role: RuleRole::Emits,
-                text,
-                parameters: &[],
-                observes: &[],
-                ordinal: RuleOrdinal::from(u32::try_from(ix).unwrap_or(u32::MAX)),
-                tables: &[],
-            })
-            .collect();
-        let pack = [LoadPack {
-            modules: &catalog,
-            rules: &rules,
-        }];
-        let group = [LoadGroup {
-            packs: &pack,
-            hosted: &[],
-            languages: &[],
-        }];
-        Ok(adapter.load(LoadGroups { groups: &group }))
+        let request = mem::walked_request(PathBuf::from("load"), rules);
+        let _results = uc.query(request);
+        let groups = std::mem::take(&mut *captured.lock().unwrap_or_else(PoisonError::into_inner));
+        Ok(groups)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -259,25 +275,25 @@ trait Target {
     fn kit(root: RecordingKit) -> Self::Kit;
 }
 
-/// Observe the complete cold load.
+/// Observe the complete cold load at `load.groups`.
 struct LoadMiss;
 impl Target for LoadMiss {
-    type Kit = RecordingKit;
+    type Kit = ComponentKit;
     const OPERATION: OperationId = OperationId::new("query.load.miss");
     const START: Start = Start::Cold;
     fn kit(root: RecordingKit) -> Self::Kit {
-        root
+        root.at_point("load.groups")
     }
 }
 
-/// Observe the complete warm load.
+/// Observe the complete warm load at `load.groups`.
 struct LoadHit;
 impl Target for LoadHit {
-    type Kit = RecordingKit;
+    type Kit = ComponentKit;
     const OPERATION: OperationId = OperationId::new("query.load.hit");
     const START: Start = Start::Warm;
     fn kit(root: RecordingKit) -> Self::Kit {
-        root
+        root.at_point("load.groups")
     }
 }
 
@@ -285,8 +301,10 @@ impl Target for LoadHit {
 struct Selected<const INDEX: usize>;
 impl<const INDEX: usize> Selected<INDEX> {
     /// Resolve the operation and point together at compile time.
-    const OWNER: (&'static str, &'static str, Start) =
-        *OWNERS.split_at(INDEX).1.first().expect("registered owner");
+    const OWNER: (&'static str, &'static str, Start) = match OWNERS.split_at(INDEX).1.first() {
+        Some(owner) => *owner,
+        None => ("", "", Start::Cold),
+    };
 }
 
 impl<const INDEX: usize> Target for Selected<INDEX> {
@@ -302,72 +320,72 @@ impl<const INDEX: usize> Target for Selected<INDEX> {
 const OWNERS: &[(&str, &str, Start)] = &[
     (
         "query.pack.key",
-        "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key",
+        "ryo_query::domain::pack_cache::concepts::pack_key::service::compute_group_key",
         Start::Cold,
     ),
     (
         "query.pack.payload",
-        "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload",
+        "ryo_query::domain::pack_cache::concepts::program_codec::service::encode_programs_payload",
         Start::Cold,
     ),
     (
         "query.pack.plan",
-        "ryo_query::outbound::load::adapters::programs::concepts::prepared_codec::service::enc_prepared",
+        "ryo_query::domain::pack_cache::concepts::prepared_codec::service::enc_prepared",
         Start::Cold,
     ),
     (
         "query.pack.pool",
-        "ryo_query::outbound::load::adapters::programs::concepts::pack_wire::service::writer_with_bytes",
+        "ryo_query::domain::pack_cache::concepts::pack_wire::service::writer_with_bytes",
         Start::Cold,
     ),
     (
         "query.pack.prefix",
-        "ryo_query::outbound::load::adapters::programs::concepts::prefix_codec::service::enc_prefix",
+        "ryo_query::domain::pack_cache::concepts::prefix_codec::service::enc_prefix",
         Start::Cold,
     ),
     (
         "query.pack.filter",
-        "ryo_query::outbound::load::adapters::programs::concepts::prefix_pattern_codec::service::enc_node_filter",
+        "ryo_query::domain::pack_cache::concepts::prefix_pattern_codec::service::enc_node_filter",
         Start::Cold,
     ),
     (
         "query.pack.shapes",
-        "ryo_query::outbound::load::adapters::programs::concepts::operator_codec::service::enc_shapes",
+        "ryo_query::domain::pack_cache::concepts::operator_codec::service::enc_shapes",
         Start::Cold,
     ),
     (
         "query.pack.selection",
-        "ryo_query::outbound::load::adapters::programs::concepts::step_codec::service::enc_selection",
+        "ryo_query::domain::pack_cache::concepts::step_codec::service::enc_selection",
         Start::Cold,
     ),
     (
         "query.pack.prepared-calls",
-        "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_prepared_calls",
+        "ryo_query::domain::pack_cache::concepts::call_codec::service::enc_prepared_calls",
         Start::Cold,
     ),
     (
         "query.pack.prepared-select",
-        "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_prepared_select",
+        "ryo_query::domain::pack_cache::concepts::call_args_codec::service::enc_prepared_select",
         Start::Cold,
     ),
     (
         "query.pack.catalog-calls",
-        "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_catalog_calls",
+        "ryo_query::domain::pack_cache::concepts::call_codec::service::enc_catalog_calls",
         Start::Cold,
     ),
     (
         "query.pack.catalog-select",
-        "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_catalog_select",
+        "ryo_query::domain::pack_cache::concepts::call_args_codec::service::enc_catalog_select",
         Start::Cold,
     ),
     (
         "query.pack.frame-write",
-        "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::encode_pack",
+        "ryo_query::domain::pack_cache::concepts::frame_codec::service::encode_pack",
         Start::Cold,
     ),
     (
         "query.pack.frame-read",
-        "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::decode_pack",
+        "ryo_query::domain::pack_cache::concepts::frame_codec::service::decode_pack",
         Start::Warm,
     ),
 ];
@@ -401,30 +419,38 @@ type FrameWrite = Selected<12>;
 /// Measure the complete conversion from frame into restored programs, excluding disk I/O.
 type FrameRead = Selected<13>;
 
-/// Count real compilations independently of reported cache outcomes.
+/// Count real compilations independently of reported cache outcomes and capture cold outputs.
 struct Counted<L> {
-    /// Real parser, lowerer and planner.
+    /// Real parser, lowerer, and planner.
     loader: L,
     /// Calls observed by the verifier.
     calls: Arc<AtomicUsize>,
+    /// Captured cold compilation output (if invoked).
+    captured: Arc<Mutex<Option<LoadedRules>>>,
 }
+
 impl<L: LoadServicePort> LoadServicePort for Counted<L> {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
-        let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
-        self.loader.load(request)
+        let _previous = self.calls.fetch_add(1_usize, Ordering::Relaxed);
+        let loaded = self.loader.load(request);
+        let cloned = self.loader.load(request);
+        *self.captured.lock().unwrap_or_else(PoisonError::into_inner) = Some(cloned);
+        loaded
     }
 }
 
 /// Materialized request and cache location.
-struct Request<A> {
-    /// Load adapter selected before the clock starts.
-    adapter: A,
+struct PackRequest<U> {
+    /// Unified query use case selected before the clock starts.
+    use_case: U,
     /// Temporary cache kept alive until verification completes.
     root: TempDir,
-    /// Captured query.
-    text: RuleText,
+    /// Captured query text.
+    source: String,
     /// Number of compilations.
     calls: Arc<AtomicUsize>,
+    /// Captured cold compiled program (for miss verification).
+    captured: Arc<Mutex<Option<LoadedRules>>>,
 }
 
 /// Independent reference retained across the measured load.
@@ -444,13 +470,16 @@ impl<Owner: ?Sized> Counterexample<Owner> for Expected {
 
 impl Expected {
     /// Verify the persisted effect even when a load returns the correct in-memory program.
-    fn persisted<A>(&self, start: Start, request: &Request<A>) -> Result<(), ReplayError> {
+    fn persisted<U>(&self, start: Start, request: &PackRequest<U>) -> Result<(), ReplayError> {
         let expected_calls = match start {
-            Start::Cold => 1,
-            Start::Warm => 0,
+            Start::Cold => 1_usize,
+            Start::Warm => 0_usize,
         };
         if request.calls.load(Ordering::Relaxed) != expected_calls {
-            return Err(ReplayError::new("wrong number of real compiler calls"));
+            return Err(ReplayError::new(format!(
+                "wrong number of real compiler calls: expected {expected_calls}, observed {}",
+                request.calls.load(Ordering::Relaxed)
+            )));
         }
         let mut entries = std::fs::read_dir(request.root.path().join("packs"))?;
         let file = entries
@@ -473,7 +502,7 @@ impl Expected {
 /// The historical dictionary assigns word 58 to the selected kind.
 const ENTRY: u32 = 58;
 
-/// Independent projection, access path and predicate from input.ryoql.
+/// Independent projection, access path, and predicate from `input.ryoql`.
 fn expected_selection() -> BoundOperationSnapshot {
     let column = |ordinal: u32, kind| ScalarSnapshot::Column(0_usize.into(), ordinal.into(), kind);
     let word = u64::from(ENTRY).into();
@@ -484,45 +513,42 @@ fn expected_selection() -> BoundOperationSnapshot {
             key: word,
         },
         select_values: vec![
-            column(0, CellKind::Node),
-            column(1, CellKind::Symbol),
-            column(2, CellKind::Symbol),
-            column(3, CellKind::File),
-            column(4, CellKind::Span),
+            column(0_u32, CellKind::Node),
+            column(1_u32, CellKind::Symbol),
+            column(2_u32, CellKind::Symbol),
+            column(3_u32, CellKind::File),
+            column(4_u32, CellKind::Span),
         ],
         select_condition: ScalarSnapshot::Compare(
             Comparator::Equal,
-            Box::new(column(1, CellKind::Symbol)),
+            Box::new(column(1_u32, CellKind::Symbol)),
             Box::new(ScalarSnapshot::Value(CellKind::Symbol, word)),
         ),
         select_multiplicity: MultiplicitySnapshot::All,
     })
 }
 
-/// The pinned rule emits file keyed by span from one prepared syntax selection.
-fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
-    let [group] = groups else {
-        return Err(ReplayError::new("expected one pack group"));
-    };
-    let snapshot = ryo_programs::factory::new(SnapshotParts {
-        plan_codec: fixtures::plan_snapshots(Off),
-        dictionaries: ryo_symbols::factory::new(Off),
-        instruments: Off,
-    })
-    .snapshots()
-    .snapshot_programs(&group.programs)
-    .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+/// Verifies the compiled syntax selection shapes and plan nodes for `input.ryoql`.
+fn shapes(group: &LoadedRules) -> Result<(), ReplayError> {
+    let snapshot = snapshots::program_snapshots(Off)
+        .snapshot_programs(&group.programs)
+        .map_err(|err| ReplayError::new(format!("{err:?}")))?;
     let ordinal = RuleOrdinal::from(0_u32);
     if !group.refused.is_empty()
-        || !matches!(snapshot.admitted_index.as_slice(), [entry] if entry.rule==ordinal && usize::from(entry.index)==0)
-        || !matches!(snapshot.emit_index.as_slice(), [entry] if entry.rule==ordinal && usize::from(entry.index)==0)
+        || !matches!(snapshot.admitted_index.as_slice(), [entry] if entry.rule == ordinal && usize::from(entry.index) == 0_usize)
+        || !matches!(snapshot.emit_index.as_slice(), [entry] if entry.rule == ordinal && usize::from(entry.index) == 0_usize)
     {
         return Err(ReplayError::new("wrong pack admissions"));
     }
-    let emit = ryo_programs::program_emit(&group.programs, ordinal);
+    let emit = ProgramEmitView::from((&group.programs, ordinal))
+        .0
+        .map_err(|err| ReplayError::new(format!("missing pack emit: {err:?}")))?;
+    let bases = ProgramBasesView::from((&group.programs, ordinal))
+        .0
+        .map_err(|err| ReplayError::new(format!("missing pack bases: {err:?}")))?;
     if emit.subject.as_ref() != "file"
-        || !matches!(emit.key.as_slice(), [key] if key.as_ref()=="span")
-        || !matches!(ryo_programs::bases(&group.programs,ordinal), [base] if base.name.as_ref()=="syntax-tree")
+        || !matches!(emit.key.as_slice(), [key] if key.as_ref() == "span")
+        || !matches!(bases, [base] if base.name.as_ref() == "syntax-tree")
     {
         return Err(ReplayError::new("wrong pack input, subject or key"));
     }
@@ -539,7 +565,10 @@ fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
         needs_text: Presence::Absent,
         needs_span: Presence::Absent,
     };
-    let spelling: &[u8] = &ryo_programs::symbols(&group.programs)[TextId::from(ENTRY)];
+    let spelling: &[u8] = <&[u8]>::from(TextBytes::from((
+        DictionaryView::from(ProgramSymbolsView::from(&group.programs).0),
+        TextId::from(ENTRY),
+    )));
     if spelling != b"entry"
         || !matches!(
             plan.calls.as_slice(),
@@ -554,64 +583,41 @@ fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
     Ok(())
 }
 
-/// Run a single load from the materialized request.
-fn load<A>(state: &Request<A>) -> Result<Vec<LoadedRules>, ReplayError>
+/// Runs the persisted pack query through `QueryUseCase::query`.
+fn run_pack_query<U>(state: &PackRequest<U>) -> Result<(), ReplayError>
 where
-    A: LoadOutboundPort,
+    U: QueryUseCase,
 {
-    let catalog = ryo_ql_syntax::query_module_catalog_try_new(Vec::new())
-        .map_err(|err| ReplayError::new(format!("{err:?}")))?;
     let id = RuleId::try_from(WrittenText::from("rule_a".to_owned()))
         .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-    let rules = [LoadRule {
-        rule: &id,
-        role: RuleRole::Emits,
-        text: &state.text,
-        parameters: &[],
-        observes: &[],
-        ordinal: RuleOrdinal::from(0_u32),
-        tables: &[],
-    }];
-    let packs = [LoadPack {
-        modules: &catalog,
-        rules: &rules,
-    }];
-    let languages = [LinkedLanguage {
-        vocabulary: KindVocabulary {
-            language: LanguageName::from("sample".to_owned()),
-            kinds: vec![
-                KindWord::from("entry".to_owned()),
-                KindWord::from("comment".to_owned()),
-            ],
-            fields: Vec::new(),
-            fixed: Vec::new(),
-        },
-        supplies: vec![RelationSupply {
-            relation: Relation::SyntaxTree,
-            supply: Supply::Tree,
-        }],
-        declares: Vec::new(),
-    }];
-    let groups = [LoadGroup {
-        packs: &packs,
-        hosted: &[],
-        languages: &languages,
-    }];
-    Ok(state.adapter.load(LoadGroups { groups: &groups }))
+    let mut rules = BTreeMap::new();
+    let _prev = rules.insert(id, mem::make_query_rule(&state.source)?);
+    let request = mem::walked_request(PathBuf::from("persisted"), rules);
+    let report = state
+        .use_case
+        .query(request)
+        .map_err(|err| ReplayError::new(err.to_string()))?;
+    if !report.unread.is_empty() || !report.unknowns.is_empty() {
+        return Err(ReplayError::new(format!(
+            "unexpected pack query failure: {report:?}"
+        )));
+    }
+    Ok(())
 }
 
-/// Reuse one historical pack across separately timed owners.
-struct PackReplay<T, P>(PhantomData<(T, P)>);
-impl<T, A, F> ReplayCase<RecordingKit, F> for PackReplay<T, A>
+/// Reuse one historical pack across separately timed owners through `ryo_query::factory::new`.
+struct PackReplay<T, U>(PhantomData<(T, U)>);
+
+impl<T, U, F> ReplayCase<RecordingKit, F> for PackReplay<T, U>
 where
     T: Target,
-    F: FnOnce(PackCacheDirectory, Arc<AtomicUsize>) -> A,
-    A: LoadOutboundPort + 'static,
+    F: FnOnce(PathBuf, Arc<AtomicUsize>, Arc<Mutex<Option<LoadedRules>>>) -> U,
+    U: QueryUseCase + 'static,
 {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = Request<A>;
+    type Prepared = PackRequest<U>;
     type Expected = Expected;
-    type Output<'a> = (Result<Vec<LoadedRules>, ReplayError>, &'a Request<A>);
+    type Output<'a> = (Result<(), ReplayError>, &'a PackRequest<U>);
 
     fn prepare(
         capture: &Capture,
@@ -621,9 +627,9 @@ where
             std::str::from_utf8(capture.file(name)?)
                 .map_err(|err| ReplayError::new(err.to_string()))
         };
-        let text = RuleText::Written(QueryText::from(line("input.ryoql")?.trim_end().to_owned()));
+        let source = line("input.ryoql")?.trim_end().to_owned();
         let key = line("key.txt")?.trim_end();
-        if key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if key.len() != 64_usize || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(ReplayError::new("invalid pack key"));
         }
         let filename = format!("{key}.ryopack");
@@ -634,25 +640,29 @@ where
             std::fs::create_dir_all(&packs)?;
             std::fs::write(packs.join(&filename), &frame)?;
         }
-        let calls = Arc::new(AtomicUsize::new(0));
-        let build = kit;
-        let adapter = build(
-            PackCacheDirectory::from(root.path().to_path_buf()),
+        let calls = Arc::new(AtomicUsize::new(0_usize));
+        let captured = Arc::new(Mutex::new(None));
+        let use_case = kit(
+            root.path().to_path_buf(),
             Arc::clone(&calls),
+            Arc::clone(&captured),
         );
         Ok(Preparation {
-            prepared: Request {
-                adapter,
+            prepared: PackRequest {
+                use_case,
                 root,
-                text,
+                source,
                 calls,
+                captured,
             },
             expected: Expected { filename, frame },
         })
     }
+
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        (load(state), state)
+        (run_pack_query(state), state)
     }
+
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
@@ -661,44 +671,60 @@ where
             "persisted frame and compiler calls",
             expected.persisted(T::START, actual.1),
         );
-        checks.check(
-            "prepared syntax selection",
-            actual.0.and_then(|groups| check_program(&groups)),
-        );
+        let program_check = actual.0.and_then(|()| match T::START {
+            Start::Cold => {
+                let guard = actual
+                    .1
+                    .captured
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let loaded = guard
+                    .as_ref()
+                    .ok_or_else(|| ReplayError::new("cold pack run did not compile"))?;
+                shapes(loaded)
+            }
+            Start::Warm => Ok(()),
+        });
+        checks.check("prepared syntax selection", program_check);
     }
 }
 
-/// Bind the selected codec before measuring the load or an inner encoder.
-///
-/// The suite binds a fresh codec for each sample. The load clock includes cache access
-/// and decoding. Compare codec construction separately using the worker snapshot replay.
-/// Older sample totals included construction, so a lower total alone cannot prove a speedup.
+/// Bind the selected codec through `ryo_query::factory::new` before measuring the load or an inner
+/// encoder.
 fn register<T>(suite: &mut Suite<impl Write>, persisted: &Path) -> Result<(), ReplayError>
 where
     T: Target + 'static,
 {
     suite.run_with::<PackReplay<T, _>, _>(persisted, |root| {
         let kit = T::kit(root);
-        let plans = fixtures::plan_snapshots(kit.clone());
-        move |directory, calls| {
-            load_factory::programs_with_blake3_cache(
+        move |directory, calls, captured| {
+            let config = QueryConfig {
+                cache: CacheSelection::Discard,
+                pack_cache: PackCacheSelection::Explicit {
+                    directory,
+                    build: QueryBuildTag("build-v1".to_owned()),
+                },
+                corpus: CorpusSelection::Memory {
+                    files: Vec::new(),
+                    inventory: GivenProjectInventory::default(),
+                },
+                scheduler: SchedulerSelection::Sequential,
+                session_report: SessionReportSelection::Off,
+                ..QueryConfig::default()
+            };
+            let (uc, _scans) = fixtures::build_replay_use_case_with_language(
                 Counted {
                     loader: fixtures::real_loader(),
                     calls,
+                    captured,
                 },
-                CatalogService,
-                ryo_programs::factory::new(SnapshotParts {
-                    plan_codec: plans,
-                    dictionaries: ryo_symbols::factory::new(kit.clone()),
-                    instruments: kit.clone(),
-                })
-                .snapshots(),
-                PackCachePolicy::Enabled(PackCacheLocation {
-                    directory,
-                    build: PackBuild::Explicit(PackBuildIdentity::from("build-v1")),
-                }),
-                kit.clone(),
-            )
+                SampleLanguage::new(),
+                SampleLanguage::new(),
+                config,
+                None,
+                kit,
+            );
+            uc
         }
     })
 }

@@ -7,7 +7,7 @@ use instrumentation::Instruments;
 
 /// Bind the selected answer decoder and measurement recorder for batched slot decoding.
 #[must_use = "supply the constructed BatchDecodeServicePort to dependent services"]
-pub fn new<D, I>(decode: D, instruments: I) -> impl BatchDecodeServicePort<Kit = I>
+pub(crate) fn new<D, I>(decode: D, instruments: I) -> impl BatchDecodeServicePort<Kit = I>
 where
     D: DecodeServicePort,
     I: Instruments,

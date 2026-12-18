@@ -17,7 +17,7 @@ use ryo_language::author::types::FilePath;
 /// let _ = SortedPaths(Vec::new());
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SortedPaths(Vec<FilePath>);
+pub(crate) struct SortedPaths(Vec<FilePath>);
 
 impl From<Vec<FilePath>> for SortedPaths {
     fn from(mut paths: Vec<FilePath>) -> Self {
@@ -43,7 +43,7 @@ impl From<SortedPaths> for Vec<FilePath> {
 
 /// Zero-based index into a sorted path slice returned by [`super::interface::PathGlobsOutboundPort::select`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct GlobPathOrdinal(pub u32);
+pub(crate) struct GlobPathOrdinal(pub u32);
 
 impl From<u32> for GlobPathOrdinal {
     #[inline]
@@ -68,7 +68,7 @@ impl From<GlobPathOrdinal> for usize {
 
 /// Unvalidated glob pattern text supplied by a caller before conversion via `TryFrom<GlobSchema>`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct GlobSchema(pub String);
+pub(crate) struct GlobSchema(pub String);
 
 impl From<String> for GlobSchema {
     #[inline]
@@ -107,7 +107,7 @@ impl Display for GlobSchema {
 /// let _ = Glob(String::from("[unclosed"));
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Glob(pub(super) String);
+pub(crate) struct Glob(pub(crate) String);
 
 impl AsRef<str> for Glob {
     #[inline]
@@ -131,7 +131,7 @@ impl Display for Glob {
 
 /// Diagnostic text describing why a glob pattern was refused.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct GlobRefusal(pub String);
+pub(crate) struct GlobRefusal(pub String);
 
 impl From<String> for GlobRefusal {
     #[inline]
@@ -161,12 +161,14 @@ impl Display for GlobRefusal {
 }
 
 /// Ordered list of file ordinals selected by a glob filter evaluation.
+#[cfg(test)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SelectedFiles(pub Vec<GlobPathOrdinal>);
+pub(crate) struct SelectedFiles(pub Vec<GlobPathOrdinal>);
 
 /// Reusable set of selected file ordinals retained for a rule or request selection.
+#[cfg(test)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SelectionSet(pub Vec<GlobPathOrdinal>);
+pub(crate) struct SelectionSet(pub Vec<GlobPathOrdinal>);
 
 /// Closed vocabulary of `path_globs` measuring points mapped to `instrumentation::PointName`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

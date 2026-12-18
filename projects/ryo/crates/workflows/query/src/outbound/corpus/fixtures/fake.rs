@@ -1,12 +1,12 @@
 //! In-memory fake implementation of `CorpusOutboundPort` for unit tests.
 
-use super::super::constants::{CANNOT_READ_FILE, FILE_NOT_IN_CORPUS, MAX_READ_FILE_BYTES};
+use super::super::constants::{FILE_NOT_IN_CORPUS, MAX_READ_FILE_BYTES};
 use super::super::errors::CorpusError;
 use super::super::interface::CorpusOutboundPort;
 use super::super::types::{
     CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, FileExecutable,
-    FileObservation, FileOrigin, FileSize, FileStat, FileVersion, OriginatingRoot,
-    OwnedCorpusEntry, OwnedFileBytes, ReadFailure, RootState, Stamp, StampedEntry,
+    FileOrigin, FileSize, FileStat, FileVersion, OwnedCorpusEntry, OwnedFileBytes, ReadFailure,
+    RootState, Stamp, StampedEntry,
 };
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_language::author::types::{FilePath, ObservedEntryState};
@@ -138,14 +138,6 @@ impl CorpusOutboundPort for CorpusFake {
         self.root_state.clone()
     }
 
-    fn missing_contribution(&self, _root: &OriginatingRoot, path: &FilePath) -> ReadFailure {
-        if self.files.contains_key(path) {
-            ReadFailure::from(CANNOT_READ_FILE.to_owned())
-        } else {
-            ReadFailure::from(FILE_NOT_IN_CORPUS.to_owned())
-        }
-    }
-
     fn stat(&self, path: &FilePath) -> Result<FileStat, CorpusError> {
         match self.files.get(path) {
             Some(file) => Ok(FileStat::Found(StampedEntry {
@@ -153,13 +145,6 @@ impl CorpusOutboundPort for CorpusFake {
                 stamp: Self::stamp_for(file),
             })),
             None => Ok(FileStat::Missing),
-        }
-    }
-
-    fn executable(&self, path: &FilePath) -> Result<FileExecutable, ReadFailure> {
-        match self.files.get(path) {
-            Some(file) => Ok(file.executable),
-            None => Err(ReadFailure::from(FILE_NOT_IN_CORPUS.to_owned())),
         }
     }
 
@@ -191,20 +176,6 @@ impl CorpusOutboundPort for CorpusFake {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(path.to_path_buf(), state);
         state
-    }
-
-    fn observed(&self) -> Vec<FileObservation> {
-        let guard = self
-            .observations
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        guard
-            .iter()
-            .map(|(path, &state)| FileObservation {
-                path: path.clone(),
-                state,
-            })
-            .collect()
     }
 }
 

@@ -1,34 +1,1115 @@
-//! Pipeline construction inputs and instrumentation vocabulary for the `query` use case boundary.
-use super::constants::{OUTCOME_COMPLETED, POINT_QUERY_CALL};
-use crate::{
-    CacheOutboundPort, CorpusOutboundPort, LoadOutboundPort, PathGlobsOutboundPort,
-    RefusalOutboundPort, RequestHosts, SchedulerOutboundPort, SessionReportOutboundPort,
-};
-use core::fmt::{Debug, Formatter, Result as FmtResult};
-use instrumentation::{Instruments, OutcomeName, PointName};
-use ryo_engine::{CrossFileServicePort, ProjectPopulation, ScanServicePort};
-use ryo_language::LanguagePort;
+// ignore: idiomatic.arch/file-length - Cohesive public boundary DTO, newtype, and internal conversion module for the unified `query` use case (nu-hex closes inbound/use_cases/query/ to a single types.rs file and requires every public request, configuration, and report type at the workflow boundary).
 
-/// Measuring points recorded directly at the `query` use-case boundary.
+//! Public boundary data types, configuration selections, and internal conversions for the
+//! unified `query` use case.
+
+use super::constants::{
+    COUNT_QUERIES_IN, COUNT_ROWS_OUT, DEFAULT_ROW_LIMIT, FLAG_LOWERED, FLAG_RAISED,
+    OUTCOME_COMPLETED, OUTCOME_OK, OUTCOME_REFUSED, POINT_QUERY_CALL, POINT_ROWS,
+    POINT_ROWS_MEMORY, POINT_ROWS_REPORT, POINT_ROWS_REQUEST, RULE_ID_SEPARATOR,
+};
+use crate::application::pipeline::constants::{PORT_CORPUS, PORT_MEMORY};
+use crate::application::pipeline::types::{
+    CaseSource, Corpus, CorpusQueryRequest, NamedQuery, PipelineReport, Port, UnclaimedPolicy,
+    Unread,
+};
+use crate::domain::admit::types::{
+    FlagState, HostCell, HostNumber, HostRelation, HostRow, HostText, ObservationBinding,
+    ParameterCell, ParameterNumber, ParameterNumbers, ParameterTable, ParameterText,
+    ParameterValue, ProducerSelection, QueryApplicability, SourceLanguage,
+};
+use crate::domain::decode::types::{
+    CellNode, DecodedCell, EmittedColumn, EmittedRow, NodeFile, RowLimit, SkipReason, Skipped,
+    Slot, TabularRow, Unknown,
+};
+use crate::domain::route::types::SourceText;
+use crate::outbound::corpus::types::{
+    ClosedInventory, CorpusFile, CorpusListing, FileExecutable, OwnedFileBytes, PathList,
+    ProjectAuthorityInputs, RepositorySource,
+};
+use crate::outbound::load::types::{
+    LoadBuildIdentity, PackBuild, PackCacheDirectory, PackCacheLocation, PackCachePolicy,
+};
+use crate::outbound::path_globs::types::Glob;
+use crate::outbound::refusal::types::Refusal;
+use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
+use instrumentation::{CountName, OutcomeName, PointName};
+use ryo_engine::answers::types::RowKeeping;
+use ryo_language::author::types::{
+    Bytes, FilePath, GivenProjectInventory, ProjectSearchScope, RootPath,
+};
+use ryo_operators::operands::types::ParameterName;
+use ryo_plan::lower::schema::RuleId;
+use ryo_relations::cells::types::NodeId;
+use ryo_relations::description::types::{HostRelationName, HostedColumn, LanguageName};
+use ryo_ryoql::check::types::RefusedQuery;
+use ryo_ryoql::query_tokens::types::ObservationName;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
+use ryo_table::table::types::{ByteSpan, ColumnName, RowCount};
+use ryo_tree::locate::types::Place;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// Caller-supplied engine, language, and loader collaborators passed to [`crate::factory::new`].
+pub struct QueryWiring<Visit, Lend, Openers, Population, Dictionaries, Language, Load, Snapshots> {
+    /// Per-file visit preparation and worker core service.
+    pub visit: Visit,
+    /// Per-file reader lending service.
+    pub lend: Lend,
+    /// Whole-file opener selection service.
+    pub openers: Openers,
+    /// Cross-file project population service.
+    pub population: Population,
+    /// Shared dictionary interning service.
+    pub dictionaries: Dictionaries,
+    /// Linked languages port.
+    pub language: Language,
+    /// Lowering and program loading service.
+    pub load: Load,
+    /// Program snapshot codec used by `.ryopack` caching.
+    pub snapshots: Snapshots,
+}
+
+impl<Visit, Lend, Openers, Population, Dictionaries, Language, Load, Snapshots> Debug
+    for QueryWiring<Visit, Lend, Openers, Population, Dictionaries, Language, Load, Snapshots>
+{
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(QueryWiring))
+            .finish_non_exhaustive()
+    }
+}
+
+/// Pure-data adapter and execution policy configuration passed to [`crate::factory::new`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueryConfig {
+    /// Findings cache adapter selection.
+    pub cache: CacheSelection,
+    /// Repository corpus adapter selection.
+    pub corpus: CorpusSelection,
+    /// On-disk `.ryopack` precompiled rule-pack cache policy.
+    pub pack_cache: PackCacheSelection,
+    /// Host memory budget and probe selection.
+    pub memory: MemorySelection,
+    /// Worker scheduler selection.
+    pub scheduler: SchedulerSelection,
+    /// Cumulative session report selection.
+    pub session_report: SessionReportSelection,
+    /// Refused-rule attribution selection.
+    pub refusal: RefusalSelection,
+    /// Tabular query-heading resolution selection.
+    pub headings: QueryHeadingsSelection,
+    /// Per-rule duplicate-key retention policy.
+    pub row_keeping: RowKeeping,
+    /// Whether unclaimed non-code files are surfaced in `QueryReport::unread`.
+    pub unclaimed: UnclaimedFiles,
+}
+
+impl Default for QueryConfig {
+    fn default() -> Self {
+        Self {
+            cache: CacheSelection::Discard,
+            corpus: CorpusSelection::Memory {
+                files: Vec::new(),
+                inventory: GivenProjectInventory::default(),
+            },
+            pack_cache: PackCacheSelection::Disabled,
+            memory: MemorySelection::SysinfoUnbounded,
+            scheduler: SchedulerSelection::Sequential,
+            session_report: SessionReportSelection::Off,
+            refusal: RefusalSelection::Unspanned,
+            headings: QueryHeadingsSelection::Empty,
+            row_keeping: RowKeeping::OnePerKey,
+            unclaimed: UnclaimedFiles::Ignore,
+        }
+    }
+}
+
+/// Explicit binary build identity tag scoping findings or rule-pack caches.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct QueryBuildTag(pub String);
+
+impl From<String> for QueryBuildTag {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<&str> for QueryBuildTag {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+impl From<QueryBuildTag> for String {
+    fn from(value: QueryBuildTag) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<str> for QueryBuildTag {
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl Display for QueryBuildTag {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.write_str(self.0.as_str())
+    }
+}
+
+/// Diagnostic or refusal text carried across the public query boundary.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct QueryDiagnostic(pub String);
+
+impl From<String> for QueryDiagnostic {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<&str> for QueryDiagnostic {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+impl From<QueryDiagnostic> for String {
+    fn from(value: QueryDiagnostic) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<str> for QueryDiagnostic {
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl Display for QueryDiagnostic {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.write_str(self.0.as_str())
+    }
+}
+
+/// Formatted cumulative session report line emitted by [`SessionReportSelection::CheckSessionLine`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct QuerySessionLine(pub String);
+
+impl From<String> for QuerySessionLine {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<QuerySessionLine> for String {
+    fn from(value: QuerySessionLine) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<str> for QuerySessionLine {
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl Display for QuerySessionLine {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.write_str(self.0.as_str())
+    }
+}
+
+/// Memory byte quantity supplied at the public query boundary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct QueryMemoryBytes(pub u64);
+
+impl From<u64> for QueryMemoryBytes {
+    fn from(value: u64) -> Self {
+        Self(value)
+    }
+}
+
+impl From<QueryMemoryBytes> for u64 {
+    fn from(value: QueryMemoryBytes) -> Self {
+        value.0
+    }
+}
+
+impl Display for QueryMemoryBytes {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Fraction of total host memory in basis points (`0..=10_000`) for memory budgeting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct QueryBasisPoints(pub u16);
+
+impl From<u16> for QueryBasisPoints {
+    fn from(value: u16) -> Self {
+        Self(value)
+    }
+}
+
+impl From<QueryBasisPoints> for u16 {
+    fn from(value: QueryBasisPoints) -> Self {
+        value.0
+    }
+}
+
+/// Requested worker thread count for [`SchedulerSelection::Rayon`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct QueryWorkers(pub u32);
+
+impl From<u32> for QueryWorkers {
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+impl From<QueryWorkers> for u32 {
+    fn from(value: QueryWorkers) -> Self {
+        value.0
+    }
+}
+
+/// Signed 64-bit integer value carried in query cells, parameters, and host tables.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct QueryNumber(pub i64);
+
+impl Debug for QueryNumber {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Debug::fmt(&self.0, f)
+    }
+}
+
+impl Display for QueryNumber {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl From<i64> for QueryNumber {
+    fn from(value: i64) -> Self {
+        Self(value)
+    }
+}
+
+impl From<QueryNumber> for i64 {
+    fn from(value: QueryNumber) -> Self {
+        value.0
+    }
+}
+
+/// UTF-8 scalar text value carried in query cells, parameters, and host tables.
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct QueryValueText(pub String);
+
+impl Debug for QueryValueText {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        Debug::fmt(&self.0, f)
+    }
+}
+
+impl Display for QueryValueText {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.write_str(self.0.as_str())
+    }
+}
+
+impl From<String> for QueryValueText {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<&str> for QueryValueText {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+impl From<QueryValueText> for String {
+    fn from(value: QueryValueText) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<str> for QueryValueText {
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+/// Owned UTF-8 source text for an in-memory file in [`InlineSource`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct QuerySourceBody(pub String);
+
+impl From<String> for QuerySourceBody {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<&str> for QuerySourceBody {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+impl From<QuerySourceBody> for String {
+    fn from(value: QuerySourceBody) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<str> for QuerySourceBody {
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+/// Glob pattern text selecting or excluding repository file paths.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct QueryGlob(pub String);
+
+impl From<String> for QueryGlob {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<&str> for QueryGlob {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+impl From<QueryGlob> for String {
+    fn from(value: QueryGlob) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<str> for QueryGlob {
+    fn as_ref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+/// Findings cache adapter choice selected at construction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CacheSelection {
+    /// Discard every cache write and always read empty.
+    Discard,
+    /// Retain warm cache scopes in memory for the lifetime of this use case.
+    Memory,
+    /// Persist warm cache scopes in an on-disk `findings.bin` store keyed by the running binary.
+    FileRunning {
+        /// Directory hosting `findings.bin`.
+        directory: PathBuf,
+    },
+    /// Persist warm cache scopes in an on-disk `findings.bin` store keyed by an explicit build ID.
+    FileExplicit {
+        /// Directory hosting `findings.bin`.
+        directory: PathBuf,
+        /// Explicit binary build identity string.
+        build: QueryBuildTag,
+    },
+    /// Configure an on-disk store that reports a pre-recorded build identification failure.
+    FileUnavailable {
+        /// Directory hosting `findings.bin`.
+        directory: PathBuf,
+        /// Diagnostic failure wording.
+        failure: QueryDiagnostic,
+    },
+}
+
+/// On-disk `.ryopack` precompiled rule-pack cache selection.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PackCacheSelection {
+    /// Disable on-disk pack caching and always lower fresh.
+    #[default]
+    Disabled,
+    /// Persist and restore refusal-free compiled packs scoped by the running binary build ID.
+    Running {
+        /// Cache root directory hosting the `packs/` subdirectory.
+        directory: PathBuf,
+    },
+    /// Persist and restore refusal-free compiled packs scoped by an explicit build ID.
+    Explicit {
+        /// Cache root directory hosting the `packs/` subdirectory.
+        directory: PathBuf,
+        /// Explicit binary build identity string.
+        build: QueryBuildTag,
+    },
+    /// Disable on-disk pack caching when a cache directory exists but build identity is unavailable.
+    Unavailable {
+        /// Cache root directory hosting the `packs/` subdirectory.
+        directory: PathBuf,
+    },
+}
+
+/// Repository corpus adapter choice selected at construction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CorpusSelection {
+    /// Serve files exclusively from an in-memory file table and project inventory.
+    Memory {
+        /// In-memory repository files.
+        files: Vec<MemoryFile>,
+        /// Project entry inventory for closed-project lookups.
+        inventory: GivenProjectInventory,
+    },
+    /// Walk and read files beneath `root` honoring ignore rules and skipped directories.
+    Disk {
+        /// Repository root directory.
+        root: RootPath,
+        /// In-memory files overlaid beside the walked root.
+        beside: Vec<MemoryFile>,
+        /// Directory names skipped during corpus walks.
+        skipped_directories: Vec<FilePath>,
+    },
+}
+
+/// Host memory probe choice selected at construction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MemorySelection {
+    /// Probe live host memory via `sysinfo` with no memory ceiling (`u64::MAX`).
+    SysinfoUnbounded,
+    /// Probe live host memory via `sysinfo` capped at currently available machine memory.
+    SysinfoMachine,
+    /// Probe live host memory via `sysinfo` capped at an explicit byte ceiling.
+    SysinfoBytes(QueryMemoryBytes),
+    /// Probe live host memory via `sysinfo` capped at a fraction of total RAM in basis points (`0..=10_000`).
+    SysinfoFractionBps(QueryBasisPoints),
+    /// Use deterministic fixed budget and resident-byte readings (or failure diagnostics).
+    Fixed {
+        /// Fixed budget reading in bytes or unreadable failure wording.
+        budget: Result<QueryMemoryBytes, QueryDiagnostic>,
+        /// Fixed resident-bytes reading or unreadable failure wording.
+        resident: Result<QueryMemoryBytes, QueryDiagnostic>,
+    },
+}
+
+/// Worker scheduler choice selected at construction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SchedulerSelection {
+    /// Execute every shard sequentially on the calling thread.
+    Sequential,
+    /// Dispatch shards across a Rayon worker pool with the requested worker thread count.
+    Rayon(QueryWorkers),
+    /// Fail every runnable dispatch with an unavailable-scheduler diagnostic.
+    Unavailable(QueryDiagnostic),
+}
+
+/// Cumulative session reporting sink selected at construction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionReportSelection {
+    /// Silent no-op reporter returning [`SessionReportOutput::Absent`].
+    Off,
+    /// Accumulate a formatted check-session summary line.
+    CheckSessionLine,
+    /// Emit structured tracing node-counter events.
+    NodeCountersEvent,
+}
+
+/// Cumulative session report returned by [`super::interface::QueryUseCase::session_report`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionReportOutput {
+    /// Reporter is silent or no line was produced.
+    Absent,
+    /// Formatted cumulative session report line.
+    Line(QuerySessionLine),
+}
+
+/// Refusal attribution policy selected at construction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefusalSelection {
+    /// Use the built-in unspanned refusal adapter.
+    Unspanned,
+    /// Delegate refused rules to the caller's `explain_refusal` closure.
+    Custom,
+}
+
+/// Query heading resolution policy selected at construction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueryHeadingsSelection {
+    /// Use the built-in empty query-headings adapter.
+    Empty,
+    /// Delegate heading resolution to the caller's `resolve_headings` closure.
+    Custom,
+}
+
+/// Static dispatch between the default headings adapter and a caller-supplied closure.
+#[derive(Debug)]
+pub(crate) enum SelectedHeadings<E, F> {
+    /// Default empty headings port adapter.
+    Port(E),
+    /// Caller-supplied heading resolution closure.
+    Custom(F),
+}
+
+/// Attribution result returned by a custom refusal callback.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefusalAttribution {
+    /// Spanned refusal attributed to source text.
+    Spanned(RefusedQuery),
+    /// No source span could be attributed.
+    Unspanned,
+}
+
+/// Boolean flag state exposed in parameter and decoded cell vocabularies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum QueryFlag {
+    /// Raised (true).
+    Raised,
+    /// Lowered (false).
+    Lowered,
+}
+
+impl Display for QueryFlag {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        match self {
+            Self::Raised => f.write_str(FLAG_RAISED),
+            Self::Lowered => f.write_str(FLAG_LOWERED),
+        }
+    }
+}
+
+/// Whether a decoded syntax node's originating file path was resolved from the answer vocabulary.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum QueryNodeFile {
+    /// Resolved repository-relative file path.
+    Known(FilePath),
+    /// File path was absent from the answer word table.
+    Unknown,
+}
+
+/// Decoded syntax node identity with its resolved file path state.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct QueryNode {
+    /// Raw packed syntax node identity (`file_id << 32 | node_position`).
+    pub id: NodeId,
+    /// Resolved repository-relative file path when known.
+    pub file: QueryNodeFile,
+}
+
+/// One decoded non-null cell value inside an emitted row or tabular cell.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum QueryCell {
+    /// Repository-relative file path.
+    File(FilePath),
+    /// Syntax node identity.
+    Node(QueryNode),
+    /// Byte span in a source file.
+    Span(ByteSpan),
+    /// Decoded UTF-8 symbol or text value.
+    Symbol(QueryValueText),
+    /// Signed 64-bit integer.
+    Number(QueryNumber),
+    /// Boolean flag state.
+    Flag(QueryFlag),
+}
+
+impl Display for QueryCell {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        match self {
+            Self::File(path) => f.write_str(path.as_ref()),
+            Self::Node(node) => write!(f, "{}", u64::from(node.id)),
+            Self::Span(span) => write!(f, "{}..{}", u32::from(span.start), u32::from(span.end)),
+            Self::Symbol(text) => f.write_str(text.as_ref()),
+            Self::Number(number) => write!(f, "{number}"),
+            Self::Flag(flag) => write!(f, "{flag}"),
+        }
+    }
+}
+
+/// Decoded value slot: either a present [`QueryCell`] or absent (`Nothing`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum QuerySlot {
+    /// Present typed cell value.
+    Value(QueryCell),
+    /// Absent (null or unprojected) slot.
+    #[default]
+    Nothing,
+}
+
+/// One named column cell emitted by a query rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueryColumn {
+    /// Projected column name.
+    pub name: ColumnName,
+    /// Decoded cell value or `QuerySlot::Nothing`.
+    pub value: QuerySlot,
+}
+
+/// One decoded row emitted by a query rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueryRow {
+    /// Identifier of the rule that emitted this row.
+    pub rule_id: RuleId,
+    /// Decoded subject value.
+    pub subject: QuerySlot,
+    /// Deduplication key among the rule's emitted rows.
+    pub dedup_key: Vec<QuerySlot>,
+    /// Source coordinate (`Place::At` or `Place::Missing`).
+    pub location: Place,
+    /// Named projected columns in emit schema order.
+    pub values: Vec<QueryColumn>,
+}
+
+/// Why a rule was skipped on a file.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum QuerySkipReason {
+    /// Syntax recovery rejected the file under `AcceptedSyntax` applicability.
+    SyntaxError,
+    /// No linked language claimed the file.
+    UnclaimedLanguage,
+    /// Glob include/exclude selection omitted the file.
+    ExcludedByGlob,
+    /// Another diagnostic skip reason.
+    Other(QueryDiagnostic),
+}
+
+/// One rule skipped on a specific repository file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuerySkipped {
+    /// Identifier of the skipped rule.
+    pub rule_id: RuleId,
+    /// Repository-relative file path.
+    pub file: FilePath,
+    /// Reason the rule was skipped.
+    pub cause: QuerySkipReason,
+}
+
+/// One partial-evidence unknown reported by a rule on a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueryUnknown {
+    /// Identifier of the rule reporting partial evidence.
+    pub rule_id: RuleId,
+    /// Repository-relative file path.
+    pub file: FilePath,
+    /// Explanation of the missing evidence.
+    pub detail: QueryDiagnostic,
+}
+
+/// Maximum number of rows retained in a [`RunReport`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MaxRows(pub usize);
+
+impl Default for MaxRows {
+    fn default() -> Self {
+        Self(DEFAULT_ROW_LIMIT)
+    }
+}
+
+impl From<usize> for MaxRows {
+    fn from(value: usize) -> Self {
+        Self(value)
+    }
+}
+
+impl From<MaxRows> for usize {
+    fn from(value: MaxRows) -> Self {
+        value.0
+    }
+}
+
+/// One projected tabular row in a [`RunReport`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueryTableRow {
+    /// Ordered cell slots matching the report's columns.
+    pub cells: Vec<QuerySlot>,
+}
+
+/// Display helper formatting a slice of [`RuleId`] values separated by `, `.
+#[derive(Debug)]
+pub(crate) struct RuleIdList<'a>(pub(crate) &'a [RuleId]);
+
+impl Display for RuleIdList<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        for (idx, id) in self.0.iter().enumerate() {
+            if idx > 0_usize {
+                f.write_str(RULE_ID_SEPARATOR)?;
+            }
+            write!(f, "{id}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Input request for [`super::interface::QueryUseCase::rows`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunRequest {
+    /// Repository root directory on disk.
+    pub root: PathBuf,
+    /// One or more RyoQL queries to evaluate in input order.
+    pub queries: Vec<RyoQlQuery>,
+    /// Maximum number of rows retained in [`RunReport::rows`].
+    pub limit: MaxRows,
+}
+
+/// Finished tabular result returned by [`super::interface::QueryUseCase::rows`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunReport {
+    /// Unioned column headings across all queries.
+    pub columns: Vec<ColumnName>,
+    /// Projected rows truncated to `request.limit`.
+    pub rows: Vec<QueryTableRow>,
+    /// Total rows emitted before truncation.
+    pub total: RowCount,
+    /// Count of rows retained in `rows`.
+    pub shown: RowCount,
+    /// Files that could not be read or claimed during the run.
+    pub unread: Vec<UnreadFile>,
+}
+
+/// Which outbound port failed in [`super::errors::QueryError::Io`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FailedPort {
+    /// Repository file corpus port.
+    Corpus,
+    /// Host memory budget and usage port.
+    Memory,
+}
+
+impl Display for FailedPort {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        match self {
+            Self::Corpus => f.write_str(PORT_CORPUS),
+            Self::Memory => f.write_str(PORT_MEMORY),
+        }
+    }
+}
+
+/// Policy controlling whether unclaimed non-code files are surfaced in [`QueryReport::unread`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum UnclaimedFiles {
+    /// Ignore files not claimed by any linked language (`query` mode).
+    #[default]
+    Ignore,
+    /// Report unclaimed non-code files in `unread` (`rows` mode).
+    Report,
+}
+
+/// Effective executable permission state for a repository file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ExecutableMode {
+    /// Executable bit set on POSIX.
+    PosixExecutable,
+    /// Executable bit cleared on POSIX.
+    PosixNotExecutable,
+    /// Executable state unknown.
+    #[default]
+    Unknown,
+    /// Executable bit unsupported by host platform.
+    Unsupported,
+}
+
+/// One in-memory repository file supplied in [`CorpusSelection::Memory`] or `beside`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryFile {
+    /// Repository-relative file path.
+    pub path: FilePath,
+    /// Owned file bytes.
+    pub data: Bytes,
+    /// Executable permission metadata.
+    pub permission: ExecutableMode,
+}
+
+/// One file path that could not be read or claimed during a run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadFile {
+    /// Repository-relative file path.
+    pub path: FilePath,
+    /// Original failure reason.
+    pub reason: QueryDiagnostic,
+}
+
+/// One in-memory UTF-8 file carried in [`QueryCorpus::Given`] or [`BatchQueryRequest::overlay`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineSource {
+    /// Repository-relative file path.
+    pub path: FilePath,
+    /// UTF-8 source content.
+    pub source: QuerySourceBody,
+    /// Executable permission metadata.
+    pub permission: ExecutableMode,
+}
+
+/// How an on-disk corpus lists candidate paths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiskListing {
+    /// Walk the repository root.
+    Walked,
+    /// Restrict the corpus to an explicit list of paths.
+    Listed(Vec<FilePath>),
+}
+
+/// Where a [`BatchQueryRequest`] draws its candidate files from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QueryCorpus {
+    /// Only the given in-memory sources (no physical disk access).
+    Given(Vec<InlineSource>),
+    /// Files supplied by the configured corpus adapter.
+    Disk(DiskListing),
+}
+
+/// Source of repository authority for closed project readers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ProjectRepository {
+    /// Use the active corpus adapter.
+    #[default]
+    FromCorpus,
+    /// Consult only supplied project evidence.
+    Given,
+    /// Resolve physical reads against this native base directory.
+    Disk(PathBuf),
+}
+
+/// Source of closed-project path inventory.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ProjectInventory {
+    /// Use the active corpus inventory.
+    #[default]
+    FromCorpus,
+    /// Preserve this exact immutable listing, including an explicitly empty list.
+    Listed(Vec<FilePath>),
+}
+
+/// Authority and inventory selectors for closed project readers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueryProjectAuthority {
+    /// Repository root authority selector.
+    pub repository: ProjectRepository,
+    /// Closed path inventory selector.
+    pub inventory: ProjectInventory,
+}
+
+/// Project-level authority, inventory, and search scope bundled on a [`BatchQueryRequest`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueryProjectScope {
+    /// Independent authority and inventory for closed readers.
+    pub authority: QueryProjectAuthority,
+    /// Supplied path kinds and completeness for given inventories.
+    pub given_inventory: GivenProjectInventory,
+    /// Project search scope for cross-file resolution.
+    pub search_scope: ProjectSearchScope,
+}
+
+/// Source-language selection policy for a [`BatchQueryRequest`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum QueryLanguage {
+    /// Recognize each file's language from linked language providers.
+    #[default]
+    Recognized,
+    /// Force every file through the named linked language.
+    Named(LanguageName),
+}
+
+/// Syntax-error applicability policy for a rule.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RuleApplicability {
+    /// Run even when the parser recovered from syntax errors.
+    #[default]
+    Always,
+    /// Skip files with syntax errors.
+    AcceptedSyntax,
+}
+
+/// One cell in a structured parameter table row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RuleParameterCell {
+    /// Text cell.
+    Text(QueryValueText),
+    /// Signed integer cell.
+    Number(QueryNumber),
+    /// Boolean flag cell.
+    Flag(QueryFlag),
+}
+
+/// Value bound to a named RyoQL rule parameter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RuleParameter {
+    /// Boolean flag scalar.
+    Flag(QueryFlag),
+    /// Integer scalar.
+    Number(QueryNumber),
+    /// Text scalar.
+    Text(QueryValueText),
+    /// Integer list.
+    Numbers(Vec<QueryNumber>),
+    /// Text set/list.
+    Texts(Vec<QueryValueText>),
+    /// Ordered sequence of text sets.
+    TextSets(Vec<Vec<QueryValueText>>),
+    /// Ordered sequence of structured parameter tables.
+    Tables(Vec<BTreeMap<ColumnName, RuleParameterCell>>),
+}
+
+/// Which producing rules feed a [`RuleObservation`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum RuleProducers {
+    /// All compatible rules present in the request other than the consumer itself.
+    #[default]
+    All,
+    /// Explicit ordered list of producing rule identifiers.
+    Named(Vec<RuleId>),
+}
+
+/// One observation binding declared on a [`QueryRule`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleObservation {
+    /// Written observation name consumed by the rule.
+    pub alias: ObservationName,
+    /// Producer output name read from each producing rule.
+    pub producer_output: ObservationName,
+    /// Expected column names in order.
+    pub columns: Vec<ColumnName>,
+    /// Producers feeding this observation.
+    pub producers: RuleProducers,
+}
+
+/// Include and exclude glob filters attached to a [`QueryRule`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RulePathFilter {
+    /// File path globs that must match.
+    pub include: Vec<QueryGlob>,
+    /// File path globs that exclude files.
+    pub exclude: Vec<QueryGlob>,
+}
+
+/// One named rule inside a [`BatchQueryRequest`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueryRule {
+    /// Observation bindings active for this rule.
+    pub observations: Vec<RuleObservation>,
+    /// Parsed RyoQL query text.
+    pub query: RyoQlQuery,
+    /// Syntax-recovery applicability policy.
+    pub applicability: RuleApplicability,
+    /// Bound rule parameters keyed by parameter name.
+    pub parameters: BTreeMap<ParameterName, RuleParameter>,
+    /// Include and exclude path globs narrowing this rule.
+    pub path_filter: RulePathFilter,
+}
+
+/// One cell value in a caller-supplied host relation row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QueryHostCell {
+    /// Repository file path.
+    File(FilePath),
+    /// Text cell.
+    Text(QueryValueText),
+    /// Integer cell.
+    Number(QueryNumber),
+}
+
+/// One row of a caller-supplied host relation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueryHostRow {
+    /// Cells in declared column order.
+    pub cells: Vec<QueryHostCell>,
+}
+
+/// Caller-supplied host relation table bound to a [`BatchQueryRequest`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueryHostTable {
+    /// Relation name referenced in RyoQL `from` clauses.
+    pub relation: HostRelationName,
+    /// Column schema in row order.
+    pub schema: Vec<HostedColumn>,
+    /// Relation rows.
+    pub records: Vec<QueryHostRow>,
+}
+
+/// One query execution request over a repository corpus.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BatchQueryRequest {
+    /// Root folder that request paths are relative to.
+    pub root: PathBuf,
+    /// Source of repository files (`Given` or `Disk`).
+    pub corpus: QueryCorpus,
+    /// Additional in-memory overlay files applied beside `corpus`.
+    pub overlay: Vec<InlineSource>,
+    /// Named query rules keyed by [`RuleId`].
+    pub rules: BTreeMap<RuleId, QueryRule>,
+    /// Request-level path globs selecting candidate files.
+    pub file_globs: Vec<QueryGlob>,
+    /// Caller-supplied host relations and rows.
+    pub host_tables: Vec<QueryHostTable>,
+    /// Active source language policy (`Recognized` or `Named`).
+    pub language: QueryLanguage,
+    /// Closed-project authority, inventory, and search scope.
+    pub project: QueryProjectScope,
+}
+
+/// Completed findings report returned for one slot of [`super::interface::QueryUseCase::query`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueryReport {
+    /// Emitted rows across all rules in deterministic order.
+    pub rows: Vec<QueryRow>,
+    /// Files that could not be read or claimed.
+    pub unread: Vec<UnreadFile>,
+    /// Partial-evidence unknowns reported by rules.
+    pub unknowns: Vec<QueryUnknown>,
+    /// Rules skipped on specific files.
+    pub skipped: Vec<QuerySkipped>,
+}
+
+/// Internal validated rows request prepared before memory checks and pipeline execution.
+pub(super) struct PlannedRowsRequest {
+    /// Resolved headings per query in input order.
+    pub(super) heading_names: Vec<Vec<ColumnName>>,
+    /// Zero-padded sequential rule identifiers in input order.
+    pub(super) rule_ids: Vec<RuleId>,
+    /// Prepared internal pipeline request.
+    pub(super) query_request: CorpusQueryRequest,
+}
+
+/// Measuring points recorded at the unified `query` use-case boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum QueryUseCasePoint {
     /// Entry/exit around `QueryUseCase::query`.
     Call,
+    /// Whole `QueryUseCase::rows` call.
+    Rows,
+    /// Memory budget probes before and after `rows` execution.
+    RowsMemory,
+    /// Heading resolution and request construction for `rows`.
+    RowsRequest,
+    /// Tabular report projection for `rows`.
+    RowsReport,
 }
 
 impl From<QueryUseCasePoint> for PointName {
     fn from(value: QueryUseCasePoint) -> Self {
         match value {
             QueryUseCasePoint::Call => const { instrumentation::point_literal(POINT_QUERY_CALL) },
+            QueryUseCasePoint::Rows => const { instrumentation::point_literal(POINT_ROWS) },
+            QueryUseCasePoint::RowsMemory => {
+                const { instrumentation::point_literal(POINT_ROWS_MEMORY) }
+            }
+            QueryUseCasePoint::RowsRequest => {
+                const { instrumentation::point_literal(POINT_ROWS_REQUEST) }
+            }
+            QueryUseCasePoint::RowsReport => {
+                const { instrumentation::point_literal(POINT_ROWS_REPORT) }
+            }
         }
     }
 }
 
-/// Outcomes recorded at [`QueryUseCasePoint::Call`].
+/// Outcomes recorded at [`QueryUseCasePoint`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum QueryUseCaseOutcome {
-    /// Batch completed and returned ordered slot answers.
+    /// Batch completed cleanly.
     Completed,
+    /// Rows request completed cleanly.
+    Ok,
+    /// Rows request refused or failed.
+    Refused,
 }
 
 impl From<QueryUseCaseOutcome> for OutcomeName {
@@ -37,77 +1118,483 @@ impl From<QueryUseCaseOutcome> for OutcomeName {
             QueryUseCaseOutcome::Completed => {
                 const { instrumentation::outcome_literal(OUTCOME_COMPLETED) }
             }
+            QueryUseCaseOutcome::Ok => const { instrumentation::outcome_literal(OUTCOME_OK) },
+            QueryUseCaseOutcome::Refused => {
+                const { instrumentation::outcome_literal(OUTCOME_REFUSED) }
+            }
         }
     }
 }
 
-/// Collaborator environment binding all static ports, engine services, and measurement kit for
-/// the query pipeline.
-pub trait PipelineEnv: Send + Sync {
-    /// Cross-file execution engine.
-    type CrossFile: CrossFileServicePort<Host = RequestHosts, Instruments = Self::Instruments>;
-    /// Per-file scan engine sharing the same table store and project population type.
-    type Scan: ScanServicePort<
-            Instruments = Self::Instruments,
-            Store = <Self::CrossFile as CrossFileServicePort>::Store,
-            Host = RequestHosts,
-            Project = ProjectPopulation<
-                <Self::CrossFile as CrossFileServicePort>::Stores,
-                <Self::CrossFile as CrossFileServicePort>::Instruments,
-                <Self::CrossFile as CrossFileServicePort>::Symbols,
-                <Self::CrossFile as CrossFileServicePort>::Projector,
-                <Self::CrossFile as CrossFileServicePort>::Dictionaries,
-            >,
-        >;
-    /// Linked languages port.
-    type Language: LanguagePort<Instruments = Self::Instruments>;
-    /// Rule-group loading port.
-    type Load: LoadOutboundPort;
-    /// Repository file corpus port.
-    type Corpus: CorpusOutboundPort;
-    /// Path glob compiler and matcher port.
-    type PathGlobs: PathGlobsOutboundPort;
-    /// Persistent cross-run findings cache port.
-    type Cache: CacheOutboundPort;
-    /// Round measurement tally sink port.
-    type SessionReport: SessionReportOutboundPort;
-    /// Refused-query span attribution port.
-    type Refusal: RefusalOutboundPort;
-    /// Worker pool scheduler port.
-    type Scheduler: SchedulerOutboundPort;
-    /// Measuring kit.
-    type Instruments: Instruments;
+/// Counts recorded on `QueryUseCase::rows`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum RowsCount {
+    /// Input query count.
+    QueriesIn,
+    /// Total rows counted before truncation.
+    RowsOut,
 }
 
-/// The caller-selected dependencies for one query pipeline.
-pub struct PipelineParts<E: PipelineEnv> {
-    /// Per-file scan engine.
-    pub scan: E::Scan,
-    /// Cross-file evaluation engine.
-    pub cross_file: E::CrossFile,
-    /// Linked languages.
-    pub language: E::Language,
-    /// Compatible-group rule loader.
-    pub load: E::Load,
-    /// Repository file corpus.
-    pub corpus: E::Corpus,
-    /// Path glob matcher.
-    pub path_globs: E::PathGlobs,
-    /// Cross-run cache port.
-    pub cache: E::Cache,
-    /// Per-round tally reporter.
-    pub session_report: E::SessionReport,
-    /// Refused-query attribution port.
-    pub refusal: E::Refusal,
-    /// Worker scheduler.
-    pub scheduler: E::Scheduler,
-    /// Measuring kit.
-    pub instruments: E::Instruments,
+impl From<RowsCount> for CountName {
+    fn from(value: RowsCount) -> Self {
+        match value {
+            RowsCount::QueriesIn => const { instrumentation::count_literal(COUNT_QUERIES_IN) },
+            RowsCount::RowsOut => const { instrumentation::count_literal(COUNT_ROWS_OUT) },
+        }
+    }
 }
 
-impl<E: PipelineEnv> Debug for PipelineParts<E> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(PipelineParts))
-            .finish_non_exhaustive()
+// ---------------------------------------------------------------------------
+// Boundary conversions between inbound DTOs and internal layer types
+// ---------------------------------------------------------------------------
+
+impl From<Port> for FailedPort {
+    fn from(value: Port) -> Self {
+        match value {
+            Port::Corpus => Self::Corpus,
+            Port::Memory => Self::Memory,
+        }
+    }
+}
+
+impl From<UnclaimedFiles> for UnclaimedPolicy {
+    fn from(value: UnclaimedFiles) -> Self {
+        match value {
+            UnclaimedFiles::Ignore => Self::Ignore,
+            UnclaimedFiles::Report => Self::Report,
+        }
+    }
+}
+
+impl From<QueryFlag> for FlagState {
+    fn from(value: QueryFlag) -> Self {
+        match value {
+            QueryFlag::Raised => Self::Raised,
+            QueryFlag::Lowered => Self::Lowered,
+        }
+    }
+}
+
+impl From<FlagState> for QueryFlag {
+    fn from(value: FlagState) -> Self {
+        match value {
+            FlagState::Raised => Self::Raised,
+            FlagState::Lowered => Self::Lowered,
+        }
+    }
+}
+
+impl From<NodeFile> for QueryNodeFile {
+    fn from(value: NodeFile) -> Self {
+        match value {
+            NodeFile::Known(path) => Self::Known(path),
+            NodeFile::Unknown => Self::Unknown,
+        }
+    }
+}
+
+impl From<CellNode> for QueryNode {
+    fn from(value: CellNode) -> Self {
+        Self {
+            id: value.id,
+            file: QueryNodeFile::from(value.file),
+        }
+    }
+}
+
+impl From<DecodedCell> for QueryCell {
+    fn from(value: DecodedCell) -> Self {
+        match value {
+            DecodedCell::File(path) => Self::File(path),
+            DecodedCell::Node(node) => Self::Node(QueryNode::from(node)),
+            DecodedCell::Span(span) => Self::Span(span),
+            DecodedCell::Symbol(sym) => Self::Symbol(QueryValueText(sym.as_ref().to_owned())),
+            DecodedCell::Number(num) => Self::Number(QueryNumber(i64::from(num))),
+            DecodedCell::Flag(flag) => Self::Flag(QueryFlag::from(flag)),
+        }
+    }
+}
+
+impl From<Slot> for QuerySlot {
+    fn from(value: Slot) -> Self {
+        match value {
+            Slot::Value(cell) => Self::Value(QueryCell::from(cell)),
+            Slot::Nothing => Self::Nothing,
+        }
+    }
+}
+
+impl From<EmittedColumn> for QueryColumn {
+    fn from(value: EmittedColumn) -> Self {
+        Self {
+            name: value.name,
+            value: QuerySlot::from(value.value),
+        }
+    }
+}
+
+impl From<EmittedRow> for QueryRow {
+    fn from(value: EmittedRow) -> Self {
+        Self {
+            rule_id: value.rule,
+            subject: QuerySlot::from(value.subject),
+            dedup_key: value.key.0.into_iter().map(QuerySlot::from).collect(),
+            location: value.place,
+            values: value.columns.into_iter().map(QueryColumn::from).collect(),
+        }
+    }
+}
+
+impl From<SkipReason> for QuerySkipReason {
+    fn from(value: SkipReason) -> Self {
+        match value {
+            SkipReason::SyntaxError => Self::SyntaxError,
+            SkipReason::UnclaimedLanguage => Self::UnclaimedLanguage,
+            SkipReason::ExcludedByGlob => Self::ExcludedByGlob,
+            SkipReason::Other(detail) => Self::Other(QueryDiagnostic(detail.as_ref().to_owned())),
+        }
+    }
+}
+
+impl From<Skipped> for QuerySkipped {
+    fn from(value: Skipped) -> Self {
+        Self {
+            rule_id: value.rule,
+            file: value.path,
+            cause: QuerySkipReason::from(value.reason),
+        }
+    }
+}
+
+impl From<Unknown> for QueryUnknown {
+    fn from(value: Unknown) -> Self {
+        Self {
+            rule_id: value.rule,
+            file: value.path,
+            detail: QueryDiagnostic(value.explanation.as_ref().to_owned()),
+        }
+    }
+}
+
+impl From<MaxRows> for RowLimit {
+    fn from(value: MaxRows) -> Self {
+        Self(value.0)
+    }
+}
+
+impl From<TabularRow> for QueryTableRow {
+    fn from(value: TabularRow) -> Self {
+        Self {
+            cells: value.cells.into_iter().map(QuerySlot::from).collect(),
+        }
+    }
+}
+
+impl From<ExecutableMode> for FileExecutable {
+    fn from(value: ExecutableMode) -> Self {
+        match value {
+            ExecutableMode::PosixExecutable => Self::PosixExecutable,
+            ExecutableMode::PosixNotExecutable => Self::PosixNotExecutable,
+            ExecutableMode::Unknown => Self::Unknown,
+            ExecutableMode::Unsupported => Self::Unsupported,
+        }
+    }
+}
+
+impl From<MemoryFile> for CorpusFile {
+    fn from(value: MemoryFile) -> Self {
+        Self {
+            path: value.path,
+            bytes: OwnedFileBytes::from(Vec::<u8>::from(value.data)),
+            executable: FileExecutable::from(value.permission),
+        }
+    }
+}
+
+impl From<Unread> for UnreadFile {
+    fn from(value: Unread) -> Self {
+        Self {
+            path: value.path,
+            reason: QueryDiagnostic(String::from(value.reason)),
+        }
+    }
+}
+
+impl From<InlineSource> for CaseSource {
+    fn from(value: InlineSource) -> Self {
+        Self {
+            path: value.path,
+            text: SourceText(value.source.0),
+            executable: FileExecutable::from(value.permission),
+        }
+    }
+}
+
+impl From<DiskListing> for CorpusListing {
+    fn from(value: DiskListing) -> Self {
+        match value {
+            DiskListing::Walked => Self::Walked,
+            DiskListing::Listed(paths) => Self::Listed(PathList::from(paths)),
+        }
+    }
+}
+
+impl From<QueryCorpus> for Corpus {
+    fn from(value: QueryCorpus) -> Self {
+        match value {
+            QueryCorpus::Given(sources) => {
+                Self::Given(sources.into_iter().map(CaseSource::from).collect())
+            }
+            QueryCorpus::Disk(listing) => Self::Disk(CorpusListing::from(listing)),
+        }
+    }
+}
+
+impl From<ProjectRepository> for RepositorySource {
+    fn from(value: ProjectRepository) -> Self {
+        match value {
+            ProjectRepository::FromCorpus => Self::FromCorpus,
+            ProjectRepository::Given => Self::Given,
+            ProjectRepository::Disk(path) => Self::Disk(path),
+        }
+    }
+}
+
+impl From<ProjectInventory> for ClosedInventory {
+    fn from(value: ProjectInventory) -> Self {
+        match value {
+            ProjectInventory::FromCorpus => Self::FromCorpus,
+            ProjectInventory::Listed(paths) => Self::Listed(PathList::from(paths)),
+        }
+    }
+}
+
+impl From<QueryProjectAuthority> for ProjectAuthorityInputs {
+    fn from(value: QueryProjectAuthority) -> Self {
+        Self {
+            repository: RepositorySource::from(value.repository),
+            inventory: ClosedInventory::from(value.inventory),
+        }
+    }
+}
+
+impl From<QueryLanguage> for SourceLanguage {
+    fn from(value: QueryLanguage) -> Self {
+        match value {
+            QueryLanguage::Recognized => Self::Recognized,
+            QueryLanguage::Named(name) => Self::Named(name),
+        }
+    }
+}
+
+impl From<RuleApplicability> for QueryApplicability {
+    fn from(value: RuleApplicability) -> Self {
+        match value {
+            RuleApplicability::Always => Self::Always,
+            RuleApplicability::AcceptedSyntax => Self::AcceptedSyntax,
+        }
+    }
+}
+
+impl From<RuleParameterCell> for ParameterCell {
+    fn from(value: RuleParameterCell) -> Self {
+        match value {
+            RuleParameterCell::Text(text) => Self::Text(ParameterText(text.0)),
+            RuleParameterCell::Number(num) => Self::Number(ParameterNumber(num.0)),
+            RuleParameterCell::Flag(flag) => Self::Flag(FlagState::from(flag)),
+        }
+    }
+}
+
+impl From<RuleParameter> for ParameterValue {
+    fn from(value: RuleParameter) -> Self {
+        match value {
+            RuleParameter::Flag(flag) => Self::Flag(FlagState::from(flag)),
+            RuleParameter::Number(num) => Self::Number(ParameterNumber(num.0)),
+            RuleParameter::Text(text) => Self::Text(ParameterText(text.0)),
+            RuleParameter::Numbers(nums) => Self::Numbers(ParameterNumbers(
+                nums.into_iter().map(|num| ParameterNumber(num.0)).collect(),
+            )),
+            RuleParameter::Texts(texts) => Self::Texts(
+                texts
+                    .into_iter()
+                    .map(|text| ParameterText(text.0))
+                    .collect(),
+            ),
+            RuleParameter::TextSets(sets) => Self::TextSets(
+                sets.into_iter()
+                    .map(|set| set.into_iter().map(|text| ParameterText(text.0)).collect())
+                    .collect(),
+            ),
+            RuleParameter::Tables(tables) => Self::Tables(
+                tables
+                    .into_iter()
+                    .map(|entries| ParameterTable {
+                        entries: entries
+                            .into_iter()
+                            .map(|(col, cell)| (col, ParameterCell::from(cell)))
+                            .collect(),
+                    })
+                    .collect(),
+            ),
+        }
+    }
+}
+
+impl From<RuleProducers> for ProducerSelection {
+    fn from(value: RuleProducers) -> Self {
+        match value {
+            RuleProducers::All => Self::All,
+            RuleProducers::Named(ids) => Self::Named(ids),
+        }
+    }
+}
+
+impl From<RuleObservation> for ObservationBinding {
+    fn from(value: RuleObservation) -> Self {
+        Self {
+            name: value.alias,
+            output: value.producer_output,
+            columns: value.columns,
+            producers: ProducerSelection::from(value.producers),
+        }
+    }
+}
+
+impl From<QueryRule> for NamedQuery {
+    fn from(value: QueryRule) -> Self {
+        Self {
+            observations: value
+                .observations
+                .into_iter()
+                .map(ObservationBinding::from)
+                .collect(),
+            query: value.query,
+            applicability: QueryApplicability::from(value.applicability),
+            parameters: value
+                .parameters
+                .into_iter()
+                .map(|(name, param)| (name, ParameterValue::from(param)))
+                .collect(),
+            include: value
+                .path_filter
+                .include
+                .into_iter()
+                .map(|glob| Glob(glob.0))
+                .collect(),
+            exclude: value
+                .path_filter
+                .exclude
+                .into_iter()
+                .map(|glob| Glob(glob.0))
+                .collect(),
+        }
+    }
+}
+
+impl From<QueryHostCell> for HostCell {
+    fn from(value: QueryHostCell) -> Self {
+        match value {
+            QueryHostCell::File(path) => Self::File(path),
+            QueryHostCell::Text(text) => Self::Text(HostText(text.0)),
+            QueryHostCell::Number(num) => Self::Number(HostNumber(num.0)),
+        }
+    }
+}
+
+impl From<QueryHostRow> for HostRow {
+    fn from(value: QueryHostRow) -> Self {
+        Self {
+            cells: value.cells.into_iter().map(HostCell::from).collect(),
+        }
+    }
+}
+
+impl From<QueryHostTable> for HostRelation {
+    fn from(value: QueryHostTable) -> Self {
+        Self {
+            name: value.relation,
+            columns: value.schema,
+            rows: value.records.into_iter().map(HostRow::from).collect(),
+        }
+    }
+}
+
+impl From<BatchQueryRequest> for CorpusQueryRequest {
+    fn from(value: BatchQueryRequest) -> Self {
+        Self {
+            project_inputs: ProjectAuthorityInputs::from(value.project.authority),
+            given_project_inventory: value.project.given_inventory,
+            source_language: SourceLanguage::from(value.language),
+            root: value.root,
+            project_search_scope: value.project.search_scope,
+            rules: value
+                .rules
+                .into_iter()
+                .map(|(id, rule)| (id, NamedQuery::from(rule)))
+                .collect(),
+            files: value
+                .file_globs
+                .into_iter()
+                .map(|glob| Glob(glob.0))
+                .collect(),
+            hosted: value
+                .host_tables
+                .into_iter()
+                .map(HostRelation::from)
+                .collect(),
+            corpus: Corpus::from(value.corpus),
+            beside: value.overlay.into_iter().map(CaseSource::from).collect(),
+        }
+    }
+}
+
+impl From<PipelineReport> for QueryReport {
+    fn from(value: PipelineReport) -> Self {
+        Self {
+            rows: value.decoded.rows.into_iter().map(QueryRow::from).collect(),
+            unread: value.unread.into_iter().map(UnreadFile::from).collect(),
+            unknowns: value
+                .decoded
+                .unknowns
+                .into_iter()
+                .map(QueryUnknown::from)
+                .collect(),
+            skipped: value
+                .decoded
+                .skipped
+                .into_iter()
+                .map(QuerySkipped::from)
+                .collect(),
+        }
+    }
+}
+
+impl From<PackCacheSelection> for PackCachePolicy {
+    fn from(value: PackCacheSelection) -> Self {
+        match value {
+            PackCacheSelection::Disabled => Self::Disabled,
+            PackCacheSelection::Running { directory } => Self::Enabled(PackCacheLocation {
+                directory: PackCacheDirectory(directory),
+                build: PackBuild::Running,
+            }),
+            PackCacheSelection::Explicit { directory, build } => Self::Enabled(PackCacheLocation {
+                directory: PackCacheDirectory(directory),
+                build: PackBuild::Explicit(LoadBuildIdentity(build.0)),
+            }),
+            PackCacheSelection::Unavailable { directory } => Self::Enabled(PackCacheLocation {
+                directory: PackCacheDirectory(directory),
+                build: PackBuild::Unavailable,
+            }),
+        }
+    }
+}
+
+impl From<RefusalAttribution> for Refusal {
+    fn from(value: RefusalAttribution) -> Self {
+        match value {
+            RefusalAttribution::Spanned(refused) => Self::Spanned(refused),
+            RefusalAttribution::Unspanned => Self::Unspanned,
+        }
     }
 }

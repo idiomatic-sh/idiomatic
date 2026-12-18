@@ -1,6 +1,22 @@
 //! Closed instrumentation vocabulary for the `budget` application service.
 use super::constants::{OUTCOME_EXCEEDS, OUTCOME_FITS, OUTCOME_READ_ERROR, POINT_BUDGET_CHECK};
+use crate::outbound::memory::types::MemoryBytes;
 use instrumentation::{OutcomeName, PointName};
+
+/// How the resident-memory cap is determined for a [`super::service::BudgetService`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BudgetLimit {
+    /// Fixed resident-memory cap known at construction.
+    Fixed(MemoryBytes),
+    /// Resolve the cap from the bound memory probe when checked.
+    Probed,
+}
+
+impl From<MemoryBytes> for BudgetLimit {
+    fn from(limit: MemoryBytes) -> Self {
+        Self::Fixed(limit)
+    }
+}
 
 /// Measuring points recorded by [`super::service::BudgetService`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

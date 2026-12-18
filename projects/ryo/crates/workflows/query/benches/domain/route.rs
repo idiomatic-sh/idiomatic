@@ -1,119 +1,81 @@
-//! Replay the `route` domain service across all four corpora.
-use crate::outbound::corpus::memory;
-use crate::outbound::corpus::memory::CorpusFixture;
-use instrumentation::Instruments;
-use ryo_engine::ExecutablePermission;
-use ryo_language::FilePath;
-use ryo_query::domain::admit::types::{HostCell, HostNumber, HostRelation, HostRow};
-use ryo_query::domain::route::service as route;
-use ryo_query::domain::route::types::{
-    BindingCount, ByteLength, FileIndex, OverlayEntry, RouteFile, ShardBudget, SourceText,
+//! Replay the `route` domain service and its `engine_plan` concept across all four corpora.
+use crate::application::pipeline::PipelineReplay;
+use ryo_replay::{
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
 };
-use ryo_relations::description::types::{HostColumnName, HostKind, HostRelationName, HostedColumn};
-use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use std::collections::BTreeMap;
-use std::marker::PhantomData;
 
-/// Prepared state for [`RouteReplay`].
-pub(crate) struct RouteState {
-    /// Decoded corpus fixture.
-    fixture: CorpusFixture,
-}
+/// One production call of `query.merge_overlays` (`domain/route`).
+pub(crate) struct OverlayMergerReplay;
 
-/// Replay case for the `route` domain service.
-pub(crate) struct RouteReplay<I>(PhantomData<I>);
-
-impl<I> ReplayCase<I> for RouteReplay<I>
+impl<Bind> ReplayCase<RecordingKit, (RecordingKit, Bind)> for OverlayMergerReplay
 where
-    I: Instruments + 'static,
+    PipelineReplay: ReplayCase<RecordingKit, (ComponentKit, Bind), Expected = Vec<String>>,
 {
-    const OPERATION: OperationId = OperationId::new("query.route");
-    type Prepared = RouteState;
+    const OPERATION: OperationId = OperationId::new("query.merge_overlays");
+    type Prepared = <PipelineReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Prepared;
     type Expected = Vec<String>;
     type Output<'a>
-        = Result<Vec<String>, ReplayError>
+        = <PipelineReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Output<'a>
     where
         Self::Prepared: 'a;
 
     fn prepare(
         capture: &Capture,
-        _kit: I,
+        (kit, bind): (RecordingKit, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = memory::load_corpus(capture)?;
-        let expected = memory::expected_lines(capture, "query.route\t")?;
-        Ok(Preparation {
-            prepared: RouteState { fixture },
-            expected,
-        })
+        PipelineReplay::prepare(capture, (kit.at_point("query.merge_overlays"), bind))
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let base_paths: Vec<FilePath> = state
-            .fixture
-            .files
-            .iter()
-            .map(|file| FilePath::from(file.path.clone()))
-            .collect();
-        let beside = vec![OverlayEntry {
-            overlay_path: FilePath::from("overlay/extra.txt".to_owned()),
-            source: SourceText::from("extra\n".to_owned()),
-            permission: ExecutablePermission::NotExecutable,
-        }];
-        let merged = route::merge_overlays(&base_paths, &[], &beside);
-        let route_files: Vec<RouteFile> = state
-            .fixture
-            .files
-            .iter()
-            .enumerate()
-            .map(|(ix, file)| RouteFile {
-                index: FileIndex::from(ix),
-                length: ByteLength::from(u64::try_from(file.bytes().len()).unwrap_or(u64::MAX)),
-                distinct_bindings: BindingCount::from(state.fixture.rules.len().max(1)),
-            })
-            .collect();
-        let total_weight: u64 = route_files
-            .iter()
-            .map(|rf| route::file_weight(rf.length, rf.distinct_bindings).0)
-            .sum();
-        let shards = route::pack_shards(&route_files, ShardBudget::from(2_usize));
-        let bins: Vec<String> = shards
-            .iter()
-            .map(|shard| {
-                let ids: Vec<String> = shard.files.iter().map(|idx| idx.0.to_string()).collect();
-                format!("[{}]", ids.join(","))
-            })
-            .collect();
-        let hosts = route::build_request_hosts(
-            vec![HostRelation {
-                name: HostRelationName::from("replay_meta".to_owned()),
-                columns: vec![HostedColumn {
-                    name: HostColumnName::from("files".to_owned()),
-                    kind: HostKind::Number,
-                }],
-                rows: vec![HostRow {
-                    cells: vec![HostCell::Number(HostNumber::from(
-                        i64::try_from(state.fixture.files.len()).unwrap_or(i64::MAX),
-                    ))],
-                }],
-            }],
-            BTreeMap::new(),
-        );
-        Ok(vec![format!(
-            "query.route\tmerged={}\tshards={}\tbins={}\tweight={total_weight}\thosts={}",
-            merged.paths.len(),
-            shards.len(),
-            bins.join(";"),
-            hosts.relations.len()
-        )])
+        <PipelineReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::run(state)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        match actual {
-            Ok(rows) => memory::matches_rows(checks, "query.route summary", expected, &rows),
-            Err(err) => checks.check("query.route summary", Err(err)),
-        }
+        <PipelineReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::verify(
+            expected, actual, checks,
+        );
+    }
+}
+
+/// One production call of `query.build_routed_shards_with_keeping` (`domain/route/concepts/engine_plan`).
+pub(crate) struct ShardPlannerReplay;
+
+impl<Bind> ReplayCase<RecordingKit, (RecordingKit, Bind)> for ShardPlannerReplay
+where
+    PipelineReplay: ReplayCase<RecordingKit, (ComponentKit, Bind), Expected = Vec<String>>,
+{
+    const OPERATION: OperationId = OperationId::new("query.build_routed_shards_with_keeping");
+    type Prepared = <PipelineReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Prepared;
+    type Expected = Vec<String>;
+    type Output<'a>
+        = <PipelineReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::Output<'a>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        (kit, bind): (RecordingKit, Bind),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        PipelineReplay::prepare(
+            capture,
+            (kit.at_point("query.build_routed_shards_with_keeping"), bind),
+        )
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        <PipelineReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::run(state)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        <PipelineReplay as ReplayCase<RecordingKit, (ComponentKit, Bind)>>::verify(
+            expected, actual, checks,
+        );
     }
 }

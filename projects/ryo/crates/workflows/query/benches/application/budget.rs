@@ -1,50 +1,61 @@
-//! Replay the `budget` application service across all four corpora.
+//! Replay the `budget` application service across all four corpora via `ryo_query::factory::new`.
+use crate::fixtures;
+use crate::fixtures::ReplayProgramsLoad;
 use crate::outbound::corpus::memory;
 use instrumentation::Instruments;
-use ryo_engine::BudgetCheck;
-use ryo_engine::cross_file::interface::RuleBudgetServicePort as _;
-use ryo_language::ToolMessage;
-use ryo_operators::RuleOrdinal;
-use ryo_query::factory;
-use ryo_query::inbound::use_cases::query::interface::QueryFactoryServicePort as _;
-use ryo_query::outbound::memory::errors::MemoryError;
-use ryo_query::outbound::memory::interface::MemoryOutboundPort;
-use ryo_query::outbound::memory::types::{MemoryBytes, MemoryFailure};
+use ryo_engine::rule_budget::types::BudgetCheck;
+use ryo_query::inbound::use_cases::query::errors::QueryError;
+use ryo_query::inbound::use_cases::query::interface::QueryUseCase;
+use ryo_query::inbound::use_cases::query::types::{
+    MemorySelection, QueryConfig, QueryDiagnostic, QueryMemoryBytes,
+};
 use ryo_replay::{
     Capture, Counterexample, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError,
 };
 use std::marker::PhantomData;
 
-/// Deterministic memory adapter reporting corpus total byte count.
-#[derive(Clone, Copy)]
-pub(crate) struct CorpusMemory(u64);
-
-impl MemoryOutboundPort for CorpusMemory {
-    fn budget(&self) -> Result<MemoryBytes, MemoryError> {
-        Ok(MemoryBytes::from(self.0.saturating_mul(2)))
-    }
-    fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError> {
-        Ok(MemoryBytes::from(self.0))
-    }
-}
-
-/// Prepared state for [`BudgetReplay`].
-pub(crate) struct BudgetState<I> {
-    /// Total bytes across corpus files.
-    total_bytes: u64,
-    /// Recording measurement kit.
+/// Builds a budget-checking [`QueryUseCase`] for deterministic `(budget, resident)` readings.
+fn build_budget_use_case<I>(
+    budget: Result<u64, String>,
+    resident: Result<u64, String>,
     kit: I,
-}
-
-/// Replay case for `RuleBudgetServicePort::check`.
-pub(crate) struct BudgetReplay<I>(PhantomData<I>);
-
-impl<I> ReplayCase<I> for BudgetReplay<I>
+) -> impl QueryUseCase
 where
     I: Instruments + 'static,
 {
+    let config = QueryConfig {
+        memory: MemorySelection::Fixed {
+            budget: budget.map(QueryMemoryBytes).map_err(QueryDiagnostic),
+            resident: resident.map(QueryMemoryBytes).map_err(QueryDiagnostic),
+        },
+        ..QueryConfig::default()
+    };
+    let (uc, _scans) =
+        fixtures::build_replay_use_case(ReplayProgramsLoad::new(), config, None, kit);
+    uc
+}
+
+/// Prepared state for [`BudgetReplay`].
+pub(crate) struct BudgetState<U> {
+    /// Total bytes across corpus files.
+    total_bytes: u64,
+    /// Pre-built within-budget use case.
+    within: U,
+    /// Pre-built over-budget use case.
+    exceeded: U,
+}
+
+/// Replay case for `QueryUseCase::check_budget` across within-limit and over-limit checks.
+pub(crate) struct BudgetReplay<I, U>(PhantomData<(I, U)>);
+
+impl<I, U, Bind> ReplayCase<I, (I, Bind)> for BudgetReplay<I, U>
+where
+    I: Instruments + 'static,
+    U: QueryUseCase + 'static,
+    Bind: Fn(Result<u64, String>, Result<u64, String>, I) -> U,
+{
     const OPERATION: OperationId = OperationId::new("query.budget");
-    type Prepared = BudgetState<I>;
+    type Prepared = BudgetState<U>;
     type Expected = Vec<String>;
     type Output<'a>
         = Result<Vec<String>, ReplayError>
@@ -53,37 +64,29 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        (kit, bind): (I, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let total_bytes = resident_bytes(capture)?;
         let expected = memory::expected_lines(capture, "query.budget\t")?;
+        let within = bind(
+            Ok(total_bytes.saturating_add(1_u64)),
+            Ok(total_bytes),
+            kit.clone(),
+        );
+        let exceeded = bind(Ok(total_bytes.saturating_sub(1_u64)), Ok(total_bytes), kit);
         Ok(Preparation {
-            prepared: BudgetState { total_bytes, kit },
+            prepared: BudgetState {
+                total_bytes,
+                within,
+                exceeded,
+            },
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let within = factory::new((
-            CorpusMemory(state.total_bytes),
-            MemoryBytes::from(state.total_bytes.saturating_add(1)),
-            state.kit.clone(),
-        ))
-        .budget();
-        let exceeded = factory::new((
-            CorpusMemory(state.total_bytes),
-            MemoryBytes::from(state.total_bytes.saturating_sub(1)),
-            state.kit.clone(),
-        ))
-        .budget();
-        let ok_status = matches!(
-            within.check(RuleOrdinal::from(0_u32)),
-            Ok(BudgetCheck::Fits)
-        );
-        let err_status = matches!(
-            exceeded.check(RuleOrdinal::from(1_u32)),
-            Ok(BudgetCheck::Exceeds)
-        );
+        let ok_status = matches!(state.within.check_budget(), Ok(BudgetCheck::Fits));
+        let err_status = matches!(state.exceeded.check_budget(), Ok(BudgetCheck::Exceeds));
         Ok(vec![format!(
             "query.budget\tbytes={}\twithin_ok={ok_status}\texceeded_err={err_status}",
             state.total_bytes
@@ -101,6 +104,18 @@ where
     }
 }
 
+/// Binds a budget-checking [`QueryUseCase`] for `performance.rs` registration.
+pub(crate) fn bind_budget<I>(
+    budget: Result<u64, String>,
+    resident: Result<u64, String>,
+    kit: I,
+) -> impl QueryUseCase
+where
+    I: Instruments + 'static,
+{
+    build_budget_use_case(budget, resident, kit)
+}
+
 /// Reconstruct the same resident size as the historical two-check workload.
 fn resident_bytes(capture: &Capture) -> Result<u64, ReplayError> {
     let fixture = memory::load_corpus(capture)?;
@@ -112,9 +127,9 @@ fn resident_bytes(capture: &Capture) -> Result<u64, ReplayError> {
 }
 
 /// Independently runnable replay for either observed return path of the budget guard.
-pub(crate) struct BudgetCheckReplay<const OVER_LIMIT: bool>;
+pub(crate) struct BudgetCheckReplay<U, const OVER_LIMIT: bool>(PhantomData<U>);
 
-impl<const OVER_LIMIT: bool> Counterexample<BudgetCheckReplay<OVER_LIMIT>> for BudgetCheck {
+impl<U, const OVER_LIMIT: bool> Counterexample<BudgetCheckReplay<U, OVER_LIMIT>> for BudgetCheck {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = match *self {
             Self::Fits => Self::Exceeds,
@@ -124,25 +139,28 @@ impl<const OVER_LIMIT: bool> Counterexample<BudgetCheckReplay<OVER_LIMIT>> for B
     }
 }
 
-impl<I, const OVER_LIMIT: bool> ReplayCase<I> for BudgetCheckReplay<OVER_LIMIT>
+impl<I, U, Bind, const OVER_LIMIT: bool> ReplayCase<I, (I, Bind)>
+    for BudgetCheckReplay<U, OVER_LIMIT>
 where
     I: Instruments + 'static,
+    U: QueryUseCase + 'static,
+    Bind: FnOnce(Result<u64, String>, Result<u64, String>, I) -> U,
 {
     const OPERATION: OperationId = OperationId::new(if OVER_LIMIT {
         "query.budget.exceeds"
     } else {
         "query.budget.fits"
     });
-    type Prepared = Option<(CorpusMemory, MemoryBytes, I)>;
+    type Prepared = U;
     type Expected = BudgetCheck;
     type Output<'a>
-        = Result<BudgetCheck, ToolMessage>
+        = Result<BudgetCheck, QueryError>
     where
         Self::Prepared: 'a;
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        (kit, bind): (I, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let bytes = resident_bytes(capture)?;
         let summary = memory::expected_lines(capture, "query.budget\t")?;
@@ -151,12 +169,16 @@ where
         };
         let (limit, answer, field) = if OVER_LIMIT {
             (
-                bytes.saturating_sub(1),
+                bytes.saturating_sub(1_u64),
                 BudgetCheck::Exceeds,
                 "exceeded_err=true",
             )
         } else {
-            (bytes.saturating_add(1), BudgetCheck::Fits, "within_ok=true")
+            (
+                bytes.saturating_add(1_u64),
+                BudgetCheck::Fits,
+                "within_ok=true",
+            )
         };
         let byte_field = format!("bytes={bytes}");
         if !line.split('\t').any(|part| part == byte_field)
@@ -167,15 +189,13 @@ where
             )));
         }
         Ok(Preparation {
-            prepared: Some((CorpusMemory(bytes), MemoryBytes::from(limit), kit)),
+            prepared: bind(Ok(limit), Ok(bytes), kit),
             expected: answer,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        factory::new(state.take().expect("fresh budget inputs for each sample"))
-            .budget()
-            .check(RuleOrdinal::from(u32::from(OVER_LIMIT)))
+        state.check_budget()
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -194,54 +214,41 @@ where
     }
 }
 
-/// A memory port with a deterministic operating-system read error.
-pub(crate) struct FailedMemory(MemoryError);
-
-impl MemoryOutboundPort for FailedMemory {
-    fn budget(&self) -> Result<MemoryBytes, MemoryError> {
-        Err(self.0.clone())
-    }
-    fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError> {
-        Err(self.0.clone())
-    }
-}
-
 /// Replay a failed resident-memory read through the same production budget guard.
-pub(crate) struct BudgetReadErrorReplay;
+pub(crate) struct BudgetReadErrorReplay<U>(PhantomData<U>);
 
-impl<I> ReplayCase<I> for BudgetReadErrorReplay
+impl<I, U, Bind> ReplayCase<I, (I, Bind)> for BudgetReadErrorReplay<U>
 where
     I: Instruments + 'static,
+    U: QueryUseCase + 'static,
+    Bind: FnOnce(Result<u64, String>, Result<u64, String>, I) -> U,
 {
     const OPERATION: OperationId = OperationId::new("query.budget.read_error");
-    type Prepared = Option<(FailedMemory, MemoryBytes, I)>;
+    type Prepared = U;
     type Expected = String;
     type Output<'a>
-        = Result<BudgetCheck, ToolMessage>
+        = Result<BudgetCheck, QueryError>
     where
         Self::Prepared: 'a;
 
     fn prepare(
         capture: &Capture,
-        kit: I,
+        (kit, bind): (I, Bind),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let reason = memory::text(capture, "reason.txt")?.trim_end_matches('\n');
+        let reason = memory::text(capture, "reason.txt")?
+            .trim_end_matches('\n')
+            .to_owned();
         let expected = memory::text(capture, "expected.txt")?
             .trim_end_matches('\n')
             .to_owned();
-        let port = FailedMemory(MemoryError::Unreadable {
-            reason: MemoryFailure::from(reason.to_owned()),
-        });
         Ok(Preparation {
-            prepared: Some((port, MemoryBytes::from(1000_u64), kit)),
+            prepared: bind(Ok(1000_u64), Err(reason), kit),
             expected,
         })
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        factory::new(state.take().expect("fresh budget inputs for each sample"))
-            .budget()
-            .check(RuleOrdinal::from(2_u32))
+        state.check_budget()
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -251,7 +258,7 @@ where
         checks.check(
             "memory read error",
             match actual {
-                Err(message) if message.as_ref() == expected => Ok(()),
+                Err(QueryError::Io { reason, .. }) if reason == *expected => Ok(()),
                 other => Err(ReplayError::new(format!(
                     "expected {expected:?}, observed {other:?}"
                 ))),

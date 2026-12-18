@@ -7,7 +7,10 @@ use super::super::interface::{
 use super::super::types::{JobCount, Spread};
 
 /// Runs the shared `SchedulerOutboundPort` contract against any healthy implementation.
-pub(crate) fn check<S: SchedulerOutboundPort>(adapter: &S) {
+pub(crate) fn check<S>(adapter: &S)
+where
+    S: SchedulerOutboundPort,
+{
     assert!(
         u32::from(adapter.slots()) >= 1_u32,
         "healthy scheduler must report at least one job slot"
@@ -22,7 +25,7 @@ pub(crate) fn check<S: SchedulerOutboundPort>(adapter: &S) {
     );
 
     let inputs: Vec<u32> = (0_u32..32_u32).collect();
-    let ordered = S::SpreadSession::from((adapter, |number, value| {
+    let ordered = S::SpreadSession::from((adapter, |number, value: u32| {
         assert_eq!(
             u32::from(number),
             value,

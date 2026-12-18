@@ -10,30 +10,30 @@ sha256 = "339170fff3807f1aabe21cb94d001b3dee35a0de758a109e6e3423cbd8598d63"
 [[files]]
 path = "frame.capture"
 roles = ["input", "expected"]
-sha256 = "c51dc2c77984267ceab0ab756b5a5bb81f1a802be07b78ae67b19a3cf721b7d1"
+sha256 = "3622eb5af793d51ee627ec013c5559fbbcd819ddeace23bac7367158650e4caa"
 
 [[files]]
 path = "key.txt"
 roles = ["expected"]
-sha256 = "ac9557038f65cc440426ecfb9923cd378f39297e0ac9c0cfb3ecdd9670e88f5d"
+sha256 = "4326bfdeb6785d71d13f6b9912c57bceb834a2b044697a2c17b20dab7dd56240"
 
 [components]
 "query.load.miss" = "src/outbound/load/adapters/programs/adapter.rs"
 "query.load.hit" = "src/outbound/load/adapters/programs/adapter.rs"
-"query.pack.frame-write" = "src/outbound/load/adapters/programs/concepts/frame_codec/service.rs"
-"query.pack.frame-read" = "src/outbound/load/adapters/programs/concepts/frame_codec/service.rs"
-"query.pack.key" = "src/outbound/load/adapters/programs/concepts/pack_key/service.rs"
-"query.pack.payload" = "src/outbound/load/adapters/programs/concepts/program_codec/service.rs"
-"query.pack.plan" = "src/outbound/load/adapters/programs/concepts/prepared_codec/service.rs"
-"query.pack.pool" = "src/outbound/load/adapters/programs/concepts/pack_wire/service.rs"
-"query.pack.prefix" = "src/outbound/load/adapters/programs/concepts/prefix_codec/service.rs"
-"query.pack.filter" = "src/outbound/load/adapters/programs/concepts/prefix_pattern_codec/service.rs"
-"query.pack.shapes" = "src/outbound/load/adapters/programs/concepts/operator_codec/service.rs"
-"query.pack.selection" = "src/outbound/load/adapters/programs/concepts/step_codec/service.rs"
-"query.pack.prepared-calls" = "src/outbound/load/adapters/programs/concepts/call_codec/service.rs"
-"query.pack.prepared-select" = "src/outbound/load/adapters/programs/concepts/call_args_codec/service.rs"
-"query.pack.catalog-calls" = "src/outbound/load/adapters/programs/concepts/call_codec/service.rs"
-"query.pack.catalog-select" = "src/outbound/load/adapters/programs/concepts/call_args_codec/service.rs"
+"query.pack.frame-write" = "src/domain/pack_cache/concepts/frame_codec/service.rs"
+"query.pack.frame-read" = "src/domain/pack_cache/concepts/frame_codec/service.rs"
+"query.pack.key" = "src/domain/pack_cache/concepts/pack_key/service.rs"
+"query.pack.payload" = "src/domain/pack_cache/concepts/program_codec/service.rs"
+"query.pack.plan" = "src/domain/pack_cache/concepts/prepared_codec/service.rs"
+"query.pack.pool" = "src/domain/pack_cache/concepts/pack_wire/service.rs"
+"query.pack.prefix" = "src/domain/pack_cache/concepts/prefix_codec/service.rs"
+"query.pack.filter" = "src/domain/pack_cache/concepts/prefix_pattern_codec/service.rs"
+"query.pack.shapes" = "src/domain/pack_cache/concepts/operator_codec/service.rs"
+"query.pack.selection" = "src/domain/pack_cache/concepts/step_codec/service.rs"
+"query.pack.prepared-calls" = "src/domain/pack_cache/concepts/call_codec/service.rs"
+"query.pack.prepared-select" = "src/domain/pack_cache/concepts/call_args_codec/service.rs"
+"query.pack.catalog-calls" = "src/domain/pack_cache/concepts/call_codec/service.rs"
+"query.pack.catalog-select" = "src/domain/pack_cache/concepts/call_args_codec/service.rs"
 
 [operations]
 "query.load.miss" = 1
@@ -56,20 +56,21 @@ sha256 = "ac9557038f65cc440426ecfb9923cd378f39297e0ac9c0cfb3ecdd9670e88f5d"
 [entry_clocks]
 "query.load.miss" = "load.groups"
 "query.load.hit" = "load.groups"
-"query.pack.frame-write" = "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::encode_pack"
-"query.pack.frame-read" = "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::decode_pack"
-"query.pack.key" = "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"
-"query.pack.payload" = "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload"
-"query.pack.plan" = "ryo_query::outbound::load::adapters::programs::concepts::prepared_codec::service::enc_prepared"
-"query.pack.pool" = "ryo_query::outbound::load::adapters::programs::concepts::pack_wire::service::writer_with_bytes"
-"query.pack.prefix" = "ryo_query::outbound::load::adapters::programs::concepts::prefix_codec::service::enc_prefix"
-"query.pack.filter" = "ryo_query::outbound::load::adapters::programs::concepts::prefix_pattern_codec::service::enc_node_filter"
-"query.pack.shapes" = "ryo_query::outbound::load::adapters::programs::concepts::operator_codec::service::enc_shapes"
-"query.pack.selection" = "ryo_query::outbound::load::adapters::programs::concepts::step_codec::service::enc_selection"
-"query.pack.prepared-calls" = "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_prepared_calls"
-"query.pack.prepared-select" = "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_prepared_select"
-"query.pack.catalog-calls" = "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_catalog_calls"
-"query.pack.catalog-select" = "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_catalog_select"
+"query.pack.frame-write" = "ryo_query::domain::pack_cache::concepts::frame_codec::service::encode_pack"
+"query.pack.frame-read" = "ryo_query::domain::pack_cache::concepts::frame_codec::service::decode_pack"
+"query.pack.key" = "ryo_query::domain::pack_cache::concepts::pack_key::service::compute_group_key"
+"query.pack.payload" = "ryo_query::domain::pack_cache::concepts::program_codec::service::encode_programs_payload"
+"query.pack.plan" = "ryo_query::domain::pack_cache::concepts::prepared_codec::service::enc_prepared"
+"query.pack.pool" = "ryo_query::domain::pack_cache::concepts::pack_wire::service::writer_with_bytes"
+"query.pack.prefix" = "ryo_query::domain::pack_cache::concepts::prefix_codec::service::enc_prefix"
+"query.pack.filter" = "ryo_query::domain::pack_cache::concepts::prefix_pattern_codec::service::enc_node_filter"
+"query.pack.shapes" = "ryo_query::domain::pack_cache::concepts::operator_codec::service::enc_shapes"
+"query.pack.selection" = "ryo_query::domain::pack_cache::concepts::step_codec::service::enc_selection"
+"query.pack.prepared-calls" = "ryo_query::domain::pack_cache::concepts::call_codec::service::enc_prepared_calls"
+"query.pack.prepared-select" = "ryo_query::domain::pack_cache::concepts::call_args_codec::service::enc_prepared_select"
+"query.pack.catalog-calls" = "ryo_query::domain::pack_cache::concepts::call_codec::service::enc_catalog_calls"
+"query.pack.catalog-select" = "ryo_query::domain::pack_cache::concepts::call_args_codec::service::enc_catalog_select"
+
 
 [[points]]
 operation = "query.load.miss"
@@ -79,258 +80,97 @@ counts = { groups = 1 }
 outcomes = { loaded = 1 }
 
 [[points]]
-operation = "query.load.miss"
-point = "load.group"
-calls = 1
-counts = {}
-outcomes = { miss = 1 }
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_operators::prepare::concepts::prefix_snapshot::service::snapshot_prefix"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_operators::prepare::concepts::step_snapshot::service::snapshot_nodes"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_programs::load::concepts::snapshot::service::snapshot_programs"
-calls = 1
-counts = {}
-outcomes = { Succeeded = 1 }
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload"
-calls = 1
-counts = {}
-outcomes = { Succeeded = 1 }
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_query::outbound::load::adapters::programs::concepts::prepared_codec::service::enc_prepared"
-calls = 1
-counts = {}
-outcomes = { Succeeded = 1 }
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_query::outbound::load::adapters::programs::concepts::pack_wire::service::writer_with_bytes"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_query::outbound::load::adapters::programs::concepts::prefix_codec::service::enc_prefix"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_query::outbound::load::adapters::programs::concepts::prefix_pattern_codec::service::enc_node_filter"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_query::outbound::load::adapters::programs::concepts::operator_codec::service::enc_shapes"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_query::outbound::load::adapters::programs::concepts::step_codec::service::enc_selection"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_prepared_calls"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_prepared_select"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_catalog_calls"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_catalog_select"
-calls = 1
-counts = {}
-
-[[points]]
 operation = "query.load.hit"
 point = "load.groups"
 calls = 1
 counts = { groups = 1 }
 outcomes = { loaded = 1 }
-
-[[points]]
-operation = "query.load.hit"
-point = "load.group"
-calls = 1
-counts = {}
-outcomes = { hit = 1 }
-
-[[points]]
-operation = "query.load.hit"
-point = "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "query.load.hit"
-point = "ryo_programs::load::concepts::snapshot::service::restore_programs"
-calls = 1
-counts = {}
-outcomes = { Succeeded = 1 }
-
-[[points]]
-operation = "query.load.hit"
-point = "ryo_operators::prepare::concepts::snapshot::service::restore_prepared"
-calls = 1
-counts = {}
-outcomes = { Succeeded = 1 }
-
-[[points]]
-operation = "query.load.hit"
-point = "ryo_operators::prepare::concepts::step_snapshot::service::restore_nodes"
-calls = 1
-counts = {}
-outcomes = { Succeeded = 1 }
-
-[[points]]
-operation = "query.load.hit"
-point = "ryo_operators::prepare::concepts::prefix_snapshot::service::restore_prefix"
-calls = 1
-counts = {}
-outcomes = { Succeeded = 1 }
-
-[[points]]
-operation = "query.load.miss"
-point = "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::encode_pack"
-calls = 1
-counts = {}
-outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "query.pack.frame-write"
-point = "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::encode_pack"
-calls = 1
-counts = {}
-outcomes = { Succeeded = 1 }
-
-[[points]]
-operation = "query.load.hit"
-point = "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::decode_pack"
+point = "ryo_query::domain::pack_cache::concepts::frame_codec::service::encode_pack"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "query.pack.frame-read"
-point = "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::decode_pack"
+point = "ryo_query::domain::pack_cache::concepts::frame_codec::service::decode_pack"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "query.pack.key"
-point = "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"
+point = "ryo_query::domain::pack_cache::concepts::pack_key::service::compute_group_key"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "query.pack.payload"
-point = "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload"
+point = "ryo_query::domain::pack_cache::concepts::program_codec::service::encode_programs_payload"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "query.pack.plan"
-point = "ryo_query::outbound::load::adapters::programs::concepts::prepared_codec::service::enc_prepared"
+point = "ryo_query::domain::pack_cache::concepts::prepared_codec::service::enc_prepared"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "query.pack.pool"
-point = "ryo_query::outbound::load::adapters::programs::concepts::pack_wire::service::writer_with_bytes"
+point = "ryo_query::domain::pack_cache::concepts::pack_wire::service::writer_with_bytes"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "query.pack.prefix"
-point = "ryo_query::outbound::load::adapters::programs::concepts::prefix_codec::service::enc_prefix"
+point = "ryo_query::domain::pack_cache::concepts::prefix_codec::service::enc_prefix"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "query.pack.filter"
-point = "ryo_query::outbound::load::adapters::programs::concepts::prefix_pattern_codec::service::enc_node_filter"
+point = "ryo_query::domain::pack_cache::concepts::prefix_pattern_codec::service::enc_node_filter"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "query.pack.shapes"
-point = "ryo_query::outbound::load::adapters::programs::concepts::operator_codec::service::enc_shapes"
+point = "ryo_query::domain::pack_cache::concepts::operator_codec::service::enc_shapes"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "query.pack.selection"
-point = "ryo_query::outbound::load::adapters::programs::concepts::step_codec::service::enc_selection"
+point = "ryo_query::domain::pack_cache::concepts::step_codec::service::enc_selection"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "query.pack.prepared-calls"
-point = "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_prepared_calls"
+point = "ryo_query::domain::pack_cache::concepts::call_codec::service::enc_prepared_calls"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "query.pack.prepared-select"
-point = "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_prepared_select"
+point = "ryo_query::domain::pack_cache::concepts::call_args_codec::service::enc_prepared_select"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "query.pack.catalog-calls"
-point = "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_catalog_calls"
+point = "ryo_query::domain::pack_cache::concepts::call_codec::service::enc_catalog_calls"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "query.pack.catalog-select"
-point = "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_catalog_select"
+point = "ryo_query::domain::pack_cache::concepts::call_args_codec::service::enc_catalog_select"
 calls = 1
 counts = {}
 

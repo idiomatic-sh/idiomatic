@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 /// Diagnostic failure reason aggregated inside [`RoundTally::reasons`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SessionFailureReason(pub Box<str>);
+pub(crate) struct SessionFailureReason(pub Box<str>);
 
 impl From<String> for SessionFailureReason {
     #[inline]
@@ -40,7 +40,7 @@ impl Display for SessionFailureReason {
 
 /// Formatted multi-line session report text returned by [`super::interface::SessionReportOutboundPort::report`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SessionReportText(pub String);
+pub(crate) struct SessionReportText(pub String);
 
 impl From<String> for SessionReportText {
     #[inline]
@@ -64,7 +64,7 @@ impl Display for SessionReportText {
 
 /// One completed nonempty epoch tally handed to [`super::interface::SessionReportOutboundPort::round`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RoundTally {
+pub(crate) struct RoundTally {
     /// Returned result slots.
     pub calls: Count,
     /// Input rules before admission, including refused rules.

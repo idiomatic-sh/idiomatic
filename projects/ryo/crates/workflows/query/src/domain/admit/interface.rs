@@ -12,7 +12,7 @@ use ryo_programs::load::errors::RuleRefusal;
 use ryo_relations::description::types::{HostedRelation, LanguageName};
 
 /// Pure admission operations for query request validation, partitioning, and rule normalization.
-pub trait AdmitServicePort: Send + Sync {
+pub(crate) trait AdmitServicePort: Send + Sync {
     /// Validates a request's host relations for unique names, matching row widths, and matching cell
     /// kinds, returning the validated [`HostedRelation`] declarations in input order.
     ///

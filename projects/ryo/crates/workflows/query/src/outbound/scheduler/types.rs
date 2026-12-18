@@ -9,7 +9,7 @@ use instrumentation::{CountName, OutcomeName, PointName};
 
 /// Number of workers requested by the caller (`0` asks for the runtime's default core count).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct WorkersAsked(pub u32);
+pub(crate) struct WorkersAsked(pub u32);
 
 impl From<u32> for WorkersAsked {
     #[inline]
@@ -33,7 +33,7 @@ impl Display for WorkersAsked {
 
 /// Effective worker count started by a scheduler adapter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct WorkerCount(pub u32);
+pub(crate) struct WorkerCount(pub u32);
 
 impl From<u32> for WorkerCount {
     #[inline]
@@ -57,7 +57,7 @@ impl Display for WorkerCount {
 
 /// Number of jobs submitted in one batch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct JobCount(pub u32);
+pub(crate) struct JobCount(pub u32);
 
 impl From<u32> for JobCount {
     #[inline]
@@ -81,7 +81,7 @@ impl Display for JobCount {
 
 /// Zero-based job ordinal (`0..count`) handed to a job callback.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct JobNumber(pub u32);
+pub(crate) struct JobNumber(pub u32);
 
 impl From<u32> for JobNumber {
     #[inline]
@@ -105,14 +105,25 @@ impl Display for JobNumber {
 
 /// Ordered results returned by [`super::interface::SchedulerOutboundPort::spread`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Spread<T> {
+pub(crate) struct Spread<T> {
     /// One answer per submitted job, in deterministic job-index order.
     pub values: Vec<T>,
 }
 
+/// Static dispatch over the workflow's selected scheduler adapters without trait objects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SelectedScheduler<S, R> {
+    /// Single-threaded sequential scheduler adapter.
+    Sequential(S),
+    /// Multi-worker Rayon pool scheduler adapter.
+    Rayon(R),
+    /// Explicitly unavailable scheduler failing every dispatch with `reason`.
+    Unavailable(SchedulerFailure),
+}
+
 /// Diagnostic text explaining why a worker pool could not be created or used.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SchedulerFailure(pub String);
+pub(crate) struct SchedulerFailure(pub String);
 
 impl From<String> for SchedulerFailure {
     #[inline]
@@ -169,15 +180,6 @@ impl From<SchedulerPoint> for PointName {
             }
         }
     }
-}
-
-/// Counts emitted when leaving a `scheduler.spread` span.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SpreadCounts {
-    /// Jobs supplied to the spread batch.
-    pub(crate) jobs: JobCount,
-    /// Effective worker count executing the batch.
-    pub(crate) workers: WorkerCount,
 }
 
 /// Closed vocabulary of `scheduler` measurement count names.
