@@ -5,7 +5,7 @@ use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey, Join
 use crate::cross_file::types::OwnedCutFrontier;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::{CarriedBlock, CarriedInput};
-use std::sync::Arc;
+use std::sync::{Arc, Barrier};
 
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::RequestPlace;
@@ -189,6 +189,149 @@ where
         orphan_retention.block(key1),
         RetainedSlot::Released
     ));
+}
+
+#[test]
+fn concurrent_multi_reader_release_keeps_shared_entries_until_last_thread_finishes() {
+    let service = super::factory::new(Off);
+    check_concurrent_multi_reader(&service);
+}
+
+fn seed_concurrent_handovers(
+    file0: FileId,
+    binding: BindingPlace,
+) -> (
+    JoinedHandovers<TestStore>,
+    BlockKey,
+    Vec<BlockKey>,
+    Vec<RequestPlace>,
+) {
+    let mut joined = empty_joined();
+    let blk_shared = CarriedBlock::from(0_u32);
+    let key_shared = BlockKey {
+        file: file0,
+        block: blk_shared,
+    };
+    joined.extend([(key_shared, dummy_packed())]);
+    let mut private_keys = Vec::new();
+    let mut requests = Vec::new();
+    for idx in 0_u32..4_u32 {
+        let req = RequestPlace::from(idx);
+        let blk_priv = CarriedBlock::from(idx + 1_u32);
+        let key_priv = BlockKey {
+            file: file0,
+            block: blk_priv,
+        };
+        joined.extend([(key_priv, dummy_packed())]);
+        joined.extend([(
+            FrontierSlotKey {
+                file: file0,
+                binding,
+                request: req,
+            },
+            Arc::new(OwnedCutFrontier::Rows {
+                inputs: Box::from([
+                    CarriedInput::Block(blk_shared),
+                    CarriedInput::Block(blk_priv),
+                ]),
+                partial: Box::new([]),
+            }),
+        )]);
+        private_keys.push(key_priv);
+        requests.push(req);
+    }
+    (joined, key_shared, private_keys, requests)
+}
+
+fn check_concurrent_multi_reader<R>(svc: &R)
+where
+    R: LastReaderServicePort,
+{
+    let binding = BindingPlace(Count::from(0_usize));
+    let inv = [FilePath::from("shared.txt".to_owned())];
+    let file0 = FileId::from(0_u32);
+    let (mut joined, key_shared, private_keys, requests) =
+        seed_concurrent_handovers(file0, binding);
+    let frontier_files = [file0];
+    let items: Vec<ReaderItem<'_>> = requests
+        .iter()
+        .map(|&request| ReaderItem {
+            binding,
+            request,
+            inventory: &inv,
+            files: &inv,
+            frontier_files: &frontier_files,
+        })
+        .collect();
+
+    let tracker = svc.count_readers(&items, &joined);
+    assert_eq!(tracker.live_block_count(), Count::from(5_usize));
+
+    let retention = R::Retention::<'_, TestStore>::from((
+        svc,
+        tracker,
+        std::mem::take(&mut joined.blocks),
+        std::mem::take(&mut joined.frontiers),
+    ));
+
+    // Release readers 0, 1, and 2 concurrently (including duplicate calls on reader 0).
+    let barrier = Barrier::new(3_usize);
+    std::thread::scope(|scope| {
+        for idx in 0_usize..3_usize {
+            let retention_ref = &retention;
+            let barrier_ref = &barrier;
+            let _handle = scope.spawn(move || {
+                let _wait = barrier_ref.wait();
+                retention_ref.release_after_reader(Count::from(idx));
+                if idx == 0_usize {
+                    retention_ref.release_after_reader(Count::from(idx));
+                }
+            });
+        }
+    });
+
+    for &priv_key in private_keys.iter().take(3_usize) {
+        assert!(matches!(retention.block(priv_key), RetainedSlot::Released));
+    }
+    assert!(matches!(
+        retention.block(private_keys[3]),
+        RetainedSlot::Live(_)
+    ));
+    assert!(
+        matches!(retention.block(key_shared), RetainedSlot::Live(_)),
+        "shared block must stay live until the 4th reader completes"
+    );
+
+    // Final reader finishes concurrently across duplicate release attempts -> everything releases cleanly.
+    let tail_barrier = Barrier::new(2_usize);
+    std::thread::scope(|scope| {
+        for _ in 0_usize..2_usize {
+            let retention_ref = &retention;
+            let barrier_ref = &tail_barrier;
+            let _handle = scope.spawn(move || {
+                let _wait = barrier_ref.wait();
+                retention_ref.release_after_reader(Count::from(3_usize));
+            });
+        }
+    });
+    assert!(matches!(
+        retention.block(key_shared),
+        RetainedSlot::Released
+    ));
+    assert!(matches!(
+        retention.block(private_keys[3]),
+        RetainedSlot::Released
+    ));
+    for req in requests {
+        assert!(matches!(
+            retention.frontier(FrontierSlotKey {
+                file: file0,
+                binding,
+                request: req,
+            }),
+            RetainedSlot::Released
+        ));
+    }
 }
 fn empty_joined() -> JoinedHandovers<TestStore> {
     JoinedHandovers::<TestStore> {

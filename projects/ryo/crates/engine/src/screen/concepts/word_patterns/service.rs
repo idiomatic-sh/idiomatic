@@ -1,4 +1,4 @@
-//! Pattern compilation, literal-gate extraction, and lock-free initialization.
+//! Pattern compilation, literal-gate extraction, and synchronized one-time initialization.
 use super::constants::{
     CLASS_CLOSE, CLASS_NEGATIONS, CLASS_OPEN, EMPTY_LITERAL, GATE_ALTERNATION, GLOBSTAR_PREFIX,
     UNSUPPORTED_GLOB_CHARS, WILDCARD_DELIMITERS,
@@ -27,7 +27,7 @@ pub(super) struct WordPatternsService<C, I> {
     instruments: I,
     /// Injected pattern comparison compiler.
     compare: C,
-    /// Per-key lock-free initialization memo of compiled matchers.
+    /// Mutex-guarded memo mapping each pattern key to its write-once compiled matcher.
     entries: Mutex<FxHashMap<PatternKey, Arc<OnceLock<CompiledOutcome>>>>,
 }
 

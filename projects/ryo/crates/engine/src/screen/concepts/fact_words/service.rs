@@ -125,22 +125,28 @@ fn clear_seen_words(seen: &mut [BitWord], unique: &[TextId]) {
     }
 }
 
-/// Compiled pattern policy and recorder, lent to the current file.
-pub(super) struct FactWordsService<P, I, F = ()> {
+/// Compiled pattern policy and recorder for fact-backed witness evaluation.
+pub(super) struct FactWordsService<P, I> {
     /// Selected comparison policy.
     patterns: P,
     /// File scan instrumentation.
     instruments: I,
-    /// Bound file projection.
-    file: F,
 }
+
+/// Borrowed fact-word evaluation reader pairing a [`FactWordsService`] owner and one open file.
+pub(super) struct FactWordsReader<'a, P, F> {
+    /// Owning comparator and instrumentation policy.
+    owner: &'a P,
+    /// Bound file projection.
+    file: &'a F,
+}
+
 impl<P: WordPatternsServicePort, I: Instruments> FactWordsService<P, I> {
     /// Bind the pattern policy and recorder.
     pub(super) fn new(patterns: P, instruments: I) -> Self {
         Self {
             patterns,
             instruments,
-            file: (),
         }
     }
 }
@@ -154,24 +160,18 @@ impl<P: WordPatternsServicePort, I: Instruments> FactWordsServicePort for FactWo
         &self.patterns
     }
     type Session<'a, F>
-        = FactWordsService<&'a P, &'a I, &'a F>
+        = FactWordsReader<'a, Self, F>
     where
         Self: 'a,
         F: ScreenFileServicePort + 'a;
 }
-impl<'a, W: FactWordsServicePort, F> From<(&'a W, F)>
-    for FactWordsService<&'a W::Patterns, &'a W::Recorder, F>
-{
-    fn from((owner, file): (&'a W, F)) -> Self {
-        Self {
-            patterns: owner.patterns(),
-            instruments: FactWordsServicePort::instruments(owner),
-            file,
-        }
+impl<'a, W, F> From<(&'a W, &'a F)> for FactWordsReader<'a, W, F> {
+    fn from((owner, file): (&'a W, &'a F)) -> Self {
+        Self { owner, file }
     }
 }
 impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
-    FactWordsService<&P, &I, &F>
+    FactWordsReader<'_, FactWordsService<P, I>, F>
 {
     /// Resolve known emptiness before requesting a reader.
     fn fact_reader(&self, relation: Relation) -> CachedFactReader<F::Reader<'_>> {
@@ -455,7 +455,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
                 }
                 ScreenWord::Text(raw) => {
                     uncacheable = true;
-                    self.patterns.match_bytes_direct(
+                    self.owner.patterns.match_bytes_direct(
                         target.program,
                         target.pattern,
                         raw,
@@ -561,7 +561,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
     }
 }
 impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
-    FactWordsSessionServicePort for FactWordsService<&P, &I, &F>
+    FactWordsSessionServicePort for FactWordsReader<'_, FactWordsService<P, I>, F>
 {
     fn match_compiled_word_in_cache(
         &self,
@@ -588,6 +588,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
             other => {
                 let bytes = self.file.word_text(word);
                 let computed = match self
+                    .owner
                     .patterns
                     .test_pattern(matcher.pattern, TextBytes::from(bytes.as_ref()))
                 {
@@ -776,11 +777,14 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
         check: PatternCheck,
         eval: &mut WitnessEvalState,
     ) -> NeedMemoAnswer {
-        let start = self.instruments.enter(ScreenPoint::ChecksFactWords.into());
+        let start = self
+            .owner
+            .instruments
+            .enter(ScreenPoint::ChecksFactWords.into());
         let answer =
             self.eval_fact_column_need(program, slot, column, check.slot, check.polarity, eval);
         // Count the surviving predicate here, before independent domain checks can reject it.
-        self.instruments.leave(
+        self.owner.instruments.leave(
             start,
             &[MeasurementCount {
                 name: ScreenCount::RowsOut.into(),

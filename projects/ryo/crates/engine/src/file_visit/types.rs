@@ -1,5 +1,5 @@
 //! Opaque `FrozenScan`, `ScanScratch`, and internal per-group worker state types.
-use crate::answers::types::{AbsentWord, AnswerWords};
+use crate::answers::types::{AbsentWord, AnswerWordsIndex};
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, WordTranslationCache};
@@ -252,7 +252,7 @@ where
     /// Reserved symbol-to-run translations for this group.
     pub(crate) reserved: ReservedWords,
     /// Shared answer words for all rows published by this worker.
-    pub(crate) answer_words: AnswerWords,
+    pub(crate) answer_words: AnswerWordsIndex,
     /// Per-worker screening scratch (keeps the 4096-slot tagged text memo across files).
     pub(crate) screen_scratch: ScreenScratch,
     /// Whether this file visit interned ephemeral `filesystem.line` text into `dictionary`.

@@ -5,7 +5,7 @@ use super::types::{
     FieldVocabulary, FileLend, GroupViewInputs, LentWalk, ScreenedFile, ScreenedRule,
     WordProjectionMode, WordProjectionRequest,
 };
-use crate::answers::types::{AbsentWord, AnswerWords, RowKeeping};
+use crate::answers::types::{AbsentWord, AnswerWordsIndex, RowKeeping};
 use crate::file_visit::interface::{
     FilePreparationServicePort as _, FileVisitServicePort, LanguageGroupsServicePort as _,
 };
@@ -360,7 +360,7 @@ fn make_lazy_check_group_and_worker(
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
         reserved: fake_store::table(Off).reserved_words(CellWord::from(0_u64)),
-        answer_words: AnswerWords::default(),
+        answer_words: AnswerWordsIndex::default(),
         screen_scratch: ScreenScratch::default(),
         lines_interned: Presence::Absent,
     };

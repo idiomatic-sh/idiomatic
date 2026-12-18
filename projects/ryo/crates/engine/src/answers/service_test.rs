@@ -10,6 +10,7 @@ use super::types::AnswerPlace;
 use super::types::AnswerText;
 use super::types::AnswerWord;
 use super::types::AnswerWords;
+use super::types::AnswerWordsIndex;
 
 use super::types::NodeOrigin;
 use super::types::PublishAnswers;
@@ -143,7 +144,7 @@ fn retained_rows<A>(
         SourcePath::from("b"),
         SourcePath::from("c"),
     ];
-    let mut words = AnswerWords::default();
+    let mut words = AnswerWordsIndex::default();
     let kept = A::Session::<'_, Store, _, _>::from((service, &mut buffers, &dict))
         .publish(PublishAnswers {
             words: &mut words,
@@ -250,7 +251,7 @@ where
         key: Box::new([]),
     };
     let paths = [SourcePath::from("mod/a.src")];
-    let mut words = AnswerWords::default();
+    let mut words = AnswerWordsIndex::default();
 
     let place = AnswerPlace {
         line: Line::from(1_u32),
@@ -307,7 +308,7 @@ where
         NULL_WORD
     );
 
-    let guard = service.read(&words);
+    let guard = service.read(words.as_ref());
     let apple_cell = all_rows.cell(RowNumber::from(1_u32), ColumnNumber::from(1_u32));
     assert_eq!(
         service.text(&guard, apple_cell),
@@ -344,7 +345,7 @@ where
         key: Box::new([]),
     };
     let dict = service_test::dictionaries(Off).layer(&FrozenDictionary::default());
-    let mut words = AnswerWords::default();
+    let mut words = AnswerWordsIndex::default();
     let published = A::Session::<'_, Store, _, _>::from((service, &mut buffers, &dict))
         .publish(PublishAnswers {
             words: &mut words,
@@ -385,7 +386,7 @@ where
         sink.leave_node(3_u32.into());
         let _finished = sink.finished();
     }
-    let mut words = AnswerWords::default();
+    let mut words = AnswerWordsIndex::default();
     let mut locator = service_test::fake_store::trees(Off).locate();
     let bit_words = [BitWord(0b10_u64)];
     let columns = [
@@ -427,4 +428,49 @@ where
     let publication = points.get("execute.scan.publish").expect("publication");
     assert_eq!(publication.calls, 2);
     assert_eq!(publication.outcomes.get("certified"), Some(&1));
+}
+
+#[test]
+fn persistent_chunks_preserve_exact_snapshots_across_branch_levels() {
+    let service = super::factory::new(Off);
+    let mut words = AnswerWordsIndex::default();
+    let total = 1060_u32;
+    let mut snapshots = Vec::with_capacity(usize::try_from(total).unwrap_or(0_usize));
+    for idx in 0_u32..total {
+        let sym = format!("sym_{idx:04}");
+        let path = format!("dir/file_{idx:04}.src");
+        let sym_id = service
+            .intern_symbol(&mut words, TextBytes::from(sym.as_bytes()))
+            .expect("intern sym");
+        let path_id = service
+            .intern_path(&mut words, SourcePath::from(path.as_str()))
+            .expect("intern path");
+        assert_eq!(u32::from(sym_id), idx);
+        assert_eq!(u32::from(path_id), idx);
+        if idx < 40 || idx % 31 == 0 || idx > 1020 {
+            snapshots.push((idx, AnswerWords::from(&words)));
+        }
+    }
+    drop(words);
+    for (snap_idx, snap) in &snapshots {
+        let read = service.read(snap);
+        for probe in [0_u32, *snap_idx / 2_u32, *snap_idx] {
+            assert_eq!(
+                service.text(&read, CellWord::from(u64::from(probe))),
+                AnswerWord::Known(AnswerText::from(format!("sym_{probe:04}")))
+            );
+            assert_eq!(
+                service.path(&read, CellWord::from(u64::from(probe))),
+                AnswerWord::Known(AnswerText::from(format!("dir/file_{probe:04}.src")))
+            );
+        }
+        assert_eq!(
+            service.text(&read, CellWord::from(u64::from(*snap_idx + 1_u32))),
+            AnswerWord::Unknown
+        );
+        assert_eq!(
+            service.path(&read, CellWord::from(u64::from(snap_idx + 1_u32))),
+            AnswerWord::Unknown
+        );
+    }
 }

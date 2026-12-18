@@ -6,7 +6,6 @@ use crate::answers::interface::AnswersServicePort;
 use crate::completeness::interface::CompletenessServicePort;
 use crate::completeness::types::CompletenessParts;
 use crate::cross_file::concepts::framing::interface::FramingServicePort;
-use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
 use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use crate::cross_file::concepts::repeats::interface::RepeatsServicePort;
 use crate::rule_budget::interface::RuleBudgetServicePort;
@@ -20,8 +19,8 @@ use ryo_tree::trees::interface::TreesServicePort;
 use std::ops::Deref;
 
 /// Bind the selected collaborators for cross-file evaluation.
-pub fn new<Answers, F, Frame, Readers, Validation, Reuse, R, W, Policy, Op, A, L, B, I, T, D>(
-    services: EvaluationServices<F, Frame, Readers, Validation, Reuse, Answers>,
+pub fn new<Answers, F, Frame, Validation, Reuse, R, W, Policy, Op, A, L, B, I, T, D>(
+    services: EvaluationServices<F, Frame, Validation, Reuse, Answers>,
     completeness: CompletenessParts<R, Policy, A>,
     locate: L,
     budget: B,
@@ -33,7 +32,6 @@ where
     F: StoreFactory + Send + Sync,
     Answers: AnswersServicePort + Send + Sync,
     Frame: FramingServicePort<I>,
-    Readers: LastReaderServicePort,
     Validation: ReadinessServicePort,
     Reuse: RepeatsServicePort,
     Policy: CompletenessServicePort + Send + Sync,

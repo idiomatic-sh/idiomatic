@@ -4,7 +4,7 @@ use super::constants::{
     SOFT_CAP_LITERAL_HEADS, SOFT_CAP_LITERAL_PREVIOUS,
 };
 use super::interface::WitnessRunServicePort;
-use super::service::WitnessRunService;
+use super::service::{WitnessRunService, WitnessSessionWriter};
 use super::types::RemainingWords;
 use super::types::{
     BitHit, BitWord, DomainMemoAnswer, DomainPrecision, NeedMemoAnswer, WitnessBitMask,
@@ -662,7 +662,7 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
     );
     let service = WitnessRunService::new(probe::factory::new(Off), words, Off);
     let first =
-        WitnessRunService::from((&service, &file, &mut scratch)).eval_domain(&program, filter_a);
+        WitnessSessionWriter::from((&service, &file, &mut scratch)).eval_domain(&program, filter_a);
     let located_four = match &first {
         DomainMemoAnswer::Nodes { mask, .. } => {
             BitHit::from((mask, Position::from(4_u32))) == BitHit::Present
@@ -671,7 +671,7 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
     };
     assert!(located_four, "first filter must locate node 4");
     let second =
-        WitnessRunService::from((&service, &file, &mut scratch)).memoized_need(&program, need_b);
+        WitnessSessionWriter::from((&service, &file, &mut scratch)).memoized_need(&program, need_b);
     assert_eq!(
         second,
         NeedMemoAnswer::Empty,
@@ -689,7 +689,7 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
         Count::from(program.facts.len()),
     );
     let _after_reset =
-        WitnessRunService::from((&service, &file, &mut scratch)).eval_domain(&program, filter_a);
+        WitnessSessionWriter::from((&service, &file, &mut scratch)).eval_domain(&program, filter_a);
     assert_eq!(
         file.fact_calls.load(Ordering::SeqCst),
         2_usize,
@@ -765,7 +765,7 @@ fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
     );
     assert!(
         matches!(
-            WitnessRunService::from((&service, &partial_words_file, &mut scratch))
+            WitnessSessionWriter::from((&service, &partial_words_file, &mut scratch))
                 .eval_domain(&program, text_dom),
             DomainMemoAnswer::Unconstrained
         ),
@@ -773,14 +773,14 @@ fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
     );
     assert!(
         matches!(
-            WitnessRunService::from((&service, &partial_words_file, &mut scratch))
+            WitnessSessionWriter::from((&service, &partial_words_file, &mut scratch))
                 .eval_domain(&program, kind_dom),
             DomainMemoAnswer::Unconstrained
         ),
         "partial kind coverage must yield Unconstrained"
     );
     assert_eq!(
-        WitnessRunService::from((&service, &partial_words_file, &mut scratch))
+        WitnessSessionWriter::from((&service, &partial_words_file, &mut scratch))
             .memoized_need(&program, text_need),
         NeedMemoAnswer::MayHold,
         "partial word coverage must never prove Empty"
@@ -830,7 +830,7 @@ fn unknown_fact_downgrades_both_precision_to_approximate() {
     );
     assert!(
         matches!(
-            WitnessRunService::from((&service, &unknown_fact_file, &mut scratch))
+            WitnessSessionWriter::from((&service, &unknown_fact_file, &mut scratch))
                 .eval_domain(&program, both_dom),
             DomainMemoAnswer::Nodes {
                 precision: DomainPrecision::Approximate,
@@ -904,7 +904,7 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
         ),
         Off,
     );
-    let answer = WitnessRunService::from((&service, &file, &mut scratch))
+    let answer = WitnessSessionWriter::from((&service, &file, &mut scratch))
         .eval_domain(&program, *compacted_domain);
     assert!(
         matches!(answer, DomainMemoAnswer::Nodes { mask, .. } if BitHit::from(&mask) == BitHit::Absent)

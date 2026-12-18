@@ -1,7 +1,11 @@
 //! Public data types, immutable shared `Screens`, `ScreenRequirements`, and worker `ScreenScratch`.
 
-use super::constants::REQUIREMENT_BUCKETS;
-use crate::screen::concepts::clauses::types::{ClauseTable, FileClauseState, RuleRequirements};
+use super::constants::{
+    REQUIREMENT_LANGUAGE_SLOTS, REQUIREMENT_PAGE_RULES, REQUIREMENT_RULE_PAGES,
+};
+use crate::screen::concepts::clauses::types::{
+    ClauseSpelling, ClauseTable, FileClauseState, RuleRequirements,
+};
 use crate::screen::concepts::compile::types::{RootIndex, WitnessProgram};
 use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::witness_run::types::{BitWord, WitnessBitMask, WitnessEvalState};
@@ -20,7 +24,7 @@ use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::Presence;
 use std::cell::Ref;
-use std::sync::{Arc, OnceLock, atomic::AtomicU64};
+use std::sync::{Arc, Mutex, OnceLock, atomic::AtomicU64};
 
 /// Closed vocabulary of screen measuring points mapped to `instrumentation::PointName`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -267,42 +271,49 @@ pub enum ScreenWord<'a> {
     Text(TextBytes<'a>),
 }
 
-/// Target key distinguishing claimed languages from unclaimed files in [`ScreenRequirements`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum TargetCacheKey {
-    /// One claimed language.
-    Claimed(LanguageNumber),
-    /// Unclaimed files.
-    Unclaimed,
+/// Unfiltered per-rule file prerequisites derived once per `(rule, target)` and shared
+/// across preparations; each preparation filters `candidate_words` via its classifier.
+#[derive(Debug, Default)]
+pub(crate) struct RawRuleRequirements {
+    /// Complete unfiltered requirements returned directly when every candidate word is an identifier.
+    pub unfiltered: Arc<RuleRequirements>,
+    /// Deduplicated candidate word spellings in canonical sorted order across `unfiltered.words`.
+    pub candidate_words: Box<[ClauseSpelling]>,
 }
 
-/// Write-once cache node holding requirements for one target language inside a rule slot.
-#[derive(Debug)]
-pub(crate) struct TargetCacheEntry {
-    /// Target language key.
-    pub key: TargetCacheKey,
-    /// Cached requirements for `key`.
-    pub requirements: Arc<RuleRequirements>,
-    /// Next distinct target cached for the same rule.
-    pub next: OnceLock<Box<TargetCacheEntry>>,
+/// Synchronized sparse map of overflow target cells for one rule slot.
+pub(crate) type OverflowTargetMap =
+    Mutex<FxHashMap<LanguageNumber, Arc<OnceLock<Arc<RawRuleRequirements>>>>>;
+
+/// Dense per-target `OnceLock` cells for one rule ordinal inside [`ScreenRequirements`].
+#[derive(Debug, Default)]
+pub(crate) struct RuleCacheSlot {
+    /// Cached raw requirements for unclaimed files (`ScreenTarget::Unclaimed`).
+    pub unclaimed: OnceLock<Arc<RawRuleRequirements>>,
+    /// Lazily allocated dense per-language `OnceLock` slots covering the first
+    /// [`REQUIREMENT_LANGUAGE_SLOTS`] claimed languages.
+    pub languages: OnceLock<Box<[OnceLock<Arc<RawRuleRequirements>>; REQUIREMENT_LANGUAGE_SLOTS]>>,
+    /// Sparse mutex-guarded overflow table for `LanguageNumber` values beyond [`REQUIREMENT_LANGUAGE_SLOTS`].
+    pub extra_languages: OnceLock<Box<OverflowTargetMap>>,
 }
 
-/// Write-once cache node holding per-target requirements for one rule ordinal.
-#[derive(Debug)]
-pub(crate) struct RuleCacheEntry {
-    /// Rule ordinal stored in this slot.
-    pub rule: RuleOrdinal,
-    /// Head of the write-once per-target requirement list for `rule`.
-    pub by_target: OnceLock<Box<TargetCacheEntry>>,
-    /// Next distinct rule hashed into the same bucket.
-    pub next: OnceLock<Box<RuleCacheEntry>>,
-}
+/// One page of [`REQUIREMENT_PAGE_RULES`] dense [`RuleCacheSlot`] entries inside [`ScreenRequirements`].
+pub(crate) type RuleCachePage = [RuleCacheSlot; REQUIREMENT_PAGE_RULES];
+
+/// Synchronized sparse map of overflow rule slots for ordinals beyond the paged directory.
+pub(crate) type OverflowRuleMap = Mutex<FxHashMap<RuleOrdinal, Arc<RuleCacheSlot>>>;
 
 /// Per-program requirement cache belonging to one loaded `Programs`, shared by every worker.
+///
+/// Uses lazily allocated dense [`RuleCachePage`]s and per-target [`OnceLock`] cells so cold misses
+/// derive each `(rule, target)` graph once across concurrent callers with constant drop depth and
+/// zero linear bucket scans.
 #[derive(Debug)]
 pub struct ScreenRequirements {
-    /// Write-once lock-free rule buckets partitioned by `RuleOrdinal`.
-    pub(crate) buckets: Box<[OnceLock<Box<RuleCacheEntry>>; REQUIREMENT_BUCKETS]>,
+    /// Paged dense `OnceLock`-initialized rule slot blocks for O(1) lookup by `RuleOrdinal`.
+    pub(crate) pages: Box<[OnceLock<Box<RuleCachePage>>; REQUIREMENT_RULE_PAGES]>,
+    /// Mutex-guarded overflow table for rule ordinals at or above [`REQUIREMENT_RULE_PAGES`] * [`REQUIREMENT_PAGE_RULES`].
+    pub(crate) overflow: OnceLock<Box<OverflowRuleMap>>,
 }
 
 /// Immutable, `Send + Sync` screens shared by workers for one target.
@@ -441,24 +452,4 @@ pub(super) struct ScreenPolicies<P, D, C, W, Compiler, Certificates, I> {
     pub(super) instruments: I,
     /// Per-instance salted monotonic scope counter tagging each prepared `Screens` for worker caches.
     pub(super) next_scope: AtomicU64,
-}
-
-/// Bound screen-preparation state pairing a target language identifier classifier.
-pub(super) struct ScreenPrepState<'a, W> {
-    /// Target language identifier classifier.
-    pub(super) classifier: &'a W,
-}
-
-/// Bound per-file screening state borrowing the current file and exclusive worker buffers.
-pub(super) struct ScreenSessionState<'a, F> {
-    /// Current file being screened.
-    pub(super) file: &'a F,
-    /// Exclusive worker buffers.
-    pub(super) buffers: &'a mut ScreenScratch,
-}
-
-/// Bound file-end cleanup state borrowing exclusive worker buffers.
-pub(super) struct ScreenCleanupState<'a> {
-    /// Exclusive worker buffers.
-    pub(super) buffers: &'a mut ScreenScratch,
 }

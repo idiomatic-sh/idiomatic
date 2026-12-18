@@ -3,7 +3,7 @@
 use super::interface::{GroupFillServicePort as _, UpfrontFillServicePort};
 use super::types::FillStage;
 use super::types::{GroupRuleEntry, UpfrontFillContext};
-use crate::answers::types::{AbsentWord, AnswerWords};
+use crate::answers::types::{AbsentWord, AnswerWordsIndex};
 use crate::file_visit::types::{
     GroupWorkerState, PreparedGroup, ReleaseSchedule, UpfrontRelationIndex,
 };
@@ -305,7 +305,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
         reserved: fake_store::table(Off).reserved_words(CellWord::from(0_u64)),
-        answer_words: AnswerWords::default(),
+        answer_words: AnswerWordsIndex::default(),
         screen_scratch: ScreenScratch::default(),
         lines_interned: Presence::Absent,
     };
@@ -371,7 +371,7 @@ fn make_worker_group(stores: &Store) -> GroupWorkerState<Store, impl RunServiceP
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
         reserved: fake_store::table(Off).reserved_words(CellWord::from(0_u64)),
-        answer_words: AnswerWords::default(),
+        answer_words: AnswerWordsIndex::default(),
         screen_scratch: ScreenScratch::default(),
         lines_interned: Presence::Absent,
     }

@@ -481,14 +481,14 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
     let group_b = core.groups.get(&key_b).expect("group B");
     assert_eq!(
         answers.text(
-            &answers.read(&group_a.answer_words),
-            CellWord::from(u64::from(u32::from(id_a)))
+            &answers.read(group_a.answer_words.as_ref()),
+            CellWord::from(u64::from(u32::from(id_a))),
         ),
         AnswerWord::Known(AnswerText::from("alpha".to_owned()))
     );
     assert_eq!(
         answers.text(
-            &answers.read(&group_b.answer_words),
+            &answers.read(group_b.answer_words.as_ref()),
             CellWord::from(u64::from(u32::from(id_b)))
         ),
         AnswerWord::Known(AnswerText::from("beta".to_owned()))

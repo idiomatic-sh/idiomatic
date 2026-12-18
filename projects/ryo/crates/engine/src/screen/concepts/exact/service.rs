@@ -1,6 +1,6 @@
 // ignore: idiomatic.arch/file-length - Cohesive exact-certificate derivation, column provenance tracing, and rule clause extraction service.
 //! Exact-certificate derivation and catalog-backed column provenance analysis.
-use super::constants::INLINE_EXACT_COLUMNS;
+use super::constants::{INLINE_EXACT_COLUMNS, INLINE_WORD_CLASSIFY_CAP};
 use super::interface::{
     BindingRequirementsServicePort, ColumnAnalysisServicePort, ExactRowsServicePort,
     ExactServicePort, ProjectExactServicePort, RelationFactsServicePort, SourceMetadataServicePort,
@@ -8,8 +8,8 @@ use super::interface::{
 use super::types::ExactColumnsBuf;
 use super::types::{
     CollectedClauses, ColumnProvenance, DomainColumnAlignment, ExactColumn, ExactField,
-    ExactPolicies, ExactRequirementsState, FactKeyColumn, LocationColumn, Proof, RowDerivation,
-    SourceColumnInfo, TreeDepth,
+    ExactPolicies, FactKeyColumn, LocationColumn, Proof, RowDerivation, SourceColumnInfo,
+    TreeDepth,
 };
 use crate::screen::concepts::clauses::constants::{FIELD_PREFIX, KIND_PREFIX};
 use crate::screen::concepts::compile::constants::{DOMAIN_ANY, NEED_EMPTY};
@@ -33,10 +33,9 @@ use crate::screen::concepts::compile::types::{
 use crate::screen::concepts::rule_clauses::interface::{
     RuleClauseDeriveServicePort, RuleClausesServicePort, WordClausesServicePort,
 };
-use crate::screen::constants::REQUIREMENT_BUCKETS;
+use crate::screen::constants::{REQUIREMENT_LANGUAGE_SLOTS, REQUIREMENT_PAGE_RULES};
 use crate::screen::types::{
-    RuleCacheEntry, ScreenCount, ScreenPoint, ScreenRequirements, ScreenTarget, TargetCacheEntry,
-    TargetCacheKey,
+    RawRuleRequirements, RuleCacheSlot, ScreenCount, ScreenPoint, ScreenRequirements, ScreenTarget,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -74,8 +73,9 @@ use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ColumnName, Count, NameText};
 use ryo_tree::tree_read::types::Presence;
+use std::array;
 use std::collections::BTreeSet;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// Physical column index of `id` in `TreeForm::Elements` (`id, kind, text, file, span`).
 const TREE_ID_COLUMN: u32 = 0_u32;
@@ -196,35 +196,29 @@ impl ExactColumnsBuf {
 }
 
 /// Catalog-backed exact analysis for witness preparation and root certification.
-pub(super) struct ExactService<P, State = ()> {
-    /// Retained collaborators (borrowed `&ExactPolicies` on requirement sessions).
+pub(super) struct ExactService<P> {
+    /// Retained collaborators.
     policies: P,
-    /// Idle `()` on root service, or active classifier borrow on requirement sessions.
-    state: State,
 }
 
-impl<P, State> Debug for ExactService<P, State> {
+impl<P> Debug for ExactService<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ExactService))
             .finish_non_exhaustive()
     }
 }
 
-impl<P> AsRef<P> for ExactService<P> {
-    fn as_ref(&self) -> &P {
-        &self.policies
-    }
+/// Session reader binding an [`ExactService`] owner to a language word classifier.
+pub(super) struct ExactRequirementsReader<'a, P, W> {
+    /// Borrowed exact analyzer owner.
+    owner: &'a ExactService<P>,
+    /// Target language identifier classifier.
+    classifier: &'a W,
 }
 
-impl<'a, S, P, W> From<(&'a S, &'a W)> for ExactService<&'a P, ExactRequirementsState<'a, W>>
-where
-    S: AsRef<P>,
-{
-    fn from((owner, classifier): (&'a S, &'a W)) -> Self {
-        Self {
-            policies: owner.as_ref(),
-            state: ExactRequirementsState { classifier },
-        }
+impl<'a, P, W> From<(&'a ExactService<P>, &'a W)> for ExactRequirementsReader<'a, P, W> {
+    fn from((owner, classifier): (&'a ExactService<P>, &'a W)) -> Self {
+        Self { owner, classifier }
     }
 }
 
@@ -263,7 +257,6 @@ where
                 operators,
                 instruments,
             },
-            state: (),
         }
     }
 
@@ -364,14 +357,7 @@ where
             derivation,
         })
     }
-}
 
-impl<Cat, Op, I, State> ExactService<&'_ ExactPolicies<Cat, Op, I>, State>
-where
-    I: Instruments,
-    Cat: Catalog,
-    Op: OperatorCatalog,
-{
     /// Traces `(node, input, column)` backwards through `ColumnOrigin::Input` hops to an own-tree
     /// `Elements` or `Edges` leaf, recording the exact `(node, input)` branch path and physical column.
     fn trace_tree_column_origin(
@@ -585,7 +571,7 @@ where
         }
     }
 
-    /// Traces `(input, column)` of `node` through `ColumnOrigin` without requiring `&ExactPolicies` ownership.
+    /// Traces `(input, column)` of `node` through `ColumnOrigin` hops to prove source or fact origin.
     fn trace_provenance(
         &self,
         plan: &PreparedProgram,
@@ -759,6 +745,177 @@ where
         let _old = memo.insert(node, out.clone());
         out
     }
+
+    /// Derives unfiltered unbound content clauses for one loaded rule against `target`.
+    fn derive_raw_rule_requirements(
+        &self,
+        programs: &Programs,
+        rule: RuleOrdinal,
+        target: ScreenTarget<'_>,
+    ) -> RawRuleRequirements {
+        let ScreenTarget::Claimed(language) = target else {
+            return RawRuleRequirements::default();
+        };
+        let Ok(plan) = ProgramPlanView::from((programs, rule)).0 else {
+            return RawRuleRequirements::default();
+        };
+        let symbols = ProgramSymbolsView::from(programs).0;
+        let Ok(emit) = ProgramEmitView::from((programs, rule)).0 else {
+            return RawRuleRequirements::default();
+        };
+        let root_node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(0_u32));
+        let offers = language_offers(language);
+        let collected = self.collect_rule_clauses_with(
+            ClauseCollectionInput {
+                plan,
+                symbols,
+                offers: &offers,
+                word_columns: language.word_columns,
+            },
+            root_node,
+            &mut FxHashMap::default(),
+            &mut FxHashSet::default(),
+        );
+        if collected.shape.items.is_empty() && collected.words.items.is_empty() {
+            return RawRuleRequirements::default();
+        }
+        let mut candidate_words: Vec<ClauseSpelling> = collected
+            .words
+            .items
+            .iter()
+            .flat_map(|clause| clause.0.iter().cloned())
+            .collect();
+        candidate_words.sort_unstable();
+        candidate_words.dedup();
+        let unfiltered = Arc::new(RuleRequirements {
+            unsatisfiable: UnsatisfiableFlag::Satisfiable,
+            shape: collected.shape,
+            words: collected.words,
+            word_origin: collected.word_origin,
+        });
+        RawRuleRequirements {
+            unfiltered,
+            candidate_words: candidate_words.into_boxed_slice(),
+        }
+    }
+}
+
+/// Builds a one-clause filtered requirement view when a classifier rejects at least one spelling.
+fn build_filtered_requirements(
+    raw: &RawRuleRequirements,
+    forms: &[WordForm],
+) -> Arc<RuleRequirements> {
+    if forms.iter().all(|&form| form == WordForm::Identifier) {
+        return Arc::clone(&raw.unfiltered);
+    }
+    let mut kept_words = ClauseList::default();
+    for clause in &raw.unfiltered.words.items {
+        let all_allowed = clause.0.iter().all(|word| {
+            raw.candidate_words
+                .binary_search(word)
+                .ok()
+                .and_then(|idx| forms.get(idx))
+                .is_some_and(|&form| form == WordForm::Identifier)
+        });
+        if all_allowed {
+            kept_words &= clause.clone();
+        }
+    }
+    Arc::new(RuleRequirements {
+        unsatisfiable: raw.unfiltered.unsatisfiable,
+        shape: raw.unfiltered.shape.clone(),
+        words: kept_words,
+        word_origin: raw.unfiltered.word_origin,
+    })
+}
+
+/// Borrowed or shared handle to one rule's dense or overflow cache slot.
+enum RuleSlotRef<'a> {
+    /// Slot located inside one lazily initialized [`RuleCachePage`].
+    Dense(&'a RuleCacheSlot),
+    /// Slot stored in [`ScreenRequirements::overflow`] for high ordinals.
+    Overflow(Arc<RuleCacheSlot>),
+}
+
+impl RuleSlotRef<'_> {
+    /// Borrows the underlying [`RuleCacheSlot`].
+    fn slot(&self) -> &RuleCacheSlot {
+        match self {
+            Self::Dense(slot) => slot,
+            Self::Overflow(slot) => slot,
+        }
+    }
+}
+
+/// Borrowed or shared handle to the write-once raw requirement cell for one target.
+enum TargetCellRef<'a> {
+    /// Dense slot inside [`RuleCacheSlot::unclaimed`] or [`RuleCacheSlot::languages`].
+    Dense(&'a OnceLock<Arc<RawRuleRequirements>>),
+    /// Shared sparse slot inside [`RuleCacheSlot::extra_languages`].
+    Overflow(Arc<OnceLock<Arc<RawRuleRequirements>>>),
+}
+
+impl TargetCellRef<'_> {
+    /// Borrows the underlying [`OnceLock`] cell.
+    fn cell(&self) -> &OnceLock<Arc<RawRuleRequirements>> {
+        match self {
+            Self::Dense(cell) => cell,
+            Self::Overflow(cell) => cell,
+        }
+    }
+}
+
+/// Returns the dense paged slot (or sparse synchronized overflow slot) for `rule`.
+fn rule_cache_slot(cache: &ScreenRequirements, rule: RuleOrdinal) -> RuleSlotRef<'_> {
+    let rule_idx = usize::try_from(u32::from(rule)).unwrap_or(usize::MAX);
+    let page_idx = rule_idx / REQUIREMENT_PAGE_RULES;
+    let slot_idx = rule_idx % REQUIREMENT_PAGE_RULES;
+    if let Some(page_cell) = cache.pages.get(page_idx) {
+        let page = page_cell.get_or_init(|| Box::new(array::from_fn(|_| RuleCacheSlot::default())));
+        if let Some(slot) = page.get(slot_idx) {
+            return RuleSlotRef::Dense(slot);
+        }
+    }
+    let overflow = cache
+        .overflow
+        .get_or_init(|| Box::new(Mutex::new(FxHashMap::default())));
+    let slot = {
+        let mut guard = overflow.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(
+            guard
+                .entry(rule)
+                .or_insert_with(|| Arc::new(RuleCacheSlot::default())),
+        )
+    };
+    RuleSlotRef::Overflow(slot)
+}
+
+/// Returns the write-once raw requirement cell inside `slot` for `target`.
+fn raw_target_cell<'a>(slot: &'a RuleCacheSlot, target: ScreenTarget<'_>) -> TargetCellRef<'a> {
+    let ScreenTarget::Claimed(lang) = target else {
+        return TargetCellRef::Dense(&slot.unclaimed);
+    };
+    let lang_idx = usize::try_from(u32::from(lang.language)).unwrap_or(usize::MAX);
+    if lang_idx < REQUIREMENT_LANGUAGE_SLOTS {
+        let dense = slot
+            .languages
+            .get_or_init(|| Box::new(array::from_fn(|_| OnceLock::new())));
+        if let Some(cell) = dense.get(lang_idx) {
+            return TargetCellRef::Dense(cell);
+        }
+    }
+    let overflow = slot
+        .extra_languages
+        .get_or_init(|| Box::new(Mutex::new(FxHashMap::default())));
+    let cell = {
+        let mut guard = overflow.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(
+            guard
+                .entry(lang.language)
+                .or_insert_with(|| Arc::new(OnceLock::new())),
+        )
+    };
+    TargetCellRef::Overflow(cell)
 }
 
 /// Builds one wildcard-free prefixed shape clause (`k:<kind>` or `f:<field>`) from `literals`.
@@ -982,11 +1139,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
         column: ColumnNumber,
         offers: &FxHashMap<Relation, TargetOffer>,
     ) -> ColumnProvenance {
-        (ExactService {
-            policies: &self.policies,
-            state: (),
-        })
-        .trace_provenance(plan, node, input, column, offers)
+        self.trace_provenance(plan, node, input, column, offers)
     }
 
     /// Checks whether `test_column` and `domain_column` on `(node, input)` trace along the exact
@@ -1000,17 +1153,13 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
         domain_column: ColumnNumber,
         offers: &FxHashMap<Relation, TargetOffer>,
     ) -> DomainColumnAlignment {
-        let reader = ExactService {
-            policies: &self.policies,
-            state: (),
-        };
         let Some(test_origin) =
-            reader.trace_tree_column_origin(plan, node, input, test_column, offers)
+            self.trace_tree_column_origin(plan, node, input, test_column, offers)
         else {
             return DomainColumnAlignment::Different;
         };
         let Some(dom_origin) =
-            reader.trace_tree_column_origin(plan, node, input, domain_column, offers)
+            self.trace_tree_column_origin(plan, node, input, domain_column, offers)
         else {
             return DomainColumnAlignment::Different;
         };
@@ -1038,7 +1187,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> RuleClausesServicePort
     for ExactService<ExactPolicies<Cat, Op, I>>
 {
     type Clauses<'a, W>
-        = ExactService<&'a ExactPolicies<Cat, Op, I>, ExactRequirementsState<'a, W>>
+        = ExactRequirementsReader<'a, ExactPolicies<Cat, Op, I>, W>
     where
         Self: 'a,
         W: SourceWordsServicePort + 'a;
@@ -1051,110 +1200,45 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> RuleClausesServicePort
         memo: &mut FxHashMap<PlanNodeId, CollectedClauses>,
         active: &mut FxHashSet<PlanNodeId>,
     ) -> CollectedClauses {
-        (ExactService {
-            policies: &self.policies,
-            state: (),
-        })
-        .collect_rule_clauses_with(ctx, node, memo, active)
+        self.collect_rule_clauses_with(ctx, node, memo, active)
     }
 }
 
 impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments, W: SourceWordsServicePort>
-    ExactService<&'_ ExactPolicies<Cat, Op, I>, ExactRequirementsState<'_, W>>
+    ExactRequirementsReader<'_, ExactPolicies<Cat, Op, I>, W>
 {
-    /// Derives conservative unbound content clauses for one loaded rule against `target`.
-    fn derive_rule_requirements(
-        &self,
-        programs: &Programs,
-        rule: RuleOrdinal,
-        target: ScreenTarget<'_>,
-    ) -> RuleRequirements {
-        let ScreenTarget::Claimed(language) = target else {
-            return RuleRequirements::default();
-        };
-        let Ok(plan) = ProgramPlanView::from((programs, rule)).0 else {
-            return RuleRequirements::default();
-        };
-        let symbols = ProgramSymbolsView::from(programs).0;
-        let Ok(emit) = ProgramEmitView::from((programs, rule)).0 else {
-            return RuleRequirements::default();
-        };
-        let root_node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(0_u32));
-        let offers = language_offers(language);
-        let collected = self.collect_rule_clauses_with(
-            ClauseCollectionInput {
-                plan,
-                symbols,
-                offers: &offers,
-                word_columns: language.word_columns,
-            },
-            root_node,
-            &mut FxHashMap::default(),
-            &mut FxHashSet::default(),
-        );
-        if collected.shape.items.is_empty() && collected.words.items.is_empty() {
-            return RuleRequirements::default();
+    /// Filters the cached raw word clauses for one rule using this reader's bound classifier.
+    fn filter_word_clauses(&self, raw: &RawRuleRequirements) -> Arc<RuleRequirements> {
+        let words = &raw.candidate_words;
+        if words.is_empty() {
+            return Arc::clone(&raw.unfiltered);
         }
-        let mut kept_words = ClauseList::default();
-        if !collected.words.items.is_empty() {
-            let all_spellings: Vec<ClauseSpelling> = collected
-                .words
-                .items
-                .iter()
-                .flat_map(|clause| clause.0.iter().cloned())
-                .collect();
-            let candidates: Vec<NameText<'_>> = all_spellings
-                .iter()
-                .map(|word| NameText::from(word.0.as_ref()))
-                .collect();
-            let mut forms = vec![WordForm::NotIdentifier; candidates.len()];
-            self.state.classifier.classify(&candidates, &mut forms);
-            let allowed: FxHashSet<ClauseSpelling> = all_spellings
-                .into_iter()
-                .zip(forms)
-                .filter_map(|(word, form)| (form == WordForm::Identifier).then_some(word))
-                .collect();
-            for clause in collected.words.items {
-                if clause.0.iter().all(|word| allowed.contains(word)) {
-                    kept_words &= clause;
-                }
+        let word_count = words.len();
+        if word_count <= INLINE_WORD_CLASSIFY_CAP {
+            let mut names = [NameText::from(""); INLINE_WORD_CLASSIFY_CAP];
+            let mut forms = [WordForm::NotIdentifier; INLINE_WORD_CLASSIFY_CAP];
+            for (slot, word) in names.iter_mut().zip(words.iter()) {
+                *slot = NameText::from(word.0.as_ref());
+            }
+            if let (Some(name_slice), Some(form_slice)) =
+                (names.get(..word_count), forms.get_mut(..word_count))
+            {
+                self.classifier.classify(name_slice, form_slice);
+                return build_filtered_requirements(raw, form_slice);
             }
         }
-        RuleRequirements {
-            unsatisfiable: UnsatisfiableFlag::Satisfiable,
-            shape: collected.shape,
-            words: kept_words,
-            word_origin: collected.word_origin,
-        }
-    }
-}
-
-/// Finds or inserts the write-once rule slot for `rule` inside `cache`.
-fn rule_cache_slot(cache: &ScreenRequirements, rule: RuleOrdinal) -> Option<&RuleCacheEntry> {
-    let bucket_idx = usize::try_from(u32::from(rule)).unwrap_or(0_usize) % REQUIREMENT_BUCKETS;
-    let mut cursor = cache
-        .buckets
-        .get(bucket_idx)
-        .or_else(|| cache.buckets.first())?;
-    loop {
-        if let Some(entry) = cursor.get() {
-            if entry.rule == rule {
-                return Some(entry);
-            }
-            cursor = &entry.next;
-        } else {
-            drop(cursor.set(Box::new(RuleCacheEntry {
-                rule,
-                by_target: OnceLock::new(),
-                next: OnceLock::new(),
-            })));
-        }
+        let names: Vec<NameText<'_>> = words
+            .iter()
+            .map(|word| NameText::from(word.0.as_ref()))
+            .collect();
+        let mut forms = vec![WordForm::NotIdentifier; word_count];
+        self.classifier.classify(&names, &mut forms);
+        build_filtered_requirements(raw, &forms)
     }
 }
 
 impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments, W: SourceWordsServicePort>
-    RuleClauseDeriveServicePort
-    for ExactService<&'_ ExactPolicies<Cat, Op, I>, ExactRequirementsState<'_, W>>
+    RuleClauseDeriveServicePort for ExactRequirementsReader<'_, ExactPolicies<Cat, Op, I>, W>
 {
     fn cached_rule_requirements(
         &self,
@@ -1163,58 +1247,25 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments, W: SourceWordsServicePor
         rule: RuleOrdinal,
         target: ScreenTarget<'_>,
     ) -> CachedRequirementLookup {
-        let Some(slot) = rule_cache_slot(cache, rule) else {
-            return CachedRequirementLookup {
-                requirements: Arc::new(self.derive_rule_requirements(programs, rule, target)),
-                inserted: InsertionState::Inserted,
-            };
-        };
-        let target_key = match target {
-            ScreenTarget::Claimed(lang) => TargetCacheKey::Claimed(lang.language),
-            ScreenTarget::Unclaimed => TargetCacheKey::Unclaimed,
-        };
-        let mut cursor = &slot.by_target;
-        while let Some(entry) = cursor.get() {
-            if entry.key == target_key {
-                return CachedRequirementLookup {
-                    requirements: Arc::clone(&entry.requirements),
-                    inserted: InsertionState::Reused,
-                };
-            }
-            cursor = &entry.next;
-        }
-        let computed = Arc::new(self.derive_rule_requirements(programs, rule, target));
-        loop {
-            match cursor.set(Box::new(TargetCacheEntry {
-                key: target_key,
-                requirements: Arc::clone(&computed),
-                next: OnceLock::new(),
-            })) {
-                Ok(()) => {
-                    return CachedRequirementLookup {
-                        requirements: computed,
-                        inserted: InsertionState::Inserted,
-                    };
-                }
-                Err(_) => {
-                    if let Some(entry) = cursor.get() {
-                        if entry.key == target_key {
-                            return CachedRequirementLookup {
-                                requirements: Arc::clone(&entry.requirements),
-                                inserted: InsertionState::Reused,
-                            };
-                        }
-                        cursor = &entry.next;
-                    }
-                }
-            }
+        let slot_ref = rule_cache_slot(cache, rule);
+        let cell_ref = raw_target_cell(slot_ref.slot(), target);
+        let mut inserted = InsertionState::Reused;
+        let raw = cell_ref.cell().get_or_init(|| {
+            inserted = InsertionState::Inserted;
+            Arc::new(
+                self.owner
+                    .derive_raw_rule_requirements(programs, rule, target),
+            )
+        });
+        CachedRequirementLookup {
+            requirements: self.filter_word_clauses(raw),
+            inserted,
         }
     }
 }
 
 impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments, W: SourceWordsServicePort>
-    BindingRequirementsServicePort
-    for ExactService<&'_ ExactPolicies<Cat, Op, I>, ExactRequirementsState<'_, W>>
+    BindingRequirementsServicePort for ExactRequirementsReader<'_, ExactPolicies<Cat, Op, I>, W>
 {
     /// Derives and caches unbound prerequisite clauses for all admitted bindings.
     fn derive_binding_requirements(
@@ -1226,6 +1277,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments, W: SourceWordsServicePor
         target: ScreenTarget<'_>,
     ) -> DerivedRequirements {
         let start = self
+            .owner
             .policies
             .instruments
             .enter(ScreenPoint::PrepareBindClauses.into());
@@ -1244,7 +1296,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments, W: SourceWordsServicePor
                 requirements: lookup.requirements,
             });
         }
-        self.policies.instruments.leave(
+        self.owner.policies.instruments.leave(
             start,
             &[MeasurementCount {
                 name: ScreenCount::RowsIn.into(),
@@ -1296,12 +1348,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRowsServicePort
         node_domain: DomainId,
         input_rows: &[&ExactRowState],
     ) -> Proof<ExactRowState> {
-        if (ExactService {
-            policies: &self.policies,
-            state: (),
-        })
-        .identity_preservation(plan, node)
-            != IdentityPreservation::Preserving
+        if self.identity_preservation(plan, node) != IdentityPreservation::Preserving
             || input_rows.len() != 1_usize
             || PreparedNode::from((plan, node)).sources.len() != 1_usize
         {
@@ -1643,7 +1690,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactServicePort
     for ExactService<ExactPolicies<Cat, Op, I>>
 {
     type Requirements<'a, W>
-        = ExactService<&'a ExactPolicies<Cat, Op, I>, ExactRequirementsState<'a, W>>
+        = ExactRequirementsReader<'a, ExactPolicies<Cat, Op, I>, W>
     where
         Self: 'a,
         W: SourceWordsServicePort + 'a;

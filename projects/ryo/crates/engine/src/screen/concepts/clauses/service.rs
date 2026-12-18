@@ -48,41 +48,27 @@ impl ClauseList {
     }
 }
 
-/// Bound per-file contents-pass state borrowing the file and exclusive worker buffers.
-pub(super) struct ClausesSessionState<'a, F> {
+/// Default [`ClausesServicePort`] owner owning instrumentation.
+#[derive(Clone)]
+pub(super) struct ClausesService<I> {
+    /// Measuring adapter injected at composition time.
+    instruments: I,
+}
+
+/// Borrowed per-file contents-pass writer binding owner instrumentation, file, and scratch.
+pub(super) struct ClausesSessionWriter<'a, P, F> {
+    /// Borrowed owner service supplying instrumentation.
+    owner: &'a P,
     /// Bound file.
-    pub(super) file: &'a F,
+    file: &'a F,
     /// Worker buffers.
-    pub(super) buffers: &'a mut ScreenScratch,
+    buffers: &'a mut ScreenScratch,
 }
 
-/// Default [`ClausesServicePort`] service or bound per-file contents-pass session.
-pub(super) struct ClausesService<P, State = ()> {
-    /// Measuring adapter injected at composition time (borrowed `&I` on active sessions).
-    policies: P,
-    /// Idle `()` on root service, or active per-file borrows on a session.
-    state: State,
-}
-
-impl<P, State> Debug for ClausesService<P, State> {
+impl<I> Debug for ClausesService<I> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ClausesService))
             .finish_non_exhaustive()
-    }
-}
-
-impl<P: Clone> Clone for ClausesService<P> {
-    fn clone(&self) -> Self {
-        Self {
-            policies: self.policies.clone(),
-            state: (),
-        }
-    }
-}
-
-impl<P> AsRef<P> for ClausesService<P> {
-    fn as_ref(&self) -> &P {
-        &self.policies
     }
 }
 
@@ -93,10 +79,7 @@ where
     /// Builds the contents-pass service with its measuring kit.
     #[must_use = "Constructing ClausesService has no effect unless handed to ScreenService or ClausesServicePort::contents is called."]
     pub(super) const fn new(instruments: I) -> Self {
-        Self {
-            policies: instruments,
-            state: (),
-        }
+        Self { instruments }
     }
 }
 
@@ -106,29 +89,26 @@ where
 {
     type Recorder = I;
     fn instruments(&self) -> &I {
-        &self.policies
+        &self.instruments
     }
     type Session<'a, F>
-        = ClausesService<&'a I, ClausesSessionState<'a, F>>
+        = ClausesSessionWriter<'a, Self, F>
     where
         Self: 'a,
         F: ScreenFileServicePort + 'a;
 }
 
-impl<'a, S, P, F> From<(&'a S, &'a F, &'a mut ScreenScratch)>
-    for ClausesService<&'a P, ClausesSessionState<'a, F>>
-where
-    S: AsRef<P>,
-{
-    fn from((owner, file, buffers): (&'a S, &'a F, &'a mut ScreenScratch)) -> Self {
+impl<'a, P, F> From<(&'a P, &'a F, &'a mut ScreenScratch)> for ClausesSessionWriter<'a, P, F> {
+    fn from((owner, file, buffers): (&'a P, &'a F, &'a mut ScreenScratch)) -> Self {
         Self {
-            policies: owner.as_ref(),
-            state: ClausesSessionState { file, buffers },
+            owner,
+            file,
+            buffers,
         }
     }
 }
 impl<I, F: ScreenFileServicePort> ClausesSessionServicePort
-    for ClausesService<&'_ I, ClausesSessionState<'_, F>>
+    for ClausesSessionWriter<'_, ClausesService<I>, F>
 where
     I: Instruments,
 {
@@ -138,7 +118,10 @@ where
         bindings: &[BindingNumber],
         verdicts: &mut [Verdict],
     ) {
-        let start = self.policies.enter(ScreenPoint::ScreenContents.into());
+        let start = self
+            .owner
+            .instruments
+            .enter(ScreenPoint::ScreenContents.into());
         let surviving = self.run_contents_pass(screens, bindings, verdicts);
         for verdict in verdicts.iter().take(bindings.len()) {
             let outcome = match verdict {
@@ -148,7 +131,8 @@ where
                 | Verdict::ExactCandidate
                 | Verdict::DeferredEmpty => ScreenOutcome::Run,
             };
-            self.policies
+            self.owner
+                .instruments
                 .outcome(ScreenPoint::ScreenContents.into(), outcome.into());
         }
         let counts = [
@@ -161,7 +145,7 @@ where
                 value: CountAmount::from(u64::try_from(usize::from(surviving)).unwrap_or(u64::MAX)),
             },
         ];
-        self.policies.leave(start, &counts);
+        self.owner.instruments.leave(start, &counts);
     }
 }
 
@@ -232,16 +216,16 @@ impl FileClauseState {
 }
 
 impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
-    for ClausesService<&'_ I, ClausesSessionState<'_, F>>
+    for ClausesSessionWriter<'_, ClausesService<I>, F>
 {
     /// Populates present field words from `file.field_words()` and `tree.ids_of_field`, including sparse codes.
     fn project_present_fields(&mut self) {
-        let clause_state = &mut self.state.buffers.clauses;
+        let clause_state = &mut self.buffers.clauses;
         if clause_state.fields_loaded == FieldProjectionState::Loaded {
             return;
         }
-        let tree = self.state.file.tree();
-        for (idx, &word) in self.state.file.field_words().iter().enumerate() {
+        let tree = self.file.tree();
+        for (idx, &word) in self.file.field_words().iter().enumerate() {
             let Ok(code) = u16::try_from(idx) else {
                 break;
             };
@@ -256,15 +240,15 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
 
     /// Reports whether evaluating `clause` requires projecting field words for this file first.
     fn clause_needs_field_load(&mut self, clause: &BoundShapeClause) -> Presence {
-        if let Some(&cached) = self.state.buffers.clauses.shape_answers.get(clause.id.0)
+        if let Some(&cached) = self.buffers.clauses.shape_answers.get(clause.id.0)
             && cached != ClauseAnswer::Unknown
         {
             return Presence::Absent;
         }
         if clause.has_unknown == Presence::Absent
             && !clause.fields.is_empty()
-            && self.state.file.complete().fields == ProjectionCoverage::Complete
-            && self.state.buffers.clauses.fields_loaded == FieldProjectionState::Unloaded
+            && self.file.complete().fields == ProjectionCoverage::Complete
+            && self.buffers.clauses.fields_loaded == FieldProjectionState::Unloaded
         {
             Presence::Present
         } else {
@@ -274,7 +258,7 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
 
     /// Evaluates one deduplicated shape clause once per file after any needed field projection.
     fn eval_shape_clause_loaded(&mut self, clause: &BoundShapeClause) -> ClauseAnswer {
-        if let Some(&cached) = self.state.buffers.clauses.shape_answers.get(clause.id.0)
+        if let Some(&cached) = self.buffers.clauses.shape_answers.get(clause.id.0)
             && cached != ClauseAnswer::Unknown
         {
             return cached;
@@ -282,10 +266,10 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
         let answer = if clause.has_unknown == Presence::Present {
             ClauseAnswer::Satisfied
         } else {
-            let complete = self.state.file.complete();
+            let complete = self.file.complete();
             let kinds_missing = if clause.has_kinds == Presence::Present {
                 if complete.kinds == ProjectionCoverage::Complete {
-                    self.state.file.intersects(&clause.kinds) == Presence::Absent
+                    self.file.intersects(&clause.kinds) == Presence::Absent
                 } else {
                     false
                 }
@@ -297,12 +281,11 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
             } else if complete.fields != ProjectionCoverage::Complete {
                 false
             } else {
-                let field_words = self.state.file.field_words();
+                let field_words = self.file.field_words();
                 clause.fields.iter().all(|&code| {
                     let code_idx = usize::from(u16::from(code));
                     match field_words.get(code_idx) {
                         Some(&word) => !self
-                            .state
                             .buffers
                             .clauses
                             .present_fields
@@ -317,13 +300,7 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
                 ClauseAnswer::Satisfied
             }
         };
-        if let Some(slot) = self
-            .state
-            .buffers
-            .clauses
-            .shape_answers
-            .get_mut(clause.id.0)
-        {
+        if let Some(slot) = self.buffers.clauses.shape_answers.get_mut(clause.id.0) {
             *slot = answer;
         }
         answer
@@ -331,24 +308,21 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
 
     /// Evaluates one deduplicated word clause once per file stamp using the shared distinct-word scan.
     fn word_clause_missing(&mut self, clause: &BoundWordClause) -> ClauseAnswer {
-        if let Some(&cached) = self.state.buffers.clauses.word_answers.get(clause.id.0)
+        if let Some(&cached) = self.buffers.clauses.word_answers.get(clause.id.0)
             && cached != ClauseAnswer::Unknown
         {
             return cached;
         }
         let answer = if clause.has_unknown == Presence::Present
-            || self.state.file.complete().words != ProjectionCoverage::Complete
+            || self.file.complete().words != ProjectionCoverage::Complete
             || (clause.origin == WordClauseOrigin::FactColumn
-                && self.state.buffers.non_ascii_bare_word == NonAsciiBareWord::Present)
+                && self.buffers.non_ascii_bare_word == NonAsciiBareWord::Present)
         {
             ClauseAnswer::Satisfied
-        } else if let PositionWords::Projected(word_ids) = self.state.file.words() {
+        } else if let PositionWords::Projected(word_ids) = self.file.words() {
             let all_missing = clause.words.iter().all(|&word_id| {
-                BitHit::from((
-                    &mut self.state.buffers.eval.distinct_words,
-                    word_ids,
-                    word_id,
-                )) == BitHit::Absent
+                BitHit::from((&mut self.buffers.eval.distinct_words, word_ids, word_id))
+                    == BitHit::Absent
             });
             if all_missing {
                 ClauseAnswer::Missing
@@ -358,7 +332,7 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
         } else {
             ClauseAnswer::Satisfied
         };
-        if let Some(slot) = self.state.buffers.clauses.word_answers.get_mut(clause.id.0) {
+        if let Some(slot) = self.buffers.clauses.word_answers.get_mut(clause.id.0) {
             *slot = answer;
         }
         answer
@@ -366,15 +340,14 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
 
     /// Resets per-file clause scratch buffers ahead of a contents pass.
     fn reset_contents_scratch(&mut self, clause_table: &ClauseTable) {
-        self.state.buffers.clauses.reset_file(
+        self.buffers.clauses.reset_file(
             Count::from(clause_table.shape_clauses.len()),
             Count::from(clause_table.word_clauses.len()),
         );
         {
-            for word in self.state.buffers.eval.distinct_words.unique.drain(..) {
+            for word in self.buffers.eval.distinct_words.unique.drain(..) {
                 let raw = usize::try_from(u32::from(word)).unwrap_or(0_usize);
                 if let Some(slot) = self
-                    .state
                     .buffers
                     .eval
                     .distinct_words
@@ -384,10 +357,10 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
                     slot.0 = 0_u64;
                 }
             }
-            self.state.buffers.eval.distinct_words.cursor = Count::from(0_usize);
+            self.buffers.eval.distinct_words.cursor = Count::from(0_usize);
         }
-        self.state.buffers.absent.clear();
-        self.state.buffers.exact.clear();
+        self.buffers.absent.clear();
+        self.buffers.exact.clear();
     }
 
     /// Applies the contents exclusion decision for one binding and returns whether it survives.
@@ -408,7 +381,7 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
                 *verdict = Verdict::Skip;
                 Presence::Absent
             } else {
-                let _inserted = self.state.buffers.clauses.deferred_excluded.insert(binding);
+                let _inserted = self.buffers.clauses.deferred_excluded.insert(binding);
                 *verdict = Verdict::Run;
                 Presence::Present
             }
@@ -421,9 +394,12 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
     /// Evaluates one shape clause, entering `screen.contents.populate` if field projection runs.
     fn shape_clause_missing(&mut self, clause: &BoundShapeClause) -> ClauseAnswer {
         if self.clause_needs_field_load(clause) == Presence::Present {
-            let pop_start = self.policies.enter(ScreenPoint::ContentsPopulate.into());
+            let pop_start = self
+                .owner
+                .instruments
+                .enter(ScreenPoint::ContentsPopulate.into());
             self.project_present_fields();
-            self.policies.leave(pop_start, &[]);
+            self.owner.instruments.leave(pop_start, &[]);
         }
         self.eval_shape_clause_loaded(clause)
     }
@@ -437,7 +413,7 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
     ) -> Count {
         let clause_table = &screens.clauses;
         self.reset_contents_scratch(clause_table);
-        let file = self.state.file;
+        let file = self.file;
         let partials = file.read_in_part();
         let mut survivors = 0_usize;
 
@@ -474,7 +450,7 @@ impl<I: Instruments, F: ScreenFileServicePort> ClauseEvaluationServicePort
                 binding,
                 plan,
                 excluded,
-                self.state.file.parse(),
+                self.file.parse(),
                 &partials,
                 verdict,
             ) == Presence::Present

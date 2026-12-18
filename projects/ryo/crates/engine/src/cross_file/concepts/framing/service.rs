@@ -243,6 +243,73 @@ where
         );
         inv_result
     }
+    /// Completes closed-plan validation, frontier seeding, and fact binding inside `EvaluateSetup`.
+    fn assemble_framed_eval<'r, S, W, H, O, L>(
+        &self,
+        scratch: &mut ShardScratch<'_, S, L, I, W>,
+        input: &FrameEntryInput<'r, S, H, O>,
+        accepted: &[RequestFile<'r>],
+        prepared: PreparedFramedInputs<S>,
+    ) -> Result<FramedEval<'r, S>, FileRefusal>
+    where
+        S: Tables,
+        W: RunServicePort<S>,
+        H: HostTables,
+    {
+        let RulePlan { plan, emit } = RulePlan::try_from((input.req.programs, input.entry.rule))?;
+        let mut carried_nodes = FxHashSet::default();
+        if let RuleCut::Split(split_cut) = input.cut {
+            for (cross_idx, crossing) in split_cut.crossing.iter().enumerate() {
+                let node =
+                    PlanNodeId::from(u32::try_from(usize::from(crossing.step)).unwrap_or(u32::MAX));
+                let _ins = carried_nodes.insert(node);
+                if let Some(table) = prepared.frontiers.get(&InputNumber::from(cross_idx)) {
+                    scratch.buffers.seed(node, table.clone());
+                }
+            }
+        }
+        let carried_vec: Vec<PlanNodeId> = carried_nodes.iter().copied().collect();
+        scratch.buffers.protect(&carried_vec);
+        self.policy.readiness.validate_closed_plan(
+            plan,
+            emit.node,
+            &carried_nodes,
+            input.incomplete,
+        )?;
+        let carried_for_memo = collect_carried_for_memo(&prepared.frontiers);
+        let hosted_for_memo = collect_hosted_for_memo(input.binding, &prepared.hosted);
+        let accepted_slices = partition_accepted_files(accepted, &prepared.admitted_files);
+        let population_slot = match input.entry.project_slot {
+            ProjectPopulationSlot::Active(slot) => Some(slot),
+            ProjectPopulationSlot::None | ProjectPopulationSlot::Refused(_) => None,
+        };
+        let fact_input = FactBindInput {
+            programs: input.req.programs,
+            rule: input.entry.rule,
+            admitted_files: &prepared.admitted_files,
+            missing_ids: &accepted_slices.missing_ids,
+            inventory_state: InventoryPresence::from(input.req.inputs.inventory),
+            population_slot,
+            population: input.population,
+        };
+        let bound_facts =
+            FramingService::from((self, (&mut scratch.buffers, &mut scratch.table_cache)))
+                .bind_request_facts(&fact_input, &mut scratch.paths, &mut scratch.words)?;
+        Ok(FramedEval {
+            plan,
+            emit,
+            carried_nodes,
+            admitted_files: prepared.admitted_files,
+            hosted: prepared.hosted,
+            frontiers: prepared.frontiers,
+            facts: bound_facts.facts,
+            project_for_memo: bound_facts.project_for_memo,
+            carried_for_memo,
+            hosted_for_memo,
+            file_sources: accepted_slices.file_sources,
+        })
+    }
+
     /// Constructs a framing service owning `catalog`, `operators`, and `instruments`.
     pub(super) fn new(
         catalog: C,
@@ -736,59 +803,27 @@ where
         };
 
         let setup_start = service.binding.enter(CrossFilePoint::EvaluateSetup.into());
-        let RulePlan { plan, emit } = RulePlan::try_from((input.req.programs, input.entry.rule))?;
-        let mut carried_nodes = FxHashSet::default();
-        if let RuleCut::Split(split_cut) = input.cut {
-            for (cross_idx, crossing) in split_cut.crossing.iter().enumerate() {
-                let node =
-                    PlanNodeId::from(u32::try_from(usize::from(crossing.step)).unwrap_or(u32::MAX));
-                let _ins = carried_nodes.insert(node);
-                if let Some(table) = frontiers.get(&InputNumber::from(cross_idx)) {
-                    scratch.buffers.seed(node, table.clone());
-                }
-            }
-        }
-        let carried_vec: Vec<PlanNodeId> = carried_nodes.iter().copied().collect();
-        scratch.buffers.protect(&carried_vec);
-        service.policy.readiness.validate_closed_plan(
-            plan,
-            emit.node,
-            &carried_nodes,
-            input.incomplete,
-        )?;
-        let carried_for_memo = collect_carried_for_memo(&frontiers);
-        let hosted_for_memo = collect_hosted_for_memo(input.binding, &hosted);
-        let accepted_slices = partition_accepted_files(accepted, &admitted_files);
-        let population_slot = match input.entry.project_slot {
-            ProjectPopulationSlot::Active(slot) => Some(slot),
-            ProjectPopulationSlot::None | ProjectPopulationSlot::Refused(_) => None,
-        };
-        let fact_input = FactBindInput {
-            programs: input.req.programs,
-            rule: input.entry.rule,
-            admitted_files: &admitted_files,
-            missing_ids: &accepted_slices.missing_ids,
-            inventory_state: InventoryPresence::from(input.req.inputs.inventory),
-            population_slot,
-            population: input.population,
-        };
-        let bound_facts =
-            FramingService::from((service, (&mut scratch.buffers, &mut scratch.table_cache)))
-                .bind_request_facts(&fact_input, &mut scratch.paths, &mut scratch.words)?;
+        let outcome = service.assemble_framed_eval(
+            scratch,
+            input,
+            accepted,
+            PreparedFramedInputs {
+                admitted_files,
+                hosted,
+                frontiers,
+            },
+        );
         service.binding.leave(setup_start, &[]);
-
-        Ok(FramedEval {
-            plan,
-            emit,
-            carried_nodes,
-            admitted_files,
-            hosted,
-            frontiers,
-            facts: bound_facts.facts,
-            project_for_memo: bound_facts.project_for_memo,
-            carried_for_memo,
-            hosted_for_memo,
-            file_sources: accepted_slices.file_sources,
-        })
+        outcome
     }
+}
+
+/// Intermediate inputs built before the `EvaluateSetup` closed-plan stage.
+struct PreparedFramedInputs<S: Tables> {
+    /// Sorted inventory ordinals admitted for the request.
+    admitted_files: Vec<FileId>,
+    /// Bound hosted supplier tables by logical input slot.
+    hosted: FxHashMap<HostedNumber, S::Table>,
+    /// Joined frontier tables keyed by split crossing slot.
+    frontiers: FxHashMap<InputNumber, S::Table>,
 }

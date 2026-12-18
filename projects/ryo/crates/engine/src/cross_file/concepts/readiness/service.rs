@@ -145,15 +145,38 @@ where
         self.locators.locate(file, bytes, offset)
     }
 }
+/// Borrowed candidate-location writer binding a [`ReadinessService`] owner, store, source reader,
+/// and per-file locator cache.
+pub(super) struct CandidateWriter<'a, P, S, Src, L, K> {
+    /// Owning readiness service supplying instrumentation.
+    owner: &'a P,
+    /// Worker store holding the candidate table.
+    store: &'a S,
+    /// Resident or on-disk source byte reader.
+    observe: &'a Src,
+    /// Per-file locator and disk byte cache.
+    cache: &'a mut LocateCache<L, K>,
+}
+
+/// Borrowed readiness check reader binding a [`ReadinessService`] owner and live handover retention.
+pub(super) struct ReadinessCheckReader<'a, P, R> {
+    /// Owning readiness service supplying catalog policies.
+    owner: &'a P,
+    /// Retained cut frontiers and carried blocks.
+    retention: &'a R,
+}
+
 impl<'a, O, S, Src, L, K> From<(&'a O, (&'a S, &'a Src), &'a mut LocateCache<L, K>)>
-    for ReadinessService<&'a O, (&'a S, &'a Src, &'a mut LocateCache<L, K>)>
+    for CandidateWriter<'a, O, S, Src, L, K>
 {
     fn from(
         (owner, (store, observe), cache): (&'a O, (&'a S, &'a Src), &'a mut LocateCache<L, K>),
     ) -> Self {
         Self {
-            policies: owner,
-            state: (store, observe, cache),
+            owner,
+            store,
+            observe,
+            cache,
         }
     }
 }
@@ -197,10 +220,7 @@ fn validate_span_cell(cell: CellWord, absent_span: CellWord) -> Result<(), FileR
 
 impl<C, A, I, Cat, Op, S: Tables, Src: SourceReadServicePort, L: Locate + Clone, K: Instruments>
     CandidateServicePort<S>
-    for ReadinessService<
-        &ReadinessService<ReadinessPolicies<C, A, I>>,
-        (&S, &Src, &mut LocateCache<L, K>),
-    >
+    for CandidateWriter<'_, ReadinessService<ReadinessPolicies<C, A, I>>, S, Src, L, K>
 where
     C: Deref<Target = Cat> + Send + Sync,
     A: Deref<Target = Op> + Send + Sync,
@@ -216,8 +236,10 @@ where
         file_sources: &FxHashMap<FileId, FileSource<'_>>,
     ) -> Result<Vec<AnswerPlace>, FileRefusal> {
         let Self {
-            policies: owner,
-            state: (store, observe, cache),
+            owner,
+            store,
+            observe,
+            cache,
         } = self;
         let kit = &owner.policies.instruments;
         let loc_start = kit.enter(CrossFilePoint::Locate.into());
@@ -365,11 +387,9 @@ struct FrontierReadiness {
 /// Sub-service owning the injected relation and operator catalogs for evaluating request readiness,
 /// closed plan scope verification, and withheld verdicts.
 #[derive(Debug)]
-pub(super) struct ReadinessService<P, State = ()> {
-    /// Selected catalogs and recorder, or borrowed parent service on a session.
+pub(super) struct ReadinessService<P> {
+    /// Selected catalogs and recorder.
     policies: P,
-    /// Idle `()` on root service, or active candidate/retention borrows.
-    state: State,
 }
 
 impl<C, A, I, Cat, Op> ReadinessService<ReadinessPolicies<C, A, I>>
@@ -388,7 +408,6 @@ where
                 operators,
                 instruments,
             },
-            state: (),
         }
     }
 
@@ -534,12 +553,9 @@ where
     }
 }
 
-impl<'a, O, R> From<(&'a O, &'a R)> for ReadinessService<&'a O, &'a R> {
+impl<'a, O, R> From<(&'a O, &'a R)> for ReadinessCheckReader<'a, O, R> {
     fn from((owner, retention): (&'a O, &'a R)) -> Self {
-        Self {
-            policies: owner,
-            state: retention,
-        }
+        Self { owner, retention }
     }
 }
 
@@ -558,11 +574,11 @@ where
         L: Locate + Clone + 'a,
         K: Instruments + 'a,
     >
-        = ReadinessService<&'a Self, (&'a S, &'a O, &'a mut LocateCache<L, K>)>
+        = CandidateWriter<'a, Self, S, O, L, K>
     where
         Self: 'a;
     type Check<'a, S: Tables + 'a, R: HandoverRetentionServicePort<S> + 'a>
-        = ReadinessService<&'a Self, &'a R>
+        = ReadinessCheckReader<'a, Self, R>
     where
         Self: 'a;
     fn resolve_admitted_paths(
@@ -648,7 +664,7 @@ where
 }
 
 impl<C, A, I, Cat, Op, S: Tables, R: HandoverRetentionServicePort<S>> ReadinessCheckServicePort<S>
-    for ReadinessService<&ReadinessService<ReadinessPolicies<C, A, I>>, &R>
+    for ReadinessCheckReader<'_, ReadinessService<ReadinessPolicies<C, A, I>>, R>
 where
     C: Deref<Target = Cat> + Send + Sync,
     A: Deref<Target = Op> + Send + Sync,
@@ -663,7 +679,7 @@ where
         let mut partial = Vec::new();
         let mut incomplete_names: Vec<IncompleteNamed> = Vec::new();
         if let Some(pop) = req.population {
-            self.policies.collect_project_partials(
+            self.owner.collect_project_partials(
                 req.coverage,
                 &pop.partials,
                 &req.joined.path_ids,
@@ -672,7 +688,7 @@ where
             );
         }
 
-        let fs_name: &str = self.policies.filesystem_file_name().into();
+        let fs_name: &str = self.owner.filesystem_file_name().into();
         let fs_relation = RelationName::from(fs_name.to_owned());
         if req.files.is_empty()
             && !req.inventory.is_empty()
@@ -694,10 +710,10 @@ where
                     binding: req.binding,
                     request: req.request,
                 };
-                let RetainedSlot::Live(frontier) = self.state.frontier(key) else {
+                let RetainedSlot::Live(frontier) = self.retention.frontier(key) else {
                     continue;
                 };
-                self.policies.record_frontier_readiness(
+                self.owner.record_frontier_readiness(
                     frontier.as_ref(),
                     &FrontierTarget {
                         file_id,

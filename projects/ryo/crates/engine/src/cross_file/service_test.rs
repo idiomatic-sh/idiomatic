@@ -365,6 +365,22 @@ fn make_service<L>(
 where
     L: LanguagePort<Instruments = Off>,
 {
+    make_service_with_reader(language, spread, budget, builds, || {
+        last_reader::factory::new(Off)
+    })
+}
+
+fn make_service_with_reader<L, R>(
+    language: L,
+    spread: impl SpreadServicePort<TestStore>,
+    budget: impl RuleBudgetServicePort,
+    builds: Arc<AtomicUsize>,
+    make_reader: impl Fn() -> R,
+) -> impl CrossFileServicePort<Store = TestStore, Stores = TestStores, Instruments = Off>
+where
+    L: LanguagePort<Instruments = Off>,
+    R: last_reader::interface::LastReaderServicePort,
+{
     let language = Arc::new(language);
     let stores = Arc::new(Store::default());
     let catalog = Arc::new(crate::scan::service_test::catalog(Off));
@@ -416,7 +432,7 @@ where
             Arc::clone(&catalog),
             joined::factory::new(Arc::clone(&catalog), dictionaries.clone(), Off),
             readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators), Off),
-            last_reader::factory::new(Off),
+            make_reader(),
             crate::scan::concepts::file_relations::factory::new(
                 dictionaries.clone(),
                 crate::scan::service_test::fake_store::table(Off),
@@ -430,7 +446,6 @@ where
             stores: Arc::clone(&stores),
             answers: crate::answers::factory::new(Off),
             framing: framing(),
-            last_reader: last_reader::factory::new(Off),
             readiness: readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators), Off),
             repeats: repeats::factory::new(Arc::clone(&catalog), Off),
         },
@@ -453,7 +468,7 @@ where
             project_collect,
             framing: framing(),
             evaluate,
-            last_reader: last_reader::factory::new(Off),
+            last_reader: make_reader(),
         },
         dictionaries,
         spread,
@@ -1006,4 +1021,162 @@ fn refusal_for_an_unknown_entry_does_not_poison_another_observers_request() {
         answers.dependencies[0].observed[0].state,
         ObservedEntryState::File
     );
+}
+
+struct ExternalLastReader<R> {
+    inner: R,
+    count_calls: Arc<AtomicUsize>,
+    release_item_calls: Arc<AtomicUsize>,
+    release_all_calls: Arc<AtomicUsize>,
+}
+
+struct ExternalRetention<HRet, S> {
+    inner: HRet,
+    release_item_calls: Arc<AtomicUsize>,
+    release_all_calls: Arc<AtomicUsize>,
+    marker: core::marker::PhantomData<fn() -> S>,
+}
+
+impl<'a, R, S>
+    From<(
+        &'a ExternalLastReader<R>,
+        last_reader::types::ReaderTracker,
+        rustc_hash::FxHashMap<joined::types::BlockKey, Arc<S::Packed>>,
+        rustc_hash::FxHashMap<joined::types::FrontierSlotKey, Arc<super::types::OwnedCutFrontier>>,
+    )> for ExternalRetention<R::Retention<'a, S>, S>
+where
+    R: last_reader::interface::LastReaderServicePort,
+    S: Tables,
+{
+    fn from(
+        (owner, tracker, blocks, frontiers): (
+            &'a ExternalLastReader<R>,
+            last_reader::types::ReaderTracker,
+            rustc_hash::FxHashMap<joined::types::BlockKey, Arc<S::Packed>>,
+            rustc_hash::FxHashMap<
+                joined::types::FrontierSlotKey,
+                Arc<super::types::OwnedCutFrontier>,
+            >,
+        ),
+    ) -> Self {
+        Self {
+            inner: R::Retention::<'a, S>::from((&owner.inner, tracker, blocks, frontiers)),
+            release_item_calls: Arc::clone(&owner.release_item_calls),
+            release_all_calls: Arc::clone(&owner.release_all_calls),
+            marker: core::marker::PhantomData,
+        }
+    }
+}
+
+impl<S: Tables, HRet: last_reader::interface::HandoverRetentionServicePort<S>>
+    last_reader::interface::HandoverRetentionServicePort<S> for ExternalRetention<HRet, S>
+{
+    fn frontier(
+        &self,
+        key: joined::types::FrontierSlotKey,
+    ) -> last_reader::types::RetainedSlot<super::types::OwnedCutFrontier> {
+        self.inner.frontier(key)
+    }
+    fn block(&self, key: joined::types::BlockKey) -> last_reader::types::RetainedSlot<S::Packed> {
+        self.inner.block(key)
+    }
+    fn release_after_reader(&self, work_index: Count) {
+        let _prev = self
+            .release_item_calls
+            .fetch_add(1_usize, Ordering::Relaxed);
+        self.inner.release_after_reader(work_index);
+    }
+    fn release_all(&self) {
+        let _prev = self.release_all_calls.fetch_add(1_usize, Ordering::Relaxed);
+        self.inner.release_all();
+    }
+}
+
+impl<R: last_reader::interface::LastReaderServicePort> last_reader::interface::LastReaderServicePort
+    for ExternalLastReader<R>
+{
+    type Retention<'a, S>
+        = ExternalRetention<R::Retention<'a, S>, S>
+    where
+        Self: 'a,
+        S: Tables + 'a;
+
+    fn count_readers<S>(
+        &self,
+        items: &[last_reader::types::ReaderItem<'_>],
+        joined: &joined::types::JoinedHandovers<S>,
+    ) -> last_reader::types::ReaderTracker
+    where
+        S: Tables,
+    {
+        let _prev = self.count_calls.fetch_add(1_usize, Ordering::Relaxed);
+        self.inner.count_readers(items, joined)
+    }
+}
+
+fn make_service_with_external_reader<R>(
+    make_reader: impl Fn() -> R,
+) -> impl CrossFileServicePort<Store = TestStore, Stores = TestStores, Instruments = Off>
+where
+    R: last_reader::interface::LastReaderServicePort,
+{
+    make_service_with_reader(
+        TestLang,
+        crate::spread::factory::new::<TestStore>(Off),
+        crate::rule_budget::factory::new(Off),
+        Arc::new(AtomicUsize::new(0_usize)),
+        make_reader,
+    )
+}
+
+#[test]
+fn external_last_reader_substitution_drives_cross_file_retention() {
+    let count_calls = Arc::new(AtomicUsize::new(0_usize));
+    let release_item_calls = Arc::new(AtomicUsize::new(0_usize));
+    let release_all_calls = Arc::new(AtomicUsize::new(0_usize));
+    let svc = make_service_with_external_reader(|| ExternalLastReader {
+        inner: last_reader::factory::new(Off),
+        count_calls: Arc::clone(&count_calls),
+        release_item_calls: Arc::clone(&release_item_calls),
+        release_all_calls: Arc::clone(&release_all_calls),
+    });
+
+    let programs = make_programs(1);
+    let root = RootPath::from("/repo".to_owned());
+    let inventory = [FilePath::from("a.txt".to_owned())];
+    let scope = ProjectSearchScope::Undeclared;
+    let regular = TestObs(scope.clone(), ObservedEntryState::File);
+    let given = GivenProjectInventory::default();
+    let keys = [make_rule(0, 0)];
+    let bindings = [make_binding(0)];
+    let files = [RequestFile::Read {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("a.txt"),
+        bytes: FileBytes::from(&b"hi"[..]),
+    }];
+    let reqs = [CrossFileRequest::<TestHost, TestObs> {
+        programs: &programs,
+        request: RequestPlace::from(0_u32),
+        inputs: test_inputs(&root, &inventory, &scope, &given, ProjectRoot::Usable),
+        observe: &regular,
+        rules: &keys,
+        inventory_files: &files,
+        files: &[],
+        hosted: &[],
+    }];
+    let _answers = run(
+        &svc,
+        CrossFileRun {
+            requests: &reqs,
+            bindings: &bindings,
+            registered_work: Count::from(1_usize),
+        },
+        Handovers(Vec::new()),
+        &mut ClosedPopulations::default(),
+    )
+    .expect("cross_file succeeds with substituted LastReaderServicePort");
+
+    assert_eq!(count_calls.load(Ordering::Relaxed), 1_usize);
+    assert_eq!(release_item_calls.load(Ordering::Relaxed), 1_usize);
+    assert_eq!(release_all_calls.load(Ordering::Relaxed), 1_usize);
 }

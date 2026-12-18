@@ -87,13 +87,11 @@ where
 
 /// Sub-service owning the injected catalog to identify reusable intermediate plan nodes.
 #[derive(Debug)]
-pub(super) struct RepeatsService<Cat, I, W = ()> {
+pub(super) struct RepeatsService<Cat, I> {
     /// Shared relation catalog metadata.
     catalog: Cat,
     /// Production measurement adapter.
     instruments: I,
-    /// Active frame when consulting memoized materializations.
-    worker: W,
 }
 
 impl<Cat, I> RepeatsService<Cat, I>
@@ -106,9 +104,16 @@ where
         Self {
             catalog,
             instruments,
-            worker: (),
         }
     }
+}
+
+/// Borrowed repeat-memo reader pairing a [`RepeatsService`] owner with a worker frame.
+pub(super) struct RepeatsReader<'a, P, W> {
+    /// Owning repeats policy.
+    owner: &'a P,
+    /// Active worker frame for the current group.
+    worker: &'a W,
 }
 
 /// Computes the cell charge for one stored table: `rows.saturating_mul(width.max(1))`,
@@ -140,7 +145,7 @@ where
     I: Instruments,
 {
     type Session<'a, S, W>
-        = RepeatsService<(), &'a Self, &'a W>
+        = RepeatsReader<'a, Self, W>
     where
         Self: 'a,
         S: Tables,
@@ -217,16 +222,12 @@ where
     }
 }
 
-impl<P, W> From<(P, W)> for RepeatsService<(), P, W> {
-    fn from((instruments, worker): (P, W)) -> Self {
-        Self {
-            catalog: (),
-            instruments,
-            worker,
-        }
+impl<'a, P, W> From<(&'a P, &'a W)> for RepeatsReader<'a, P, W> {
+    fn from((owner, worker): (&'a P, &'a W)) -> Self {
+        Self { owner, worker }
     }
 }
-impl<Cat, I, S, W> RepeatMemoServicePort<S> for RepeatsService<(), &RepeatsService<Cat, I>, &W>
+impl<Cat, I, S, W> RepeatMemoServicePort<S> for RepeatsReader<'_, RepeatsService<Cat, I>, W>
 where
     Cat: Deref<Target: Catalog> + Send + Sync,
     I: Instruments,
@@ -240,7 +241,7 @@ where
         candidate: &MemoCandidate<'_, S>,
     ) -> MemoAdmission {
         let start = self
-            .instruments
+            .owner
             .instruments
             .enter(concat!(module_path!(), stringify!(::admit_evaluation)).into());
         let admission = (|| {
@@ -251,19 +252,19 @@ where
             for entry in candidate.inputs {
                 let reader = self.worker.as_ref().read(&entry.table);
                 total = total.saturating_add(usize::from(
-                    self.instruments.cell_charge(reader.rows(), reader.width()),
+                    self.owner.cell_charge(reader.rows(), reader.width()),
                 ));
             }
             for entry in candidate.project {
                 let reader = self.worker.as_ref().read(&entry.table);
                 total = total.saturating_add(usize::from(
-                    self.instruments.cell_charge(reader.rows(), reader.width()),
+                    self.owner.cell_charge(reader.rows(), reader.width()),
                 ));
             }
             for entry in candidate.hosted {
                 let reader = self.worker.as_ref().read(&entry.table);
                 total = total.saturating_add(usize::from(
-                    self.instruments.cell_charge(reader.rows(), reader.width()),
+                    self.owner.cell_charge(reader.rows(), reader.width()),
                 ));
             }
             let charge = total.max(1_usize);
@@ -283,7 +284,7 @@ where
                 });
             MemoAdmission::Admitted
         })();
-        self.instruments.instruments.leave(
+        self.owner.instruments.leave(
             start,
             &[MeasurementCount {
                 name: CrossFileCount::RowsOut.into(),
@@ -393,7 +394,7 @@ where
             };
             let charge = {
                 let reader = self.worker.as_ref().read(&table);
-                usize::from(self.instruments.cell_charge(reader.rows(), reader.width()))
+                usize::from(self.owner.cell_charge(reader.rows(), reader.width()))
             };
             if charge > REUSE_NODE_CELL_LIMIT {
                 continue;

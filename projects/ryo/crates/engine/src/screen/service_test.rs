@@ -1634,6 +1634,98 @@ fn the_screen_never_changes_a_finding() {
 }
 
 #[test]
+fn shared_requirements_isolate_disagreeing_classifiers_for_verdict_skip() {
+    struct AcceptTargetFn;
+    impl IdentifierTest for AcceptTargetFn {
+        fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+            for (word, slot) in texts.iter().zip(out.iter_mut()) {
+                let text: &str = (*word).into();
+                *slot = if text == "target_fn" {
+                    WordForm::Identifier
+                } else {
+                    WordForm::NotIdentifier
+                };
+            }
+        }
+    }
+
+    struct DenyTargetFn;
+    impl IdentifierTest for DenyTargetFn {
+        fn classify(&self, _texts: &[NameText<'_>], out: &mut [WordForm]) {
+            out.fill(WordForm::NotIdentifier);
+        }
+    }
+
+    let (programs, bound, mut dict_accept, _) = parity_programs();
+    let mut dict_deny = wiring::dictionaries(Off).layer(ProgramSymbolsView::from(&programs).0);
+    let _kinds_deny = intern_kind_words(&mut dict_deny, &KINDS);
+    let kind_names: Vec<NameText<'static>> =
+        KINDS.iter().map(|&kind| NameText::from(kind)).collect();
+    let offers = [RelationOffer {
+        relation: Relation::SyntaxTree,
+        offered: Offered {
+            numbered: Numbering::Numbered,
+            expands: Expansions::Excluded,
+            available: Availability::Available,
+            absent: Presence::Absent,
+        },
+    }];
+    let lang = ScreenLanguage {
+        language: LanguageNumber::from(0_u32),
+        kinds: &kind_names,
+        fields: &[],
+        word_columns: &[],
+        relations: &offers,
+    };
+    let service = new_screen_service();
+    let shared_reqs = ScreenRequirements::for_programs(&programs);
+    let admitted = [RuleOrdinal::from(3_u32)];
+    let binding = BindingNumber(Count::from(3_usize));
+    let file_without_target_word = parity_file(&programs, b"other_fn", &[(2_u16, 0, 8)]);
+
+    // First preparation trusts `target_fn` as an identifier -> skips function file missing `"target_fn"`.
+    let screens_accept = with_preparation(&service, &AcceptTargetFn).prepare_screens(
+        &programs,
+        &shared_reqs,
+        &bound,
+        &admitted,
+        ScreenTarget::Claimed(&lang),
+        &mut dict_accept,
+    );
+    let mut verdicts_accept = [Verdict::Run];
+    let mut scratch_accept = ScreenScratch::default();
+    with_screen(&service, &file_without_target_word, &mut scratch_accept).contents(
+        &screens_accept,
+        &[binding],
+        &mut verdicts_accept,
+    );
+    assert_eq!(verdicts_accept, [Verdict::Skip]);
+
+    // Second preparation shares `shared_reqs` and `LanguageNumber(0)` with a denying classifier:
+    // it must NOT cross-contaminate and falsely commit `Verdict::Skip`.
+    let screens_deny = with_preparation(&service, &DenyTargetFn).prepare_screens(
+        &programs,
+        &shared_reqs,
+        &bound,
+        &admitted,
+        ScreenTarget::Claimed(&lang),
+        &mut dict_deny,
+    );
+    let mut verdicts_deny = [Verdict::Run];
+    let mut scratch_deny = ScreenScratch::default();
+    with_screen(&service, &file_without_target_word, &mut scratch_deny).contents(
+        &screens_deny,
+        &[binding],
+        &mut verdicts_deny,
+    );
+    assert_eq!(
+        verdicts_deny,
+        [Verdict::Run],
+        "denying classifier must not inherit cached word-clause skip from an accepting preparation"
+    );
+}
+
+#[test]
 fn answered_rows_equal_evaluated_rows() {
     let (service, programs, bound, screens, kind_words) = build_parity_suite();
     let files = [

@@ -136,9 +136,3 @@ pub(super) struct ExactPolicies<Cat, Op, I> {
     /// Recorder used during clause derivation.
     pub(super) instruments: I,
 }
-
-/// Bound requirement-derivation state borrowing the language word classifier.
-pub(super) struct ExactRequirementsState<'a, W> {
-    /// Target language identifier classifier.
-    pub(super) classifier: &'a W,
-}

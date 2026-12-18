@@ -52,22 +52,17 @@ pub(crate) enum EmptinessProof {
     NotProved,
 }
 
-/// Worker instrumentation recorder.
+/// Worker absence-classification and restriction service.
 #[derive(Clone, Debug)]
-pub(super) struct CompletenessService<P, State = ()> {
-    /// Worker recorder or borrowed owner policy for the classification/restriction session.
-    instruments: P,
-    /// Idle `()` on root service, or active restriction state.
-    state: State,
+pub(super) struct CompletenessService<I> {
+    /// Worker instrumentation recorder.
+    instruments: I,
 }
 
 impl<I: Instruments> CompletenessService<I> {
     /// Bind the worker recorder.
     pub(super) const fn new(instruments: I) -> Self {
-        Self {
-            instruments,
-            state: (),
-        }
+        Self { instruments }
     }
 }
 
@@ -118,7 +113,7 @@ impl<I: Instruments> Classifier for CompletenessService<I> {
 
 impl<I: Instruments> CompletenessServicePort for CompletenessService<I> {
     type Restriction<'a, S, R, Op, Input, Context>
-        = CompletenessService<&'a Self, RestrictionState<'a, S, R, Op, Input, Context>>
+        = RestrictionWriter<'a, Self, S, R, Op, Input, Context>
     where
         Self: 'a,
         S: Tables,
@@ -157,8 +152,10 @@ impl<I: Instruments> CompletenessServicePort for CompletenessService<I> {
     }
 }
 
-/// Exclusive worker frame used during a single restricted evaluation.
-pub(super) struct RestrictionState<'a, S, R, Op, Input, Context> {
+/// Exclusive worker writer frame used during a single restricted evaluation.
+pub(super) struct RestrictionWriter<'a, P, S, R, Op, Input, Context> {
+    /// Borrowed operator absence classifier.
+    classifier: &'a P,
     /// Operator runner supplying table reads, writes, and restricted node seeds.
     runner: &'a mut R,
     /// Catalog resolving each operator call to its logical name.
@@ -173,7 +170,7 @@ pub(super) struct RestrictionState<'a, S, R, Op, Input, Context> {
 
 impl<'a, S, R, P, Op, Input, Context>
     From<(&'a P, &'a mut R, &'a Op, &'a mut Input, &'a mut Context)>
-    for CompletenessService<&'a P, RestrictionState<'a, S, R, Op, Input, Context>>
+    for RestrictionWriter<'a, P, S, R, Op, Input, Context>
 {
     fn from(
         (classifier, runner, operators, inputs, resources): (
@@ -185,14 +182,12 @@ impl<'a, S, R, P, Op, Input, Context>
         ),
     ) -> Self {
         Self {
-            instruments: classifier,
-            state: RestrictionState {
-                runner,
-                operators,
-                inputs,
-                resources,
-                store: PhantomData,
-            },
+            classifier,
+            runner,
+            operators,
+            inputs,
+            resources,
+            store: PhantomData,
         }
     }
 }
@@ -280,8 +275,7 @@ fn all_shape_columns(shape: &Shape) -> Vec<ColumnNumber> {
         .collect()
 }
 
-impl<P, S, R, Op, Input, Context>
-    CompletenessService<&'_ P, RestrictionState<'_, S, R, Op, Input, Context>>
+impl<P, S, R, Op, Input, Context> RestrictionWriter<'_, P, S, R, Op, Input, Context>
 where
     S: Tables,
     R: Run<S>,
@@ -293,7 +287,7 @@ where
         key: FileKeyColumn,
         scopes: &BTreeSet<IncompleteScope>,
     ) -> Vec<RowNumber> {
-        let reader = self.state.runner.as_ref().read(table);
+        let reader = self.runner.as_ref().read(table);
         let row_count = usize::from(reader.rows());
         let key_cursor = reader.column(key.col);
         let mut kept = Vec::with_capacity(row_count);
@@ -310,7 +304,7 @@ where
 }
 
 impl<P, R, Op, S, Input, Context> RestrictionServicePort<S>
-    for CompletenessService<&'_ P, RestrictionState<'_, S, R, Op, Input, Context>>
+    for RestrictionWriter<'_, P, S, R, Op, Input, Context>
 where
     P: Classifier,
     S: Tables,
@@ -342,7 +336,7 @@ where
         };
         let direct = collect_direct_scopes(incomplete);
         let mut affected: FxHashMap<PlanNodeId, BTreeSet<IncompleteScope>> = FxHashMap::default();
-        let after_last_file = matches!(self.state.inputs.phase(), RunPhase::AfterLastFile(_));
+        let after_last_file = matches!(self.inputs.phase(), RunPhase::AfterLastFile(_));
 
         for node in topological_demanded(plan, root) {
             let mut here = direct.get(&node).cloned().unwrap_or_default();
@@ -352,11 +346,8 @@ where
                     here.extend(src_scopes.iter().copied());
                 }
             }
-            let name = self
-                .state
-                .operators
-                .name(PreparedNode::from((plan, node)).call);
-            match self.instruments.sensitivity_of(name) {
+            let name = self.operators.name(PreparedNode::from((plan, node)).call);
+            match self.classifier.sensitivity_of(name) {
                 AbsenceSensitivity::Monotonic => {}
                 AbsenceSensitivity::OrderedRight(src_idx) => {
                     if let Some(scopes) =
@@ -365,17 +356,17 @@ where
                     {
                         let shape = PreparedNode::from((plan, node)).shape;
                         if !after_last_file || scopes.contains(&IncompleteScope::Repository) {
-                            seed_empty(self.state.runner, shape, node);
+                            seed_empty(self.runner, shape, node);
                         } else {
                             let excluded: Vec<_> = excluded_file_words(scopes).collect();
-                            self.state.runner.file()(self.state.inputs, self.state.resources)
+                            self.runner.file()(self.inputs, self.resources)
                                 .as_of_excluding(plan, node, &excluded)?;
-                            match self.state.runner.table(node) {
+                            match self.runner.table(node) {
                                 NodeTable::Materialized(table) => {
-                                    self.state.runner.seed(node, table);
+                                    self.runner.seed(node, table);
                                 }
                                 NodeTable::Absent | NodeTable::Empty => {
-                                    seed_empty(self.state.runner, shape, node);
+                                    seed_empty(self.runner, shape, node);
                                 }
                             }
                         }
@@ -388,28 +379,26 @@ where
                     {
                         let shape = PreparedNode::from((plan, node)).shape;
                         if !after_last_file || scopes.contains(&IncompleteScope::Repository) {
-                            seed_empty(self.state.runner, shape, node);
+                            seed_empty(self.runner, shape, node);
                         } else {
-                            self.state.runner.file()(self.state.inputs, self.state.resources)
-                                .run(plan, node)?;
-                            let filter_spec = match self.state.runner.table(node) {
+                            self.runner.file()(self.inputs, self.resources).run(plan, node)?;
+                            let filter_spec = match self.runner.table(node) {
                                 NodeTable::Materialized(table) => {
                                     file_key_column(shape).map(|col| (table, col))
                                 }
                                 NodeTable::Absent | NodeTable::Empty => None,
                             };
                             let Some((handle, key)) = filter_spec else {
-                                seed_empty(self.state.runner, shape, node);
+                                seed_empty(self.runner, shape, node);
                                 let _old = affected.insert(node, here);
                                 continue;
                             };
                             let kept_rows = self.collect_kept_rows(&handle, key, scopes);
                             let all_cols = all_shape_columns(shape);
                             let kept_count = RowCount::from(kept_rows.len());
-                            let prepared = self.state.runner.writes().prepare(shape);
-                            let mut writer =
-                                self.state.runner.writes().write(&prepared, kept_count);
-                            let table_reader = self.state.runner.as_ref().read(&handle);
+                            let prepared = self.runner.writes().prepare(shape);
+                            let mut writer = self.runner.writes().write(&prepared, kept_count);
+                            let table_reader = self.runner.as_ref().read(&handle);
                             writer.gather(
                                 all_cols.iter().map(|&col| {
                                     kept_rows
@@ -419,7 +408,7 @@ where
                                 kept_count,
                             );
                             let filtered = writer.finish();
-                            self.state.runner.seed(node, filtered);
+                            self.runner.seed(node, filtered);
                         }
                     }
                 }
@@ -545,12 +534,12 @@ impl From<CompletenessPoint> for PointName {
 }
 
 impl<P, S: Tables, R: Run<S>, Op, Input: PlanInputs<S>, Context: Resources> SessionServicePort<S>
-    for CompletenessService<&'_ P, RestrictionState<'_, S, R, Op, Input, Context>>
+    for RestrictionWriter<'_, P, S, R, Op, Input, Context>
 {
     fn session<'a>(&'a mut self) -> impl FileSessionServicePort<Table = S::Table> + 'a
     where
         S: 'a,
     {
-        self.state.runner.file()(self.state.inputs, self.state.resources)
+        self.runner.file()(self.inputs, self.resources)
     }
 }

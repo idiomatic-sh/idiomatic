@@ -749,7 +749,6 @@ where
         };
 
         retention.release_all();
-        drop(retention);
         drop(work_plan.groups);
         drop(shared_words);
         drop(joined);

@@ -12,44 +12,49 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, CellWord, PackedColumn, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-/// An unbound measuring policy or a packing loan from it.
-pub(super) struct PackingService<I, B = ()> {
-    /// Recorder or its owning policy.
-    policy: I,
-    /// Writer and mapping lent to this source only.
-    binding: B,
+/// An unbound packing policy.
+pub(super) struct PackingService<I> {
+    /// Recorder for packed carryover blocks.
+    instruments: I,
 }
 impl<I: Instruments> PackingService<I> {
     /// Bind the recorder for the life of this policy.
     pub(super) fn new(instruments: I) -> Self {
-        Self {
-            policy: instruments,
-            binding: (),
-        }
+        Self { instruments }
     }
+}
+/// Borrowed packing writer binding a [`PackingService`] owner, store writer, and transfer numbers.
+pub(super) struct PackingWriter<'a, P, W, N> {
+    /// Owning packing policy.
+    policy: &'a P,
+    /// Worker writer allocating packed blocks.
+    store: W,
+    /// Numbering translator for this source.
+    numbers: &'a mut N,
 }
 impl<I: Instruments> PackingServicePort for PackingService<I> {
     type Kit = I;
     fn packing_observer(&self) -> &Self::Kit {
-        &self.policy
+        &self.instruments
     }
     type Session<'a, W, N>
-        = PackingService<&'a Self, (W, &'a mut N)>
+        = PackingWriter<'a, Self, W, N>
     where
         Self: 'a,
         W: WorkerWriteServicePort + 'a,
         N: CarryNumbersServicePort + 'a;
 }
-impl<P, W, N> From<(P, W, N)> for PackingService<P, (W, N)> {
-    fn from((policy, store, numbers): (P, W, N)) -> Self {
+impl<'a, P, W, N> From<(&'a P, W, &'a mut N)> for PackingWriter<'a, P, W, N> {
+    fn from((policy, store, numbers): (&'a P, W, &'a mut N)) -> Self {
         Self {
             policy,
-            binding: (store, numbers),
+            store,
+            numbers,
         }
     }
 }
 impl<S: Tables, I: Instruments, W: WorkerWriteServicePort<Store = S>, N: CarryNumbersServicePort>
-    PackServicePort<S> for PackingService<&PackingService<I>, (W, &mut N)>
+    PackServicePort<S> for PackingWriter<'_, PackingService<I>, W, N>
 {
     fn carry<'t, B>(
         &mut self,
@@ -81,7 +86,8 @@ impl<S: Tables, I: Instruments, W: WorkerWriteServicePort<Store = S>, N: CarryNu
         home: CellWord,
         retained: &[ColumnNumber],
     ) -> Result<S::Packed, TableError> {
-        let (store, numbers) = &mut self.binding;
+        let store = &mut self.store;
+        let numbers = &mut *self.numbers;
         PackingServicePort::packing_observer(self.policy).measure_result(
             concat!(module_path!(), stringify!(::pack)).into(),
             || {
@@ -138,8 +144,7 @@ impl<S: Tables, I: Instruments, W: WorkerWriteServicePort<Store = S>, N: CarryNu
                                 file
                             }
                             CellKind::Symbol => {
-                                let translated_word =
-                                    CarryNumbersServicePort::word(&mut **numbers, word)?;
+                                let translated_word = CarryNumbersServicePort::word(numbers, word)?;
                                 if u32::try_from(u64::from(translated_word)).is_err() {
                                     return Err(TableError::UnboundWord { word });
                                 }

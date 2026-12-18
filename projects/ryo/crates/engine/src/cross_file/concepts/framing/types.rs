@@ -1,6 +1,6 @@
 //! Work-entry grouping, shard data/scratch, fact binding, and framed evaluation input types.
 
-use crate::answers::types::AnswerWords;
+use crate::answers::types::AnswerWordsIndex;
 use crate::answers::types::RowKeeping;
 use crate::completeness::types::IncompleteRead;
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
@@ -177,7 +177,7 @@ where
     /// Shard path table borrowing the coordinator's read-only joined paths with a small overlay.
     pub(crate) paths: ShardPaths<'a>,
     /// Shared answer-side symbol table.
-    pub(crate) answer_words: AnswerWords,
+    pub(crate) answer_words: AnswerWordsIndex,
     /// Per-file locator cache cloned from the template locator.
     pub(crate) locate_cache: LocateCache<L, I>,
     /// Bounded cache of immutable bound host/project tables and inventory numbers for this shard.

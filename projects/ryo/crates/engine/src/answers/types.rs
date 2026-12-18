@@ -12,6 +12,13 @@ use ryo_tree::locate::types::{Line, LineColumn};
 use ryo_tree::tree_read::types::FileColumns;
 use std::sync::Arc;
 
+/// Radix shift per tree level (`2^5 = 32` slots per node).
+pub(super) const CHUNK_BITS: u32 = 5_u32;
+/// Fixed branching factor (`32`) for persistent prefix-sharing word storage.
+pub(super) const CHUNK_WIDTH: usize = 1_usize << CHUNK_BITS;
+/// Index mask (`31`) within one chunk or branch level.
+pub(super) const CHUNK_MASK: usize = CHUNK_WIDTH - 1_usize;
+
 /// Owned UTF-8 text of one decoded answer word.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AnswerText(String);
@@ -68,30 +75,88 @@ impl From<PathOrdinal> for u32 {
     }
 }
 
-/// Immutable/copy-on-write symbol and path storage shared across published answers.
-#[derive(Clone, Debug, Default)]
-pub(super) struct AnswerWordsStorage {
-    /// Distinct retained symbol spellings in assignment order.
-    pub symbols: Vec<StoredText>,
-    /// Reverse lookup from symbol text to compact answer `TextId`.
-    pub symbol_ids: FxHashMap<StoredText, TextId>,
-    /// Distinct retained file paths in assignment order.
-    pub paths: Vec<StoredText>,
-    /// Reverse lookup from path text to compact origin ordinal.
-    pub path_ids: FxHashMap<StoredText, PathOrdinal>,
+/// Persistent 32-way leaf chunk storing up to 32 [`StoredText`] entries.
+#[derive(Clone, Debug)]
+pub(super) struct ChunkLeaf {
+    /// Number of populated leading entries (`1..=32`).
+    pub(super) len: usize,
+    /// Fixed-width slot array (`None` beyond `len`).
+    pub(super) items: [Option<StoredText>; CHUNK_WIDTH],
 }
 
-/// Shared worker answer dictionary interning texts and paths during row admission.
+/// Persistent 32-way internal branch node storing up to 32 child subtrees.
+#[derive(Clone, Debug)]
+pub(super) struct ChunkBranch {
+    /// Number of populated leading children (`1..=32`).
+    pub(super) len: usize,
+    /// Child subtree slots (`None` beyond `len`).
+    pub(super) children: [Option<ChunkChild>; CHUNK_WIDTH],
+}
+
+/// Tagged child reference inside a persistent 32-way chunk tree (equal-size variants).
+#[derive(Clone, Debug)]
+pub(super) enum ChunkChild {
+    /// Leaf chunk holding [`StoredText`] values.
+    Leaf(Arc<ChunkLeaf>),
+    /// Internal branch holding child subtrees.
+    Branch(Arc<ChunkBranch>),
+}
+
+/// Immutable persistent prefix-sharing append-only sequence of [`StoredText`] entries.
+#[derive(Clone, Debug, Default)]
+pub(super) struct PersistentTextChunks {
+    /// Total number of stored entries.
+    pub(super) len: usize,
+    /// Bit shift of the root level (`0` when `len <= 32`, `+5` per additional level).
+    pub(super) shift: u32,
+    /// Root node (`None` when `len == 0`).
+    pub(super) root: Option<ChunkChild>,
+}
+
+/// Immutable persistent prefix-sharing answer dictionary shared across published answers.
+///
+/// Cloning [`AnswerWords`] is O(1) (`Arc` refcount bumps on the symbol and path roots)
+/// and retains zero interning hash maps.
 #[derive(Clone, Default)]
 pub struct AnswerWords {
-    /// Shared reference-counted symbol and path storage (copy-on-write on new entries).
-    pub(super) storage: Arc<AnswerWordsStorage>,
+    /// Distinct retained symbol spellings in assignment order.
+    pub(super) symbols: PersistentTextChunks,
+    /// Distinct retained file paths in assignment order.
+    pub(super) paths: PersistentTextChunks,
+}
+
+/// Worker-local mutable answer dictionary holding interning lookup maps.
+///
+/// Retained only on the active worker/shard and dropped when evaluation finishes;
+/// published answers hold only O(1)-shared [`AnswerWords`] snapshots.
+#[derive(Default)]
+pub struct AnswerWordsIndex {
+    /// Persistent prefix-sharing symbol and path storage shared with published snapshots.
+    pub(super) words: AnswerWords,
+    /// Reverse lookup from symbol text to compact answer `TextId`.
+    pub(super) symbol_ids: FxHashMap<StoredText, TextId>,
+    /// Reverse lookup from path text to compact origin ordinal.
+    pub(super) path_ids: FxHashMap<StoredText, PathOrdinal>,
+}
+
+impl From<&AnswerWordsIndex> for AnswerWords {
+    #[inline]
+    fn from(index: &AnswerWordsIndex) -> Self {
+        index.words.clone()
+    }
+}
+
+impl AsRef<AnswerWords> for AnswerWordsIndex {
+    #[inline]
+    fn as_ref(&self) -> &AnswerWords {
+        &self.words
+    }
 }
 
 /// Read-only view over [`AnswerWords`].
 pub struct AnswerWordsRead<'w> {
-    /// Borrowed snapshot of [`AnswerWordsStorage`].
-    pub(super) storage: &'w AnswerWordsStorage,
+    /// Borrowed snapshot of [`AnswerWords`].
+    pub(super) words: &'w AnswerWords,
 }
 
 /// Whether finding publication keeps every row or deduplicates per subject and key.
@@ -162,7 +227,7 @@ pub enum AnswerPlaces<'a> {
 /// Borrowed facts for a materialized emit.
 pub struct PublishAnswers<'a> {
     /// Worker answer word dictionary updated with any newly emitted spellings or paths.
-    pub words: &'a mut AnswerWords,
+    pub words: &'a mut AnswerWordsIndex,
     /// Prepared program supplying the emit node's schema.
     pub plan: &'a PreparedProgram,
     /// Bound emit layout, retention policy, admitted files, and node origin.

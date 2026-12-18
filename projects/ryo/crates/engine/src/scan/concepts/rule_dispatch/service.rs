@@ -7,7 +7,7 @@ use super::types::{
     RuleLoopContext, RuleOutputs, RuleTurnState,
 };
 use crate::answers::interface::{AnswersServicePort, LocationsServicePort as _};
-use crate::answers::types::{AnswerPlace, CertifiedLocationContext};
+use crate::answers::types::{AnswerPlace, AnswerWords, CertifiedLocationContext};
 use crate::completeness::interface::CompletenessServicePort as _;
 use crate::completeness::types::NamedPartial;
 use crate::file_visit::types::{FrozenScan, GroupKey, PreparedGroup};
@@ -911,7 +911,7 @@ where
                     increment_rule_count(&mut counters.productive);
                     RuleAnswer::Rows {
                         rows,
-                        words: answer_words.clone(),
+                        words: AnswerWords::from(&*answer_words),
                         partial: Vec::new(),
                     }
                 }

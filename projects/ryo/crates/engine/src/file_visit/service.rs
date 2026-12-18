@@ -11,7 +11,7 @@ use super::types::{
     ScanScratch, ScanScratchCore, SharedHostTable, SharedHostTables, SharedScan,
     VocabularyResources, WorkerLocator,
 };
-use crate::answers::types::{AbsentWord, AnswerWords};
+use crate::answers::types::{AbsentWord, AnswerWordsIndex};
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::scan::concepts::catalog_snapshot::interface::CatalogSnapshotServicePort as Catalog;
 use crate::scan::concepts::crossing_origins::interface::CrossingOriginsServicePort;
@@ -1462,7 +1462,7 @@ where
                     file_word_cache: WordTranslationCache::default(),
                     named_word_cache: WordTranslationCache::default(),
                     reserved,
-                    answer_words: AnswerWords::default(),
+                    answer_words: AnswerWordsIndex::default(),
                     screen_scratch: ScreenScratch::default(),
                     lines_interned: Presence::Absent,
                 },

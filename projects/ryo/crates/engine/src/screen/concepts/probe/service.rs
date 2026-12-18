@@ -57,41 +57,27 @@ fn evaluate_binding_guard(
     GuardDecision::Evaluate
 }
 
-/// Bound per-file row-guard session state borrowing the file and exclusive buffers.
-pub(super) struct ProbeSessionState<'a, F> {
-    /// Bound file.
-    pub(super) file: &'a F,
-    /// Worker buffers.
-    pub(super) buffers: &'a mut ScreenScratch,
-}
-
 /// Resolve deferred exclusions and check partial or recovered input before exact screening.
-pub(super) struct ProbeService<P, State = ()> {
-    /// Measuring adapter shared with the witness pass (borrowed `&I` on active sessions).
-    policies: P,
-    /// Idle `()` on root service, or active per-file borrows on a session.
-    state: State,
+#[derive(Clone)]
+pub(super) struct ProbeService<I> {
+    /// Measuring adapter shared with the witness pass.
+    instruments: I,
 }
 
-impl<P, State> Debug for ProbeService<P, State> {
+/// Borrowed per-file row-guard session writer binding owner instrumentation, file, and scratch.
+pub(super) struct ProbeSessionWriter<'a, P, F> {
+    /// Borrowed owner service supplying instrumentation.
+    owner: &'a P,
+    /// Bound file.
+    file: &'a F,
+    /// Worker buffers.
+    buffers: &'a mut ScreenScratch,
+}
+
+impl<I> Debug for ProbeService<I> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ProbeService))
             .finish_non_exhaustive()
-    }
-}
-
-impl<P: Clone> Clone for ProbeService<P> {
-    fn clone(&self) -> Self {
-        Self {
-            policies: self.policies.clone(),
-            state: (),
-        }
-    }
-}
-
-impl<P> AsRef<P> for ProbeService<P> {
-    fn as_ref(&self) -> &P {
-        &self.policies
     }
 }
 
@@ -101,10 +87,7 @@ where
 {
     /// Bind the recorder once when constructing the witness pass.
     pub(super) const fn new(instruments: I) -> Self {
-        Self {
-            policies: instruments,
-            state: (),
-        }
+        Self { instruments }
     }
 }
 
@@ -112,29 +95,26 @@ impl<I: Instruments> ProbeServicePort for ProbeService<I> {
     /// Queue unresolved bindings and return the number already known to require evaluation.
     type Recorder = I;
     fn instruments(&self) -> &I {
-        &self.policies
+        &self.instruments
     }
     type Session<'a, F>
-        = ProbeService<&'a I, ProbeSessionState<'a, F>>
+        = ProbeSessionWriter<'a, Self, F>
     where
         Self: 'a,
         F: ScreenFileServicePort + 'a;
 }
 
-impl<'a, S, P, F> From<(&'a S, &'a F, &'a mut ScreenScratch)>
-    for ProbeService<&'a P, ProbeSessionState<'a, F>>
-where
-    S: AsRef<P>,
-{
-    fn from((owner, file, buffers): (&'a S, &'a F, &'a mut ScreenScratch)) -> Self {
+impl<'a, P, F> From<(&'a P, &'a F, &'a mut ScreenScratch)> for ProbeSessionWriter<'a, P, F> {
+    fn from((owner, file, buffers): (&'a P, &'a F, &'a mut ScreenScratch)) -> Self {
         Self {
-            policies: owner.as_ref(),
-            state: ProbeSessionState { file, buffers },
+            owner,
+            file,
+            buffers,
         }
     }
 }
 impl<I, F: ScreenFileServicePort> ProbeSessionServicePort
-    for ProbeService<&'_ I, ProbeSessionState<'_, F>>
+    for ProbeSessionWriter<'_, ProbeService<I>, F>
 where
     I: Instruments,
 {
@@ -147,11 +127,14 @@ where
         let mut survivors = 0_usize;
         let mut guards_tried = 0_usize;
 
-        let guard_start = self.policies.enter(ScreenPoint::ChecksRowGuards.into());
-        let partials_cow = self.state.file.read_in_part();
+        let guard_start = self
+            .owner
+            .instruments
+            .enter(ScreenPoint::ChecksRowGuards.into());
+        let partials_cow = self.file.read_in_part();
         let guard_ctx = GuardContext {
             partials: partials_cow.as_ref(),
-            parse: self.state.file.parse(),
+            parse: self.file.parse(),
         };
         for (idx, (&binding, verdict)) in bindings.iter().zip(verdicts.iter_mut()).enumerate() {
             if *verdict != Verdict::Skip {
@@ -162,7 +145,7 @@ where
                 binding,
                 *verdict,
                 &guard_ctx,
-                &self.state.buffers.clauses.deferred_excluded,
+                &self.buffers.clauses.deferred_excluded,
             ) {
                 GuardDecision::Resolved(resolved) => {
                     *verdict = resolved;
@@ -171,15 +154,11 @@ where
                     }
                 }
                 GuardDecision::Evaluate => {
-                    self.state
-                        .buffers
-                        .eval
-                        .active_bindings
-                        .push(Count::from(idx));
+                    self.buffers.eval.active_bindings.push(Count::from(idx));
                 }
             }
         }
-        self.policies.leave(
+        self.owner.instruments.leave(
             guard_start,
             &[MeasurementCount {
                 name: ScreenCount::RowsIn.into(),

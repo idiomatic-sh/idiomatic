@@ -42,9 +42,9 @@ use super::interface::{
 };
 use super::types::{
     Availability, LocatedNodes, LocatedNodesIter, NodeSet, NodeSetIter, NonAsciiBareWord,
-    Occupancy, RootColumnsIter, ScreenCleanupState, ScreenCount, ScreenDemand, ScreenOutcome,
-    ScreenPlan, ScreenPoint, ScreenPolicies, ScreenPrepState, ScreenRequirements, ScreenResults,
-    ScreenScratch, ScreenSessionState, ScreenTarget, ScreenText, Screens, Verdict,
+    Occupancy, RootColumnsIter, ScreenCount, ScreenDemand, ScreenOutcome, ScreenPlan, ScreenPoint,
+    ScreenPolicies, ScreenRequirements, ScreenResults, ScreenScratch, ScreenTarget, ScreenText,
+    Screens, Verdict,
 };
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::ops::Index;
@@ -70,25 +70,41 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-/// Constructed [`ScreenServicePort`] service or bound preparation/session/cleanup session.
-pub(super) struct ScreenService<P, State = ()> {
-    /// Retained collaborators and scope counter (borrowed `&ScreenPolicies` on active sessions, `()` on cleanup).
+/// Constructed [`ScreenServicePort`] service owning screening policies.
+pub(super) struct ScreenService<P> {
+    /// Retained collaborators and scope counter.
     policies: P,
-    /// Idle `()` on root service, or active preparation/session/cleanup borrows.
-    state: State,
 }
 
-impl<P, State> Debug for ScreenService<P, State> {
+impl<P> Debug for ScreenService<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(ScreenService))
             .finish_non_exhaustive()
     }
 }
 
-impl<P> AsRef<P> for ScreenService<P> {
-    fn as_ref(&self) -> &P {
-        &self.policies
-    }
+/// Borrowed screen-preparation reader binding a [`ScreenService`] owner to a language classifier.
+pub(super) struct ScreenPrepReader<'a, P, Cl> {
+    /// Borrowed owner service.
+    owner: &'a P,
+    /// Target language identifier classifier.
+    classifier: &'a Cl,
+}
+
+/// Borrowed per-file screening writer binding a [`ScreenService`] owner, file, and worker scratch.
+pub(super) struct ScreenSessionWriter<'a, P, F> {
+    /// Borrowed owner service.
+    owner: &'a P,
+    /// Current file being screened.
+    file: &'a F,
+    /// Exclusive worker buffers.
+    buffers: &'a mut ScreenScratch,
+}
+
+/// File-end cleanup writer borrowing exclusive worker scratch buffers.
+pub(super) struct ScreenCleanupWriter<'a> {
+    /// Exclusive worker buffers.
+    buffers: &'a mut ScreenScratch,
 }
 
 impl<P, D, C, W, Compiler, Certificates, I>
@@ -127,42 +143,29 @@ where
                 instruments,
                 next_scope: AtomicU64::new(initial_scope),
             },
-            state: (),
         }
     }
 }
 
-impl<'a, S, P, W> From<(&'a S, &'a W)> for ScreenService<&'a P, ScreenPrepState<'a, W>>
-where
-    S: AsRef<P>,
-{
-    fn from((owner, classifier): (&'a S, &'a W)) -> Self {
+impl<'a, P, Cl> From<(&'a P, &'a Cl)> for ScreenPrepReader<'a, P, Cl> {
+    fn from((owner, classifier): (&'a P, &'a Cl)) -> Self {
+        Self { owner, classifier }
+    }
+}
+
+impl<'a, P, F> From<(&'a P, &'a F, &'a mut ScreenScratch)> for ScreenSessionWriter<'a, P, F> {
+    fn from((owner, file, buffers): (&'a P, &'a F, &'a mut ScreenScratch)) -> Self {
         Self {
-            policies: owner.as_ref(),
-            state: ScreenPrepState { classifier },
+            owner,
+            file,
+            buffers,
         }
     }
 }
 
-impl<'a, S, P, F> From<(&'a S, &'a F, &'a mut ScreenScratch)>
-    for ScreenService<&'a P, ScreenSessionState<'a, F>>
-where
-    S: AsRef<P>,
-{
-    fn from((owner, file, buffers): (&'a S, &'a F, &'a mut ScreenScratch)) -> Self {
-        Self {
-            policies: owner.as_ref(),
-            state: ScreenSessionState { file, buffers },
-        }
-    }
-}
-
-impl<'a, O> From<(&'a O, &'a mut ScreenScratch)> for ScreenService<(), ScreenCleanupState<'a>> {
+impl<'a, O> From<(&'a O, &'a mut ScreenScratch)> for ScreenCleanupWriter<'a> {
     fn from((_owner, buffers): (&'a O, &'a mut ScreenScratch)) -> Self {
-        Self {
-            policies: (),
-            state: ScreenCleanupState { buffers },
-        }
+        Self { buffers }
     }
 }
 
@@ -269,31 +272,26 @@ where
         &self.policies.instruments
     }
     type Preparation<'a, Cl>
-        = ScreenService<
-        &'a ScreenPolicies<P, D, C, W, Compiler, Certificates, I>,
-        ScreenPrepState<'a, Cl>,
-    >
+        = ScreenPrepReader<'a, Self, Cl>
     where
         Self: 'a,
         Cl: SourceWordsServicePort + 'a;
     type Session<'a, F>
-        = ScreenService<
-        &'a ScreenPolicies<P, D, C, W, Compiler, Certificates, I>,
-        ScreenSessionState<'a, F>,
-    >
+        = ScreenSessionWriter<'a, Self, F>
     where
         Self: 'a,
         F: ScreenFileServicePort + 'a;
     type Cleanup<'a>
-        = ScreenService<(), ScreenCleanupState<'a>>
+        = ScreenCleanupWriter<'a>
     where
         Self: 'a;
 }
 
 impl<P, D, C, W, Compiler, Certificates, I, Cl> ScreenPreparationServicePort
-    for ScreenService<
-        &'_ ScreenPolicies<P, D, C, W, Compiler, Certificates, I>,
-        ScreenPrepState<'_, Cl>,
+    for ScreenPrepReader<
+        '_,
+        ScreenService<ScreenPolicies<P, D, C, W, Compiler, Certificates, I>>,
+        Cl,
     >
 where
     P: CostServicePort,
@@ -314,20 +312,17 @@ where
         target: ScreenTarget<'_>,
         words: &mut Dictionary,
     ) -> Screens {
-        let start = self
-            .policies
+        let policies = &self.owner.policies;
+        let start = policies
             .instruments
             .enter(ScreenPoint::PrepareScreens.into());
         if admitted.is_empty() {
             let counts = io_counts(Count::from(0_usize), Count::from(0_usize));
-            self.policies.instruments.leave(start, &counts);
+            policies.instruments.leave(start, &counts);
             return Screens::empty();
         }
 
-        let live_start = self
-            .policies
-            .instruments
-            .enter(ScreenPoint::PrepareLive.into());
+        let live_start = policies.instruments.enter(ScreenPoint::PrepareLive.into());
         let mut distinct_rules = BTreeSet::new();
         let mut witness_bindings = Vec::new();
         let mut clause_bindings = Vec::new();
@@ -344,67 +339,56 @@ where
         }
         let compile_target = build_compile_target(target);
         let live_counts = in_count(Count::from(witness_bindings.len()));
-        self.policies.instruments.leave(live_start, &live_counts);
+        policies.instruments.leave(live_start, &live_counts);
         if witness_bindings.is_empty() {
             let counts = io_counts(Count::from(admitted.len()), Count::from(0_usize));
-            self.policies.instruments.leave(start, &counts);
+            policies.instruments.leave(start, &counts);
             return Screens::empty();
         }
 
-        let raw_scope = self.policies.next_scope.fetch_add(1_u64, Ordering::Relaxed);
+        let raw_scope = policies.next_scope.fetch_add(1_u64, Ordering::Relaxed);
         let scope_tag = ScopeTag(raw_scope);
-        let mut program = self.policies.compiler.compile_witness_roots(
+        let mut program = policies.compiler.compile_witness_roots(
             programs,
             bound,
             &witness_bindings,
             &compile_target,
             scope_tag,
         );
-        self.policies.certificates.finalize(&mut program.exact);
+        policies.certificates.finalize(&mut program.exact);
 
-        self.policies.price.arrange(&mut program);
+        policies.price.arrange(&mut program);
 
-        let derived =
-            Compiler::Requirements::from((&self.policies.compiler, self.state.classifier))
-                .derive_binding_requirements(
-                    programs,
-                    requirements,
-                    bound,
-                    &clause_bindings,
-                    target,
-                );
+        let derived = Compiler::Requirements::from((&policies.compiler, self.classifier))
+            .derive_binding_requirements(programs, requirements, bound, &clause_bindings, target);
 
-        let prepared_clauses = self
-            .policies
+        let prepared_clauses = policies
             .binder
             .bind_clause_atoms(&derived, bound, target, words, &program);
 
-        let rows_start = self
-            .policies
+        let rows_start = policies
             .instruments
             .enter(ScreenPoint::PrepareRowsAndSkips.into());
-        let asked_first =
-            self.policies
-                .compiler
-                .collect_asked_first(&program, bound, &witness_bindings);
+        let asked_first = policies
+            .compiler
+            .collect_asked_first(&program, bound, &witness_bindings);
         let tree_needs = collect_binding_tree_needs(
             &program,
             bound,
             &witness_bindings,
             &prepared_clauses.extra_tree_needs,
         );
-        let word_intern_bindings = self
-            .policies
+        let word_intern_bindings = policies
             .certificates
             .collect_word_intern_bindings(&program, &witness_bindings);
         let rows_counts = out_count(Count::from(program.roots.len()));
-        self.policies.instruments.leave(rows_start, &rows_counts);
+        policies.instruments.leave(rows_start, &rows_counts);
 
         let counts = io_counts(
             Count::from(admitted.len()),
             Count::from(witness_bindings.len()),
         );
-        self.policies.instruments.leave(start, &counts);
+        policies.instruments.leave(start, &counts);
         Screens {
             program,
             clauses: prepared_clauses.table,
@@ -417,9 +401,10 @@ where
 }
 
 impl<P, D, C, W, Compiler, Certificates, I, F: ScreenFileServicePort> ScreenSessionServicePort
-    for ScreenService<
-        &'_ ScreenPolicies<P, D, C, W, Compiler, Certificates, I>,
-        ScreenSessionState<'_, F>,
+    for ScreenSessionWriter<
+        '_,
+        ScreenService<ScreenPolicies<P, D, C, W, Compiler, Certificates, I>>,
+        F,
     >
 where
     P: CostServicePort,
@@ -436,19 +421,15 @@ where
         bindings: &[BindingNumber],
         verdicts: &mut [Verdict],
     ) {
-        C::Session::from((
-            &self.policies.clauses,
-            self.state.file,
-            &mut *self.state.buffers,
-        ))
-        .contents(screens, bindings, verdicts);
+        C::Session::from((&self.owner.policies.clauses, self.file, &mut *self.buffers))
+            .contents(screens, bindings, verdicts);
     }
 
     fn checks(&mut self, screens: &Screens, bindings: &[BindingNumber], verdicts: &mut [Verdict]) {
         W::Session::from((
-            &self.policies.witness_run,
-            self.state.file,
-            &mut *self.state.buffers,
+            &self.owner.policies.witness_run,
+            self.file,
+            &mut *self.buffers,
         ))
         .checks(screens, bindings, verdicts);
     }
@@ -517,7 +498,8 @@ impl ScreenRequirements {
     #[must_use = "Retain ScreenRequirements alongside Programs across calls to share derived clauses."]
     pub fn for_programs(_programs: &Programs) -> Self {
         Self {
-            buckets: Box::new(array::from_fn(|_| OnceLock::new())),
+            pages: Box::new(array::from_fn(|_| OnceLock::new())),
+            overflow: OnceLock::new(),
         }
     }
 }
@@ -537,10 +519,10 @@ impl Screens {
     }
 }
 
-impl ScreenCleanupServicePort for ScreenService<(), ScreenCleanupState<'_>> {
+impl ScreenCleanupServicePort for ScreenCleanupWriter<'_> {
     fn clear_ephemeral_words(&mut self, base_count: TextCount) {
         let limit = u64::from(base_count);
-        for slot in &mut self.state.buffers.eval.tag_cache.slots {
+        for slot in &mut self.buffers.eval.tag_cache.slots {
             if u64::from(u32::from(slot.subject)) >= limit {
                 *slot = TaggedSlot::default();
             }
@@ -548,7 +530,7 @@ impl ScreenCleanupServicePort for ScreenService<(), ScreenCleanupState<'_>> {
     }
 
     fn end_file_and_shrink(&mut self) {
-        let buffers = &mut *self.state.buffers;
+        let buffers = &mut *self.buffers;
         let clauses = &mut buffers.clauses;
         clauses.present_fields.clear();
         clauses.present_fields.shrink_to(SOFT_CAP_CLAUSE_SCRATCH);

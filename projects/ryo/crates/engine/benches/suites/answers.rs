@@ -3,7 +3,7 @@ use crate::{corpus, fake_store::Store, prepare, worker};
 use instrumentation::Off;
 use ryo_engine::answers::interface::{AnswersServicePort, AnswersSessionServicePort as _};
 use ryo_engine::answers::types::{
-    AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerPlaces, AnswerWord, AnswerWords,
+    AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerPlaces, AnswerWord, AnswerWordsIndex,
     NodeOrigin, PublishAnswers, RowKeeping,
 };
 use ryo_language::author::types::SourcePath;
@@ -53,7 +53,7 @@ pub(crate) struct Request<A, R> {
     /// Worker seeded with the unpublished relation.
     worker: R,
     /// Retained path and symbol namespaces.
-    words: AnswerWords,
+    words: AnswerWordsIndex,
     /// Incoming relation dictionary.
     source: Dictionary,
     /// Prepared program describing the incoming columns.
@@ -134,7 +134,7 @@ impl<A: AnswersServicePort + 'static, R: RunServicePort<Store> + 'static>
         ]);
         let table = writer.finish();
         worker.seed(node, table);
-        let mut words = AnswerWords::default();
+        let mut words = AnswerWordsIndex::default();
         // Reserve unrelated spellings so publication must translate both source identifiers.
         let _prior_path = service
             .intern_path(&mut words, SourcePath::from("before"))
@@ -188,7 +188,7 @@ impl<A: AnswersServicePort + 'static, R: RunServicePort<Store> + 'static>
                 paths: &[SourcePath::from(path.as_str())],
             })
             .map_err(|error| ReplayError::new(format!("publication: {error:?}")))?;
-        let read = service.read(words);
+        let read = service.read(words.as_ref());
         let cell = |idx: u32| answer.cell(RowNumber::from(0_u32), ColumnNumber::from(idx));
         let AnswerWord::Known(name) = service.text(&read, cell(1)) else {
             return Err(ReplayError::new("missing spelling"));

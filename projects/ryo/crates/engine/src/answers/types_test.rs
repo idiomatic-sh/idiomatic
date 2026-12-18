@@ -1,6 +1,6 @@
 //! Unit tests for `AnswerWords`, `AnswerWordsRead`, and answer vocabulary types.
 use super::interface::AnswersServicePort as _;
-use super::types::{AnswerText, AnswerWord, AnswerWords};
+use super::types::{AnswerText, AnswerWord, AnswerWords, AnswerWordsIndex};
 use instrumentation::Off;
 use ryo_language::author::types::SourcePath;
 use ryo_symbols::lookup::types::TextBytes;
@@ -8,7 +8,7 @@ use ryo_table::table::types::CellWord;
 
 #[test]
 fn answer_words_interns_and_reads_symbols_and_paths() {
-    let mut words = AnswerWords::default();
+    let mut words = AnswerWordsIndex::default();
     let service = super::factory::new(Off);
     let (sym_id, origin) = {
         let sym = service
@@ -27,7 +27,7 @@ fn answer_words_interns_and_reads_symbols_and_paths() {
         assert_eq!(first, dup);
         (sym, first)
     };
-    let shared = words.clone();
+    let shared = AnswerWords::from(&words);
     let guard = service.read(&shared);
     assert_eq!(
         service.text(&guard, CellWord::from(u64::from(u32::from(sym_id)))),

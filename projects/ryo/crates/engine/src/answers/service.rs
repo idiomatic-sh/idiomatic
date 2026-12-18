@@ -7,12 +7,19 @@ use super::types::AnswerPlaces;
 use super::types::AnswerText;
 use super::types::AnswerWord;
 use super::types::AnswerWords;
+use super::types::AnswerWordsIndex;
 use super::types::AnswerWordsRead;
-use super::types::AnswerWordsStorage;
+use super::types::CHUNK_BITS;
+use super::types::CHUNK_MASK;
+use super::types::CHUNK_WIDTH;
 use super::types::CertifiedLocationContext;
+use super::types::ChunkBranch;
+use super::types::ChunkChild;
+use super::types::ChunkLeaf;
 use super::types::LocatedBatch;
 use super::types::NodeOrigin;
 use super::types::PathOrdinal;
+use super::types::PersistentTextChunks;
 use super::types::PublishAnswers;
 use super::types::RowAdmission;
 use super::types::StoredText;
@@ -65,42 +72,99 @@ impl StoredText {
     }
 }
 
-impl AnswerWordsStorage {
-    /// Interns a repository path and returns its compact origin ordinal.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ToolMessage`] if the path table overflows `u32`.
-    fn intern_path(&mut self, path: SourcePath<'_>) -> Result<PathOrdinal, ToolMessage> {
-        let path_str = path.as_ref();
-        if let Some(&existing) = self.path_ids.get(path_str) {
-            return Ok(existing);
+/// Inserts `value` at append position `idx`, cloning only shared nodes along the active path.
+fn insert_chunk_node(slot: &mut Option<ChunkChild>, shift: u32, idx: usize, value: StoredText) {
+    if shift == 0_u32 {
+        let child = slot.get_or_insert_with(|| {
+            ChunkChild::Leaf(Arc::new(ChunkLeaf {
+                len: 0_usize,
+                items: [const { None }; CHUNK_WIDTH],
+            }))
+        });
+        let ChunkChild::Leaf(arc) = child else {
+            return;
+        };
+        let leaf = Arc::make_mut(arc);
+        let pos = idx & CHUNK_MASK;
+        if let Some(entry) = leaf.items.get_mut(pos) {
+            *entry = Some(value);
+            leaf.len = leaf.len.max(pos + 1_usize);
         }
-        let raw =
-            u32::try_from(self.paths.len()).map_err(|err| ToolMessage::from(err.to_string()))?;
-        let ordinal = PathOrdinal::from(raw);
-        let key = StoredText::from(path_str);
-        self.paths.push(key.clone());
-        let _old = self.path_ids.insert(key, ordinal);
-        Ok(ordinal)
+        return;
+    }
+    let child = slot.get_or_insert_with(|| {
+        ChunkChild::Branch(Arc::new(ChunkBranch {
+            len: 0_usize,
+            children: [const { None }; CHUNK_WIDTH],
+        }))
+    });
+    let ChunkChild::Branch(arc) = child else {
+        return;
+    };
+    let branch = Arc::make_mut(arc);
+    let child_idx = (idx >> shift) & CHUNK_MASK;
+    if let Some(child_slot) = branch.children.get_mut(child_idx) {
+        insert_chunk_node(child_slot, shift - CHUNK_BITS, idx, value);
+        branch.len = branch.len.max(child_idx + 1_usize);
+    }
+}
+
+impl PersistentTextChunks {
+    /// Appends `value` to the persistent tree, reusing uniquely owned tail leaves in place.
+    fn push(&mut self, value: StoredText) {
+        let idx = self.len;
+        while (idx >> CHUNK_BITS) >= (1_usize << self.shift) {
+            let old_root = self.root.take();
+            let mut children = [const { None }; CHUNK_WIDTH];
+            if let Some(first) = children.first_mut() {
+                *first = old_root;
+            }
+            self.root = Some(ChunkChild::Branch(Arc::new(ChunkBranch {
+                len: 1_usize,
+                children,
+            })));
+            self.shift += CHUNK_BITS;
+        }
+        insert_chunk_node(&mut self.root, self.shift, idx, value);
+        self.len = idx + 1_usize;
     }
 
+    /// Borrows the entry at `idx` in O(log₃₂ N) (≤ 7 hops) without locking.
+    #[must_use = "Inspect the resolved text entry."]
+    fn get(&self, idx: usize) -> Option<&StoredText> {
+        if idx >= self.len {
+            return None;
+        }
+        let mut node = self.root.as_ref()?;
+        let mut shift = self.shift;
+        while shift > 0_u32 {
+            let ChunkChild::Branch(branch) = node else {
+                return None;
+            };
+            let child_idx = (idx >> shift) & CHUNK_MASK;
+            node = branch.children.get(child_idx)?.as_ref()?;
+            shift -= CHUNK_BITS;
+        }
+        let ChunkChild::Leaf(leaf) = node else {
+            return None;
+        };
+        leaf.items.get(idx & CHUNK_MASK)?.as_ref()
+    }
+}
+
+impl AnswerWords {
     /// Borrows a previously interned symbol text by answer `TextId`.
     #[must_use = "Inspect the resolved symbol text for row comparison or decoding."]
     fn symbol_text(&self, id: TextId) -> Option<&StoredText> {
-        match usize::try_from(u32::from(id)) {
-            Ok(idx) => self.symbols.get(idx),
-            Err(_) => None,
-        }
+        let idx = usize::try_from(u32::from(id)).ok()?;
+        self.symbols.get(idx)
     }
 
     /// Borrows a previously interned path text by [`PathOrdinal`].
     #[must_use = "Inspect the resolved path text for row comparison or decoding."]
     fn path_text(&self, id: PathOrdinal) -> Option<&StoredText> {
-        match usize::try_from(u32::from(id)) {
-            Ok(idx) => self.paths.get(idx),
-            Err(_) => None,
-        }
+        let idx = usize::try_from(u32::from(id)).ok()?;
+        self.paths.get(idx)
     }
 }
 
@@ -125,32 +189,35 @@ impl Debug for PublishAnswers<'_> {
     }
 }
 
-impl AnswerWords {
-    /// Interns a repository path without cloning shared storage on cache hit.
-    fn intern_path_cow(&mut self, path: SourcePath<'_>) -> Result<PathOrdinal, ToolMessage> {
-        if let Some(&existing) = self.storage.path_ids.get(path.as_ref()) {
+impl AnswerWordsIndex {
+    /// Interns a repository path with a single index lookup and persistent chunk append.
+    fn intern_path(&mut self, path: SourcePath<'_>) -> Result<PathOrdinal, ToolMessage> {
+        let path_str = path.as_ref();
+        if let Some(&existing) = self.path_ids.get(path_str) {
             return Ok(existing);
         }
-        Arc::make_mut(&mut self.storage).intern_path(path)
+        let raw = u32::try_from(self.words.paths.len)
+            .map_err(|err| ToolMessage::from(err.to_string()))?;
+        let ordinal = PathOrdinal::from(raw);
+        let key = StoredText::from(path_str);
+        self.words.paths.push(key.clone());
+        let _old = self.path_ids.insert(key, ordinal);
+        Ok(ordinal)
     }
 
-    /// Validates UTF-8 and interns a symbol spelling without cloning shared storage on cache hit.
-    fn intern_symbol_cow(&mut self, bytes: TextBytes<'_>) -> Result<TextId, ToolMessage> {
+    /// Validates UTF-8 and interns a symbol spelling with a single index lookup.
+    fn intern_symbol(&mut self, bytes: TextBytes<'_>) -> Result<TextId, ToolMessage> {
         let raw: &[u8] = bytes.into();
         let text = core::str::from_utf8(raw).map_err(|err| ToolMessage::from(err.to_string()))?;
-        if let Some(&existing) = self.storage.symbol_ids.get(text) {
+        if let Some(&existing) = self.symbol_ids.get(text) {
             return Ok(existing);
         }
-        let storage = Arc::make_mut(&mut self.storage);
-        if let Some(&existing) = storage.symbol_ids.get(text) {
-            return Ok(existing);
-        }
-        let raw_id = u32::try_from(storage.symbols.len())
+        let raw_id = u32::try_from(self.words.symbols.len)
             .map_err(|err| ToolMessage::from(err.to_string()))?;
         let id = TextId::from(raw_id);
         let key = StoredText::from(text);
-        storage.symbols.push(key.clone());
-        let _old = storage.symbol_ids.insert(key, id);
+        self.words.symbols.push(key.clone());
+        let _old = self.symbol_ids.insert(key, id);
         Ok(id)
     }
 }
@@ -184,11 +251,7 @@ enum ComparableCell<'a> {
 }
 
 /// Decodes one typed word into a comparable value under the active answer dictionary.
-fn comparable_cell(
-    kind: CellKind,
-    word: TypedWord,
-    dict: &AnswerWordsStorage,
-) -> ComparableCell<'_> {
+fn comparable_cell(kind: CellKind, word: TypedWord, dict: &AnswerWords) -> ComparableCell<'_> {
     let raw = u64::from(word);
     if raw == NULL_WORD {
         return ComparableCell::Null;
@@ -220,7 +283,7 @@ fn compare_typed_rows(
     left: &[TypedWord],
     right: &[TypedWord],
     columns: &[ShapeColumn],
-    dict: &AnswerWordsStorage,
+    dict: &AnswerWords,
 ) -> Ordering {
     for ((&lhs, &rhs), col) in left.iter().zip(right.iter()).zip(columns.iter()) {
         let ord = comparable_cell(col.kind, lhs, dict).cmp(&comparable_cell(col.kind, rhs, dict));
@@ -290,7 +353,7 @@ where
         absent: AbsentWord,
 
         paths: &[SourcePath<'_>],
-        words: &mut AnswerWords,
+        words: &mut AnswerWordsIndex,
     ) -> Result<TypedWord, FileRefusal> {
         let raw = u64::from(cell);
         if raw == NULL_WORD {
@@ -308,7 +371,7 @@ where
                         NODE_NO_SOURCE_ORIGIN.to_owned(),
                     )));
                 };
-                let origin_id = words.intern_path_cow(path).map_err(FileRefusal::Answer)?;
+                let origin_id = words.intern_path(path).map_err(FileRefusal::Answer)?;
                 let pos = raw & u64::from(u32::MAX);
                 Ok(TypedWord::from(
                     (u64::from(u32::from(origin_id)) << 32_u32) | pos,
@@ -322,7 +385,7 @@ where
                         "file outside the run: {raw}"
                     ))));
                 };
-                let origin_id = words.intern_path_cow(path).map_err(FileRefusal::Answer)?;
+                let origin_id = words.intern_path(path).map_err(FileRefusal::Answer)?;
                 Ok(TypedWord::from(u64::from(u32::from(origin_id))))
             }
             CellKind::Symbol => {
@@ -339,7 +402,7 @@ where
                     ))));
                 }
                 let answer_id = words
-                    .intern_symbol_cow(TextBytes::from(&self.source[sym_id]))
+                    .intern_symbol(TextBytes::from(&self.source[sym_id]))
                     .map_err(FileRefusal::Answer)?;
                 Ok(TypedWord::from(u64::from(u32::from(answer_id))))
             }
@@ -355,7 +418,7 @@ fn retain_candidates(
     subject: ColumnNumber,
     keys: &[ColumnNumber],
     columns: &[ShapeColumn],
-    dict: &AnswerWordsStorage,
+    dict: &AnswerWords,
 ) -> Vec<TypedCandidate> {
     if rows == RowKeeping::EveryRow {
         return candidates;
@@ -477,28 +540,26 @@ impl<I: Instruments> AnswersServicePort for AnswersService<I> {
         L: FnMut(ByteSpan) -> AnswerPlace + 'a;
     fn intern_symbol(
         &self,
-        words: &mut AnswerWords,
+        words: &mut AnswerWordsIndex,
         bytes: TextBytes<'_>,
     ) -> Result<TextId, ToolMessage> {
-        words.intern_symbol_cow(bytes)
+        words.intern_symbol(bytes)
     }
     fn intern_path(
         &self,
-        words: &mut AnswerWords,
+        words: &mut AnswerWordsIndex,
         path: SourcePath<'_>,
     ) -> Result<PathOrdinal, ToolMessage> {
-        words.intern_path_cow(path)
+        words.intern_path(path)
     }
 
     fn read<'a>(&self, words: &'a AnswerWords) -> AnswerWordsRead<'a> {
-        AnswerWordsRead {
-            storage: &words.storage,
-        }
+        AnswerWordsRead { words }
     }
     fn text(&self, read: &AnswerWordsRead<'_>, cell: CellWord) -> AnswerWord {
         let raw = u64::from(cell);
         match u32::try_from(raw) {
-            Ok(id) => match read.storage.symbol_text(TextId::from(id)) {
+            Ok(id) => match read.words.symbol_text(TextId::from(id)) {
                 Some(text) => AnswerWord::Known(text.to_answer_text()),
                 None => AnswerWord::Unknown,
             },
@@ -509,7 +570,7 @@ impl<I: Instruments> AnswersServicePort for AnswersService<I> {
     fn path(&self, read: &AnswerWordsRead<'_>, cell: CellWord) -> AnswerWord {
         let raw = u64::from(cell);
         match u32::try_from(raw) {
-            Ok(id) => match read.storage.path_text(PathOrdinal::from(id)) {
+            Ok(id) => match read.words.path_text(PathOrdinal::from(id)) {
                 Some(path) => AnswerWord::Known(path.to_answer_text()),
                 None => AnswerWord::Unknown,
             },
@@ -580,7 +641,7 @@ where
                                 words: values.into_boxed_slice(),
                             });
                         }
-                        let dict = words.storage.as_ref();
+                        let dict = words.as_ref();
                         let mut retained = retain_candidates(
                             typed_rows,
                             emit.rows,
@@ -643,7 +704,7 @@ impl<I: Instruments, S: Tables, R: RunServicePort<S>, L: FnMut(ByteSpan) -> Answ
     type Store = S;
     fn publish_locations(
         &mut self,
-        words: &mut AnswerWords,
+        words: &mut AnswerWordsIndex,
         ctx: &CertifiedLocationContext<'_>,
     ) -> Result<S::Answers, FileRefusal> {
         let point = ScanPoint::ScanPublish.into();
@@ -657,7 +718,7 @@ impl<I: Instruments, S: Tables, R: RunServicePort<S>, L: FnMut(ByteSpan) -> Answ
                 )));
             };
             let batch = {
-                let origin = words.intern_path_cow(path).map_err(FileRefusal::Answer)?;
+                let origin = words.intern_path(path).map_err(FileRefusal::Answer)?;
                 let mut typed_rows = Vec::new();
                 let mut row_spans = Vec::new();
                 for pos in ctx.located.nodes {
@@ -690,7 +751,7 @@ impl<I: Instruments, S: Tables, R: RunServicePort<S>, L: FnMut(ByteSpan) -> Answ
                     ctx.subject,
                     ctx.keys,
                     shape_columns,
-                    words.storage.as_ref(),
+                    words.as_ref(),
                 );
                 LocatedBatch {
                     candidates,
@@ -747,14 +808,24 @@ impl From<&str> for StoredText {
 impl Debug for AnswerWords {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(AnswerWords))
+            .field(stringify!(paths), &self.paths.len)
+            .field(stringify!(symbols), &self.symbols.len)
+            .finish()
+    }
+}
+impl Debug for AnswerWordsIndex {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(AnswerWordsIndex))
+            .field(stringify!(paths), &self.words.paths.len)
+            .field(stringify!(symbols), &self.words.symbols.len)
             .finish_non_exhaustive()
     }
 }
 impl Debug for AnswerWordsRead<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(AnswerWordsRead))
-            .field(stringify!(paths), &self.storage.paths.len())
-            .field(stringify!(symbols), &self.storage.symbols.len())
+            .field(stringify!(paths), &self.words.paths.len)
+            .field(stringify!(symbols), &self.words.symbols.len)
             .finish()
     }
 }

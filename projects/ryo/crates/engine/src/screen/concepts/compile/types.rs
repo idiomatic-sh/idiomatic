@@ -525,9 +525,3 @@ pub(super) struct CompilePolicies<C, A, Desc, I> {
     /// Records only the actual compilation pass.
     pub(super) instruments: I,
 }
-
-/// Bound requirement-derivation state borrowing the language word classifier.
-pub(super) struct CompileRequirementsState<'a, W> {
-    /// Target language identifier classifier.
-    pub(super) classifier: &'a W,
-}

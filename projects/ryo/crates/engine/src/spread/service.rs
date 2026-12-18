@@ -39,22 +39,37 @@ impl<A> From<JobAnswers<A>> for Vec<CrossFileAnswer<A>> {
     }
 }
 
-/// Runs all program groups on one shard.
+/// Runs all program groups serially on one shard.
 #[derive(Clone, Debug)]
-pub(super) struct SpreadService<S> {
-    /// Caller-selected recorder or bound invocation pair.
-    state: S,
+pub(super) struct SerialSpreadService<I> {
+    /// Measuring adapter recording `cross_file.spread` windows.
+    instruments: I,
 }
-impl<I: Instruments> SpreadService<I> {
+
+impl<I: Instruments> SerialSpreadService<I> {
     /// Bind the recorder before accepting any work.
     pub(super) const fn new(kit: I) -> Self {
-        Self { state: kit }
+        Self { instruments: kit }
     }
 }
 
-impl<S: Tables, I: Instruments> SpreadServicePort<S> for SpreadService<I> {
+/// Borrowed serial dispatch writer binding a [`SerialSpreadService`] owner to a shard runner.
+pub(super) struct SerialSpreadWriter<'a, P, R> {
+    /// Owning spread policy.
+    service: &'a P,
+    /// Interleaved shard worker closure.
+    run: R,
+}
+
+impl<'a, P, R> From<(&'a P, R)> for SerialSpreadWriter<'a, P, R> {
+    fn from((service, run): (&'a P, R)) -> Self {
+        Self { service, run }
+    }
+}
+
+impl<S: Tables, I: Instruments> SpreadServicePort<S> for SerialSpreadService<I> {
     type Session<'a, R>
-        = SpreadService<(&'a Self, R)>
+        = SerialSpreadWriter<'a, Self, R>
     where
         Self: 'a,
         R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<S::Answers>, CrossFileError>
@@ -64,23 +79,24 @@ impl<S: Tables, I: Instruments> SpreadServicePort<S> for SpreadService<I> {
         ShardCount::from(1_u32)
     }
 }
-impl<P, R> From<(P, R)> for SpreadService<(P, R)> {
-    fn from(state: (P, R)) -> Self {
-        Self { state }
-    }
-}
-impl<S, I, R> DispatchServicePort<S> for SpreadService<(&SpreadService<I>, R)>
+
+impl<S, I, R> DispatchServicePort<S> for SerialSpreadWriter<'_, SerialSpreadService<I>, R>
 where
     S: Tables,
     I: Instruments,
     R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<S::Answers>, CrossFileError> + Sync,
 {
     fn spread(self, jobs: CrossFileJobs) -> Result<JobAnswers<S::Answers>, CrossFileError> {
-        let (service, run) = self.state;
-        let width = SpreadServicePort::<S>::width(service);
-        let spread_start = service.state.enter(CrossFilePoint::Spread.into());
-        let job_start = service.state.enter(CrossFilePoint::SpreadJob.into());
-        let result = run(ShardOrdinal::from(0_u32), width);
+        let width = SpreadServicePort::<S>::width(self.service);
+        let spread_start = self
+            .service
+            .instruments
+            .enter(CrossFilePoint::Spread.into());
+        let job_start = self
+            .service
+            .instruments
+            .enter(CrossFilePoint::SpreadJob.into());
+        let result = (self.run)(ShardOrdinal::from(0_u32), width);
         let answer_count = match &result {
             Ok(answers) => u64::try_from(answers.entries.len()).unwrap_or(u64::MAX),
             Err(_) => 0_u64,
@@ -97,8 +113,8 @@ where
                 value: CountAmount::from(answer_count),
             },
         ];
-        service.state.leave(job_start, &counts);
-        service.state.leave(spread_start, &counts);
+        self.service.instruments.leave(job_start, &counts);
+        self.service.instruments.leave(spread_start, &counts);
         result
     }
 }

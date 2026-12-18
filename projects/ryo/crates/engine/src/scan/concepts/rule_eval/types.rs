@@ -1,6 +1,6 @@
 //! Per-rule evaluation context, lent numbered file bundle, and local emit request types.
 
-use crate::answers::types::{AnswerWords, RowKeeping};
+use crate::answers::types::{AnswerWordsIndex, RowKeeping};
 use crate::file_visit::types::{GroupWorkerState, PreparedGroup};
 use crate::scan::concepts::file_inputs::types::{
     FileFactCache, FileInputs, FileResources, ProviderLoan,
@@ -158,7 +158,7 @@ where
     /// File-local operator memo and table storage.
     pub(super) buffers: &'a mut Exec,
     /// Answer words map updated during local emit publication.
-    pub(super) answer_words: &'a mut AnswerWords,
+    pub(super) answer_words: &'a mut AnswerWordsIndex,
     /// Shared per-file catalog fact cache.
     pub(super) fact_cache: &'a FileFactCache<S>,
     /// Current file's plan inputs.
@@ -185,7 +185,7 @@ where
     /// Run dictionary lent from the split evaluation session.
     pub(super) dictionary: &'a Dictionary,
     /// Answer words map updated during local emit publication.
-    pub(super) answer_words: &'a mut AnswerWords,
+    pub(super) answer_words: &'a mut AnswerWordsIndex,
     /// Worker span locator callback.
     pub(super) locate: &'a mut Loc,
     /// Output sink selecting cut materialization vs local emit publication.

@@ -396,7 +396,6 @@ where
             stores,
             answers: ryo_engine::answers::factory::new(instruments.clone()),
             framing,
-            last_reader: last_reader::factory::new(instruments.clone()),
             readiness: readiness::factory::new(
                 Arc::clone(&catalog),
                 Arc::clone(&operators),

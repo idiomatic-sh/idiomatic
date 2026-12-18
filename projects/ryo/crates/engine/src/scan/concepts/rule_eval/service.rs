@@ -8,8 +8,8 @@ use super::types::{
 };
 use crate::answers::interface::{AnswersServicePort, AnswersSessionServicePort as _};
 use crate::answers::types::{
-    AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerPlaces, NodeOrigin, PublishAnswers,
-    RowKeeping,
+    AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerPlaces, AnswerWords, NodeOrigin,
+    PublishAnswers, RowKeeping,
 };
 use crate::completeness::interface::{
     CompletenessServicePort, RestrictionServicePort as _, SessionServicePort as _,
@@ -918,7 +918,7 @@ where
         match published {
             Ok(Some(ans)) if usize::from(ans.rows()) > 0_usize => RuleAnswer::Rows {
                 rows: ans,
-                words: state.answer_words.clone(),
+                words: AnswerWords::from(&*state.answer_words),
                 partial: partials.to_vec(),
             },
             Ok(_) => RuleAnswer::Empty {

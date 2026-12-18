@@ -4,12 +4,11 @@ use super::interface::CompileServicePort;
 use super::types::CertificateFacts;
 use super::types::ClauseCollectionInput;
 use super::types::{
-    BindingWitnessPlan, CompileInput, CompilePolicies, CompileRequirementsState, CompileState,
-    CompileTarget, CrossingDomainRoot, DomainId, EdgeColumns, ExactEligibility,
-    ExactProjectionSpec, ExactRowState, FactAvailability, FactColumnFilter, FactScalarTest,
-    FactSlot, FlagTarget, GateWitness, GuardWitness, NeedId, NodeWitness, PatternSlot, Polarity,
-    RootIndex, ScopeTag, ScreenDomain, ScreenNeed, SyntaxOnlyFlag, TargetOffer, WitnessFact,
-    WitnessProgram,
+    BindingWitnessPlan, CompileInput, CompilePolicies, CompileState, CompileTarget,
+    CrossingDomainRoot, DomainId, EdgeColumns, ExactEligibility, ExactProjectionSpec,
+    ExactRowState, FactAvailability, FactColumnFilter, FactScalarTest, FactSlot, FlagTarget,
+    GateWitness, GuardWitness, NeedId, NodeWitness, PatternSlot, Polarity, RootIndex, ScopeTag,
+    ScreenDomain, ScreenNeed, SyntaxOnlyFlag, TargetOffer, WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::compile::constants::{DOMAIN_ANY, DOMAIN_EMPTY, NEED_ANY, NEED_EMPTY};
@@ -698,36 +697,30 @@ struct SplitBindingInput<'a> {
     has_late_reads: Presence,
 }
 
-/// Constructed preparation service or bound requirement-derivation session.
-pub(super) struct CompileService<P, State = ()> {
+/// Constructed witness-program and requirement compiler service.
+pub(super) struct CompileService<P> {
     /// Retained pattern, exact, description, and instrumentation policies.
     policies: P,
-    /// Idle `()` on root service, or active identifier classifier borrow on requirement sessions.
-    state: State,
 }
 
-impl<P, State> Debug for CompileService<P, State> {
+impl<P> Debug for CompileService<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(CompileService))
             .finish_non_exhaustive()
     }
 }
 
-impl<P> AsRef<P> for CompileService<P> {
-    fn as_ref(&self) -> &P {
-        &self.policies
-    }
+/// Borrowed requirement-derivation reader pairing a [`CompileService`] owner and classifier.
+pub(super) struct CompileRequirementsReader<'a, P, W> {
+    /// Borrowed compiler owner.
+    owner: &'a P,
+    /// Target language identifier classifier.
+    classifier: &'a W,
 }
 
-impl<'a, S, P, W> From<(&'a S, &'a W)> for CompileService<&'a P, CompileRequirementsState<'a, W>>
-where
-    S: AsRef<P>,
-{
-    fn from((owner, classifier): (&'a S, &'a W)) -> Self {
-        Self {
-            policies: owner.as_ref(),
-            state: CompileRequirementsState { classifier },
-        }
+impl<'a, P, W> From<(&'a P, &'a W)> for CompileRequirementsReader<'a, P, W> {
+    fn from((owner, classifier): (&'a P, &'a W)) -> Self {
+        Self { owner, classifier }
     }
 }
 
@@ -747,7 +740,6 @@ where
                 description,
                 instruments,
             },
-            state: (),
         }
     }
 }
@@ -3676,7 +3668,7 @@ fn exact_emit_key_valid(row: &ExactRowState, emit_key: &[ColumnNumber]) -> Prese
 }
 
 impl<C, A, Desc, I, W> BindingRequirementsServicePort
-    for CompileService<&'_ CompilePolicies<C, A, Desc, I>, CompileRequirementsState<'_, W>>
+    for CompileRequirementsReader<'_, CompileService<CompilePolicies<C, A, Desc, I>>, W>
 where
     C: WordPatternsServicePort,
     A: ExactServicePort + Send + Sync,
@@ -3692,7 +3684,7 @@ where
         admitted: &[ClauseBinding],
         target: ScreenTarget<'_>,
     ) -> DerivedRequirements {
-        A::Requirements::from((&self.policies.exact, self.state.classifier))
+        A::Requirements::from((&self.owner.policies.exact, self.classifier))
             .derive_binding_requirements(programs, requirements, bound, admitted, target)
     }
 }
@@ -3706,7 +3698,7 @@ where
 {
     type Analysis = A;
     type Requirements<'a, W>
-        = CompileService<&'a CompilePolicies<C, A, Desc, I>, CompileRequirementsState<'a, W>>
+        = CompileRequirementsReader<'a, Self, W>
     where
         Self: 'a,
         W: SourceWordsServicePort + 'a,

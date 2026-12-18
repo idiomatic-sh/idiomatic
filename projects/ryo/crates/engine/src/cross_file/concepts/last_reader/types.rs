@@ -1,7 +1,6 @@
 //! Last-reader bookkeeping types (`WorkScope`, `ReaderItem`, `ReaderUsage`, `ReaderTracker`).
 
 use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey};
-use crate::cross_file::types::OwnedCutFrontier;
 use crate::scan::types::BindingPlace;
 
 use crate::scan::types::RequestPlace;
@@ -9,9 +8,8 @@ use rustc_hash::FxHashMap;
 use ryo_language::author::types::FilePath;
 use ryo_relations::cells::types::FileId;
 use ryo_table::table::types::Count;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
-use std::sync::{Arc, RwLock};
 
 /// Whether more than one work item shares a [`WorkScope`] and may reuse evaluations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,14 +86,4 @@ pub struct ReaderTracker {
     pub(crate) live_blocks: AtomicUsize,
     /// Per-work-item list of frontier slots and blocks to decrement on completion.
     pub(crate) usage: Vec<ReaderUsage>,
-}
-
-/// Active retention state stored inside `LastReaderService` while shards run.
-pub(super) struct LastReaderRetentionState<S: Tables> {
-    /// Per-work-item atomic reader counters.
-    pub(super) tracker: ReaderTracker,
-    /// Retained packed blocks released concurrently as final readers finish.
-    pub(super) blocks: RwLock<FxHashMap<BlockKey, Arc<S::Packed>>>,
-    /// Retained cut frontiers released concurrently as final readers finish.
-    pub(super) frontiers: RwLock<FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>>,
 }

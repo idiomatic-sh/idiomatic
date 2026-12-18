@@ -3,7 +3,7 @@
 use super::interface::{NodeEvalServicePort, RuleEvalServicePort};
 use super::service::RuleEvalService;
 use super::types::{CutStep, LentFileLoan, LocalEmitTarget, NodeEvalContext};
-use crate::answers::types::{AbsentWord, AnswerPlace, AnswerWords, RowKeeping};
+use crate::answers::types::{AbsentWord, AnswerPlace, AnswerWordsIndex, RowKeeping};
 use crate::completeness::service_test as completeness_test;
 use crate::completeness::types::IncompleteScope;
 use crate::file_visit::types::{
@@ -251,7 +251,7 @@ fn locate_answer_rows_resolves_span_and_node_columns() {
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
         reserved: fake_store::table(Off).reserved_words(CellWord::from(0_u64)),
-        answer_words: AnswerWords::default(),
+        answer_words: AnswerWordsIndex::default(),
         screen_scratch: ScreenScratch::default(),
         lines_interned: Presence::Absent,
     };
@@ -517,7 +517,7 @@ fn with_antijoin<Exec>(
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
         reserved: fake_store::table(Off).reserved_words(CellWord::from(0_u64)),
-        answer_words: AnswerWords::default(),
+        answer_words: AnswerWordsIndex::default(),
         screen_scratch: ScreenScratch::default(),
         lines_interned: Presence::Absent,
     };

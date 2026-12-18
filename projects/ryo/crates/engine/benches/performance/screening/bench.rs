@@ -4,7 +4,9 @@ use crate::{fake_store::Store, graph, prepare, worker};
 use instrumentation::{Instruments, Off};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_engine::answers::interface::{AnswersServicePort, LocationsServicePort};
-use ryo_engine::answers::types::{AnswerPlace, AnswerWords, CertifiedLocationContext, RowKeeping};
+use ryo_engine::answers::types::{
+    AnswerPlace, AnswerWordsIndex, CertifiedLocationContext, RowKeeping,
+};
 use ryo_engine::screen;
 use ryo_engine::screen::concepts::clauses::types::{ClauseBinding, RawClause};
 use ryo_engine::screen::concepts::compile::constants::{DOMAIN_EMPTY, NEED_EMPTY};
@@ -616,7 +618,7 @@ pub(crate) fn publish_certified_screen_locations(
 ) -> Result<(), ReplayError> {
     let answers_svc = ryo_engine::answers::factory::new(Off);
     let mut runner = worker::runner(Store::default(), Off);
-    let mut words = AnswerWords::default();
+    let mut words = AnswerWordsIndex::default();
     let paths = [SourcePath::from(path)];
     let mut locate = |_span: ByteSpan| AnswerPlace {
         line: Line::from(1_u32),
@@ -647,7 +649,7 @@ fn publish_with_locations<A, R, L>(
     answers: &A,
     runner: &mut R,
     locate: &mut L,
-    words: &mut AnswerWords,
+    words: &mut AnswerWordsIndex,
     ctx: &CertifiedLocationContext<'_>,
 ) -> Result<<Store as WorkerTablesServicePort>::Answers, ReplayError>
 where

@@ -1,7 +1,7 @@
 //! Publication of materialized rows through a loan of one running worker.
 use super::types::{
-    AnswerPlace, AnswerWord, AnswerWords, AnswerWordsRead, CertifiedLocationContext, PathOrdinal,
-    PublishAnswers,
+    AnswerPlace, AnswerWord, AnswerWords, AnswerWordsIndex, AnswerWordsRead,
+    CertifiedLocationContext, PathOrdinal, PublishAnswers,
 };
 use crate::scan::errors::FileRefusal;
 use core::ops::Index;
@@ -45,7 +45,7 @@ pub trait AnswersServicePort: Send + Sync {
     /// Reject invalid UTF-8 and exhausted identifiers.
     fn intern_symbol(
         &self,
-        words: &mut AnswerWords,
+        words: &mut AnswerWordsIndex,
         bytes: TextBytes<'_>,
     ) -> Result<TextId, ToolMessage>;
     /// Record a source path.
@@ -54,7 +54,7 @@ pub trait AnswersServicePort: Send + Sync {
     /// Reject exhausted identifiers.
     fn intern_path(
         &self,
-        words: &mut AnswerWords,
+        words: &mut AnswerWordsIndex,
         path: SourcePath<'_>,
     ) -> Result<PathOrdinal, ToolMessage>;
 }
@@ -85,7 +85,7 @@ pub trait LocationsServicePort {
     /// Reject paths outside this run or exhausted identifiers.
     fn publish_locations(
         &mut self,
-        words: &mut AnswerWords,
+        words: &mut AnswerWordsIndex,
         ctx: &CertifiedLocationContext<'_>,
     ) -> Result<<Self::Store as WorkerTablesServicePort>::Answers, FileRefusal>;
 }

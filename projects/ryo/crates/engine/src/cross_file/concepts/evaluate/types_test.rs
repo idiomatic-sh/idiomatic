@@ -1,6 +1,6 @@
 //! Unit tests for `PublishRequest` construction.
 use super::types::{MemoAdmissionGate, PublishRequest};
-use crate::answers::types::AnswerWords;
+use crate::answers::types::AnswerWordsIndex;
 use crate::answers::types::{AbsentWord, RowKeeping};
 use crate::cross_file::concepts::joined::types::ShardPaths;
 use crate::cross_file::concepts::last_reader::types::WorkScope;
@@ -61,7 +61,7 @@ fn publish_request_holds_bound_emit_and_scope() {
         key: Box::new([]),
     };
     let file_sources = FxHashMap::default();
-    let mut answer_words = AnswerWords::default();
+    let mut answer_words = AnswerWordsIndex::default();
     let empty_path_ids = FxHashMap::default();
     let shard_paths = ShardPaths::borrowing(&[], &empty_path_ids);
     let req = PublishRequest::<TestStore> {

@@ -1,7 +1,7 @@
 //! Unit tests for `restrict_uncertain`, `covered_empty`, and `reachable_partials`.
 use super::interface::{CompletenessServicePort, RestrictionServicePort as _};
 use super::service;
-use super::service::{CompletenessService, EmptinessProof, RestrictionState};
+use super::service::{EmptinessProof, RestrictionWriter};
 use super::types::NamedPartial;
 use super::types::{IncompleteRead, IncompleteScope};
 use crate::completeness::types::CompletenessParts;
@@ -586,7 +586,7 @@ impl<P: Classifier> Classifier for Selected<P> {
 }
 impl<P: Classifier> CompletenessServicePort for Selected<P> {
     type Restriction<'a, S, R, Op, Input, Context>
-        = CompletenessService<&'a Self, RestrictionState<'a, S, R, Op, Input, Context>>
+        = RestrictionWriter<'a, Self, S, R, Op, Input, Context>
     where
         Self: 'a,
         S: Tables,

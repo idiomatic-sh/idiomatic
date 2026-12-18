@@ -1,8 +1,8 @@
 //! Last-reader reference counting and release of carried blocks and frontiers inside `cross_file`.
 use super::interface::{HandoverRetentionServicePort, LastReaderServicePort};
 use super::types::{
-    LastReaderRetentionState, ReaderItem, ReaderTracker, ReaderUsage, RepeatEligibility,
-    RetainedHandle, RetainedSlot, WorkScope,
+    ReaderItem, ReaderTracker, ReaderUsage, RepeatEligibility, RetainedHandle, RetainedSlot,
+    WorkScope,
 };
 use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey, JoinedHandovers};
 use crate::cross_file::schema::CrossFileCount;
@@ -41,11 +41,9 @@ impl ReaderTracker {
 
 /// Sub-service owning instrumentation for last-reader reference counting and table release.
 #[derive(Clone, Debug)]
-pub(super) struct LastReaderService<I, State = ()> {
+pub(super) struct LastReaderService<I> {
     /// Measuring adapter for `cross_file.last_reader.*` points.
     instruments: I,
-    /// Idle `()` on root service, or concurrent retention state on an active session.
-    state: State,
 }
 
 impl<I> LastReaderService<I>
@@ -54,11 +52,20 @@ where
 {
     /// Constructs a last-reader tracking service instrumented with `instruments`.
     pub(super) const fn new(instruments: I) -> Self {
-        Self {
-            instruments,
-            state: (),
-        }
+        Self { instruments }
     }
+}
+
+/// Concurrent retention reader holding live blocks and frontiers until their last reader finishes.
+pub(super) struct HandoverRetentionReader<'a, P, S: Tables> {
+    /// Owning last-reader service supplying instrumentation.
+    owner: &'a P,
+    /// Per-work-item atomic reader counters.
+    tracker: ReaderTracker,
+    /// Retained packed blocks released concurrently as final readers finish.
+    blocks: RwLock<FxHashMap<BlockKey, Arc<S::Packed>>>,
+    /// Retained cut frontiers released concurrently as final readers finish.
+    frontiers: RwLock<FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>>,
 }
 
 /// Interns a borrowed path slice into a dense list ordinal.
@@ -115,7 +122,7 @@ impl<'a, Policy, S>
         ReaderTracker,
         FxHashMap<BlockKey, Arc<S::Packed>>,
         FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>,
-    )> for LastReaderService<&'a Policy, LastReaderRetentionState<S>>
+    )> for HandoverRetentionReader<'a, Policy, S>
 where
     S: Tables,
 {
@@ -128,12 +135,10 @@ where
         ),
     ) -> Self {
         Self {
-            instruments: owner,
-            state: LastReaderRetentionState {
-                tracker,
-                blocks: RwLock::new(blocks),
-                frontiers: RwLock::new(frontiers),
-            },
+            owner,
+            tracker,
+            blocks: RwLock::new(blocks),
+            frontiers: RwLock::new(frontiers),
         }
     }
 }
@@ -143,7 +148,7 @@ where
     I: Instruments,
 {
     type Retention<'a, S>
-        = LastReaderService<&'a Self, LastReaderRetentionState<S>>
+        = HandoverRetentionReader<'a, Self, S>
     where
         Self: 'a,
         S: Tables + 'a;
@@ -225,15 +230,13 @@ where
     }
 }
 
-impl<I, S> HandoverRetentionServicePort<S>
-    for LastReaderService<&LastReaderService<I>, LastReaderRetentionState<S>>
+impl<I, S> HandoverRetentionServicePort<S> for HandoverRetentionReader<'_, LastReaderService<I>, S>
 where
     I: Instruments,
     S: Tables,
 {
     fn frontier(&self, key: FrontierSlotKey) -> RetainedSlot<OwnedCutFrontier> {
         let guard = self
-            .state
             .frontiers
             .read()
             .unwrap_or_else(PoisonError::into_inner);
@@ -243,30 +246,26 @@ where
     }
 
     fn block(&self, key: BlockKey) -> RetainedSlot<S::Packed> {
-        let guard = self
-            .state
-            .blocks
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
+        let guard = self.blocks.read().unwrap_or_else(PoisonError::into_inner);
         guard.get(&key).map_or(RetainedSlot::Released, |entry| {
             RetainedSlot::Live(RetainedHandle(Arc::clone(entry)))
         })
     }
 
     fn release_after_reader(&self, work_index: Count) {
-        let Some(usage) = self.state.tracker.usage.get(usize::from(work_index)) else {
+        let Some(usage) = self.tracker.usage.get(usize::from(work_index)) else {
             return;
         };
         if usage.released.swap(true, Ordering::AcqRel) {
             return;
         }
         let start = self
-            .instruments
+            .owner
             .instruments
             .enter(CrossFilePoint::LastReaderRelease.into());
         let mut dead_frontiers = Vec::new();
         for &slot_key in &usage.frontiers {
-            if let Some(counter) = self.state.tracker.frontier_refs.get(&slot_key)
+            if let Some(counter) = self.tracker.frontier_refs.get(&slot_key)
                 && counter.fetch_sub(1_usize, Ordering::AcqRel) == 1_usize
             {
                 dead_frontiers.push(slot_key);
@@ -274,7 +273,6 @@ where
         }
         if !dead_frontiers.is_empty() {
             let mut guard = self
-                .state
                 .frontiers
                 .write()
                 .unwrap_or_else(PoisonError::into_inner);
@@ -284,11 +282,10 @@ where
         }
         let mut dead_blocks = Vec::new();
         for &block_key in &usage.blocks {
-            if let Some(counter) = self.state.tracker.block_refs.get(&block_key)
+            if let Some(counter) = self.tracker.block_refs.get(&block_key)
                 && counter.fetch_sub(1_usize, Ordering::AcqRel) == 1_usize
             {
                 let _prev = self
-                    .state
                     .tracker
                     .live_blocks
                     .fetch_sub(1_usize, Ordering::AcqRel);
@@ -296,29 +293,23 @@ where
             }
         }
         if !dead_blocks.is_empty() {
-            let mut guard = self
-                .state
-                .blocks
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
+            let mut guard = self.blocks.write().unwrap_or_else(PoisonError::into_inner);
             for key in dead_blocks {
                 let _removed = guard.remove(&key);
             }
         }
-        self.instruments.instruments.leave(start, &[]);
+        self.owner.instruments.leave(start, &[]);
     }
 
     fn release_all(&self) {
-        for work_index in 0_usize..self.state.tracker.usage.len() {
+        for work_index in 0_usize..self.tracker.usage.len() {
             self.release_after_reader(Count::from(work_index));
         }
-        self.state
-            .frontiers
+        self.frontiers
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
-        self.state
-            .blocks
+        self.blocks
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
