@@ -1574,7 +1574,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-tastemaker"
-version = "0.1.12"
+version = "0.2.0"
 dependencies = [
  "anstream 1.0.0",
  "clap",
@@ -1615,7 +1615,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-tastemaker-core"
-version = "0.1.12"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "cargo_metadata",
@@ -1643,7 +1643,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-tastemaker-distribution"
-version = "0.1.12"
+version = "0.2.0"
 dependencies = [
  "snapbox",
  "tempfile",
@@ -1652,7 +1652,7 @@ dependencies = [
 
 [[package]]
 name = "idiomatic-sh-tastemaker-values"
-version = "0.1.12"
+version = "0.2.0"
 dependencies = [
  "foldhash 0.2.0",
  "rayon",
