@@ -1,14 +1,9 @@
 //! Cross-file joined handover state (`JoinedHandovers`) and operator phase input/resource types.
 
-use crate::scan::types::{BindingPlace, PartialRead};
-use crate::scan::types::{CarriedBlock, CarriedInput};
-
-use crate::scan::errors::FileRefusal;
-use crate::scan::types::RequestPlace;
+use crate::cross_file::types::{DispatchedRequest, LanguageNotes, OwnedCutFrontier};
+use crate::scan::types::{BindingPlace, CarriedBlock, RequestPlace};
 use rustc_hash::FxHashMap;
-use ryo_language::author::types::Bytes;
 use ryo_language::author::types::FilePath;
-use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::manifest::types::ManifestText;
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::InputNumber;
@@ -19,78 +14,29 @@ use ryo_table::{
     table::types::CellWord, worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 use ryo_tree::tree_read::types::FileColumns;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 /// Total count of renumbered packed blocks produced during handover join.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct BlockCount(pub u64);
 
-/// Per-file project notes paired with their claiming language.
-#[derive(Clone, Debug)]
-pub(crate) struct LanguageNotes {
-    /// Language that emitted the notes.
-    pub language: LanguageNumber,
-    /// Opaque language notes payload.
-    pub bytes: Bytes,
-}
-
 /// Key identifying one packed carried block in [`JoinedHandovers`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct BlockKey {
+pub struct BlockKey {
     /// Visited file identifier.
     pub file: FileId,
     /// Carried block identifier within `file`.
     pub block: CarriedBlock,
 }
 
-/// Owned copy of one per-file [`crate::scan::types::CutFrontier`].
-#[derive(Clone, Debug)]
-pub(crate) enum OwnedCutFrontier {
-    /// Cut inputs produced rows with optional per-file partial reads.
-    Rows {
-        /// One carried input per cut crossing in crossing order.
-        inputs: Box<[CarriedInput]>,
-        /// Per-file partial reads affecting this binding.
-        partial: Box<[PartialRead]>,
-    },
-    /// Every cut input was empty, with optional per-file partial reads.
-    Empty {
-        /// Per-file partial reads affecting this binding.
-        partial: Box<[PartialRead]>,
-    },
-    /// File failed syntax parsing; closed rules skip it.
-    SyntaxRejected,
-    /// File refused with a fatal error; closed rules propagate it.
-    Refused(FileRefusal),
-}
-
 /// Key identifying one `(file, binding, request)` frontier slot in [`JoinedHandovers`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct FrontierSlotKey {
+pub struct FrontierSlotKey {
     /// File identifier.
     pub file: FileId,
     /// Canonical binding place.
     pub binding: BindingPlace,
     /// Request ordinal.
-    pub request: RequestPlace,
-}
-
-/// Whether a packed carried block is currently retained in [`JoinedHandovers`].
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BlockPresence {
-    /// Block is still retained and readable.
-    Present,
-    /// Block was already released or never inserted.
-    Absent,
-}
-
-/// Per-file witness recording that scan dispatch delivered frontiers for `(file, request)`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct DispatchedRequest {
-    /// File identifier in scan/request numbering.
-    pub file: FileId,
-    /// Request ordinal that completed cut dispatch on `file`.
     pub request: RequestPlace,
 }
 
@@ -124,10 +70,10 @@ where
     pub(crate) paths: Vec<FilePath>,
     /// Reverse lookup from path to coordinator file ordinal.
     pub(crate) path_ids: FxHashMap<FilePath, FileId>,
-    /// Renumbered packed blocks keyed by [`BlockKey`], released concurrently once last reader completes.
-    pub(crate) blocks: RwLock<FxHashMap<BlockKey, Arc<S::Packed>>>,
-    /// Cut frontiers keyed by `(FileId, BindingPlace, RequestPlace)`, released concurrently once last reader completes.
-    pub(crate) frontiers: RwLock<FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>>,
+    /// Renumbered packed blocks keyed by [`BlockKey`], transferred into last-reader retention before shard evaluation.
+    pub(crate) blocks: FxHashMap<BlockKey, Arc<S::Packed>>,
+    /// Cut frontiers keyed by `(FileId, BindingPlace, RequestPlace)`, transferred into last-reader retention before shard evaluation.
+    pub(crate) frontiers: FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>,
     /// Sorted, deduplicated `(FileId, RequestPlace)` pairs that completed cut dispatch during scan.
     pub(crate) dispatched_requests: Vec<DispatchedRequest>,
     /// Per-file project notes keyed by `FileId`.
@@ -158,32 +104,32 @@ where
     S: Tables,
 {
     /// Admitted subject file numbers for this request.
-    pub(crate) admitted: &'a [CellWord],
+    pub admitted: &'a [CellWord],
     /// Pre-bound relation tables (project relations, `filesystem.file`, aliased hosts) keyed by `RelationInput`.
-    pub(crate) facts: &'a FxHashMap<RelationInput, S::Table>,
+    pub facts: &'a FxHashMap<RelationInput, S::Table>,
     /// Pre-bound host tables keyed by `HostedNumber`.
-    pub(crate) hosted: &'a FxHashMap<HostedNumber, S::Table>,
+    pub hosted: &'a FxHashMap<HostedNumber, S::Table>,
     /// Joined carried frontier populations keyed by crossing ordinal (`InputNumber`).
-    pub(crate) frontiers: &'a FxHashMap<InputNumber, S::Table>,
+    pub frontiers: &'a FxHashMap<InputNumber, S::Table>,
     /// Empty syntax tree (no file is open during the cross-file phase).
-    pub(crate) empty_tree: &'a FileColumns,
+    pub empty_tree: &'a FileColumns,
     /// Lookup selected by the phase worker.
-    pub(crate) reader: &'a T,
+    pub reader: &'a T,
 }
 
 /// Cross-file resources implementing `ryo_operators::Resources`.
 #[derive(Debug)]
 pub struct PhaseResources<'a, I> {
     /// Resolve worker-local spellings.
-    pub(crate) dictionaries: &'a I,
+    pub dictionaries: &'a I,
     /// Mutable worker dictionary for symbol lookups and interning.
-    pub(crate) symbols: &'a mut Dictionary,
+    pub symbols: &'a mut Dictionary,
     /// Shared coordinator base paths indexed by joined file ordinal `0..base_paths.len()`.
-    pub(crate) base_paths: &'a [FilePath],
+    pub base_paths: &'a [FilePath],
     /// Shard-local overlay paths appended past `base_paths.len()`.
-    pub(crate) extra_paths: &'a [FilePath],
+    pub extra_paths: &'a [FilePath],
     /// Loaded reserved absent word identity.
-    pub(crate) absent: TextId,
+    pub absent: TextId,
 }
 
 /// One collected cell in the active file and text numbering.

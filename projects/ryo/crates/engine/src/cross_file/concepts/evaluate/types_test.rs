@@ -1,10 +1,10 @@
 //! Unit tests for `PublishRequest` construction.
 use super::types::{MemoAdmissionGate, PublishRequest};
 use crate::answers::types::AnswerWords;
+use crate::answers::types::{AbsentWord, RowKeeping};
 use crate::cross_file::concepts::joined::types::ShardPaths;
 use crate::cross_file::concepts::last_reader::types::WorkScope;
 use crate::scan::types::BindingPlace;
-use crate::scan::types::{AbsentWord, RowKeeping};
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalProgram;
 
@@ -61,7 +61,7 @@ fn publish_request_holds_bound_emit_and_scope() {
         key: Box::new([]),
     };
     let file_sources = FxHashMap::default();
-    let answer_words = AnswerWords::default();
+    let mut answer_words = AnswerWords::default();
     let empty_path_ids = FxHashMap::default();
     let shard_paths = ShardPaths::borrowing(&[], &empty_path_ids);
     let req = PublishRequest::<TestStore> {
@@ -82,7 +82,7 @@ fn publish_request_holds_bound_emit_and_scope() {
         paths: &shard_paths,
         file_sources: &file_sources,
         words: &dict,
-        answer_words: &answer_words,
+        answer_words: &mut answer_words,
     };
     assert_eq!(req.admit_memo, MemoAdmissionGate::Skip);
 }

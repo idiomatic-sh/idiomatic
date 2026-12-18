@@ -4,9 +4,8 @@ use crate::screen::concepts::compile::types::WitnessProgram;
 use crate::screen::concepts::exact::interface::ExactRowsServicePort;
 use crate::screen::concepts::{
     compile::constants::DOMAIN_EMPTY,
-    exact::types::{ExactField, Proof},
+    exact::types::{ExactField, LocationColumn, Proof},
 };
-use crate::screen::types::LocationColumn;
 use instrumentation::Off;
 use ryo_operators::prepare::types::BoundSource;
 use ryo_operators::prepare::types::TreeForm;

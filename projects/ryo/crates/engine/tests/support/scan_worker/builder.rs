@@ -3,7 +3,7 @@ use super::fake_store::{CrossingCounter, Store};
 use super::graph;
 use core::marker::PhantomData;
 use instrumentation::{Instruments, Off};
-use ryo_engine::file_visit::types::{FilePreparation, GroupPreparation};
+use ryo_engine::file_visit::types::{FilePreparation, GroupPreparation, VocabularyResources};
 use ryo_engine::host_tables::interface::HostTablesServicePort;
 use ryo_engine::project_tables::interface::ProjectTablesServicePort;
 use ryo_engine::scan::concepts::{
@@ -115,21 +115,17 @@ where
         },
         trees.locate(),
         groups,
-        graph::terms(kit.clone()),
-        dictionaries.clone(),
-        table,
+        VocabularyResources {
+            terms: graph::terms(kit.clone()),
+            dictionaries: dictionaries.clone(),
+            table,
+        },
         relations,
         open_worker,
         kit.clone(),
     );
-    let pass = screening_pass::factory::new(
-        screen,
-        symbols(),
-        projection(),
-        upfront(),
-        projection(),
-        kit.clone(),
-    );
+    let pass =
+        screening_pass::factory::new(screen, symbols(), projection(), upfront(), kit.clone());
     let nodes = rule_eval::factory::new(
         ryo_engine::answers::factory::new(kit.clone()),
         ryo_engine::completeness::factory::new(kit.clone()),
@@ -138,7 +134,8 @@ where
         kit.clone(),
     );
     let frontiers = outcomes::factory::new(kit.clone());
-    let dispatch = rule_dispatch::factory::new(nodes, frontiers, kit.clone());
+    let origins = crossing_origins::factory::new(kit.clone());
+    let dispatch = rule_dispatch::factory::new(nodes, frontiers, origins, kit.clone());
     let eval = evaluation::factory::new(pass, dispatch, upfront(), kit.clone());
     let lend = file_lend::factory::new(
         eval,

@@ -2,15 +2,19 @@
 use super::schema::CheckedFileId;
 use super::types::MappedCell;
 use super::types::{
-    BlockKey, DispatchPresence, DispatchedRequest, FrontierSlotKey, InventoryPresence,
-    JoinedHandovers, OwnedCutFrontier, PhaseInputs, PhaseResources, ShardPaths,
+    BlockKey, DispatchPresence, FrontierSlotKey, InventoryPresence, JoinedHandovers, PhaseInputs,
+    PhaseResources, ShardPaths,
 };
-use crate::cross_file::concepts::joined::interface::{JoinedServicePort, JoinedSessionServicePort};
-use crate::cross_file::concepts::population::types::CollectedPopulation;
+use crate::cross_file::concepts::joined::interface::{
+    JoinedFrontiersServicePort, JoinedServicePort, JoinedSessionServicePort,
+};
+use crate::cross_file::concepts::last_reader::interface::HandoverRetentionServicePort;
+use crate::cross_file::concepts::last_reader::types::{RetainedHandle, RetainedSlot};
 use crate::cross_file::constants::{
     EMPTY_BYTES, MSG_ALL_EXCLUDED_INVENTORY, MSG_INCOMPLETE_FRONTIER, MSG_MISSING_FRONTIER,
     MSG_SOURCE_FRONTIER_OPEN, NULL_WORD,
 };
+use crate::cross_file::types::{CollectedPopulation, DispatchedRequest, OwnedCutFrontier};
 use crate::scan::types::BindingPlace;
 use crate::scan::types::CarriedInput;
 use std::ops::Deref;
@@ -69,10 +73,7 @@ use std::collections::BTreeSet;
 use std::iter::Chain;
 use std::path::Path;
 use std::slice::Iter;
-use std::sync::{Arc, PoisonError, RwLock};
-
-#[cfg(test)]
-use super::types::BlockPresence;
+use std::sync::Arc;
 
 impl From<&ShardPaths<'_>> for Count {
     fn from(paths: &ShardPaths<'_>) -> Self {
@@ -122,8 +123,8 @@ where
             words,
             paths: Vec::new(),
             path_ids: FxHashMap::default(),
-            blocks: RwLock::new(FxHashMap::default()),
-            frontiers: RwLock::new(FxHashMap::default()),
+            blocks: FxHashMap::default(),
+            frontiers: FxHashMap::default(),
             dispatched_requests: Vec::new(),
             notes: FxHashMap::default(),
             manifests: FxHashMap::default(),
@@ -144,54 +145,28 @@ where
         }
     }
 
-    /// Clones the shared handle to one packed carried block without holding the lock across work.
+    /// Clones the shared handle to one packed carried block.
     #[cfg(test)]
     pub(crate) fn get_block(&self, key: BlockKey) -> Option<Arc<S::Packed>> {
-        let guard = self.blocks.read().unwrap_or_else(PoisonError::into_inner);
-        guard.get(&key).map(Arc::clone)
+        self.blocks.get(&key).map(Arc::clone)
     }
 
-    /// Reports whether `key` is currently retained in `blocks`.
-    #[cfg(test)]
-    pub(crate) fn contains_block(&self, key: BlockKey) -> BlockPresence {
-        let guard = self.blocks.read().unwrap_or_else(PoisonError::into_inner);
-        if guard.contains_key(&key) {
-            BlockPresence::Present
-        } else {
-            BlockPresence::Absent
-        }
-    }
-
-    /// Clones the shared handle to one cut frontier without holding the lock across work.
+    /// Clones the shared handle to one cut frontier.
     #[cfg(test)]
     pub(crate) fn get_frontier(&self, key: &FrontierSlotKey) -> Option<Arc<OwnedCutFrontier>> {
-        let guard = self
-            .frontiers
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
-        guard.get(key).map(Arc::clone)
+        self.frontiers.get(key).map(Arc::clone)
     }
 
     /// Returns the number of currently retained packed blocks.
     #[cfg(test)]
     pub(crate) fn live_block_count(&self) -> Count {
-        Count::from(
-            self.blocks
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .len(),
-        )
+        Count::from(self.blocks.len())
     }
 
     /// Returns the number of currently retained frontier slots.
     #[cfg(test)]
     pub(crate) fn live_frontier_count(&self) -> Count {
-        Count::from(
-            self.frontiers
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .len(),
-        )
+        Count::from(self.frontiers.len())
     }
 }
 
@@ -201,8 +176,6 @@ impl<S: Tables> Extend<(BlockKey, S::Packed)> for JoinedHandovers<S> {
         T: IntoIterator<Item = (BlockKey, S::Packed)>,
     {
         self.blocks
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
             .extend(iter.into_iter().map(|(key, value)| (key, Arc::new(value))));
     }
 }
@@ -211,36 +184,81 @@ impl<S: Tables> Extend<(FrontierSlotKey, Arc<OwnedCutFrontier>)> for JoinedHando
     where
         T: IntoIterator<Item = (FrontierSlotKey, Arc<OwnedCutFrontier>)>,
     {
-        self.frontiers
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend(iter);
+        self.frontiers.extend(iter);
     }
 }
-impl<S, T: TreeLookupServicePort> PlanInputs<S> for JoinedService<PhaseInputs<'_, S, T>, (), ()>
+
+/// Sub-service owning the injected catalog for materializing packed closed project relations.
+#[derive(Debug)]
+pub(super) struct JoinedService<P, State = ()> {
+    /// Selected collaborators and recorder, or borrowed session inputs/resources.
+    policies: P,
+    /// Idle `()` on root service, or active worker/retention state on a session.
+    state: State,
+}
+
+impl<C, D, I> JoinedService<JoinedPolicies<C, D, I>>
+where
+    I: Instruments,
+{
+    /// Constructs a joined table materialization service owning `catalog`.
+    pub(super) const fn new(catalog: C, dictionaries: D, instruments: I) -> Self {
+        Self {
+            policies: JoinedPolicies {
+                catalog,
+                dictionaries,
+                instruments,
+            },
+            state: (),
+        }
+    }
+}
+
+impl<'a, S, T> From<PhaseInputs<'a, S, T>> for JoinedService<PhaseInputs<'a, S, T>>
+where
+    S: Tables,
+{
+    fn from(inputs: PhaseInputs<'a, S, T>) -> Self {
+        Self {
+            policies: inputs,
+            state: (),
+        }
+    }
+}
+
+impl<'a, O, W> From<(&'a mut O, W, &'a mut Dictionary)> for JoinedService<&'a mut O> {
+    fn from((inputs, _writer, _words): (&'a mut O, W, &'a mut Dictionary)) -> Self {
+        Self {
+            policies: inputs,
+            state: (),
+        }
+    }
+}
+
+impl<S, T: TreeLookupServicePort> PlanInputs<S> for JoinedService<PhaseInputs<'_, S, T>>
 where
     S: Tables,
 {
     type TreeReader = T;
 
     fn tree_reader(&self) -> &Self::TreeReader {
-        self.catalog.reader
+        self.policies.reader
     }
 
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table> {
-        match self.catalog.facts.get(&relation) {
+        match self.policies.facts.get(&relation) {
             Some(table) => FactRows::Lent(table.clone()),
             None => FactRows::Refused(OperatorFault::MissingInput),
         }
     }
 
     type Fill<'a, W>
-        = JoinedService<&'a mut Self, W, &'a mut Dictionary>
+        = JoinedService<&'a mut Self>
     where
         Self: 'a,
         W: WorkerWriteServicePort<Store = S> + 'a;
     fn frontier(&self, place: FrontierPlace) -> HeldRows<S::Table> {
-        match self.catalog.frontiers.get(&place.input) {
+        match self.policies.frontiers.get(&place.input) {
             Some(table) => HeldRows::Held(table.clone()),
             None => HeldRows::Withheld(
                 u32::try_from(usize::from(place.input))
@@ -251,7 +269,7 @@ where
     }
 
     fn hosted(&self, number: HostedNumber) -> HeldRows<S::Table> {
-        match self.catalog.hosted.get(&number) {
+        match self.policies.hosted.get(&number) {
             Some(table) => HeldRows::Held(table.clone()),
             None => HeldRows::Withheld(u32::from(number).into()),
         }
@@ -270,11 +288,11 @@ where
     }
 
     fn tree(&self) -> &FileColumns {
-        self.catalog.empty_tree
+        self.policies.empty_tree
     }
 
     fn phase(&self) -> RunPhase<'_> {
-        RunPhase::AfterLastFile(AdmittedSubjects(self.catalog.admitted))
+        RunPhase::AfterLastFile(AdmittedSubjects(self.policies.admitted))
     }
 
     fn kind_words(&self) -> &[CellWord] {
@@ -285,7 +303,8 @@ where
         FieldWords::Fixed(&[])
     }
 
-    fn native_extent(&self, _relation: RelationInput) -> NativeExtent {
+    fn native_extent(&self, relation: RelationInput) -> NativeExtent {
+        let _bound = self.policies.facts.contains_key(&relation);
         NativeExtent::Filled
     }
 
@@ -294,21 +313,30 @@ where
     }
 }
 
-impl<P, W, D> From<(P, W, D)> for JoinedService<P, W, D> {
-    fn from((inputs, writer, words): (P, W, D)) -> Self {
-        Self {
-            catalog: inputs,
-            instruments: writer,
-            dictionaries: words,
+impl<S, T> RelationFillServicePort for JoinedService<&mut JoinedService<PhaseInputs<'_, S, T>>>
+where
+    S: Tables,
+{
+    fn fill(self, relation: RelationInput, demand: &Demand) -> Result<(), OperatorFault> {
+        if !self.policies.policies.facts.contains_key(&relation) {
+            return Err(OperatorFault::MissingInput);
+        }
+        match demand {
+            Demand::Exists | Demand::Columns(_) | Demand::Key { .. } => Ok(()),
         }
     }
 }
-impl<P, W, D> RelationFillServicePort for JoinedService<P, W, D> {
-    fn fill(self, _relation: RelationInput, _demand: &Demand) -> Result<(), OperatorFault> {
-        Ok(())
+
+impl<'a, O> From<&'a O> for JoinedService<(), ()> {
+    fn from(_owner: &'a O) -> Self {
+        Self {
+            policies: (),
+            state: (),
+        }
     }
 }
-impl RenderRows for JoinedService<(), (), ()> {
+
+impl RenderRows for JoinedService<(), ()> {
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
@@ -332,21 +360,30 @@ impl<I> PhaseResources<'_, I> {
     }
 }
 
-impl<I: InternServicePort> Resources for JoinedService<PhaseResources<'_, I>, (), ()> {
+impl<'a, I> From<PhaseResources<'a, I>> for JoinedService<PhaseResources<'a, I>> {
+    fn from(resources: PhaseResources<'a, I>) -> Self {
+        Self {
+            policies: resources,
+            state: (),
+        }
+    }
+}
+
+impl<I: InternServicePort> Resources for JoinedService<PhaseResources<'_, I>> {
     type Render<'a>
-        = JoinedService<(), (), ()>
+        = JoinedService<(), ()>
     where
         Self: 'a;
 
     fn path(&self, file: CellWord) -> TextBytes<'_> {
-        match self.catalog.resolve_path(file) {
+        match self.policies.resolve_path(file) {
             Some(path) => TextBytes::from(path.as_ref().as_bytes()),
             None => TextBytes::from(EMPTY_BYTES),
         }
     }
 
     fn capture_path(&self, file: CellWord) -> Result<CapturePath, OperatorFault> {
-        let Some(path) = self.catalog.resolve_path(file) else {
+        let Some(path) = self.policies.resolve_path(file) else {
             return Err(OperatorFault::UnboundCaptureFile);
         };
         let owned: Arc<Path> = Arc::from(Path::new(path.as_ref()));
@@ -354,11 +391,11 @@ impl<I: InternServicePort> Resources for JoinedService<PhaseResources<'_, I>, ()
     }
 
     fn absent_word(&self) -> TextId {
-        self.catalog.absent
+        self.policies.absent
     }
 
     fn renderer(&mut self) -> Self::Render<'_> {
-        Self::Render::from(((), (), ()))
+        Self::Render::from(&*self)
     }
 
     fn source(&self) -> OpenFileBytes<'_> {
@@ -366,21 +403,25 @@ impl<I: InternServicePort> Resources for JoinedService<PhaseResources<'_, I>, ()
     }
 
     fn words(&self) -> &Dictionary {
-        self.catalog.symbols
+        self.policies.symbols
     }
     fn intern_word(&mut self, text: TextBytes<'_>) -> TextId {
-        self.catalog.dictionaries.intern(self.catalog.symbols, text)
+        self.policies
+            .dictionaries
+            .intern(self.policies.symbols, text)
     }
     fn find_word(&self, text: TextBytes<'_>) -> TextLookup {
-        self.catalog.dictionaries.find(&*self.catalog.symbols, text)
+        self.policies
+            .dictionaries
+            .find(&*self.policies.symbols, text)
     }
     fn symbols(&mut self) -> &mut Dictionary {
-        self.catalog.symbols
+        self.policies.symbols
     }
 }
-/// Sub-service owning the injected catalog for materializing packed closed project relations.
-#[derive(Debug)]
-pub(super) struct JoinedService<Cat, I, D> {
+
+/// Collaborators owned by [`JoinedService`].
+pub(super) struct JoinedPolicies<Cat, D, I> {
     /// Shared relation catalog metadata.
     catalog: Cat,
     /// Resolve collected spelling IDs.
@@ -389,39 +430,62 @@ pub(super) struct JoinedService<Cat, I, D> {
     instruments: I,
 }
 
-impl<C, I, D: InternServicePort, Cat: Catalog> JoinedService<C, I, D>
-where
-    C: Deref<Target = Cat>,
-    I: Instruments,
-{
-    /// Constructs a joined table materialization service owning `catalog`.
-    pub(super) const fn new(catalog: C, dictionaries: D, instruments: I) -> Self {
+impl<'a, O, W> From<(&'a O, &'a mut W)> for JoinedService<&'a O, &'a mut W> {
+    fn from((owner, buffers): (&'a O, &'a mut W)) -> Self {
         Self {
-            catalog,
-            dictionaries,
-            instruments,
+            policies: owner,
+            state: buffers,
         }
     }
 }
-impl<C, I, D: InternServicePort, Cat: Catalog> JoinedServicePort for JoinedService<C, I, D>
+
+impl<'a, O, W, R> From<(&'a O, &'a mut W, &'a R)> for JoinedService<&'a O, (&'a mut W, &'a R)> {
+    fn from((owner, buffers, retention): (&'a O, &'a mut W, &'a R)) -> Self {
+        Self {
+            policies: owner,
+            state: (buffers, retention),
+        }
+    }
+}
+
+impl<C, I, D: InternServicePort, Cat: Catalog> JoinedServicePort
+    for JoinedService<JoinedPolicies<C, D, I>>
 where
     C: Deref<Target = Cat> + Send + Sync,
     I: Instruments,
 {
     type Kit = I;
     fn observer(&self) -> &I {
-        &self.instruments
+        &self.policies.instruments
     }
     type Session<'a, S: Tables + 'a, W: RunServicePort<S> + 'a>
-        = JoinedService<&'a Self, &'a mut W, ()>
+        = JoinedService<&'a Self, &'a mut W>
+    where
+        Self: 'a;
+    type Frontiers<
+        'a,
+        S: Tables + 'a,
+        W: RunServicePort<S> + 'a,
+        R: HandoverRetentionServicePort<S> + 'a,
+    >
+        = JoinedService<&'a Self, (&'a mut W, &'a R)>
     where
         Self: 'a;
     type Inputs<'a, S: Tables + 'a, T: TreeLookupServicePort + 'a> =
-        JoinedService<PhaseInputs<'a, S, T>, (), ()>;
-    type Resources<'a, X: InternServicePort + 'a> = JoinedService<PhaseResources<'a, X>, (), ()>;
+        JoinedService<PhaseInputs<'a, S, T>>;
+    type Resources<'a, X: InternServicePort + 'a> = JoinedService<PhaseResources<'a, X>>;
 }
-impl<C, I, D: InternServicePort, Cat: Catalog, S: Tables, W: RunServicePort<S>>
-    JoinedSessionServicePort<S> for JoinedService<&JoinedService<C, I, D>, &mut W, ()>
+
+impl<
+    C,
+    I,
+    D: InternServicePort,
+    Cat: Catalog,
+    S: Tables,
+    W: RunServicePort<S>,
+    R: HandoverRetentionServicePort<S>,
+> JoinedFrontiersServicePort<S>
+    for JoinedService<&JoinedService<JoinedPolicies<C, D, I>>, (&mut W, &R)>
 where
     C: Deref<Target = Cat> + Send + Sync,
     I: Instruments,
@@ -434,66 +498,61 @@ where
         request: RequestPlace,
         joined: &JoinedHandovers<S>,
     ) -> Result<FxHashMap<InputNumber, S::Table>, FileRefusal> {
-        let buffers = self.instruments;
+        let (buffers, retention) = self.state;
         let crossing_count = cut.crossing.len();
-        let mut per_crossing: Vec<Vec<Arc<S::Packed>>> = vec![Vec::new(); crossing_count];
+        let mut per_crossing: Vec<Vec<RetainedHandle<S::Packed>>> =
+            vec![Vec::new(); crossing_count];
         let mut needed_blocks: Vec<(usize, BlockKey)> = Vec::new();
 
-        {
-            let frontiers_guard = joined
-                .frontiers
-                .read()
-                .unwrap_or_else(PoisonError::into_inner);
-            for &file in files {
-                let key = FrontierSlotKey {
-                    file,
-                    binding,
-                    request,
-                };
-                let Some(frontier) = frontiers_guard.get(&key) else {
+        for &file in files {
+            let key = FrontierSlotKey {
+                file,
+                binding,
+                request,
+            };
+            let frontier = match retention.frontier(key) {
+                RetainedSlot::Live(frontier) => frontier,
+                RetainedSlot::Released => {
                     if joined.is_dispatched(file, request) == DispatchPresence::Dispatched {
                         continue;
                     }
                     return Err(FileRefusal::Project(ProjectRefusal::from(
                         MSG_MISSING_FRONTIER.to_owned(),
                     )));
-                };
-                match frontier.as_ref() {
-                    OwnedCutFrontier::Rows { inputs, .. } => {
-                        if inputs.len() != crossing_count {
-                            return Err(FileRefusal::Project(ProjectRefusal::from(
-                                MSG_INCOMPLETE_FRONTIER.to_owned(),
-                            )));
-                        }
-                        for (cross_idx, &carried) in inputs.iter().enumerate() {
-                            if let CarriedInput::Block(block_id) = carried {
-                                needed_blocks.push((
-                                    cross_idx,
-                                    BlockKey {
-                                        file,
-                                        block: block_id,
-                                    },
-                                ));
-                            }
+                }
+            };
+            match frontier.as_ref() {
+                OwnedCutFrontier::Rows { inputs, .. } => {
+                    if inputs.len() != crossing_count {
+                        return Err(FileRefusal::Project(ProjectRefusal::from(
+                            MSG_INCOMPLETE_FRONTIER.to_owned(),
+                        )));
+                    }
+                    for (cross_idx, &carried) in inputs.iter().enumerate() {
+                        if let CarriedInput::Block(block_id) = carried {
+                            needed_blocks.push((
+                                cross_idx,
+                                BlockKey {
+                                    file,
+                                    block: block_id,
+                                },
+                            ));
                         }
                     }
-                    OwnedCutFrontier::Empty { .. } | OwnedCutFrontier::SyntaxRejected => {}
-                    OwnedCutFrontier::Refused(refusal) => return Err(refusal.clone()),
                 }
+                OwnedCutFrontier::Empty { .. } | OwnedCutFrontier::SyntaxRejected => {}
+                OwnedCutFrontier::Refused(refusal) => return Err(refusal.clone()),
             }
         }
 
-        if !needed_blocks.is_empty() {
-            let blocks_guard = joined.blocks.read().unwrap_or_else(PoisonError::into_inner);
-            for (cross_idx, block_key) in needed_blocks {
-                let Some(packed) = blocks_guard.get(&block_key) else {
-                    return Err(FileRefusal::Project(ProjectRefusal::from(
-                        MSG_SOURCE_FRONTIER_OPEN.to_owned(),
-                    )));
-                };
-                if let Some(bucket) = per_crossing.get_mut(cross_idx) {
-                    bucket.push(Arc::clone(packed));
-                }
+        for (cross_idx, block_key) in needed_blocks {
+            let RetainedSlot::Live(packed) = retention.block(block_key) else {
+                return Err(FileRefusal::Project(ProjectRefusal::from(
+                    MSG_SOURCE_FRONTIER_OPEN.to_owned(),
+                )));
+            };
+            if let Some(bucket) = per_crossing.get_mut(cross_idx) {
+                bucket.push(packed);
             }
         }
 
@@ -508,7 +567,8 @@ where
                     .population(&prepared, &[])
                     .map_err(FileRefusal::Table)?
             } else {
-                let piece_refs: Vec<&S::Packed> = pieces.iter().map(Arc::as_ref).collect();
+                let piece_refs: Vec<&S::Packed> =
+                    pieces.iter().map(RetainedHandle::as_ref).collect();
                 buffers
                     .writes()
                     .population(&prepared, &piece_refs)
@@ -518,13 +578,21 @@ where
         }
         Ok(out)
     }
+}
+
+impl<C, I, D: InternServicePort, Cat: Catalog, S: Tables, W: RunServicePort<S>>
+    JoinedSessionServicePort<S> for JoinedService<&JoinedService<JoinedPolicies<C, D, I>>, &mut W>
+where
+    C: Deref<Target = Cat> + Send + Sync,
+    I: Instruments,
+{
     fn build_inventory_table(
         self,
         admitted: &[FileId],
         missing: &BTreeSet<FileId>,
         inventory_state: InventoryPresence,
     ) -> Result<S::Table, FileRefusal> {
-        let buffers = self.instruments;
+        let buffers = self.state;
         if admitted.is_empty() && inventory_state == InventoryPresence::NonEmpty {
             return Err(FileRefusal::Project(ProjectRefusal::from(
                 MSG_ALL_EXCLUDED_INVENTORY.to_owned(),
@@ -556,9 +624,10 @@ where
         shard_paths: &mut ShardPaths<'_>,
         words: &mut Dictionary,
     ) -> Result<S::Table, FileRefusal> {
-        let buffers = self.instruments;
-        let policy = self.catalog;
-        JoinedServicePort::observer(policy).measure(
+        let buffers = self.state;
+        let owner = self.policies;
+        let policy = &owner.policies;
+        JoinedServicePort::observer(owner).measure(
             concat!(module_path!(), stringify!(::materialize_project_table)).into(),
             || {
                 let shape = {

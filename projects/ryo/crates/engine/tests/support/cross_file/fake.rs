@@ -1,6 +1,8 @@
 //! Contract-only cross-file doubles: `TwoShardSpread`, `SelectiveBudget`, and `scan_file_into_handover`.
 use crate::fake_store::Store;
 use crate::scan_builder::{DemoHost, DemoProjectTables};
+use ryo_engine::answers::types::AbsentWord;
+use ryo_engine::answers::types::RowKeeping;
 use ryo_engine::cross_file::errors::CrossFileError;
 use ryo_engine::cross_file::interface::CrossFileServicePort;
 use ryo_engine::cross_file::interface::ProjectSessionServicePort as _;
@@ -12,7 +14,6 @@ use ryo_engine::rule_budget::types::BudgetCheck;
 use ryo_engine::scan::interface::ScanPreparationServicePort as _;
 use ryo_engine::scan::interface::ScanWorkersServicePort as _;
 use ryo_engine::scan::interface::WorkerStateServicePort as _;
-use ryo_engine::scan::types::AbsentWord;
 use ryo_engine::scan::types::BindingPlace;
 use ryo_engine::scan::types::EnabledRule;
 use ryo_engine::scan::types::EnabledRules;
@@ -24,7 +25,6 @@ use ryo_engine::scan::types::FileRead;
 use ryo_engine::scan::types::JobRules;
 use ryo_engine::scan::types::ProjectNotes;
 use ryo_engine::scan::types::RequestPlace;
-use ryo_engine::scan::types::RowKeeping;
 use ryo_engine::scan::types::ScanFile;
 use ryo_engine::scan::types::ScanInputs;
 use ryo_engine::scan::types::ScanLanguage;
@@ -55,8 +55,11 @@ use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_table::table::types::Count;
 use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 type CrossFileStore = Store;
+type CrossFileAnswerTable = <Store as Tables>::Answers;
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
@@ -76,7 +79,7 @@ impl CrossFileSpread<CrossFileStore> for TwoShardSpread {
     type Session<'a, R>
         = Pair<'a, R>
     where
-        R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<CrossFileStore>, CrossFileError>
+        R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<CrossFileAnswerTable>, CrossFileError>
             + Sync
             + 'a;
     fn width(&self) -> ShardCount {
@@ -85,9 +88,13 @@ impl CrossFileSpread<CrossFileStore> for TwoShardSpread {
 }
 impl<R> DispatchServicePort<CrossFileStore> for Pair<'_, R>
 where
-    R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<CrossFileStore>, CrossFileError> + Sync,
+    R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<CrossFileAnswerTable>, CrossFileError>
+        + Sync,
 {
-    fn spread(self, jobs: CrossFileJobs) -> Result<JobAnswers<CrossFileStore>, CrossFileError> {
+    fn spread(
+        self,
+        jobs: CrossFileJobs,
+    ) -> Result<JobAnswers<CrossFileAnswerTable>, CrossFileError> {
         assert_eq!(jobs.group_count, self.0.expected.group_count);
         assert_eq!(jobs.registered_work, self.0.expected.registered_work);
         let width = self.0.width();
@@ -97,19 +104,20 @@ where
     }
 }
 
-/// `RuleBudgetServicePort` double refusing `exceed_rule` with `BudgetCheck::Exceeds` or returning a read error.
-#[derive(Clone)]
+/// `RuleBudgetServicePort` double refusing check ordinal `exceed_call` with `BudgetCheck::Exceeds` or returning a read error.
 pub(crate) struct SelectiveBudget {
-    pub exceed_rule: Option<RuleOrdinal>,
+    pub exceed_call: Option<usize>,
+    pub calls: AtomicUsize,
     pub read_error: Option<ToolMessage>,
 }
 
 impl RuleBudgetServicePort for SelectiveBudget {
-    fn check(&self, rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
+    fn check(&self) -> Result<BudgetCheck, ToolMessage> {
         if let Some(msg) = &self.read_error {
             return Err(msg.clone());
         }
-        if self.exceed_rule == Some(rule) {
+        let idx = self.calls.fetch_add(1_usize, Ordering::Relaxed);
+        if self.exceed_call == Some(idx) {
             Ok(BudgetCheck::Exceeds)
         } else {
             Ok(BudgetCheck::Fits)

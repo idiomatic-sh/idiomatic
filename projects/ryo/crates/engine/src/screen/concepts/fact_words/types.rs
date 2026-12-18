@@ -24,7 +24,7 @@ pub(super) enum CachedFactReader<R> {
     Unknown,
 }
 /// Pair a projected relation with its node key.
-pub(super) struct FactKeyColumn {
+pub(super) struct ProjectedFactKey {
     /// Projected relation.
     pub(super) relation: Relation,
     /// Node identity column.

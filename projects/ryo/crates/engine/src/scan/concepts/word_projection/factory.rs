@@ -1,13 +1,13 @@
 //! Bind the caller-selected dictionary and recorder.
-use super::interface::{FieldWordsServicePort, FileEntryGrouperServicePort};
+use super::interface::WordProjectionServicePort;
 use super::service::WordProjectionService;
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
 
-/// Expose the two independently consumable projection roles.
+/// Expose the per-file grouping and field-word projection service.
 pub fn new(
     dictionaries: impl InternServicePort,
     instruments: impl Instruments,
-) -> impl FieldWordsServicePort + FileEntryGrouperServicePort {
+) -> impl WordProjectionServicePort {
     WordProjectionService::new(dictionaries, instruments)
 }

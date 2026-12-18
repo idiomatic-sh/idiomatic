@@ -11,8 +11,9 @@ use super::types::WorkPlan;
 use crate::cross_file::concepts::joined::interface::JoinedServicePort;
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::joined::types::ShardPaths;
-use crate::cross_file::concepts::population::types::ProjectPopulationSlot;
+use crate::cross_file::concepts::last_reader::interface::HandoverRetentionServicePort;
 use crate::cross_file::types::CrossFileRun;
+use crate::cross_file::types::ProjectPopulationSlot;
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::scan::errors::FileRefusal;
 use instrumentation::Instruments;
@@ -58,11 +59,12 @@ pub trait FramingServicePort<I: Instruments>: Send + Sync {
         S: Tables + 'a,
         W: RunServicePort<S> + 'a;
     /// Bind one frame pass to the worker.
-    type Frame<'a, 'r, 'p, S, W, H, O, L>: From<(
+    type Frame<'a, 'r, 'p, S, W, H, O, L, HRet>: From<(
             &'a Self,
             (
                 &'a mut ShardScratch<'p, S, L, I, W>,
                 &'a FrameEntryInput<'r, S, H, O>,
+                &'a HRet,
             ),
         )> + FrameEntryServicePort<'r, S>
     where
@@ -74,6 +76,7 @@ pub trait FramingServicePort<I: Instruments>: Send + Sync {
         H: HostTables + 'r,
         O: 'r,
         L: 'a,
+        HRet: HandoverRetentionServicePort<S> + 'a,
         I: 'a;
 }
 /// Execute the selected worker pass.

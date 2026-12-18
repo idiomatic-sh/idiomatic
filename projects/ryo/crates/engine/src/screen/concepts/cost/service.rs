@@ -5,7 +5,7 @@ use crate::screen::concepts::compact::interface::CompactServicePort;
 use crate::screen::concepts::compile::types::{
     DomainId, NeedId, ScreenDomain, ScreenNeed, WitnessFact, WitnessProgram,
 };
-use crate::screen::types::{CostInputs, ScreenPoint};
+use crate::screen::types::ScreenPoint;
 use core::ops::BitOr;
 use instrumentation::Instruments;
 use ryo_table::table::types::Count;
@@ -94,7 +94,7 @@ impl<C, P: Fn(WitnessFamily) -> Count, I> CostService<C, P, I> {
         ));
         let mut total = TestPrice {
             mask: FamilyMask::from(family),
-            cost: (self.inputs.price)(family),
+            cost: (self.price)(family),
         };
         match need {
             ScreenNeed::Both { left, right } | ScreenNeed::Either { left, right } => {
@@ -160,7 +160,7 @@ impl<C, P: Fn(WitnessFamily) -> Count, I> CostService<C, P, I> {
         let family = WitnessFamily::from((&domain, schedule.state.facts.as_slice()));
         let mut total = TestPrice {
             mask: FamilyMask::from(family),
-            cost: (self.inputs.price)(family),
+            cost: (self.price)(family),
         };
         match domain {
             ScreenDomain::Both { left, right } | ScreenDomain::Either { left, right } => {
@@ -234,8 +234,12 @@ impl<C, P: Fn(WitnessFamily) -> Count, I> CostService<C, P, I> {
 /// Order witness branches and then compact the reachable instructions.
 #[derive(Debug)]
 pub(super) struct CostService<C, P, I> {
-    /// Caller-selected schedule, compaction pass and recorder.
-    inputs: CostInputs<C, P, I>,
+    /// Compaction policy applied to the ordered instructions.
+    compactor: C,
+    /// Price assigned to each witness family.
+    price: P,
+    /// Recorder for this preparation pass.
+    instruments: I,
 }
 
 impl<C, P, I> CostService<C, P, I>
@@ -245,11 +249,9 @@ where
     /// Bind both ordering choices before a program is prepared.
     pub(super) const fn new(compactor: C, price: P, instruments: I) -> Self {
         Self {
-            inputs: CostInputs {
-                compactor,
-                price,
-                instruments,
-            },
+            compactor,
+            price,
+            instruments,
         }
     }
 }
@@ -261,11 +263,10 @@ where
     P: Fn(WitnessFamily) -> Count + Send + Sync,
 {
     fn arrange(&self, program: &mut WitnessProgram) {
-        self.inputs
-            .instruments
+        self.instruments
             .measure(ScreenPoint::PrepareArrange.into(), || {
                 let costs = self.schedule_program(program);
-                self.inputs.compactor.compact(program, &costs);
+                self.compactor.compact(program, &costs);
             });
     }
 }

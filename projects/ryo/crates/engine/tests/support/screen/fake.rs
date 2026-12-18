@@ -19,7 +19,6 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort as IdentifierTest;
-use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_operators::prepare::types::FrontierPlace;
 use ryo_plan::lower::types::BindingNumber;
@@ -134,10 +133,7 @@ pub(crate) fn screen_language<'a>(
         language: LanguageNumber::from(language),
         kinds,
         fields,
-        words: SourceWords::Declared {
-            identifier: |texts, out| DEMO_IDENTIFIERS.classify(texts, out),
-            columns: &[],
-        },
+        word_columns: &[],
         relations,
     }
 }
@@ -417,4 +413,13 @@ where
     F: ScreenFileServicePort,
 {
     S::Session::from((owner, file, buffers))
+}
+
+/// Bind an identifier classifier to the selected screening owner before preparing screens.
+pub(crate) fn preparation<'a, S, W>(owner: &'a S, classifier: &'a W) -> S::Preparation<'a, W>
+where
+    S: ScreenServicePort,
+    W: IdentifierTest,
+{
+    S::Preparation::from((owner, classifier))
 }

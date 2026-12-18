@@ -1,6 +1,7 @@
 //! Last-reader bookkeeping types (`WorkScope`, `ReaderItem`, `ReaderUsage`, `ReaderTracker`).
 
 use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey};
+use crate::cross_file::types::OwnedCutFrontier;
 use crate::scan::types::BindingPlace;
 
 use crate::scan::types::RequestPlace;
@@ -8,7 +9,9 @@ use rustc_hash::FxHashMap;
 use ryo_language::author::types::FilePath;
 use ryo_relations::cells::types::FileId;
 use ryo_table::table::types::Count;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
+use std::sync::{Arc, RwLock};
 
 /// Whether more than one work item shares a [`WorkScope`] and may reuse evaluations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +59,19 @@ pub(crate) struct ReaderUsage {
     pub blocks: Vec<BlockKey>,
 }
 
+/// Retained cut frontier or carried block slot borrowed from [`HandoverRetentionServicePort`].
+#[derive(Debug)]
+pub enum RetainedSlot<T> {
+    /// Handle is still live and retained until its final reader releases it.
+    Live(RetainedHandle<T>),
+    /// Handle has already been released by its final reader or `release_all`.
+    Released,
+}
+
+/// Shared reference handle keeping a retained frontier or carried block alive during use.
+#[derive(Debug)]
+pub struct RetainedHandle<T>(pub(super) Arc<T>);
+
 /// Thread-safe reference counts across all requests in a call so carried tables release
 /// immediately inside shard execution after their final reader finishes.
 #[derive(Debug, Default)]
@@ -72,4 +88,14 @@ pub struct ReaderTracker {
     pub(crate) live_blocks: AtomicUsize,
     /// Per-work-item list of frontier slots and blocks to decrement on completion.
     pub(crate) usage: Vec<ReaderUsage>,
+}
+
+/// Active retention state stored inside `LastReaderService` while shards run.
+pub(super) struct LastReaderRetentionState<S: Tables> {
+    /// Per-work-item atomic reader counters.
+    pub(super) tracker: ReaderTracker,
+    /// Retained packed blocks released concurrently as final readers finish.
+    pub(super) blocks: RwLock<FxHashMap<BlockKey, Arc<S::Packed>>>,
+    /// Retained cut frontiers released concurrently as final readers finish.
+    pub(super) frontiers: RwLock<FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>>,
 }

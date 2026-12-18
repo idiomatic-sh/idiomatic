@@ -1,5 +1,4 @@
 //! Cross-file view projections and measurement vocabulary.
-use super::concepts::population::types::{CollectedPopulation, OwnedAuthority};
 use super::constants::{
     COUNT_ROWS_IN, COUNT_ROWS_OUT, POINT_BUDGET_CHECK, POINT_CARRY_JOIN, POINT_CROSS_FILE,
     POINT_EVALUATE_BIND_HOSTED, POINT_EVALUATE_FRAME, POINT_EVALUATE_MEMO_HIT,
@@ -12,15 +11,16 @@ use super::constants::{
     WIRE_OUTCOME_FITS, WIRE_OUTCOME_READ_ERROR,
 };
 use super::types::{ClosedPopulations, ProjectAuthority};
+use super::types::{CollectedPopulation, OwnedAuthority};
 use super::types::{CrossFileAnswers, CrossFilePoint, CrossFileRun, Handovers, ProjectInputs};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 use super::types::{CrossFileAnswer, CrossFileOutcome, CrossFileRequest, RequestFile};
 
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_language::author::types::SourcePath;
 use ryo_relations::cells::types::FileId;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 impl From<CrossFilePoint> for PointName {
     fn from(value: CrossFilePoint) -> Self {
@@ -192,10 +192,7 @@ impl<H, O> Debug for CrossFileRun<'_, H, O> {
     }
 }
 
-impl<S> Debug for CrossFileAnswer<S>
-where
-    S: Tables,
-{
+impl<A> Debug for CrossFileAnswer<A> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(CrossFileAnswer))
             .field(stringify!(request), &self.request)
@@ -207,10 +204,7 @@ where
     }
 }
 
-impl<S> Debug for CrossFileAnswers<S>
-where
-    S: Tables,
-{
+impl<A> Debug for CrossFileAnswers<A> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(CrossFileAnswers))
             .field(stringify!(rules), &self.rules.len())

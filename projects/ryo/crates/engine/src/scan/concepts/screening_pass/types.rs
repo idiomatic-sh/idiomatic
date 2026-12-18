@@ -1,12 +1,12 @@
 //! Public `ScreenedFile`, `ScreenedRule`, `FileLend`, and internal screening-pass state types.
-use crate::file_visit::types::GroupKey;
-use crate::file_visit::types::PreparedGroup;
+use crate::file_visit::types::{GroupKey, PreparedGroup, ScanScratch};
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::upfront_fill::types::GroupRuleEntry;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::{FileBytes, FileLanguage, HostSource, ScanFile};
-use crate::screen::types::{Completeness, ParseRecovery, Verdict};
+use crate::screen::types::{Completeness, ParseRecovery, PositionWords, Verdict};
+use ryo_operators::run::interface::RunServicePort;
 use ryo_plan::lower::types::BindingNumber;
 
 use ryo_language::author::concepts::symbol_table::types::Symbols;
@@ -18,7 +18,6 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::FileColumns;
@@ -144,8 +143,8 @@ where
     pub source: FileBytes<'a>,
     /// Extracted lend completeness state.
     pub lend_state: LendState,
-    /// Optional projected per-position words.
-    pub position_words: Option<&'a [TextId]>,
+    /// Projected per-position words (`NotProjected` when empty or not requested).
+    pub position_words: PositionWords<'a>,
     /// Prepared group.
     pub group: &'a PreparedGroup,
     /// Captured static catalog snapshot.
@@ -192,6 +191,22 @@ pub(super) struct GroupScreenRequest<'a> {
     pub binding_nums: &'a [BindingNumber],
     /// Current decisions, refined by each check.
     pub verdicts: &'a mut [Verdict],
-    /// State of the token vocabulary at contents time.
+    /// Projection state of the token vocabulary at contents time.
     pub projection: GroupProjectionState,
+}
+
+/// Borrowed file, project tables, language lend, and worker scratch for one screening pass.
+pub(super) struct FileScreeningState<'a, 's, 'f, 'l, 't, S, L, P, F, R, Kit>
+where
+    S: Tables,
+    R: RunServicePort<S>,
+{
+    /// File whose enabled rules are being screened.
+    pub(super) file: &'a ScanFile<'f>,
+    /// Suppliers in project layout order.
+    pub(super) projects: &'a [P],
+    /// Optional file model borrowed for screening.
+    pub(super) lend: FileLend<'l, 't, F>,
+    /// Contents and checks scratch owned by the active worker.
+    pub(super) scratch: &'a mut ScanScratch<'s, S, L, (), Kit, R>,
 }

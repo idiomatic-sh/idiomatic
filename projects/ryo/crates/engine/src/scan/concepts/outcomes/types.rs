@@ -14,6 +14,15 @@ pub enum CutCarry {
     Refused(FileRefusal),
 }
 
+/// Whether a queued frontier is scoped to one prepared group's carry batch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrontierScope {
+    /// Applies independently of any group carry batch.
+    Unscoped,
+    /// Scoped to the carry batch of one prepared group.
+    Group(GroupKey),
+}
+
 /// Pending frontier queued during evaluation and emitted immediately after `Carry`.
 #[derive(Debug)]
 pub struct QueuedFrontier {
@@ -22,7 +31,7 @@ pub struct QueuedFrontier {
     /// Request ordinal.
     pub request: RequestPlace,
     /// Owning prepared group, used to scope carry failures to only the failed group.
-    pub group: Option<GroupKey>,
+    pub group: FrontierScope,
     /// Stored frontier status.
     pub kind: QueuedFrontierKind,
 }

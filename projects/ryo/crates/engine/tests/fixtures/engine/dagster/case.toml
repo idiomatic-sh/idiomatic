@@ -38,7 +38,7 @@ sha256 = "65f5057c0f0577a50b0d541081293045b5c84cbbe7ed7be040f2d0e2794a3bb6"
 "engine.scan.match" = "src/scan/service.rs"
 "engine.scan.miss" = "src/scan/service.rs"
 "engine.scan.read" = "src/file_lend/service.rs"
-"engine.scan.checks" = "src/scan/concepts/screening_pass/service/context.rs"
+"engine.scan.checks" = "src/scan/concepts/screening_pass/service.rs"
 "engine.scan.evaluation" = "src/scan/concepts/evaluation/service.rs"
 "engine.scan.publish" = "src/answers/service.rs"
 "engine.answers.materialized" = "src/answers/service.rs"
@@ -65,6 +65,7 @@ sha256 = "65f5057c0f0577a50b0d541081293045b5c84cbbe7ed7be040f2d0e2794a3bb6"
 "engine.scan.rule.frontier" = "src/scan/concepts/outcomes/service.rs"
 "engine.scan.rule.coverage" = "src/completeness/service.rs"
 "engine.scan.facts.fill" = "src/scan/concepts/fact_access/service.rs"
+"engine.file_relations.snapshot" = "src/scan/concepts/file_relations/service.rs"
 "engine.screen.checks.fact_words" = "src/screen/concepts/fact_words/service.rs"
 
 [batch_clocks]
@@ -122,6 +123,7 @@ sha256 = "65f5057c0f0577a50b0d541081293045b5c84cbbe7ed7be040f2d0e2794a3bb6"
 "engine.scan.rule.frontier" = 1
 "engine.scan.rule.coverage" = 1
 "engine.scan.facts.fill" = 1
+"engine.file_relations.snapshot" = 1
 "engine.screen.checks.fact_words" = 1
 
 [[points]]
@@ -1101,7 +1103,14 @@ counts = {}
 "engine.scan.rule.frontier" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
 "engine.scan.rule.coverage" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
 "engine.scan.facts.fill" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
+"engine.file_relations.snapshot" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
 "engine.screen.checks.fact_words" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+
+[[points]]
+operation = "engine.file_relations.snapshot"
+point = "engine.file_relations.snapshot"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"

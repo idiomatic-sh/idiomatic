@@ -1,7 +1,7 @@
 //! Construct the component behind its contract.
 use super::interface::FileVisitServicePort;
 use super::service::FileVisitService;
-use super::types::{FilePreparation, GroupPreparation};
+use super::types::{FilePreparation, GroupPreparation, VocabularyResources};
 use crate::scan::concepts::catalog_snapshot::interface::CatalogSnapshotServicePort as Catalog;
 use crate::scan::concepts::crossing_origins::interface::CrossingOriginsServicePort;
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort;
@@ -19,12 +19,10 @@ use ryo_tree::locate::interface::LocateServicePort as Locate;
 
 /// Bind preparation policies, the selected locator and worker resources.
 pub fn new<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register, Exec>(
-    preparation: FilePreparation<St, B, Sc>,
+    file_prep: FilePreparation<St, B, Sc>,
     locate: L,
     groups: GroupPreparation<Cat, Indexing, Register>,
-    terms: T,
-    dictionaries: D,
-    table: Tab,
+    vocab: VocabularyResources<T, D, Tab>,
     hosts: Hosts,
     open_worker: Open,
     instruments: I,
@@ -46,12 +44,10 @@ where
     Exec: RunServicePort<St::Store>,
 {
     FileVisitService::new(
-        preparation,
+        file_prep,
         locate,
         groups,
-        terms,
-        dictionaries,
-        table,
+        vocab,
         hosts,
         open_worker,
         instruments,

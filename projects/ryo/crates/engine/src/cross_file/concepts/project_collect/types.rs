@@ -1,7 +1,7 @@
 //! Typed `RowWriter` collector staging emitted rows and partials, digest types, and collection
 //! request descriptors.
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
-use crate::cross_file::concepts::population::types::CollectedPopulation;
+use crate::cross_file::types::CollectedPopulation;
 use crate::cross_file::types::{ProjectInputs, RequestFile};
 use crate::scan::errors::PartialCause;
 use ryo_language::author::types::ObservedEntries;
@@ -152,7 +152,7 @@ pub(super) struct ValidatedProject {
 pub struct ActivePopulation<K: Send + Sync + 'static>(pub(crate) Arc<CollectedPopulation<K>>);
 
 /// Staging destination bound to the selected relation projector during a live visit.
-pub(super) struct ProjectedRows<P>(pub(super) P, pub(super) ProjectRowCollector);
+pub(super) struct StagedProjectRows<P>(pub(super) P, pub(super) ProjectRowCollector);
 
 /// A speculative per-file projection was not possible and requires whole-project execution.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]

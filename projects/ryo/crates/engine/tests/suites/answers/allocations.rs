@@ -12,16 +12,16 @@ fn allocation_budget() {
         return;
     }
     let publisher = crate::subject::answers::factory::new(Off);
-    let words = AnswerWords::default();
+    let mut words = AnswerWords::default();
     let spelling = TextBytes::from(&b"known"[..]);
     let expected = publisher
-        .intern_symbol(&words, spelling)
+        .intern_symbol(&mut words, spelling)
         .expect("initial entry");
     let _profiler = crate::profile("answers/repeated_symbol");
     let before = HeapStats::get();
     for _ in 0_u32..1024 {
         let got = publisher
-            .intern_symbol(&words, hint::black_box(spelling))
+            .intern_symbol(&mut words, hint::black_box(spelling))
             .expect("existing entry");
         assert_eq!(expected, got);
     }

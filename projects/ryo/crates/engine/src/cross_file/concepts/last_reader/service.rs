@@ -1,21 +1,22 @@
 //! Last-reader reference counting and release of carried blocks and frontiers inside `cross_file`.
-use super::interface::LastReaderServicePort;
-use super::types::{ReaderItem, ReaderTracker, ReaderUsage, RepeatEligibility, WorkScope};
-use crate::cross_file::concepts::joined::types::{
-    BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
+use super::interface::{HandoverRetentionServicePort, LastReaderServicePort};
+use super::types::{
+    LastReaderRetentionState, ReaderItem, ReaderTracker, ReaderUsage, RepeatEligibility,
+    RetainedHandle, RetainedSlot, WorkScope,
 };
+use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey, JoinedHandovers};
 use crate::cross_file::schema::CrossFileCount;
-use crate::cross_file::types::CrossFilePoint;
+use crate::cross_file::types::{CrossFilePoint, OwnedCutFrontier};
 use crate::scan::types::CarriedInput;
+use core::ops::Deref;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::FilePath;
-use ryo_relations::cells::types::FileId;
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, PoisonError, RwLock};
 
 impl From<(&ReaderTracker, WorkScope)> for RepeatEligibility {
     fn from((tracker, scope): (&ReaderTracker, WorkScope)) -> Self {
@@ -40,9 +41,11 @@ impl ReaderTracker {
 
 /// Sub-service owning instrumentation for last-reader reference counting and table release.
 #[derive(Clone, Debug)]
-pub(super) struct LastReaderService<I> {
+pub(super) struct LastReaderService<I, State = ()> {
     /// Measuring adapter for `cross_file.last_reader.*` points.
     instruments: I,
+    /// Idle `()` on root service, or concurrent retention state on an active session.
+    state: State,
 }
 
 impl<I> LastReaderService<I>
@@ -51,7 +54,10 @@ where
 {
     /// Constructs a last-reader tracking service instrumented with `instruments`.
     pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+        Self {
+            instruments,
+            state: (),
+        }
     }
 }
 
@@ -103,42 +109,31 @@ where
     }
 }
 
-/// Records frontier slot and carried block references for one file of a work item.
-fn record_file_frontier<P>(
-    file: FileId,
-    item: &ReaderItem<'_>,
-    frontiers: &FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>,
-    blocks: &FxHashMap<BlockKey, Arc<P>>,
-    tracker: &mut ReaderTracker,
-    usage: &mut ReaderUsage,
-) {
-    let slot_key = FrontierSlotKey {
-        file,
-        binding: item.binding,
-        request: item.request,
-    };
-    let Some(frontier) = frontiers.get(&slot_key) else {
-        return;
-    };
-    usage.frontiers.push(slot_key);
-    let _is_new_frontier = bump_atomic(&mut tracker.frontier_refs, slot_key);
-    let OwnedCutFrontier::Rows { inputs, .. } = frontier.as_ref() else {
-        return;
-    };
-    for &carried in inputs {
-        let CarriedInput::Block(block_id) = carried else {
-            continue;
-        };
-        let block_key = BlockKey {
-            file,
-            block: block_id,
-        };
-        if blocks.contains_key(&block_key) {
-            usage.blocks.push(block_key);
-            if bump_atomic(&mut tracker.block_refs, block_key) == CounterInsertion::New {
-                let next = (*tracker.live_blocks.get_mut()).saturating_add(1_usize);
-                *tracker.live_blocks.get_mut() = next;
-            }
+impl<'a, Policy, S>
+    From<(
+        &'a Policy,
+        ReaderTracker,
+        FxHashMap<BlockKey, Arc<S::Packed>>,
+        FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>,
+    )> for LastReaderService<&'a Policy, LastReaderRetentionState<S>>
+where
+    S: Tables,
+{
+    fn from(
+        (owner, tracker, blocks, frontiers): (
+            &'a Policy,
+            ReaderTracker,
+            FxHashMap<BlockKey, Arc<S::Packed>>,
+            FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>,
+        ),
+    ) -> Self {
+        Self {
+            instruments: owner,
+            state: LastReaderRetentionState {
+                tracker,
+                blocks: RwLock::new(blocks),
+                frontiers: RwLock::new(frontiers),
+            },
         }
     }
 }
@@ -147,6 +142,12 @@ impl<I> LastReaderServicePort for LastReaderService<I>
 where
     I: Instruments,
 {
+    type Retention<'a, S>
+        = LastReaderService<&'a Self, LastReaderRetentionState<S>>
+    where
+        Self: 'a,
+        S: Tables + 'a;
+
     fn count_readers<S>(
         &self,
         items: &[ReaderItem<'_>],
@@ -165,36 +166,51 @@ where
         tracker.scopes.reserve(items.len());
         tracker.usage.reserve(items.len());
 
-        {
-            let frontiers_guard = joined
-                .frontiers
-                .read()
-                .unwrap_or_else(PoisonError::into_inner);
-            let blocks_guard = joined.blocks.read().unwrap_or_else(PoisonError::into_inner);
-            for item in items {
-                let inv_id = intern_path_list(&mut path_lists, &mut next_list_id, item.inventory);
-                let files_id = intern_path_list(&mut path_lists, &mut next_list_id, item.files);
-                let scope = WorkScope {
-                    binding: item.binding,
-                    inventory: inv_id,
-                    files: files_id,
-                };
-                tracker.scopes.push(scope);
-                bump_count(&mut tracker.scope_repeats, scope);
+        for item in items {
+            let inv_id = intern_path_list(&mut path_lists, &mut next_list_id, item.inventory);
+            let files_id = intern_path_list(&mut path_lists, &mut next_list_id, item.files);
+            let scope = WorkScope {
+                binding: item.binding,
+                inventory: inv_id,
+                files: files_id,
+            };
+            tracker.scopes.push(scope);
+            bump_count(&mut tracker.scope_repeats, scope);
 
-                let mut usage = ReaderUsage::default();
-                for &file in item.frontier_files {
-                    record_file_frontier(
+            let mut usage = ReaderUsage::default();
+            for &file in item.frontier_files {
+                let slot_key = FrontierSlotKey {
+                    file,
+                    binding: item.binding,
+                    request: item.request,
+                };
+                let Some(frontier) = joined.frontiers.get(&slot_key) else {
+                    continue;
+                };
+                usage.frontiers.push(slot_key);
+                let _is_new_frontier = bump_atomic(&mut tracker.frontier_refs, slot_key);
+                let OwnedCutFrontier::Rows { inputs, .. } = frontier.as_ref() else {
+                    continue;
+                };
+                for &carried in inputs {
+                    let CarriedInput::Block(block_id) = carried else {
+                        continue;
+                    };
+                    let block_key = BlockKey {
                         file,
-                        item,
-                        &frontiers_guard,
-                        &blocks_guard,
-                        &mut tracker,
-                        &mut usage,
-                    );
+                        block: block_id,
+                    };
+                    if joined.blocks.contains_key(&block_key) {
+                        usage.blocks.push(block_key);
+                        if bump_atomic(&mut tracker.block_refs, block_key) == CounterInsertion::New
+                        {
+                            let next = (*tracker.live_blocks.get_mut()).saturating_add(1_usize);
+                            *tracker.live_blocks.get_mut() = next;
+                        }
+                    }
                 }
-                tracker.usage.push(usage);
             }
+            tracker.usage.push(usage);
         }
 
         let block_count = u64::try_from(tracker.block_refs.len()).unwrap_or(u64::MAX);
@@ -207,15 +223,38 @@ where
         );
         tracker
     }
-    fn release_after_reader<S>(
-        &self,
-        tracker: &ReaderTracker,
-        work_index: Count,
-        joined: &JoinedHandovers<S>,
-    ) where
-        S: Tables,
-    {
-        let Some(usage) = tracker.usage.get(usize::from(work_index)) else {
+}
+
+impl<I, S> HandoverRetentionServicePort<S>
+    for LastReaderService<&LastReaderService<I>, LastReaderRetentionState<S>>
+where
+    I: Instruments,
+    S: Tables,
+{
+    fn frontier(&self, key: FrontierSlotKey) -> RetainedSlot<OwnedCutFrontier> {
+        let guard = self
+            .state
+            .frontiers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.get(&key).map_or(RetainedSlot::Released, |entry| {
+            RetainedSlot::Live(RetainedHandle(Arc::clone(entry)))
+        })
+    }
+
+    fn block(&self, key: BlockKey) -> RetainedSlot<S::Packed> {
+        let guard = self
+            .state
+            .blocks
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.get(&key).map_or(RetainedSlot::Released, |entry| {
+            RetainedSlot::Live(RetainedHandle(Arc::clone(entry)))
+        })
+    }
+
+    fn release_after_reader(&self, work_index: Count) {
+        let Some(usage) = self.state.tracker.usage.get(usize::from(work_index)) else {
             return;
         };
         if usage.released.swap(true, Ordering::AcqRel) {
@@ -223,17 +262,19 @@ where
         }
         let start = self
             .instruments
+            .instruments
             .enter(CrossFilePoint::LastReaderRelease.into());
         let mut dead_frontiers = Vec::new();
         for &slot_key in &usage.frontiers {
-            if let Some(counter) = tracker.frontier_refs.get(&slot_key)
+            if let Some(counter) = self.state.tracker.frontier_refs.get(&slot_key)
                 && counter.fetch_sub(1_usize, Ordering::AcqRel) == 1_usize
             {
                 dead_frontiers.push(slot_key);
             }
         }
         if !dead_frontiers.is_empty() {
-            let mut guard = joined
+            let mut guard = self
+                .state
                 .frontiers
                 .write()
                 .unwrap_or_else(PoisonError::into_inner);
@@ -243,15 +284,20 @@ where
         }
         let mut dead_blocks = Vec::new();
         for &block_key in &usage.blocks {
-            if let Some(counter) = tracker.block_refs.get(&block_key)
+            if let Some(counter) = self.state.tracker.block_refs.get(&block_key)
                 && counter.fetch_sub(1_usize, Ordering::AcqRel) == 1_usize
             {
-                let _prev = tracker.live_blocks.fetch_sub(1_usize, Ordering::AcqRel);
+                let _prev = self
+                    .state
+                    .tracker
+                    .live_blocks
+                    .fetch_sub(1_usize, Ordering::AcqRel);
                 dead_blocks.push(block_key);
             }
         }
         if !dead_blocks.is_empty() {
-            let mut guard = joined
+            let mut guard = self
+                .state
                 .blocks
                 .write()
                 .unwrap_or_else(PoisonError::into_inner);
@@ -259,24 +305,41 @@ where
                 let _removed = guard.remove(&key);
             }
         }
-        self.instruments.leave(start, &[]);
+        self.instruments.instruments.leave(start, &[]);
     }
-    fn release_all<S>(&self, tracker: &ReaderTracker, joined: &JoinedHandovers<S>)
-    where
-        S: Tables,
-    {
-        for work_index in 0_usize..tracker.usage.len() {
-            self.release_after_reader(tracker, Count::from(work_index), joined);
+
+    fn release_all(&self) {
+        for work_index in 0_usize..self.state.tracker.usage.len() {
+            self.release_after_reader(Count::from(work_index));
         }
-        joined
+        self.state
             .frontiers
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
-        joined
+        self.state
             .blocks
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
+    }
+}
+
+impl<T> Clone for RetainedHandle<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T> Deref for RetainedHandle<T> {
+    type Target = T;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<T> AsRef<T> for RetainedHandle<T> {
+    fn as_ref(&self) -> &T {
+        self.0.as_ref()
     }
 }

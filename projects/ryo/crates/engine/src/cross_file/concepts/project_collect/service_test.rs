@@ -5,20 +5,17 @@ use super::interface::ProjectCollectServicePort;
 use super::types::CacheEntry;
 use super::types::ObservedBatch;
 use super::types::{ClosedCollectRequest, ReceiptCheck};
-use crate::cross_file::concepts::joined::types::{JoinedHandovers, LanguageNotes};
-use crate::cross_file::concepts::population::service_test::{
-    DummyWalkEngine, PanicOnPerFileProjectEngine,
-};
-use crate::cross_file::concepts::population::types::CollectedPopulation;
-use crate::cross_file::concepts::population::types::{
-    ClosedPopulationKey, InventoryInputsDigest, OwnedAuthority,
-};
+use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::constants::CLOSED_POPULATION_LIMIT;
 use crate::cross_file::types::ClosedPopulations;
+use crate::cross_file::types::{
+    ClosedPopulationKey, CollectedPopulation, InventoryInputsDigest, LanguageNotes, OwnedAuthority,
+};
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile};
 use crate::missing::interface::MissingServicePort;
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
+use crate::scan::service_test::{DummyWalkEngine, PanicOnPerFileProjectEngine};
 use crate::scan::types::FileBytes;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
@@ -59,7 +56,7 @@ use ryo_table::tables::types::WorkerShare;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError};
 
 type TestStore = Store;
 
@@ -239,8 +236,8 @@ fn empty_joined() -> JoinedHandovers<TestStore> {
             .layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
-        blocks: RwLock::new(FxHashMap::default()),
-        frontiers: RwLock::new(FxHashMap::default()),
+        blocks: FxHashMap::default(),
+        frontiers: FxHashMap::default(),
         dispatched_requests: Vec::new(),
         notes: FxHashMap::default(),
         manifests: FxHashMap::default(),

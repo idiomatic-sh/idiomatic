@@ -15,6 +15,7 @@ use ryo_language::author::types::Bytes;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_relations::cells::types::FileId;
 use ryo_table::table::errors::TableError;
@@ -30,7 +31,7 @@ pub trait ScanServicePort: ScanWorkersServicePort + Send + Sync {
             &'a O,
             &'a mut X,
             &'a mut Self::Scratch<'s>,
-        )> + ScanSessionServicePort<Self::Store>
+        )> + ScanSessionServicePort<<Self::Store as Tables>::Answers>
     where
         Self: 's,
         's: 'a,
@@ -42,9 +43,9 @@ pub trait ScanServicePort: ScanWorkersServicePort + Send + Sync {
 }
 
 /// A single scan with its previously bound worker state and sinks.
-pub trait ScanSessionServicePort<S: Tables> {
+pub trait ScanSessionServicePort<A> {
     /// Scan one file and append outcomes in enabled-binding order.
-    fn scan(self, file: ScanFile<'_>, findings: &mut FileAnswers<S>) -> ScanResult;
+    fn scan(self, file: ScanFile<'_>, findings: &mut FileAnswers<A>) -> ScanResult;
 }
 
 /// Worker setup handle of the scan: owner preparation once per call, worker open once per worker.
@@ -58,20 +59,20 @@ pub trait ScanWorkersServicePort {
     /// Project table provider fixed by the composing edge.
     type Project: ProjectTablesServicePort<Self::Instruments>;
     /// Shared immutable call preparation read by every worker.
-    type Shared<'p>: Sync
-    where
-        Self::Host: 'p;
+    type Shared<'p>: Sync;
     /// Per-worker scratch state retained across file visits.
     type Scratch<'s>: WorkerStateServicePort
     where
         Self: 's;
 
-    /// Binds admitted rules and prepares shared screens once per compatible load and target.
-    type Preparation<'a, 'p>: From<(&'a Self, &'p [Self::Host])>
+    /// Binds host tables, per-language source-word classifiers (plus unclaimed fallback), and
+    /// prepares shared screens once per compatible load and target.
+    type Preparation<'a, 'p, W>: From<(&'a Self, &'p [Self::Host], &'p [W], &'p W)>
         + ScanPreparationServicePort<'p, Shared = Self::Shared<'p>>
     where
         Self: 'a,
-        Self::Host: 'p;
+        Self::Host: 'p,
+        W: SourceWordsServicePort + 'p;
 
     /// Opens one worker's scratch from shared preparation, taking its pool share and job rules.
     fn open<'s, 'p>(
@@ -81,7 +82,7 @@ pub trait ScanWorkersServicePort {
         rules: JobRules<'s>,
     ) -> Self::Scratch<'s>
     where
-        Self::Host: 'p;
+        'p: 's;
 }
 
 /// Lifecycle handle for a worker's scan scratch state.

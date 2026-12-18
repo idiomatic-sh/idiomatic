@@ -3,8 +3,9 @@ use super::schema::SourceNumbers;
 use super::service_test;
 use ryo_language::author::types::SourcePath;
 
+use crate::answers::types::AbsentWord;
 use crate::scan::types::CarrySource;
-use crate::scan::types::{AbsentWord, FileLanguage};
+use crate::scan::types::FileLanguage;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};

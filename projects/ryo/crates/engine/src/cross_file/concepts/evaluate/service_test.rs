@@ -4,23 +4,27 @@ use super::interface::EvaluateServicePort;
 use super::interface::{PublishServicePort as _, ShardServicePort as _};
 use super::types::{EvaluationServices, MemoAdmissionGate, PublishRequest};
 use crate::answers::interface::AnswersServicePort;
-use crate::answers::types::AnswerWords;
+use crate::answers::types::RowKeeping;
+use crate::answers::types::{AbsentWord, AnswerWords};
 use crate::cross_file::concepts::framing::interface::FramingServicePort;
 use crate::cross_file::concepts::framing::types::{RequestIndex, ShardData, WorkEntry};
 use crate::cross_file::concepts::joined::types::{
-    BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier, ShardPaths,
+    BlockKey, FrontierSlotKey, JoinedHandovers, ShardPaths,
 };
-use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
+use crate::cross_file::concepts::last_reader::interface::{
+    HandoverRetentionServicePort, LastReaderServicePort,
+};
 use crate::cross_file::concepts::last_reader::types::{
-    ReaderItem, ReaderTracker, RepeatEligibility, WorkScope,
+    ReaderItem, ReaderTracker, RepeatEligibility, RetainedSlot, WorkScope,
 };
-use crate::cross_file::concepts::population::types::ProjectPopulationSlot;
 use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use crate::cross_file::concepts::readiness::types::LocateCache;
 use crate::cross_file::concepts::repeats::interface::RepeatsServicePort;
 use crate::cross_file::concepts::repeats::types::EvaluatedMemo;
 use crate::cross_file::concepts::{framing, joined, last_reader, readiness, repeats};
 use crate::cross_file::errors::CrossFileError;
+use crate::cross_file::types::OwnedCutFrontier;
+use crate::cross_file::types::ProjectPopulationSlot;
 use crate::cross_file::types::{
     CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot, ShardCount,
     ShardOrdinal,
@@ -28,12 +32,12 @@ use crate::cross_file::types::{
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::rule_budget::interface::RuleBudgetServicePort;
 use crate::rule_budget::types::BudgetCheck;
-use crate::scan::types::{AbsentWord, RowKeeping};
 use crate::scan::types::{BindingPlace, RuleAnswer};
 use crate::scan::types::{CarriedBlock, CarriedInput};
 use crate::source_read::interface::SourceReadServicePort;
 use crate::source_read::types::ProjectSource;
 use crate::spread::types::JobAnswers;
+use core::sync::atomic::Ordering;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_programs::load::types::ProgramParts;
@@ -78,11 +82,12 @@ use ryo_table::table::types::{
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::iter::Empty;
 use std::path::Path;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Mutex};
 
 type TestStore = Store;
 
@@ -121,7 +126,7 @@ impl SourceReadServicePort for StubObs {
 
 struct ConstBudget(Result<BudgetCheck, ToolMessage>);
 impl RuleBudgetServicePort for ConstBudget {
-    fn check(&self, _: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
+    fn check(&self) -> Result<BudgetCheck, ToolMessage> {
         self.0.clone()
     }
 }
@@ -182,10 +187,10 @@ where
         key: Box::new([]),
     };
     let file_sources = FxHashMap::default();
-    let answer_words = AnswerWords::default();
+    let mut answer_words = AnswerWords::default();
     let empty_path_ids = FxHashMap::default();
     let shard_paths = ShardPaths::borrowing(&[], &empty_path_ids);
-    let req = PublishRequest::<TestStore> {
+    let mut req = PublishRequest::<TestStore> {
         plan: &plan,
         emit: &emit,
         rows: RowKeeping::EveryRow,
@@ -203,13 +208,13 @@ where
         paths: &shard_paths,
         file_sources: &file_sources,
         words: &words,
-        answer_words: &answer_words,
+        answer_words: &mut answer_words,
     };
     let mut locate_cache = LocateCache::new(locate, Off);
     let mut memo = EvaluatedMemo::<TestStore>::default();
     let obs = StubObs(ProjectSearchScope::default());
     let answer = E::Publish::from((service, (&mut buffers, &obs, &mut locate_cache)))
-        .publish_emit_answer(&req, &mut memo)
+        .publish_emit_answer(&mut req, &mut memo)
         .expect("publish");
     assert!(matches!(answer, RuleAnswer::Empty { .. }));
 }
@@ -266,19 +271,20 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         bindings: &[],
         registered_work: Count::from(1_usize),
     };
-    let joined = JoinedHandovers::<TestStore> {
+    let mut joined = JoinedHandovers::<TestStore> {
         words: crate::cross_file::service_test::dictionaries(Off)
             .layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
-        blocks: RwLock::new(FxHashMap::default()),
-        frontiers: RwLock::new(FxHashMap::default()),
+        blocks: FxHashMap::default(),
+        frontiers: FxHashMap::default(),
         dispatched_requests: Vec::new(),
         notes: FxHashMap::default(),
         manifests: FxHashMap::default(),
     };
     let shared = FrozenDictionary::default();
-    let tracker = ReaderTracker::default();
+    let lr = last_reader::factory::new(Off);
+    let retention = open_retention(&lr, ReaderTracker::default(), &mut joined);
     let groups = vec![vec![single_work_entry(0_usize, 0_u32, 0_u32)]];
     let stores = Arc::new(Store::default());
     let data = ShardData {
@@ -286,7 +292,6 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         joined: &joined,
         shared_words: &shared,
         active_populations: &[],
-        tracker: &tracker,
         groups: &groups,
     };
 
@@ -305,7 +310,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         crate::cross_file::service_test::dictionaries(Off),
         trees.clone(),
     );
-    check(&svc_exceeds, &data, ExpectedFailure::OverBudget);
+    check(&svc_exceeds, &data, &retention, ExpectedFailure::OverBudget);
     // Budget Err -> CrossFileError::MemoryRead(original message)
     let svc_err = super::factory::new(
         services(stores),
@@ -323,22 +328,44 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
     check(
         &svc_err,
         &data,
+        &retention,
         ExpectedFailure::Unreadable(ToolMessage::from("procfs unreadable".to_owned())),
     );
+}
+
+fn open_retention<'a, R>(
+    service: &'a R,
+    tracker: ReaderTracker,
+    joined: &mut JoinedHandovers<TestStore>,
+) -> R::Retention<'a, TestStore>
+where
+    R: LastReaderServicePort,
+{
+    R::Retention::from((
+        service,
+        tracker,
+        std::mem::take(&mut joined.blocks),
+        std::mem::take(&mut joined.frontiers),
+    ))
 }
 
 enum ExpectedFailure {
     OverBudget,
     Unreadable(ToolMessage),
 }
-fn check<E>(service: &E, data: &ShardData<'_, TestStore, NoHost, StubObs>, budget: ExpectedFailure)
-where
+fn check<E, HRet>(
+    service: &E,
+    data: &ShardData<'_, TestStore, NoHost, StubObs>,
+    retention: &HRet,
+    budget: ExpectedFailure,
+) where
     E: EvaluateServicePort<Store>,
+    HRet: HandoverRetentionServicePort<TestStore>,
 {
     match budget {
         ExpectedFailure::OverBudget => {
             let ans = Vec::from(
-                E::Shard::from((service, data))
+                E::Shard::from((service, data, retention))
                     .run_shard(ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
                     .expect("exceeds is rule refusal"),
             );
@@ -351,7 +378,7 @@ where
         }
         ExpectedFailure::Unreadable(message) => {
             assert_eq!(
-                E::Shard::from((service, data))
+                E::Shard::from((service, data, retention))
                     .run_shard(ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
                     .err(),
                 Some(CrossFileError::MemoryRead(message))
@@ -360,18 +387,31 @@ where
     }
 }
 
-struct ObserveReleaseBudget<'a> {
-    joined: &'a JoinedHandovers<TestStore>,
-    snapshots: Arc<Mutex<Vec<(RuleOrdinal, Count, Count)>>>,
+struct ObserveReleaseBudget<'a, HRet> {
+    retention: &'a HRet,
+    block_key: BlockKey,
+    frontier_key: FrontierSlotKey,
+    snapshots: Arc<Mutex<Vec<(Count, Count, Count)>>>,
+    calls: AtomicUsize,
 }
 
-impl RuleBudgetServicePort for ObserveReleaseBudget<'_> {
-    fn check(&self, rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
+impl<HRet> RuleBudgetServicePort for ObserveReleaseBudget<'_, HRet>
+where
+    HRet: HandoverRetentionServicePort<TestStore>,
+{
+    fn check(&self) -> Result<BudgetCheck, ToolMessage> {
         let mut guard = self.snapshots.lock().expect("lock snapshots");
+        let idx = self.calls.fetch_add(1_usize, Ordering::Relaxed);
         guard.push((
-            rule,
-            self.joined.live_block_count(),
-            self.joined.live_frontier_count(),
+            Count::from(idx),
+            Count::from(usize::from(matches!(
+                self.retention.block(self.block_key),
+                RetainedSlot::Live(_)
+            ))),
+            Count::from(usize::from(matches!(
+                self.retention.frontier(self.frontier_key),
+                RetainedSlot::Live(_)
+            ))),
         ));
         Ok(BudgetCheck::Exceeds)
     }
@@ -396,8 +436,8 @@ fn build_one_block_joined(stores: &Store) -> JoinedHandovers<TestStore> {
             .layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
-        blocks: RwLock::new(FxHashMap::default()),
-        frontiers: RwLock::new(FxHashMap::default()),
+        blocks: FxHashMap::default(),
+        frontiers: FxHashMap::default(),
         dispatched_requests: Vec::new(),
         notes: FxHashMap::default(),
         manifests: FxHashMap::default(),
@@ -449,11 +489,22 @@ fn build_release_tracker(inv: &[FilePath], joined: &JoinedHandovers<TestStore>) 
 #[test]
 fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
     let stores = Arc::new(Store::default());
-    let joined = build_one_block_joined(&stores);
+    let mut joined = build_one_block_joined(&stores);
     let inv = [FilePath::from("a.txt".to_owned())];
     let tracker = build_release_tracker(&inv, &joined);
     assert_eq!(joined.live_block_count(), Count::from(1_usize));
     assert_eq!(joined.live_frontier_count(), Count::from(1_usize));
+    let lr = last_reader::factory::new(Off);
+    let retention = open_retention(&lr, tracker, &mut joined);
+    let block_key = BlockKey {
+        file: FileId::from(0_u32),
+        block: CarriedBlock::from(0_u32),
+    };
+    let frontier_key = FrontierSlotKey {
+        file: FileId::from(0_u32),
+        binding: BindingPlace(Count::from(0_usize)),
+        request: RequestPlace::from(0_u32),
+    };
 
     let progs = Programs::from(ProgramParts {
         symbols: FrozenDictionary::default(),
@@ -494,8 +545,11 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
     ]];
     let snapshots = Arc::new(Mutex::new(Vec::new()));
     let budget = ObserveReleaseBudget {
-        joined: &joined,
+        retention: &retention,
+        block_key,
+        frontier_key,
         snapshots: Arc::clone(&snapshots),
+        calls: AtomicUsize::new(0_usize),
     };
     let trees = crate::scan::service_test::fake_store::trees(Off);
     let svc = super::factory::new(
@@ -516,37 +570,57 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
         joined: &joined,
         shared_words: &shared,
         active_populations: &[],
-        tracker: &tracker,
         groups: &groups,
     };
-    let answers = Vec::from(run_one(&svc, &data).expect("shard succeeds"));
+    assert_release_observations(&svc, &data, &retention, &snapshots, block_key, frontier_key);
+}
+
+fn assert_release_observations<E, HRet>(
+    svc: &E,
+    data: &ShardData<'_, Store, NoHost, StubObs>,
+    retention: &HRet,
+    snapshots: &Mutex<Vec<(Count, Count, Count)>>,
+    block_key: BlockKey,
+    frontier_key: FrontierSlotKey,
+) where
+    E: EvaluateServicePort<Store>,
+    HRet: HandoverRetentionServicePort<Store>,
+{
+    let answers = Vec::from(run_one(svc, data, retention).expect("shard succeeds"));
     assert_eq!(answers.len(), 2_usize);
 
     let snaps = snapshots.lock().expect("lock snapshots");
     let expected = [
         (
-            RuleOrdinal::from(0_u32),
+            Count::from(0_usize),
             Count::from(1_usize),
             Count::from(1_usize),
         ),
         (
-            RuleOrdinal::from(1_u32),
+            Count::from(1_usize),
             Count::from(0_usize),
             Count::from(0_usize),
         ),
     ];
     assert_eq!(snaps.as_slice(), &expected);
-    assert_eq!(tracker.live_block_count(), Count::from(0_usize));
+    assert!(matches!(retention.block(block_key), RetainedSlot::Released));
+    assert!(matches!(
+        retention.frontier(frontier_key),
+        RetainedSlot::Released
+    ));
 }
 
-fn run_one<E>(
+fn run_one<E, HRet>(
     service: &E,
     data: &ShardData<'_, Store, NoHost, StubObs>,
-) -> Result<JobAnswers<Store>, CrossFileError>
+    retention: &HRet,
+) -> Result<JobAnswers<<Store as Tables>::Answers>, CrossFileError>
 where
     E: EvaluateServicePort<Store>,
+    HRet: HandoverRetentionServicePort<Store>,
 {
-    E::Shard::from((service, data)).run_shard(ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
+    E::Shard::from((service, data, retention))
+        .run_shard(ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
 }
 fn services(
     stores: Arc<Store>,

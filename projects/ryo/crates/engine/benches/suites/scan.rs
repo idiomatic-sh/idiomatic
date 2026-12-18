@@ -14,19 +14,20 @@ use crate::fake_store::Store;
 use crate::scan_worker::Resources;
 use crate::walk::{CountingSink, EmptyHost, FreshReaderPerFile};
 use crate::workers::Workers;
-use crate::{corpus, programs, screening, walk};
+use crate::{corpus, programs, screening, walk, workers};
 use crate::{graph, scan_worker, worker};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_engine::answers::interface::AnswersServicePort as _;
+use ryo_engine::answers::types::AbsentWord;
 use ryo_engine::answers::types::AnswerWord;
+use ryo_engine::answers::types::RowKeeping;
 use ryo_engine::cross_file::interface::CrossFileServicePort;
 use ryo_engine::cross_file::types::Handover;
 use ryo_engine::scan::interface::CrossFileSinkServicePort;
 use ryo_engine::scan::interface::ScanServicePort;
 use ryo_engine::scan::interface::WorkerStateServicePort as _;
 use ryo_engine::scan::interface::{ScanPreparationServicePort as _, ScanSessionServicePort as _};
-use ryo_engine::scan::types::AbsentWord;
 use ryo_engine::scan::types::BindingLayout;
 use ryo_engine::scan::types::BindingPlace;
 use ryo_engine::scan::types::EnabledRule;
@@ -34,7 +35,6 @@ use ryo_engine::scan::types::FileAnswers;
 use ryo_engine::scan::types::FileLanguage;
 use ryo_engine::scan::types::JobRules;
 use ryo_engine::scan::types::RequestPlace;
-use ryo_engine::scan::types::RowKeeping;
 use ryo_engine::scan::types::RuleAnswer;
 use ryo_engine::scan::types::ScanBinding;
 use ryo_engine::scan::types::ScanInputs;
@@ -69,6 +69,7 @@ use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{Count, RowNumber};
 use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::trees::interface::TreesServicePort;
 use std::collections::HashMap;
 use std::hint;
@@ -90,12 +91,12 @@ impl<I: Instruments, N: NumberedServicePort> WholeFileOpenersServicePort for Sca
     }
 }
 /// Keep published answers for verification outside the measured scan.
-pub(crate) struct ScanObserved([u64; 7], Vec<FileAnswers<BenchStore>>);
+pub(crate) struct ScanObserved([u64; 7], Vec<FileAnswers<<BenchStore as Tables>::Answers>>);
 
 /// Check each binding separately, including empty and partial answers.
 fn verify_rows<const N: usize>(
     expected: &[(String, PublishedRows)],
-    actual: &[FileAnswers<BenchStore>],
+    actual: &[FileAnswers<<BenchStore as Tables>::Answers>],
 ) -> Result<(), ReplayError> {
     if expected.len() != actual.len() {
         return Err(ReplayError::new("missing or extra file answers"));
@@ -326,7 +327,13 @@ where
         .iter()
         .map(|(path, _)| SourcePath::from(path.as_str()))
         .collect();
-    let shared = S::Preparation::from((&state.0, &[][..])).share(ScanInputs {
+    let shared = S::Preparation::from((
+        &state.0,
+        &[][..],
+        core::slice::from_ref(&screening::ALL_IDENTIFIERS),
+        &screening::ALL_IDENTIFIERS,
+    ))
+    .share(ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &langs,
@@ -596,6 +603,16 @@ where
     })
 }
 
+/// Verifies scan component contracts before running `ScanReplay::prepare`.
+fn verify_scan_contracts_for(programs: &Programs) -> Result<(), ReplayError> {
+    let dict_svc = worker::dictionaries(Off);
+    let linked = screening::bench_linked_language();
+    let binder = screening::build_binder(dict_svc.clone(), dict_svc.clone());
+    let screen_svc =
+        screening::build_screen_service(dict_svc, Off, screening::build_exact_service(Off));
+    workers::verify_scan_contracts(programs, &linked, &binder, screen_svc)
+}
+
 /// Replay `ScanService` (`share`, `open`, `scan`) across the four standard corpora.
 pub(crate) struct ScanReplay<const N: usize = 3>;
 impl<I, Setup, const N: usize> ReplayCase<I, Setup> for ScanReplay<N>
@@ -623,12 +640,14 @@ where
             let rows = corpus::expected_rows(&file, 0, word.as_bytes())?;
             let published =
                 u64::try_from(rows[0].len()).map_err(|err| ReplayError::new(err.to_string()))?;
+            let programs = programs::build_engine_programs(&word);
+            verify_scan_contracts_for(&programs)?;
             return Ok(Preparation {
                 expected: ProjectionAnswers {
                     counts: [1, published, 1, 1, 0, 0, 0],
                     rows: vec![(file.path.clone(), rows)],
                 },
-                prepared: kit.prepare(programs::build_engine_programs(&word), vec![file])?,
+                prepared: kit.prepare(programs, vec![file])?,
             });
         }
         let fixture = corpus::decode_capture(capture)?;
@@ -647,11 +666,10 @@ where
                     .map(|rows| (file.path.clone(), rows))
             })
             .collect::<Result<_, _>>()?;
+        let programs = programs::build_engine_programs(&fixture.present_word);
+        verify_scan_contracts_for(&programs)?;
         Ok(Preparation {
-            prepared: kit.prepare(
-                programs::build_engine_programs(&fixture.present_word),
-                fixture.files,
-            )?,
+            prepared: kit.prepare(programs, fixture.files)?,
             expected: ProjectionAnswers {
                 counts: [exp[5], exp[6], exp[7], exp[8], exp[9], exp[10], exp[11]],
                 rows,
@@ -688,7 +706,7 @@ pub(crate) fn visit_and_publish(bencher: Bencher<'_, '_>, count: u32) {
         .map(|idx| corpus::synthetic_file(idx, "target"))
         .collect();
     if let Ok(state) =
-        bind_scan(crate::workers::bind(Off)).prepare(programs::build_engine_programs("target"), raw)
+        bind_scan(workers::bind(Off)).prepare(programs::build_engine_programs("target"), raw)
     {
         let _ignored = run_scan_all::<_, 3>(&state, Some(bencher));
     }

@@ -1,46 +1,27 @@
 //! Owned project population types (`ProjectPopulation`, `ClosedPopulations`) and internal keys.
 use crate::cross_file::concepts::project_collect::types::ProjectRowCollector;
-use crate::cross_file::types::ProjectReach;
-use crate::cross_file::types::{PartialPlace, ProjectRoot, RequestDependencies, RequestUnread};
-use crate::scan::errors::{FileRefusal, PartialCause};
+use crate::cross_file::types::{
+    CollectedPopulation, ProjectPopulationSlot, ProjectReach, RequestDependencies, RequestUnread,
+};
 use crate::scan::types::FileLanguage;
 
 use rustc_hash::FxHashMap;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::Bytes;
-use ryo_language::author::types::EntryObservation;
 use ryo_language::author::types::FilePath;
 use ryo_language::author::types::GivenProjectInventory;
-use ryo_language::author::types::ProjectDependency;
 use ryo_language::author::types::ProjectSearchScope;
 use ryo_language::author::types::Repository;
 use ryo_language::author::types::RootPath;
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::concepts::manifest::types::Refused;
 
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_relations::catalog::types::{NameRef, Relation};
 use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::types::Missing;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::types::{CellKind, Count};
-use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::Arc;
-
-/// Owned repository authority key used to match retained closed populations across calls.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum OwnedAuthority {
-    /// Host-supplied in-memory project.
-    Given,
-    /// Native disk base path.
-    Disk(PathBuf),
-}
-
-/// Deterministic 128-bit digest of inventory read states, per-file notes, and manifests.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) struct InventoryInputsDigest(pub [u64; 2]);
 
 /// Snapshot of catalog relation names and column kinds captured from an injected [`ryo_relations::catalog::interface::Catalog`].
 #[derive(Clone, Debug, Default)]
@@ -49,83 +30,6 @@ pub struct PopulationCatalog {
     pub(crate) kinds: FxHashMap<Relation, &'static [CellKind]>,
     /// Relation names per catalog relation.
     pub(crate) names: FxHashMap<Relation, NameRef<'static>>,
-}
-
-/// Full cache key matching a retained closed population across lint calls.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ClosedPopulationKey {
-    /// Repository root path.
-    pub root: RootPath,
-    /// Owned authority (`Given` or native base path).
-    pub authority: OwnedAuthority,
-    /// Caller's pre-checked root usability verdict.
-    pub root_check: ProjectRoot,
-    /// Declared or undeclared search scope and ordered roots.
-    pub scope: ProjectSearchScope,
-    /// Host overlay inventory and completeness.
-    pub given_inventory: GivenProjectInventory,
-    /// Ordered repository inventory paths.
-    pub inventory: Vec<FilePath>,
-    /// Sorted deduplicated union of wanted project relations.
-    pub wanted: Vec<Relation>,
-    /// Digest of inventory read states, per-file notes, and manifests.
-    pub inputs_digest: InventoryInputsDigest,
-}
-
-/// Per-request closed project population resolution carried within a single `cross_file` call.
-#[derive(Clone, Debug)]
-pub enum ProjectPopulationSlot {
-    /// Request or rule reads no project relations.
-    None,
-    /// Successfully collected population retained for this active run at this slot index.
-    Active(Count),
-    /// Closed collection refused during this call (never stored in [`ClosedPopulations`]).
-    Refused(FileRefusal),
-}
-
-/// One partial read recorded during closed project collection.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CollectedPartial {
-    /// Relation reported partial.
-    pub(crate) relation: Relation,
-    /// Repository or file path scope of the partial read.
-    pub(crate) at: PartialPlace,
-    /// Explanatory diagnostic cause.
-    pub(crate) cause: PartialCause,
-    /// Scope of rows that may be missing.
-    pub(crate) lacking: Missing,
-}
-
-/// Packed closed project tables, word snapshot, path numbering, partials, refusals, and proof.
-pub struct CollectedPopulation<K>
-where
-    K: Send + Sync + 'static,
-{
-    /// Packed project tables keyed by catalog [`Relation`].
-    pub(crate) tables: BTreeMap<Relation, K>,
-    /// Frozen symbol dictionary decoding `Symbol` cells in `tables`.
-    pub(crate) words: FrozenDictionary,
-    /// Repository and unlisted file paths indexed by `File` cells in `tables`.
-    pub(crate) paths: Vec<FilePath>,
-    /// Partial reads recorded during collection.
-    pub(crate) partials: Vec<CollectedPartial>,
-    /// Refused manifests and unreadable inventory files.
-    pub(crate) refused: Vec<Refused>,
-    /// Consulted project dependencies including unlisted paths.
-    pub(crate) consulted: Vec<ProjectDependency>,
-    /// Observed entry states recorded during collection.
-    pub(crate) observed: Vec<EntryObservation>,
-}
-
-/// One cached closed project population entry keyed by [`ClosedPopulationKey`].
-pub(crate) struct CachedPopulation<K>
-where
-    K: Send + Sync + 'static,
-{
-    /// Cache key capturing root, authority, root check, scope, inventory, wanted relations, and input digest.
-    pub key: ClosedPopulationKey,
-    /// Successfully collected population (refusals are never cached).
-    pub population: Arc<CollectedPopulation<K>>,
 }
 
 /// Whether a [`PopulationPart`] serves precollected slices or reads live notes during file visits.

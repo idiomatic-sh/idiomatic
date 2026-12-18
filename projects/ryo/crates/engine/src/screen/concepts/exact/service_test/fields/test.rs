@@ -1,8 +1,7 @@
 //! Only location-bearing cell kinds are exact fields.
 use crate::scan::service_test as wiring;
 use crate::screen::concepts::column_mapping::interface::ClassifyFieldServicePort;
-use crate::screen::concepts::exact::types::ExactField;
-use crate::screen::types::LocationColumn;
+use crate::screen::concepts::exact::types::{ExactField, LocationColumn};
 use instrumentation::Off;
 use ryo_table::table::types::CellKind;
 #[test]

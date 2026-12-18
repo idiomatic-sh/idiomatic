@@ -3,10 +3,15 @@ use crate::{
     corpus,
     fake_store::Store,
     programs,
-    suites::cross_file::{self, BenchMissing},
     walk::{EmptyHost, UNDECLARED_SCOPE},
+    workers::{self, BenchMissing},
 };
 use instrumentation::Instruments;
+use rustc_hash::FxHashMap;
+use ryo_engine::cross_file::concepts::joined::{
+    interface::JoinedServicePort,
+    types::{PhaseInputs, PhaseResources},
+};
 use ryo_engine::cross_file::concepts::population::{
     interface::{PopulationReadServicePort as _, PopulationServicePort},
     types::{PopulationParts, ProjectSourceParts},
@@ -36,6 +41,20 @@ use ryo_language::connection::concepts::vocabulary::types::UnknownReasons;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::{
+    file_resources::interface::FileResourcesServicePort as _,
+    operator_catalog::errors::RenderContext,
+    plan_inputs::interface::PlanInputsServicePort as _,
+    prepare::types::{
+        BoundObservationPlace, FrontierPlace, HostedNumber, InputNumber, ObservationBindingId,
+    },
+    render_rows::{
+        interface::RenderRowsServicePort as _,
+        types::{RenderOutcome, RenderRequest},
+    },
+    run::types::{HeldRows, NativeExtent, RunPhase},
+    steps::types::RelationInput,
+};
 use ryo_relations::catalog::schema::WorkspaceMemberRow;
 use ryo_relations::catalog::{
     interface::CatalogServicePort as _, schema::ModuleIdentityRow, types::Relation,
@@ -47,12 +66,13 @@ use ryo_replay::{
     ReplayError,
 };
 use ryo_symbols::intern::{interface::InternServicePort, types::Dictionary};
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextId};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextId, TextLookup};
 use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{NameText, RowCount, RowNumber};
+use ryo_table::table::types::{CellWord, NameText, Position, RowCount, RowNumber};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_tree::{tree_read::types::FileColumns, trees::interface::TreesServicePort};
 
 use std::{marker::PhantomData, path::Path, sync::Arc};
 /// Corpus-backed [`LanguagePort`] emitting `WorkspaceMemberRow`s from manifest inventories.
@@ -84,19 +104,19 @@ impl<I: Instruments, W: WalkEngineServicePort, S: SymbolTableServicePort + Send 
         rows: &mut ProjectFileRows,
     ) -> Result<ProjectAnswer, LanguageError> {
         if project.wanted.contains(&Relation::ModuleIdentity) {
-            for (index, path) in project.files.iter().enumerate() {
-                let source = path.as_ref();
-                let path = Path::new(source);
-                let module = path
+            for (index, file_path) in project.files.iter().enumerate() {
+                let source = file_path.as_ref();
+                let parsed_path = Path::new(source);
+                let module = parsed_path
                     .file_stem()
                     .and_then(|part| part.to_str())
                     .unwrap_or_default();
-                let package = path
+                let package = parsed_path
                     .parent()
                     .and_then(Path::file_name)
                     .and_then(|part| part.to_str())
                     .unwrap_or_default();
-                let root = path
+                let root = parsed_path
                     .iter()
                     .next()
                     .and_then(|part| part.to_str())
@@ -158,7 +178,7 @@ pub(crate) fn bind(
     impl InternServicePort<Instruments = ComponentKit> + use<>,
 ) {
     let clock = kit.at_batch_point("cross_file.population.file_tables");
-    let workers = crate::workers::bind(clock.clone());
+    let workers = workers::bind(clock.clone());
     let catalog = Arc::new(crate::graph::relations(clock.clone()));
     let symbols = Arc::new(ryo_language::author::concepts::symbol_table::factory::new(
         crate::graph::terms(clock.clone()),
@@ -167,7 +187,7 @@ pub(crate) fn bind(
     let language = Arc::new(BenchLanguagePort(
         Vec::new(),
         PhantomData::<ComponentKit>,
-        cross_file::empty_connections(&workers, crate::walk::corpus_numbered),
+        workers::empty_connections(&workers, crate::walk::corpus_numbered),
         Arc::clone(&symbols),
     ));
     let population = population::factory::new(
@@ -182,12 +202,12 @@ pub(crate) fn bind(
                 dictionaries: workers.dictionaries.clone(),
             },
         },
-        |parts, kit| {
+        |parts, sub_kit| {
             project_writing::factory::new(
                 Arc::clone(&parts.catalog),
                 Arc::clone(&parts.symbols),
                 parts.dictionaries.clone(),
-                kit,
+                sub_kit,
             )
         },
         clock,
@@ -296,6 +316,7 @@ where
         );
     }
 }
+/// Reads module identity witness and table rows for all captured project files.
 fn read_files<P, D>(state: &mut Layout<P, D>) -> Result<Vec<Identity>, ReplayError>
 where
     P: ProjectTablesServicePort<ComponentKit>,
@@ -304,58 +325,155 @@ where
     let store = &mut state.store;
     let shape = store.prepare(&corpus::relation_shape(Relation::ModuleIdentity));
     let mut words = state.dictionaries.layer(&FrozenDictionary::default());
-    state
-        .files
-        .iter()
-        .enumerate()
-        .map(|(index, path)| {
-            let file = FileId::from(
-                u32::try_from(index + 1).map_err(|err| ReplayError::new(err.to_string()))?,
-            );
-            let source = SourcePath::from(path.as_ref());
-            let mut witness = store.write(&shape, RowCount::from(1_usize));
-            if WitnessServicePort::witness(
-                P::Witness::from((&state.population, &mut witness)),
-                Relation::ModuleIdentity,
-                source,
+    let mut out = Vec::with_capacity(state.files.len());
+    for (index, path) in state.files.iter().enumerate() {
+        let file = FileId::from(
+            u32::try_from(index + 1).map_err(|err| ReplayError::new(err.to_string()))?,
+        );
+        let source = SourcePath::from(path.as_ref());
+        let mut witness = store.write(&shape, RowCount::from(1_usize));
+        if WitnessServicePort::witness(
+            P::Witness::from((&state.population, &mut witness)),
+            Relation::ModuleIdentity,
+            source,
+            file,
+            &mut words,
+        ) != WitnessAvailability::Known
+        {
+            return Err(ReplayError::new("missing module witness"));
+        }
+        let mut output = [store.write(&shape, RowCount::from(1_usize))];
+        let receipt = FileTablesServicePort::file_tables(
+            P::File::from((&state.population, (&BenchMissing, &mut output[..]))),
+            FileTablesRequest {
                 file,
-                &mut words,
-            ) != WitnessAvailability::Known
-            {
-                return Err(ReplayError::new("missing module witness"));
-            }
-            let mut output = [store.write(&shape, RowCount::from(1_usize))];
-            let receipt = FileTablesServicePort::file_tables(
-                P::File::from((&state.population, (&BenchMissing, &mut output[..]))),
-                FileTablesRequest {
-                    file,
-                    path: source,
-                    notes: &Bytes::default(),
-                    language: FileLanguage::Unclaimed,
-                    wanted: &[Relation::ModuleIdentity],
-                    words: &mut words,
-                },
-            )
-            .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-            let [actual] = output;
-            let table = actual.finish();
-            let proof = witness.finish();
-            let row = decode_row(&words, &store.read(&table))?;
-            let candidate = decode_row(&words, &store.read(&proof))?;
-            store.release(table);
-            store.release(proof);
-            if !receipt.partial.is_empty()
-                || usize::from(receipt.visit_projects) != 0
-                || row != candidate
-            {
-                return Err(ReplayError::new(
-                    "witness and complete table must agree without a second visit",
-                ));
-            }
-            Ok(row)
-        })
-        .collect()
+                path: source,
+                notes: &Bytes::default(),
+                language: FileLanguage::Unclaimed,
+                wanted: &[Relation::ModuleIdentity],
+                words: &mut words,
+            },
+        )
+        .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+        let [actual] = output;
+        let table = actual.finish();
+        let proof = witness.finish();
+        let row = decode_row(&words, &store.read(&table))?;
+        let candidate = decode_row(&words, &store.read(&proof))?;
+        store.release(table);
+        store.release(proof);
+        if !receipt.partial.is_empty()
+            || usize::from(receipt.visit_projects) != 0
+            || row != candidate
+        {
+            return Err(ReplayError::new(
+                "witness and complete table must agree without a second visit",
+            ));
+        }
+        out.push(row);
+    }
+    Ok(out)
 }
+/// Verifies the after-last-file `PlanInputs` and `FileResources` contracts exposed by `JoinedServicePort`.
+pub(crate) fn verify_joined_phase_contract<J, D, T>(
+    _joined: &J,
+    dictionaries: &D,
+    trees: &T,
+    sample_path: &FilePath,
+) -> Result<(), ReplayError>
+where
+    J: JoinedServicePort,
+    D: InternServicePort,
+    T: TreesServicePort,
+{
+    let (facts, hosted, frontiers) = (
+        FxHashMap::default(),
+        FxHashMap::default(),
+        FxHashMap::default(),
+    );
+    let empty_tree = FileColumns::default();
+    let admitted = [CellWord::from(0_u64)];
+    let inputs = J::Inputs::<'_, Store, _>::from(PhaseInputs {
+        admitted: &admitted,
+        facts: &facts,
+        hosted: &hosted,
+        frontiers: &frontiers,
+        empty_tree: &empty_tree,
+        reader: trees.lookup(),
+    });
+    let _reader = inputs.tree_reader();
+    let phase = inputs.phase();
+    let frontier_rows = inputs.frontier(FrontierPlace {
+        rule: RuleOrdinal::from(0_u32),
+        input: InputNumber::from(0_usize),
+    });
+    let hosted_rows = inputs.hosted(HostedNumber::from(0_u32));
+    let supplied_rows = inputs.supplied(InputNumber::from(0_usize));
+    let observed_rows = inputs.observation(BoundObservationPlace {
+        rule: RuleOrdinal::from(0_u32),
+        input: ObservationBindingId::from(0_u32),
+    });
+    let extent = inputs.native_extent(RelationInput::from(0_u32));
+    if !matches!(phase, RunPhase::AfterLastFile(subjects) if subjects.0 == admitted)
+        || !matches!(frontier_rows, HeldRows::Withheld(_))
+        || !matches!(hosted_rows, HeldRows::Withheld(_))
+        || !matches!(supplied_rows, HeldRows::Withheld(_))
+        || !matches!(observed_rows, HeldRows::Withheld(_))
+        || !inputs.kind_words().is_empty()
+        || !inputs.text_kinds().is_empty()
+        || !matches!(extent, NativeExtent::Filled)
+    {
+        return Err(ReplayError::new(
+            "joined phase inputs diverged from after-last-file contract",
+        ));
+    }
+    let mut dict = dictionaries.layer(&FrozenDictionary::default());
+    let base_paths = [sample_path.clone()];
+    let absent = TextId::from(0_u32);
+    let mut resources = J::Resources::from(PhaseResources {
+        dictionaries,
+        symbols: &mut dict,
+        base_paths: &base_paths,
+        extra_paths: &[],
+        absent,
+    });
+    let captured = resources
+        .capture_path(CellWord::from(0_u64))
+        .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+    if <&[u8]>::from(TextBytes::from(&captured)) != sample_path.as_ref().as_bytes()
+        || resources.absent_word() != absent
+    {
+        return Err(ReplayError::new(
+            "joined phase resources returned wrong capture path or absent word",
+        ));
+    }
+    let probe = TextBytes::from(b"joined-probe".as_slice());
+    let interned = resources.intern_word(probe);
+    if resources.find_word(probe) != TextLookup::Found(interned) {
+        return Err(ReplayError::new(
+            "joined phase resources failed to round-trip interned word",
+        ));
+    }
+    let _symbols = resources.symbols();
+    let mut renderer = resources.renderer();
+    let ctx = RenderContext::from("expr".to_owned());
+    let req = [RenderRequest {
+        node: Position::from(0_u32),
+        context: &ctx,
+    }];
+    let outcomes = renderer
+        .render(req.into_iter())
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+    if !matches!(outcomes.as_slice(), [RenderOutcome::Unsupported(_)]) {
+        return Err(ReplayError::new(
+            "joined phase renderer must report unsupported without open syntax tree",
+        ));
+    }
+    Ok(())
+}
+
+/// Decodes one complete `ModuleIdentity` row from `actual` using `words`.
 fn decode_row(
     words: &Dictionary,
     actual: &impl StoredReadServicePort,
@@ -368,7 +486,7 @@ fn decode_row(
         u32::try_from(u64::from(
             actual.cell(RowNumber::from(0_u32), ColumnNumber::from(column)),
         ))
-        .map_err(|_| malformed())
+        .map_err(|_err| malformed())
     };
     let spelling = |column: u32| {
         let id = raw(column)?;
@@ -376,7 +494,7 @@ fn decode_row(
             return Err(malformed());
         }
         String::from_utf8(<&[u8]>::from(TextBytes::from(&words[TextId::from(id)])).to_vec())
-            .map_err(|_| malformed())
+            .map_err(|_err| malformed())
     };
     Ok((
         raw(0)?,

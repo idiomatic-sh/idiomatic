@@ -1,12 +1,21 @@
 //! Derive requirements twice and verify new entries are charged only once.
 use crate::scan::service_test as wiring;
 use crate::screen::concepts::clauses::types::ClauseBinding;
-use crate::screen::concepts::exact::interface::BindingRequirementsServicePort;
+use crate::screen::concepts::exact::interface::{
+    BindingRequirementsServicePort as _, ExactServicePort,
+};
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use instrumentation::Off;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_programs::bind::types::BoundBindingsView;
-use ryo_table::table::types::Count;
+use ryo_table::table::types::{Count, NameText};
+
+struct NoWords;
+impl SourceWordsServicePort for NoWords {
+    fn classify(&self, _texts: &[NameText<'_>], _out: &mut [WordForm]) {}
+}
 
 #[test]
 fn derive_caches_one_requirement_per_admitted_rule() {
@@ -16,7 +25,10 @@ fn derive_caches_one_requirement_per_admitted_rule() {
         Off,
     ));
 }
-fn check(service: &impl BindingRequirementsServicePort) {
+fn check<S>(service: &S)
+where
+    S: ExactServicePort,
+{
     let (programs, bound, _, _) = crate::screen::service_test::parity_programs();
     let rule = RuleOrdinal::from(0_u32);
     let binding = *BoundBindingsView::from((&bound, rule))
@@ -25,19 +37,19 @@ fn check(service: &impl BindingRequirementsServicePort) {
         .expect("bound first rule");
     let admitted = [ClauseBinding { rule, binding }];
     let cache = ScreenRequirements::for_programs(&programs);
+    let req = S::Requirements::from((service, &NoWords));
     assert_eq!(
-        service
-            .derive_binding_requirements(
-                &programs,
-                &cache,
-                &bound,
-                &admitted,
-                ScreenTarget::Unclaimed
-            )
-            .insertions,
+        req.derive_binding_requirements(
+            &programs,
+            &cache,
+            &bound,
+            &admitted,
+            ScreenTarget::Unclaimed
+        )
+        .insertions,
         Count::from(1_usize)
     );
-    let reused = service.derive_binding_requirements(
+    let reused = req.derive_binding_requirements(
         &programs,
         &cache,
         &bound,

@@ -8,11 +8,15 @@ use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Use the caller's screening, dispatch, fill and recording policies.
-pub fn new<S: WorkerTablesServicePort, I: Instruments>(
+pub fn new<S, I>(
     pass: impl ScreeningPassServicePort<I>,
     dispatch: impl RuleDispatchServicePort<S> + Send + Sync,
     upfront: impl UpfrontFillServicePort + Send + Sync,
     instruments: I,
-) -> impl EvaluationServicePort<S, I> {
+) -> impl EvaluationServicePort<S, I>
+where
+    S: WorkerTablesServicePort,
+    I: Instruments,
+{
     EvaluationService::new(pass, dispatch, upfront, instruments)
 }

@@ -4,6 +4,7 @@ use super::types::{MemoAdmissionGate, RepeatSeeded};
 use super::types::{PublishRequest, ReadyEntryInput};
 use crate::cross_file::concepts::framing::types::{FramedEval, GroupMemos, WorkEntry};
 use crate::cross_file::concepts::framing::types::{ShardData, ShardScratch};
+use crate::cross_file::concepts::last_reader::interface::HandoverRetentionServicePort;
 use crate::cross_file::concepts::readiness::types::LocateCache;
 use crate::cross_file::concepts::repeats::types::EvaluatedMemo;
 use crate::cross_file::concepts::repeats::types::NodeReuseCandidate;
@@ -20,8 +21,8 @@ use ryo_tree::locate::interface::LocateServicePort;
 use crate::scan::errors::FileRefusal;
 use instrumentation::Instruments;
 use ryo_operators::run::interface::RunServicePort;
-
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Operations available to the cross-file coordinator.
 pub trait EvaluateServicePort<F: StoreFactory>: Send + Sync {
@@ -33,19 +34,22 @@ pub trait EvaluateServicePort<F: StoreFactory>: Send + Sync {
     /// Instrumentation for execution and publication.
     fn observer(&self) -> &Self::Kit;
     /// Bind a complete shard request before scheduling.
-    type Shard<'a, H, O>: From<(&'a Self, &'a ShardData<'a, F::Store, H, O>)> + ShardServicePort<F>
+    type Shard<'a, H, O, HRet>: From<(&'a Self, &'a ShardData<'a, F::Store, H, O>, &'a HRet)>
+        + ShardServicePort<F>
     where
         F::Store: 'a,
         Self: 'a,
         H: HostTables + 'a,
-        O: SourceReadServicePort + 'a;
+        O: SourceReadServicePort + 'a,
+        HRet: HandoverRetentionServicePort<F::Store> + 'a;
     /// Selected worker for each request group.
     type Worker: RunServicePort<F::Store>;
     /// Bind the active request group and worker for a single rule.
-    type Work<'a, 's, H, O>: From<(
+    type Work<'a, 's, H, O, HRet>: From<(
             &'a Self,
             (
                 &'a ShardData<'a, F::Store, H, O>,
+                &'a HRet,
                 &'a mut ShardScratch<'s, F::Store, Self::Locate, Self::Kit, Self::Worker>,
             ),
         )> + WorkEntryServicePort<F>
@@ -56,12 +60,14 @@ pub trait EvaluateServicePort<F: StoreFactory>: Send + Sync {
         Self::Locate: 'a,
         H: HostTables + 'a,
         O: SourceReadServicePort + 'a,
+        HRet: HandoverRetentionServicePort<F::Store> + 'a,
         Self::Worker: 'a;
     /// Bind validated inputs after the request passes the readiness checks.
-    type Ready<'a, 's, H, O>: From<(
+    type Ready<'a, 's, H, O, HRet>: From<(
             &'a Self,
             (
                 &'a ReadyEntryInput<'a, F::Store, H, O>,
+                &'a HRet,
                 &'a mut ShardScratch<'s, F::Store, Self::Locate, Self::Kit, Self::Worker>,
             ),
         )> + ReadyEntryServicePort<F>
@@ -72,6 +78,7 @@ pub trait EvaluateServicePort<F: StoreFactory>: Send + Sync {
         Self::Locate: 'a,
         H: HostTables + 'a,
         O: SourceReadServicePort + 'a,
+        HRet: HandoverRetentionServicePort<F::Store> + 'a,
         Self::Worker: 'a;
     /// Bind a worker, its candidate cache and source reader.
     type Publish<'a, W, O>: From<(
@@ -99,7 +106,7 @@ pub trait ShardServicePort<F: StoreFactory> {
         self,
         ordinal: ShardOrdinal,
         width: ShardCount,
-    ) -> Result<JobAnswers<F::Store>, CrossFileError>;
+    ) -> Result<JobAnswers<<F::Store as Tables>::Answers>, CrossFileError>;
 }
 /// Publish one rule's measured answers.
 pub trait PublishServicePort<F: StoreFactory> {
@@ -111,9 +118,9 @@ pub trait PublishServicePort<F: StoreFactory> {
     /// Returns [`FileRefusal`] if span validation or answer typing/publication fails.
     fn publish_emit_answer(
         self,
-        req: &PublishRequest<'_, F::Store>,
+        req: &mut PublishRequest<'_, F::Store>,
         evaluated_memo: &mut EvaluatedMemo<F::Store>,
-    ) -> Result<RuleAnswer<F::Store>, FileRefusal>;
+    ) -> Result<RuleAnswer<<F::Store as Tables>::Answers>, FileRefusal>;
 }
 
 /// Resolve one work item against the borrowed shard state.
@@ -126,7 +133,7 @@ pub trait WorkEntryServicePort<F: StoreFactory> {
         self,
         entry: &WorkEntry,
         memos: &mut GroupMemos<F::Store>,
-    ) -> Result<CrossFileAnswer<F::Store>, CrossFileError>;
+    ) -> Result<CrossFileAnswer<<F::Store as Tables>::Answers>, CrossFileError>;
 }
 
 /// Evaluate a validated entry against its group memo tables.
@@ -138,7 +145,7 @@ pub trait ReadyEntryServicePort<F: StoreFactory> {
     fn evaluate_ready_entry(
         self,
         memos: &mut GroupMemos<F::Store>,
-    ) -> Result<RuleAnswer<F::Store>, FileRefusal>;
+    ) -> Result<RuleAnswer<<F::Store as Tables>::Answers>, FileRefusal>;
 
     /// Probes `memos.reuse` for reusable intermediate nodes, seeding hits into `scratch.buffers`
     /// and returning missed candidates for post-run retention.

@@ -8,19 +8,14 @@ use super::types::InventoryInputs;
 use super::types::ObservationFreshness;
 use super::types::ObservedBatch;
 use super::types::ProjectRowCollector;
-use super::types::ProjectedRows;
 use super::types::RawWord;
 use super::types::ReceiptCheck;
 use super::types::RowWidth;
 use super::types::StagedPartial;
+use super::types::StagedProjectRows;
 use super::types::StagedRowSpan;
 use super::types::ValidatedProject;
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
-use crate::cross_file::concepts::population::types::CachedPopulation;
-use crate::cross_file::concepts::population::types::ClosedPopulationKey;
-use crate::cross_file::concepts::population::types::CollectedPopulation;
-use crate::cross_file::concepts::population::types::InventoryInputsDigest;
-use crate::cross_file::concepts::population::types::OwnedAuthority;
 use crate::cross_file::concepts::project_collect::interface::CollectSessionServicePort;
 use crate::cross_file::concepts::project_collect::interface::ProjectCollectServicePort;
 use crate::cross_file::concepts::project_writing::interface::ProjectTablesWriterServicePort;
@@ -28,8 +23,13 @@ use crate::cross_file::concepts::project_writing::interface::ProjectWritingServi
 use crate::cross_file::constants::CLOSED_POPULATION_LIMIT;
 use crate::cross_file::constants::MSG_RECEIPT_DIFFERS;
 use crate::cross_file::schema::CrossFileCount;
+use crate::cross_file::types::CachedPopulation;
+use crate::cross_file::types::ClosedPopulationKey;
 use crate::cross_file::types::ClosedPopulations;
+use crate::cross_file::types::CollectedPopulation;
 use crate::cross_file::types::CrossFilePoint;
+use crate::cross_file::types::InventoryInputsDigest;
+use crate::cross_file::types::OwnedAuthority;
 use crate::cross_file::types::ProjectAuthority;
 use crate::cross_file::types::ProjectInputs;
 use crate::cross_file::types::ProjectRoot;
@@ -215,13 +215,13 @@ macro_rules! impl_collector_rows {
     ( $( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $(
 
-impl<P:FormServicePort> Rows<::ryo_relations::catalog::schema::$row> for ProjectedRows<&P>{
+impl<P:FormServicePort> Rows<::ryo_relations::catalog::schema::$row> for StagedProjectRows<&P>{
  fn write(&mut self,row: ::ryo_relations::catalog::schema::$row){self.append(TypedEntry::$item(row));}
  fn partial(&mut self,report:ReportText<'_>,missing:Missing){self.append(TypedEntry::Partial{relation:Relation::$item,scope:ReportScope::Project,report,missing});}
  fn partial_at(&mut self,file:FileId,report:ReportText<'_>,missing:Missing){self.append(TypedEntry::Partial{relation:Relation::$item,scope:ReportScope::File(file),report,missing});}
 }
 )* )*
-impl<P:FormServicePort> ProjectedRows<&P>{
+impl<P:FormServicePort> StagedProjectRows<&P>{
  fn append(&mut self,row:TypedEntry<'_>){
  for encoded in self.0.project_rows([row]){
  match encoded{
@@ -655,7 +655,7 @@ where
 
 impl<P: FormServicePort> From<(&P, ProjectFileRows)> for ProjectRowCollector {
     fn from((projector, mut rows): (&P, ProjectFileRows)) -> Self {
-        let mut collector = ProjectedRows(projector, ProjectRowCollector::default());
+        let mut collector = StagedProjectRows(projector, ProjectRowCollector::default());
         let _delivery = Delivery::from((&mut rows, &mut collector));
         collector.1
     }

@@ -1,14 +1,17 @@
 //! Unit tests for `ScreeningPassService`, lend completeness, projections, and lazy checks views.
 use super::interface::{ScreenedFileServicePort as _, ScreeningPassServicePort};
+use super::service::ScreeningPassService;
 use super::types::{
     FieldVocabulary, FileLend, GroupViewInputs, LentWalk, ScreenedFile, ScreenedRule,
     WordProjectionMode, WordProjectionRequest,
 };
-use crate::answers::types::AnswerWords;
-use crate::file_visit::interface::{FilePreparationServicePort as _, FileVisitServicePort};
+use crate::answers::types::{AbsentWord, AnswerWords, RowKeeping};
+use crate::file_visit::interface::{
+    FilePreparationServicePort as _, FileVisitServicePort, LanguageGroupsServicePort as _,
+};
 use crate::file_visit::types::{
     FilePreparation, GroupPreparation, GroupWorkerState, PreparedGroup, ReleaseSchedule,
-    ScanScratch, UpfrontRelationIndex,
+    ScanScratch, ScanScratchCore, UpfrontRelationIndex, VocabularyResources,
 };
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
@@ -23,28 +26,28 @@ use crate::scan::concepts::file_inputs::interface::{
     CacheResetServicePort as _, FileInputsServicePort,
 };
 use crate::scan::concepts::file_inputs::types::{
-    FileFactCache, FileInputs, LentProvider, RunWordsView, WordSlice,
+    FileFactCache, FileInputs, LentProvider, ProviderLoan, RunWordsView, WordSlice,
 };
-use crate::scan::concepts::file_relations::types::{
-    ExtentBounds, LanguageWalkSnapshot, WordTranslationCache,
+use crate::scan::concepts::file_relations::types::{ExtentBounds, WordTranslationCache};
+use crate::scan::concepts::{
+    catalog_snapshot, crossing_origins, file_inputs, file_relations, upfront_fill, word_projection,
 };
-use crate::scan::concepts::word_projection::service as word_projection;
-use crate::scan::concepts::{catalog_snapshot, crossing_origins, upfront_fill};
-use crate::scan::concepts::{file_inputs, file_relations};
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::{self, fake_store};
-use crate::scan::types::AbsentWord;
 use crate::scan::types::BindingPlace;
-use crate::scan::types::RowKeeping;
+use crate::scan::types::LanguageWalkSnapshot;
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
     FileRead, InputReadFailure, JobRules, ProjectNotes, RequestPlace, ScanBinding, ScanFile,
     ScanInputs, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
 };
-use crate::screen::interface::{ScreenCleanupServicePort, ScreenSessionServicePort};
-use crate::screen::interface::{ScreenFileServicePort, ScreenServicePort as Screen};
+use crate::screen::interface::{
+    ScreenCleanupServicePort, ScreenFileServicePort, ScreenPreparationServicePort,
+    ScreenServicePort as Screen, ScreenSessionServicePort,
+};
 use crate::screen::types::{
-    Facts, NonAsciiBareWord, ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
+    Facts, NonAsciiBareWord, ParseRecovery, PositionWords, ProjectionCoverage, ScreenRequirements,
+    ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use fake_store::Store;
 use instrumentation::{Instruments, Off};
@@ -66,6 +69,7 @@ use ryo_language::connection::concepts::facts::interface::{
 };
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use ryo_language::connection::types::FactAnswer;
@@ -117,7 +121,6 @@ use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_tree::tree_read::types::{FileColumns, FileSummary, Presence};
 use ryo_tree::trees::interface::TreesServicePort;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::iter::Empty;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -227,6 +230,27 @@ struct RecordingScreen {
 }
 
 impl Screen for RecordingScreen {
+    type Recorder = Off;
+    fn instruments(&self) -> &Off {
+        &Off
+    }
+    type Preparation<'a, W>
+        = RecordingReader<'a>
+    where
+        W: SourceWordsServicePort + 'a;
+    type Session<'a, F>
+        = RecordingReader<'a>
+    where
+        F: ScreenFileServicePort + 'a;
+    type Cleanup<'a> = RecordingReader<'a>;
+}
+struct RecordingReader<'a>(&'a RecordingScreen);
+impl<'a, W> From<(&'a RecordingScreen, &'a W)> for RecordingReader<'a> {
+    fn from((screen, _): (&'a RecordingScreen, &'a W)) -> Self {
+        Self(screen)
+    }
+}
+impl ScreenPreparationServicePort for RecordingReader<'_> {
     fn prepare_screens(
         &self,
         _programs: &Programs,
@@ -238,14 +262,7 @@ impl Screen for RecordingScreen {
     ) -> Screens {
         Screens::empty()
     }
-
-    type Session<'a, F>
-        = RecordingReader<'a>
-    where
-        F: ScreenFileServicePort + 'a;
-    type Cleanup<'a> = RecordingReader<'a>;
 }
-struct RecordingReader<'a>(&'a RecordingScreen);
 impl<'a, F> From<(&'a RecordingScreen, &'a F, &'a mut ScreenScratch)> for RecordingReader<'a> {
     fn from((screen, _, _): (&'a RecordingScreen, &'a F, &'a mut ScreenScratch)) -> Self {
         Self(screen)
@@ -384,7 +401,10 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         notes: &notes,
     };
     let mut lend = FileLend::Lent(LentWalk::from((&mut num_file, &mut facts, &mut symbols)));
-    let lend_state = word_projection::lend_completeness(&lend);
+    let lend_state = ScreeningPassService::lend_completeness_for_test(match &lend {
+        FileLend::Lent(walk) => Some(walk.completeness),
+        FileLend::NotLent => None,
+    });
     let lang = LanguageName::from("test".to_owned());
     let view_inputs = GroupViewInputs {
         language_name: &lang,
@@ -392,7 +412,7 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
         path: SourcePath::from("a.src"),
         source: FileBytes::from(&b"abc"[..]),
         lend_state,
-        position_words: None,
+        position_words: PositionWords::NotProjected,
         group: &group,
         catalog: &snapshot,
         field_words: &[],
@@ -452,14 +472,15 @@ where
         paths: &[],
     };
     let visit = file_visit();
-    let frozen = service_test::prepare_visit(&visit, &hosts).share(inputs);
-    let core = visit.open_core(
-        &frozen,
+    let shared = service_test::prepare_visit(&visit, &hosts).share_with_hosts(inputs);
+    let mut core = visit.open_core_with_hosts(
+        &shared,
         WorkerShare(Count::from(1_usize)),
         JobRules(&places),
     );
+    open_language_groups(&visit, &mut core, FileLanguage::Unclaimed);
     let open_counters = core.open_counters;
-    let mut scratch: ScanScratch<'_, _, _, TestHost, (), Off, _> =
+    let mut scratch: ScanScratch<'_, _, _, (), Off, _> =
         ScanScratch::from_parts(Some(core), open_counters, Vec::new(), Off);
     let enabled = [EnabledRule {
         binding: places[0],
@@ -545,37 +566,27 @@ where
         elements: Count::from(usize::from(FileSummary::from(num_file.tree).elements)),
         bytes: Count::from(<&[u8]>::from(view_inputs.source).len()),
     };
-    let facts_cell = RefCell::new(&mut *num_file.facts);
-    let file_words_cell = RefCell::new(&mut *num_file.fact_words);
-    let word_cache_cell = RefCell::new(std::mem::take(&mut worker_group.file_word_cache));
-    let buffers_cell = RefCell::new(worker_group.buffers.writes());
-    let run_words_cell = RefCell::new(&mut worker_group.dictionary);
-    let provider = LentProvider {
-        facts: &facts_cell,
-        file_words: &file_words_cell,
+    let provider = ProviderLoan::Lent(LentProvider {
+        facts: num_file.facts,
+        file_words: num_file.fact_words,
         language: language_name,
         bounds,
         reserved: &worker_group.reserved,
-        word_cache: &word_cache_cell,
-    };
+        word_cache: &mut worker_group.file_word_cache,
+    });
     let view = W::Screen::from((
         policy,
         view_inputs.reader_store,
-        FileInputs::from((
-            view_inputs,
-            num_file.tree,
-            &worker_group.fact_cache,
-            RunWordsView::Lazy(&run_words_cell),
-            Some(provider),
-            &buffers_cell,
-        )),
+        worker_group.buffers.writes(),
+        FileInputs::from((view_inputs, num_file.tree, &worker_group.fact_cache)),
+        RunWordsView::Mutable(&mut worker_group.dictionary),
+        provider,
     ));
     let rows = match view.facts(rel) {
         Facts::Rows(reader) => reader.rows(),
         Facts::Unknown => panic!("expected lazy fill rows in checks screen view"),
     };
     drop(view);
-    worker_group.file_word_cache = word_cache_cell.into_inner();
     rows
 }
 fn run_word_projection(
@@ -743,11 +754,39 @@ fn subject() -> impl ScreeningPassServicePort<Off> {
     super::factory::new(
         RecordingScreen::default(),
         service_test::symbols(Off),
-        crate::scan::concepts::word_projection::factory::new(service_test::dictionaries(Off), Off),
+        word_projection::factory::new(service_test::dictionaries(Off), Off),
         upfront_fill::factory::new(words(), Off),
-        crate::scan::concepts::word_projection::factory::new(service_test::dictionaries(Off), Off),
         Off,
     )
+}
+
+#[test]
+fn not_lent_produces_complete_lend_state() {
+    let state = ScreeningPassService::lend_completeness_for_test(None);
+    assert_eq!(state.parse, ParseRecovery::Whole);
+    assert_eq!(state.completeness.kinds, ProjectionCoverage::Complete);
+}
+
+#[test]
+fn is_normalizable_bare_word_ignores_comments_and_strings_but_flags_identifiers() {
+    for safe in ["", "eval", "# \u{00e9}tude", "\"\u{00e9}tude\""] {
+        assert_eq!(
+            ScreeningPassService::is_normalizable_bare_word_for_test(NameText::from(safe)),
+            NonAsciiBareWord::Absent,
+            "token {safe:?} must not trigger NonAsciiBareWord"
+        );
+    }
+    for risky in [
+        "\u{ff45}\u{ff56}\u{ff41}\u{ff4c}",
+        "\\u0066oo",
+        "\u{00e4}\\u0062",
+    ] {
+        assert_eq!(
+            ScreeningPassService::is_normalizable_bare_word_for_test(NameText::from(risky)),
+            NonAsciiBareWord::Present,
+            "token {risky:?} must trigger NonAsciiBareWord"
+        );
+    }
 }
 
 struct LazyWriter<'a, W>(&'a mut LazyCheckFacts, W);
@@ -781,6 +820,16 @@ where
     W::Reset::from((policy, &mut worker.buffers.writes())).release_all(&mut worker.fact_cache);
 }
 
+fn open_language_groups<'s, V>(
+    visit: &'s V,
+    core: &mut ScanScratchCore<'s, Store, V::Locate, V::Worker>,
+    language: FileLanguage,
+) where
+    V: FileVisitServicePort<Store>,
+{
+    V::LanguageOpener::from((visit, core)).ensure_language_groups_opened(language);
+}
+
 fn file_visit() -> impl FileVisitServicePort<Store> {
     crate::file_visit::factory::new(
         FilePreparation {
@@ -794,9 +843,11 @@ fn file_visit() -> impl FileVisitServicePort<Store> {
             upfront: upfront_fill::factory::new(words(), Off),
             registrar: crossing_origins::factory::new(Off),
         },
-        service_test::catalog(Off).terms(),
-        service_test::dictionaries(Off),
-        fake_store::table(Off),
+        VocabularyResources {
+            terms: service_test::catalog(Off).terms(),
+            dictionaries: service_test::dictionaries(Off),
+            table: fake_store::table(Off),
+        },
         file_relations::factory::new(service_test::dictionaries(Off), fake_store::table(Off), Off),
         service_test::worker,
         Off,

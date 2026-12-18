@@ -3,7 +3,9 @@ use super::interface::{
     ExactRowsServicePort as _, ExactServicePort, RelationFactsServicePort as _,
     SourceMetadataServicePort as _,
 };
-use super::types::{ExactColumn, ExactField, FactKeyColumn, Proof, RowDerivation, TreeDepth};
+use super::types::{
+    ExactColumn, ExactField, FactKeyColumn, LocationColumn, Proof, RowDerivation, TreeDepth,
+};
 use crate::scan::service_test as wiring;
 use crate::screen::concepts::clauses::types::RawClause;
 use crate::screen::concepts::column_mapping::interface::{
@@ -17,10 +19,8 @@ use crate::screen::concepts::compile::types::{
 use crate::screen::concepts::rule_clauses::interface::{
     RuleClausesServicePort, WordClausesServicePort as _,
 };
-use crate::screen::types::LocationColumn;
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::SegmentSeparator;
 use ryo_language::connection::concepts::vocabulary::types::Spelling;
 use ryo_operators::compare::types::ExpressionColumn;
@@ -535,7 +535,7 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
         plan: &plan,
         symbols: &frozen,
         offers: &offers,
-        source_words: SourceWords::Undeclared,
+        word_columns: &[],
     };
     let kt_clauses = analyzer.collect_rule_clauses(
         ctx,

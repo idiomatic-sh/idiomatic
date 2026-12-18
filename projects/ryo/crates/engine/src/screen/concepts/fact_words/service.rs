@@ -1,6 +1,6 @@
 //! Fact-backed predicates and text evaluation using the caller-selected comparator.
 use super::types::{
-    CachedFactReader, FactKeyColumn, FactWordTarget, NodeDomainPredicate, ScanPolicy, SeenMark,
+    CachedFactReader, FactWordTarget, NodeDomainPredicate, ProjectedFactKey, ScanPolicy, SeenMark,
 };
 use crate::screen::concepts::compile::types::{
     FactColumnFilter, FactScalarTest, FactSlot, FlagTarget, PatternSlot, Polarity, ScreenDomain,
@@ -187,13 +187,17 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
         }
     }
     /// Locate the node-bearing relation of a fact.
-    fn fact_relation_key(&self, program: &WitnessProgram, slot: FactSlot) -> Option<FactKeyColumn> {
+    fn fact_relation_key(
+        &self,
+        program: &WitnessProgram,
+        slot: FactSlot,
+    ) -> Option<ProjectedFactKey> {
         let fact = program.facts.get(slot.0)?;
         let key_col = fact.key_column?;
         if self.file.read_in_part().contains(&fact.relation) {
             return None;
         }
-        Some(FactKeyColumn {
+        Some(ProjectedFactKey {
             relation: fact.relation,
             key_col,
         })
@@ -206,7 +210,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
         filter: &FactColumnFilter,
         eval: &mut WitnessEvalState,
     ) -> DomainMemoAnswer {
-        let Some(FactKeyColumn { relation, key_col }) = self.fact_relation_key(program, slot)
+        let Some(ProjectedFactKey { relation, key_col }) = self.fact_relation_key(program, slot)
         else {
             return DomainMemoAnswer::Unconstrained;
         };
@@ -302,7 +306,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
         test: NodeDomainPredicate,
         eval: &mut WitnessEvalState,
     ) -> DomainMemoAnswer {
-        let Some(FactKeyColumn { relation, key_col }) = self.fact_relation_key(program, slot)
+        let Some(ProjectedFactKey { relation, key_col }) = self.fact_relation_key(program, slot)
         else {
             return DomainMemoAnswer::Unconstrained;
         };

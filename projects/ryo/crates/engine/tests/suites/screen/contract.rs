@@ -1,14 +1,19 @@
 //! Public contract tests for `ScreenService`: verdicts, exact certification, soundness, tag cache, and points.
 use crate::program_builder::{base, col_glob_any, select_where};
 use crate::recorder::PointLog;
-use crate::rule_builder::{col_eq_text, col_matches, col_ne_text, expr_and, project_cols};
+use crate::rule_builder::{
+    SplitEmit, col_eq_text, col_matches, col_ne_text, expr_and, project_cols,
+};
 use crate::screen_fixture::FakeScreenFile;
 use crate::store_recorder::Crossings;
-use crate::subject::screen::interface::{ScreenServicePort, ScreenSessionServicePort as _};
-use crate::subject::screen::types::LocatedNodesIter;
+use crate::subject::screen::concepts::exact::types::LocationColumn;
+use crate::subject::screen::interface::{
+    ScreenFileServicePort, ScreenPreparationServicePort as _, ScreenServicePort,
+    ScreenSessionServicePort as _,
+};
 use crate::subject::screen::types::{
-    LocationColumn, Occupancy, ParseRecovery, ScreenPlan, ScreenRequirements, ScreenResults,
-    ScreenScratch, ScreenTarget, Screens, Verdict,
+    LocatedNodesIter, NodeSet, Occupancy, ParseRecovery, ScreenPlan, ScreenRequirements,
+    ScreenResults, ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use crate::walk_fixture::{FIELD_NAME, KIND_CALL, KIND_FUNC, KIND_ROOT};
 use crate::workers;
@@ -74,10 +79,12 @@ fn prepare_verdict_screens(log: &PointLog) -> (Programs, Screens) {
         &[0_usize, 1_usize, 2_usize],
         &[1_usize, 2_usize],
         &tree_shape,
-        3_usize,
-        "file",
-        0_u32,
-        &[],
+        SplitEmit {
+            step: 3_usize,
+            subject: "file",
+            subject_col: 0_u32,
+            key_cols: &[],
+        },
     );
     let programs = rule_builder::build_mixed_programs(
         &[
@@ -105,18 +112,19 @@ fn prepare_verdict_screens(log: &PointLog) -> (Programs, Screens) {
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::for_programs(&programs);
-    let screens = service.prepare_screens(
-        &programs,
-        &reqs,
-        &bound,
-        &[
-            RuleOrdinal::from(0_u32),
-            RuleOrdinal::from(1_u32),
-            RuleOrdinal::from(2_u32),
-        ],
-        ScreenTarget::Claimed(&screen_lang),
-        &mut owner_dict,
-    );
+    let screens = screen_fixture::preparation(&service, &screen_fixture::DEMO_IDENTIFIERS)
+        .prepare_screens(
+            &programs,
+            &reqs,
+            &bound,
+            &[
+                RuleOrdinal::from(0_u32),
+                RuleOrdinal::from(1_u32),
+                RuleOrdinal::from(2_u32),
+            ],
+            ScreenTarget::Claimed(&screen_lang),
+            &mut owner_dict,
+        );
     assert!(usize::from(ScreenPlan::from(&screens).requirement_programs) >= 2_usize);
     (programs, screens)
 }
@@ -191,50 +199,31 @@ fn screen_verdicts_cover_skip_exact_candidate_run_absent_deferred_empty_and_bala
             CellWord::from(9_u64),
         ]],
     );
-    let mut verdicts = [Verdict::Run; 3];
-    {
-        let mut pass = screen_fixture::session(&service, &file1, &mut scratch);
-        pass.contents(&screens, &bindings, &mut verdicts);
-        assert_eq!(verdicts, [Verdict::Run, Verdict::Run, Verdict::Run]);
-        pass.checks(&screens, &bindings, &mut verdicts);
-    }
+    let verdicts = run_verdict_file(
+        &service,
+        &file1,
+        &mut scratch,
+        &screens,
+        &bindings,
+        [Verdict::Run, Verdict::Run, Verdict::Run],
+    );
     assert_eq!(
         verdicts,
         [Verdict::ExactCandidate, Verdict::Run, Verdict::Absent]
     );
-    let located: Vec<_> = LocatedNodesIter::from((&scratch, &screens, bindings[0])).collect();
-    assert_eq!(located.len(), 1_usize);
-    assert_eq!(
-        located[0].columns,
-        &[
-            LocationColumn::File,
-            LocationColumn::Span,
-            LocationColumn::Node
-        ]
-    );
-    assert_eq!(Occupancy::from(&located[0].nodes), Occupancy::Occupied);
-    let positions: Vec<Position> = located[0].nodes.into_iter().collect();
-    assert_eq!(positions, vec![Position::from(1_u32)]);
-    assert_eq!(
-        LocatedNodesIter::from((&scratch, &screens, bindings[1])).count(),
-        0_usize,
-        "B4 Option A: filtering Select rule must not produce exact located nodes"
-    );
-    assert_eq!(
-        &scratch[bindings[2]],
-        &[Presence::Present, Presence::Absent]
-    );
+    assert_first_file_locations(&scratch, &screens, &bindings);
 
     // File 2: empty -> filled rule0 stays Run until checks, syntax rule1 skips in contents, split rule2 defers to DeferredEmpty.
     let mut file2 = make_projected_file(&programs, "src/empty.ext", b"", &[]);
     file2.set_fact_rows::<&[CellWord]>(Relation::Function, &[]);
-    let mut verdicts2 = [Verdict::Run; 3];
-    {
-        let mut pass = screen_fixture::session(&service, &file2, &mut scratch);
-        pass.contents(&screens, &bindings, &mut verdicts2);
-        assert_eq!(verdicts2, [Verdict::Run, Verdict::Skip, Verdict::Run]);
-        pass.checks(&screens, &bindings, &mut verdicts2);
-    }
+    let verdicts2 = run_verdict_file(
+        &service,
+        &file2,
+        &mut scratch,
+        &screens,
+        &bindings,
+        [Verdict::Run, Verdict::Skip, Verdict::Run],
+    );
     assert_eq!(
         verdicts2,
         [Verdict::Skip, Verdict::Skip, Verdict::DeferredEmpty]
@@ -260,17 +249,72 @@ fn screen_verdicts_cover_skip_exact_candidate_run_absent_deferred_empty_and_bala
             CellWord::from(9_u64),
         ]],
     );
-    let mut verdicts3 = [Verdict::Run; 3];
-    {
-        let mut pass = screen_fixture::session(&service, &file3, &mut scratch);
-        pass.contents(&screens, &bindings, &mut verdicts3);
-        pass.checks(&screens, &bindings, &mut verdicts3);
-    }
+    let verdicts3 = run_verdict_file(
+        &service,
+        &file3,
+        &mut scratch,
+        &screens,
+        &bindings,
+        [Verdict::Run; 3],
+    );
     assert_eq!(
         verdicts3,
         [Verdict::ExactCandidate, Verdict::Run, Verdict::Run]
     );
     assert_screen_points(&log);
+}
+
+fn run_verdict_file<S, F>(
+    service: &S,
+    file: &F,
+    scratch: &mut ScreenScratch,
+    screens: &Screens,
+    bindings: &[BindingNumber; 3],
+    expected_contents: [Verdict; 3],
+) -> [Verdict; 3]
+where
+    S: ScreenServicePort,
+    F: ScreenFileServicePort,
+{
+    let mut mut_verdicts = [Verdict::Run; 3];
+    let mut pass = screen_fixture::session(service, file, scratch);
+    pass.contents(screens, bindings, &mut mut_verdicts);
+    assert_eq!(mut_verdicts, expected_contents);
+    pass.checks(screens, bindings, &mut mut_verdicts);
+    mut_verdicts
+}
+
+fn assert_first_file_locations(
+    scratch: &ScreenScratch,
+    screens: &Screens,
+    bindings: &[BindingNumber; 3],
+) {
+    let located: Vec<_> = LocatedNodesIter::from((scratch, screens, bindings[0])).collect();
+    assert_eq!(located.len(), 1_usize);
+    let first_cols: &[LocationColumn] = located[0].into();
+    let first_nodes = NodeSet::from(located[0]);
+    assert_eq!(
+        first_cols,
+        &[
+            LocationColumn::File,
+            LocationColumn::Span,
+            LocationColumn::Node
+        ]
+    );
+    assert_eq!(Occupancy::from(&first_nodes), Occupancy::Occupied);
+    assert_eq!(
+        first_nodes.into_iter().collect::<Vec<Position>>(),
+        vec![Position::from(1_u32)]
+    );
+    assert_eq!(
+        LocatedNodesIter::from((scratch, screens, bindings[1])).count(),
+        0_usize,
+        "B4 Option A: filtering Select rule must not produce exact located nodes"
+    );
+    assert_eq!(
+        &scratch[bindings[2]],
+        &[Presence::Present, Presence::Absent]
+    );
 }
 
 #[test]
@@ -297,14 +341,15 @@ fn screen_soundness_never_falsely_skips_under_recovered_parse_or_read_in_part() 
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::for_programs(&programs);
-    let screens = service.prepare_screens(
-        &programs,
-        &reqs,
-        &bound,
-        &[RuleOrdinal::from(0_u32)],
-        ScreenTarget::Claimed(&screen_lang),
-        &mut owner_dict,
-    );
+    let screens = screen_fixture::preparation(&service, &screen_fixture::DEMO_IDENTIFIERS)
+        .prepare_screens(
+            &programs,
+            &reqs,
+            &bound,
+            &[RuleOrdinal::from(0_u32)],
+            ScreenTarget::Claimed(&screen_lang),
+            &mut owner_dict,
+        );
 
     let bindings = [BindingNumber(Count::from(0_usize))];
     let mut scratch = ScreenScratch::default();
@@ -396,14 +441,15 @@ fn screen_scratch_tag_slot_cache_reuses_entries_without_stale_cross_file_leakage
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::for_programs(&programs);
-    let screens = service.prepare_screens(
-        &programs,
-        &reqs,
-        &bound,
-        &[RuleOrdinal::from(0_u32)],
-        ScreenTarget::Claimed(&screen_lang),
-        &mut owner_dict,
-    );
+    let screens = screen_fixture::preparation(&service, &screen_fixture::DEMO_IDENTIFIERS)
+        .prepare_screens(
+            &programs,
+            &reqs,
+            &bound,
+            &[RuleOrdinal::from(0_u32)],
+            ScreenTarget::Claimed(&screen_lang),
+            &mut owner_dict,
+        );
 
     let bindings = [BindingNumber(Count::from(0_usize))];
     let mut scratch = ScreenScratch::default();
@@ -480,14 +526,15 @@ fn screen_crossings_equal_the_cells_read() {
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::for_programs(&programs);
-    let screens = service.prepare_screens(
-        &programs,
-        &reqs,
-        &bound,
-        &[RuleOrdinal::from(0_u32)],
-        ScreenTarget::Claimed(&screen_lang),
-        &mut owner_dict,
-    );
+    let screens = screen_fixture::preparation(&service, &screen_fixture::DEMO_IDENTIFIERS)
+        .prepare_screens(
+            &programs,
+            &reqs,
+            &bound,
+            &[RuleOrdinal::from(0_u32)],
+            ScreenTarget::Claimed(&screen_lang),
+            &mut owner_dict,
+        );
     let bindings = [BindingNumber(Count::from(0_usize))];
     let mut scratch = ScreenScratch::default();
 
@@ -541,25 +588,13 @@ fn screen_crossings_equal_the_cells_read() {
         assert_eq!(verdicts, [Verdict::ExactCandidate]);
         let located: Vec<_> = LocatedNodesIter::from((&scratch, &screens, bindings[0])).collect();
         assert_eq!(located.len(), 1_usize);
-        assert_eq!(located[0].nodes.into_iter().count(), row_count);
+        assert_eq!(NodeSet::from(located[0]).into_iter().count(), row_count);
 
         let snap = crossings.snapshot();
         assert_eq!(
-            snap.owned_cell, 0_usize,
-            "ScreenService must never issue scalar owned_cell reads"
-        );
-        assert_eq!(
-            snap.fact_cell, 0_usize,
-            "ScreenService must read fact tables through column cursors, never scalar cell()"
-        );
-        assert_eq!(
-            snap.owned_at, 0_usize,
-            "ScreenService reads filled language facts, not owned tables"
-        );
-        assert_eq!(
-            snap.fact_at, row_count,
-            "ScreenService must read exactly 1 key cell per row ({row_count}), got {}",
-            snap.fact_at
+            (snap.owned_cell, snap.fact_cell, snap.owned_at, snap.fact_at),
+            (0_usize, 0_usize, 0_usize, row_count),
+            "ScreenService must read filled facts via column cursors only (1 cell/row)"
         );
     }
 }
@@ -595,14 +630,15 @@ fn screen_unclaimed_skips_language_filled_relation_and_runs_engine_relation() {
     let (bound, mut owner_dict) =
         program_builder::bind_programs(&programs, None, &KIND_NAMES, &[(0, 0), (1, 1)]);
     let reqs = ScreenRequirements::for_programs(&programs);
-    let screens = service.prepare_screens(
-        &programs,
-        &reqs,
-        &bound,
-        &[RuleOrdinal::from(0_u32), RuleOrdinal::from(1_u32)],
-        ScreenTarget::Unclaimed,
-        &mut owner_dict,
-    );
+    let screens = screen_fixture::preparation(&service, &screen_fixture::DEMO_IDENTIFIERS)
+        .prepare_screens(
+            &programs,
+            &reqs,
+            &bound,
+            &[RuleOrdinal::from(0_u32), RuleOrdinal::from(1_u32)],
+            ScreenTarget::Unclaimed,
+            &mut owner_dict,
+        );
     assert!(
         ScreenPlan::from(&screens).asked_first.is_empty(),
         "unclaimed screen target must never schedule provider-filled relations in asked_first"
@@ -715,14 +751,15 @@ fn child_field_filter_after_parent_edge_join_never_intersects_child_field_with_p
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::for_programs(&programs);
-    let screens = service.prepare_screens(
-        &programs,
-        &reqs,
-        &bound,
-        &[RuleOrdinal::from(0_u32)],
-        ScreenTarget::Claimed(&screen_lang),
-        &mut owner_dict,
-    );
+    let screens = screen_fixture::preparation(&service, &screen_fixture::DEMO_IDENTIFIERS)
+        .prepare_screens(
+            &programs,
+            &reqs,
+            &bound,
+            &[RuleOrdinal::from(0_u32)],
+            ScreenTarget::Claimed(&screen_lang),
+            &mut owner_dict,
+        );
     let frozen_owner = workers::dictionaries(Off).freeze(owner_dict);
     let binding = BindingNumber(Count::from(0_usize));
     let mut scratch = ScreenScratch::default();
@@ -780,14 +817,15 @@ fn split_crossing_bound_key_on_reordered_fact_projection_filters_raw_catalog_col
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::for_programs(&programs);
-    let screens = service.prepare_screens(
-        &programs,
-        &reqs,
-        &bound,
-        &[RuleOrdinal::from(0_u32)],
-        ScreenTarget::Claimed(&screen_lang),
-        &mut owner_dict,
-    );
+    let screens = screen_fixture::preparation(&service, &screen_fixture::DEMO_IDENTIFIERS)
+        .prepare_screens(
+            &programs,
+            &reqs,
+            &bound,
+            &[RuleOrdinal::from(0_u32)],
+            ScreenTarget::Claimed(&screen_lang),
+            &mut owner_dict,
+        );
     let TextLookup::Found(target_word) =
         workers::dictionaries(Off).find(&owner_dict, TextBytes::from(b"target_fn".as_slice()))
     else {

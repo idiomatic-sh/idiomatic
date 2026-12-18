@@ -18,7 +18,10 @@ fn public_contract() {
     assert_eq!(log.pair("cross_file.spread.job"), (2, 2));
     log.assert_all_balanced();
 }
-fn exercise<S: SpreadServicePort<Store>>(service: &S) {
+fn exercise<S>(service: &S)
+where
+    S: SpreadServicePort<Store>,
+{
     assert_eq!(u32::from(service.width()), 1);
     let jobs = CrossFileJobs {
         group_count: Count::from(3_usize),

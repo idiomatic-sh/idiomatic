@@ -5,8 +5,8 @@ use super::interface::{
     RelationWriteServicePort as _,
 };
 use super::types::{
-    EngineFillRequest, EngineRelationKind, ExtentBounds, NamedReadBuffers, NamedReadContext,
-    WordTranslationCache,
+    EngineFillPartial, EngineFillRequest, EngineRelationKind, ExtentBounds, NamedReadBuffers,
+    NamedReadContext, WordTranslationCache,
 };
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
@@ -226,14 +226,14 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
         match kind {
             EngineRelationKind::ReadFailure => {
                 assert_eq!(reader.rows(), RowCount::from(1_usize));
-                assert!(missing_res.partial.is_none());
+                assert!(matches!(missing_res.partial, EngineFillPartial::Whole));
             }
             EngineRelationKind::File
             | EngineRelationKind::Executable
             | EngineRelationKind::Line
             | EngineRelationKind::LineCount => {
                 assert_eq!(reader.rows(), RowCount::from(0_usize));
-                assert!(missing_res.partial.is_some());
+                assert!(matches!(missing_res.partial, EngineFillPartial::Partial(_)));
             }
         }
         let present_res = write(&relations(), &mut buffers.writes()).fill_engine_relation(
@@ -264,7 +264,7 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
                 assert_eq!(present_reader.rows(), RowCount::from(1_usize));
             }
         }
-        assert!(present_res.partial.is_none());
+        assert!(matches!(present_res.partial, EngineFillPartial::Whole));
     }
 }
 
@@ -327,7 +327,7 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
             },
             &mut dict,
         );
-        assert!(res.partial.is_none());
+        assert!(matches!(res.partial, EngineFillPartial::Whole));
         let reader = buffers.as_ref().read(&res.table);
         assert_eq!(reader.rows(), RowCount::from(expected.len()));
         for (row_idx, &(exp_line, exp_start, exp_end, exp_text)) in expected.iter().enumerate() {

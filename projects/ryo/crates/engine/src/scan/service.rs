@@ -33,11 +33,15 @@ use super::types::{
 use crate::demand::interface::DemandServicePort;
 use crate::file_lend::interface::FileLendServicePort;
 use crate::file_lend::interface::{NoLendServicePort as _, ReaderLendServicePort as _};
-use crate::file_visit::interface::{FilePreparationServicePort as _, FileVisitServicePort};
-use crate::file_visit::types::{ScanScratch, ScanScratchCore, SharedScan};
+use crate::file_visit::interface::{
+    FilePreparationServicePort as _, FileVisitServicePort, LanguageGroupsServicePort as _,
+};
+use crate::file_visit::types::{ScanScratch, SharedScan};
 use crate::scan::types::CutFrontier;
 use crate::scan::types::{CarrySource, CarryTable, RuleCount};
-use crate::scan::types::{InputReadFailure, PartialRelation, RuleAnswer, ScanLanguage};
+use crate::scan::types::{
+    InputReadFailure, PartialRelation as PartialOrigin, PartialTarget, RuleAnswer, ScanLanguage,
+};
 use crate::scan_family::interface::ScanFamilyServicePort;
 use crate::whole_file_openers::interface::WholeFileOpenersServicePort;
 use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
@@ -45,8 +49,10 @@ use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use instrumentation::{CountName, OutcomeName, PointName};
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::StepCount;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::RelationName;
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
@@ -55,6 +61,7 @@ use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
+use std::panic::{self, AssertUnwindSafe};
 
 /// Concrete [`ScanServicePort`] service holding its constructed sub-services and openers.
 pub(super) struct ScanService<W, I, B = ()> {
@@ -66,7 +73,7 @@ pub(super) struct ScanService<W, I, B = ()> {
     binding: B,
 }
 /// Collaborators shared by all workers of this scan.
-pub(super) struct ScanPolicies<E: ScanFamilyServicePort, Demand, Visit, Lend> {
+pub(super) struct ScanPolicies<E, Demand, Visit, Lend> {
     /// Resolve per-file plans against the worker selection cache.
     demand: Demand,
     /// Owner-side preparation and worker-open sub-service.
@@ -134,8 +141,8 @@ impl<E: ScanFamilyServicePort<Instruments = I>, Demand, Visit, Lend, I: Instrume
     }
 }
 
-impl<S, L, H, W, I, Exec: RunServicePort<S>, P> WorkerStateServicePort
-    for ScanService<&P, &I, ScanScratch<'_, S, L, H, W, I, Exec>>
+impl<S, L, W, I, Exec: RunServicePort<S>, P> WorkerStateServicePort
+    for ScanService<&P, &I, ScanScratch<'_, S, L, W, I, Exec>>
 where
     S: Tables,
     I: Instruments,
@@ -153,11 +160,29 @@ where
     }
 
     fn open_counters(&self) -> OpenCounters {
-        self.binding.counters_snapshot()
+        self.binding.open_counters
     }
 
-    fn close(self) {
-        self.binding.release_scratch();
+    fn close(mut self) {
+        let close_start = self.binding.instruments.enter(ScanPoint::Close.into());
+        if let Some(mut core) = self.binding.core.take() {
+            for (_, mut group) in core.groups {
+                for table in group.fact_cache {
+                    group.buffers.writes().release(table);
+                }
+                group.buffers.ended();
+                group.buffers.request_ended();
+            }
+            for (_, group_tables) in core.group_host_tables {
+                for (_, entry) in group_tables {
+                    if let Ok(table) = entry {
+                        core.host_buffers.writes().release(table);
+                    }
+                }
+            }
+        }
+        self.binding.workers.clear();
+        self.binding.instruments.leave(close_start, &[]);
     }
 }
 
@@ -173,10 +198,7 @@ where
     type Store = <E::Stores as StoreFactory>::Store;
     type Host = E::Host;
     type Project = E::Project;
-    type Shared<'p>
-        = SharedScan<'p, E::Host, <<E::Stores as StoreFactory>::Store as PackTables>::Packed>
-    where
-        Self::Host: 'p;
+    type Shared<'p> = SharedScan<'p, <<E::Stores as StoreFactory>::Store as PackTables>::Packed>;
     type Scratch<'s>
         = ScanService<
         &'s ScanPolicies<E, Demand, Visit, Lend>,
@@ -185,7 +207,6 @@ where
             's,
             <E::Stores as StoreFactory>::Store,
             E::Locate,
-            E::Host,
             <E::Openers as WholeFileOpenersServicePort>::Reader<'s>,
             E::Instruments,
             Visit::Worker,
@@ -194,11 +215,16 @@ where
     where
         Self: 's;
 
-    type Preparation<'a, 'p>
-        = ScanService<&'a ScanPolicies<E, Demand, Visit, Lend>, &'a E::Instruments, &'p [E::Host]>
+    type Preparation<'a, 'p, W>
+        = ScanService<
+        &'a ScanPolicies<E, Demand, Visit, Lend>,
+        &'a E::Instruments,
+        (&'p [E::Host], &'p [W], &'p W),
+    >
     where
         Self: 'a,
-        Self::Host: 'p;
+        Self::Host: 'p,
+        W: SourceWordsServicePort + 'p;
     fn open<'s, 'p>(
         &'s self,
         shared: &'s Self::Shared<'p>,
@@ -206,7 +232,7 @@ where
         rules: JobRules<'s>,
     ) -> Self::Scratch<'s>
     where
-        Self::Host: 'p,
+        'p: 's,
     {
         let open_start = ScanServicePort::instruments(self).enter(ScanPoint::Open.into());
         let core = self
@@ -214,13 +240,12 @@ where
             .visit
             .open_core_with_hosts(shared, share, rules);
         let open_counters = core.open_counters;
-        let lang_count = shared.frozen.state().languages.len();
+        let lang_count = shared.frozen.vocabularies.len();
         let mut workers = Vec::with_capacity(lang_count);
         for lang_idx in 0_usize..lang_count {
             let lang_num = LanguageNumber::from(u32::try_from(lang_idx).unwrap_or(u32::MAX));
             let active = shared
                 .frozen
-                .state()
                 .target_languages
                 .contains(&FileLanguage::Claimed(lang_num));
             if active {
@@ -283,7 +308,7 @@ where
     }
 }
 impl<'a, 's, E, Demand, Visit, Lend, O, X>
-    ScanSessionServicePort<<E::Stores as StoreFactory>::Store>
+    ScanSessionServicePort<<<E::Stores as StoreFactory>::Store as Tables>::Answers>
     for ScanService<
         &'a ScanPolicies<E, Demand, Visit, Lend>,
         &'a E::Instruments,
@@ -298,7 +323,6 @@ impl<'a, 's, E, Demand, Visit, Lend, O, X>
                     's,
                     <E::Stores as StoreFactory>::Store,
                     E::Locate,
-                    E::Host,
                     <E::Openers as WholeFileOpenersServicePort>::Reader<'s>,
                     E::Instruments,
                     Visit::Worker,
@@ -318,7 +342,7 @@ where
     fn scan(
         mut self,
         file: ScanFile<'_>,
-        findings: &mut FileAnswers<<E::Stores as StoreFactory>::Store>,
+        findings: &mut FileAnswers<<<E::Stores as StoreFactory>::Store as Tables>::Answers>,
     ) -> ScanResult {
         let (projects, observer, ref mut cross_file, ref mut scratch) = self.binding;
         let owner = self.policies;
@@ -326,8 +350,14 @@ where
         let rules_in = Count::from(file.rules.rules.len());
         let before_findings = findings.rules.len();
 
-        let split = scratch.binding.split_mut();
-        let Some(core_ref) = split.core.as_ref() else {
+        let ScanScratch {
+            core: core_slot,
+            common_demands,
+            open_counters,
+            workers,
+            ..
+        } = &mut scratch.binding;
+        let Some(core_ref) = core_slot.as_ref() else {
             self.instruments.leave(scan_start, &[]);
             return ScanResult {
                 counters: ScanCounters::default(),
@@ -335,7 +365,7 @@ where
             };
         };
         let demand = owner.demand.resolve_file_demand(
-            split.common_demands,
+            common_demands,
             core_ref.shared,
             &core_ref.host_refusals,
             file.language,
@@ -345,7 +375,8 @@ where
         if demand.has_plan == Presence::Absent && file.project == ProjectNotes::Unwanted {
             let mut counters = ScanCounters::default();
             for item in &demand.initial_refusals {
-                counters.refused.increment();
+                counters.refused =
+                    RuleCount::from(u64::from(counters.refused).saturating_add(1_u64));
                 self.instruments
                     .outcome(ScanPoint::RuleEvaluate.into(), ScanOutcome::Refused.into());
                 if item.is_cut == Presence::Present
@@ -372,75 +403,50 @@ where
         }
 
         let is_available = matches!(file.read, FileRead::Available { .. });
-        if let Some(core) = split.core.as_mut() {
-            owner
-                .visit
-                .ensure_language_groups_opened(core, file.language);
+        if let Some(core) = core_slot.as_mut() {
+            Visit::LanguageOpener::from((&owner.visit, core))
+                .ensure_language_groups_opened(file.language);
         }
-        let pass = ScanScratch::from_parts(
-            split.core.take(),
-            split.open_counters,
+        let mut pass = ScanScratch::from_parts(
+            core_slot.take(),
+            *open_counters,
             Vec::<Option<()>>::new(),
             FileLendServicePort::instruments(&owner.lend).clone(),
         );
-
-        let mut loan = PassScratch::with(split.core, pass);
-        let result = match file.language {
+        let claimed_worker = match file.language {
             FileLanguage::Claimed(lang_num) if is_available => {
                 let lang_idx = usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX);
-                match split.workers.get_mut(lang_idx).and_then(Option::as_mut) {
-                    Some(worker) => Lend::Visit::from((
-                        &owner.lend,
-                        &mut loan.pass,
-                        &mut **cross_file,
-                        worker,
-                        (projects, observer),
-                    ))
-                    .visit_with_reader(&file, demand, findings),
-                    None => Lend::Session::from((
-                        &owner.lend,
-                        &mut loan.pass,
-                        &mut **cross_file,
-                        (projects, observer),
-                    ))
-                    .evaluate_no_lend(&file, demand, findings),
-                }
+                workers.get_mut(lang_idx).and_then(Option::as_mut)
             }
-            FileLanguage::Unclaimed | FileLanguage::Claimed(_) => Lend::Session::from((
+            FileLanguage::Unclaimed | FileLanguage::Claimed(_) => None,
+        };
+        let outcome = panic::catch_unwind(AssertUnwindSafe(|| match claimed_worker {
+            Some(worker) => Lend::Visit::from((
                 &owner.lend,
-                &mut loan.pass,
+                &mut pass,
                 &mut **cross_file,
-                (projects, observer),
+                worker,
+                projects,
+                observer,
+            ))
+            .visit_with_reader(&file, demand, findings),
+            None => Lend::Session::from((
+                &owner.lend,
+                &mut pass,
+                &mut **cross_file,
+                projects,
+                observer,
             ))
             .evaluate_no_lend(&file, demand, findings),
+        }));
+        *core_slot = pass.core.take();
+        let result = match outcome {
+            Ok(done) => done,
+            Err(payload) => panic::resume_unwind(payload),
         };
-
-        drop(loan);
         let added = Count::from(findings.rules.len().saturating_sub(before_findings));
         self.leave_scan_window(scan_start, rules_in, added);
         result
-    }
-}
-
-/// Restores the worker core even when a language reader unwinds during a pass.
-struct PassScratch<'a, 's, S: Tables, L, H, I, Exec: RunServicePort<S>> {
-    /// Worker slot temporarily emptied while the core is on loan.
-    slot: &'a mut Option<ScanScratchCore<'s, S, L, H, Exec>>,
-    /// Active pass, independent of the worker's concrete reader type.
-    pass: ScanScratch<'s, S, L, H, (), I, Exec>,
-}
-impl<'a, 's, S: Tables, L, H, I, Exec: RunServicePort<S>> PassScratch<'a, 's, S, L, H, I, Exec> {
-    /// Return the core to its originating worker when the file loan ends.
-    pub(super) fn with(
-        slot: &'a mut Option<ScanScratchCore<'s, S, L, H, Exec>>,
-        pass: ScanScratch<'s, S, L, H, (), I, Exec>,
-    ) -> Self {
-        Self { slot, pass }
-    }
-}
-impl<S: Tables, L, H, I, Exec: RunServicePort<S>> Drop for PassScratch<'_, '_, S, L, H, I, Exec> {
-    fn drop(&mut self) {
-        *self.slot = self.pass.take_core();
     }
 }
 
@@ -610,24 +616,31 @@ impl Debug for ScanFile<'_> {
     }
 }
 
-impl From<Relation> for PartialRelation {
+impl From<Relation> for PartialOrigin {
     #[inline]
     fn from(relation: Relation) -> Self {
         Self::Catalog(relation)
     }
 }
 
-impl From<RelationName> for PartialRelation {
+impl From<RelationName> for PartialOrigin {
     #[inline]
     fn from(name: RelationName) -> Self {
         Self::Named(name)
     }
 }
 
-impl<S> Debug for RuleAnswer<S>
-where
-    S: Tables,
-{
+impl<'a> From<&'a PartialOrigin> for PartialTarget<'a> {
+    #[inline]
+    fn from(relation: &'a PartialOrigin) -> Self {
+        match relation {
+            PartialOrigin::Catalog(rel) => Self::Catalog(*rel),
+            PartialOrigin::Named(name) => Self::Named(name),
+        }
+    }
+}
+
+impl<A> Debug for RuleAnswer<A> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::Empty { partial } => f
@@ -663,10 +676,7 @@ impl Default for ScanCounters {
     }
 }
 
-impl<S> Debug for RuleOutcome<S>
-where
-    S: Tables,
-{
+impl<A> Debug for RuleOutcome<A> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(RuleOutcome))
             .field(stringify!(binding), &self.binding)
@@ -675,19 +685,13 @@ where
     }
 }
 
-impl<S> Default for FileAnswers<S>
-where
-    S: Tables,
-{
+impl<A> Default for FileAnswers<A> {
     fn default() -> Self {
         Self { rules: Vec::new() }
     }
 }
 
-impl<S> Debug for FileAnswers<S>
-where
-    S: Tables,
-{
+impl<A> Debug for FileAnswers<A> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(FileAnswers))
             .field(stringify!(rules), &self.rules.len())
@@ -726,27 +730,37 @@ impl Debug for ScanInputs<'_> {
     }
 }
 
-impl<'a, 'p, W, P, I: Instruments, H> From<(&'a W, &'p [H])> for ScanService<&'a P, &'a I, &'p [H]>
+impl<'a, 'p, W, P, I: Instruments, H, SW> From<(&'a W, &'p [H], &'p [SW], &'p SW)>
+    for ScanService<&'a P, &'a I, (&'p [H], &'p [SW], &'p SW)>
 where
     W: ScanServicePort<Instruments = I, Host = H> + AsRef<P>,
 {
-    fn from((worker, hosted): (&'a W, &'p [H])) -> Self {
+    fn from(
+        (worker, hosted, source_words, unclaimed_words): (&'a W, &'p [H], &'p [SW], &'p SW),
+    ) -> Self {
         Self {
             policies: worker.as_ref(),
             instruments: worker.instruments(),
-            binding: hosted,
+            binding: (hosted, source_words, unclaimed_words),
         }
     }
 }
-impl<'a, 'p, E, Demand, Visit, Lend> ScanPreparationServicePort<'p>
-    for ScanService<&'a ScanPolicies<E, Demand, Visit, Lend>, &'a E::Instruments, &'p [E::Host]>
+impl<'a, 'p, E, Demand, Visit, Lend, SW> ScanPreparationServicePort<'p>
+    for ScanService<
+        &'a ScanPolicies<E, Demand, Visit, Lend>,
+        &'a E::Instruments,
+        (&'p [E::Host], &'p [SW], &'p SW),
+    >
 where
     E: ScanFamilyServicePort,
+    E::Host: 'p,
+    SW: SourceWordsServicePort + 'p,
     Visit: FileVisitServicePort<E::Stores, Locate = E::Locate>,
 {
-    type Shared =
-        SharedScan<'p, E::Host, <<E::Stores as StoreFactory>::Store as PackTables>::Packed>;
+    type Shared = SharedScan<'p, <<E::Stores as StoreFactory>::Store as PackTables>::Packed>;
     fn share(self, inputs: ScanInputs<'p>) -> Self::Shared {
-        Visit::Preparation::from((&self.policies.visit, self.binding)).share_with_hosts(inputs)
+        let (hosted, source_words, unclaimed_words) = self.binding;
+        Visit::Preparation::from((&self.policies.visit, hosted, source_words, unclaimed_words))
+            .share_with_hosts(inputs)
     }
 }

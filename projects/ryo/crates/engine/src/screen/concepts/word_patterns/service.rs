@@ -6,18 +6,19 @@ use super::constants::{
 use super::interface::WordPatternsServicePort;
 use super::types::{
     CompiledMatcher, CompiledOutcome, CompiledPattern, GlobLiteral, GlobPatternText, PatternKey,
-    PatternMatch, PatternMemo, PatternValidity,
+    PatternMatch, PatternValidity,
 };
 use crate::screen::concepts::compile::types::{PatternSlot, Polarity, WitnessProgram};
 use crate::screen::types::ScreenPoint;
 use instrumentation::Instruments;
 use regex::bytes::Regex;
+use rustc_hash::FxHashMap;
 use ryo_operators::compare::interface::CompareServicePort;
 use ryo_operators::compare::types::Function;
 use ryo_operators::compare::types::LiteralText;
 use ryo_operators::compare::types::PredicateOutcome;
 use ryo_symbols::lookup::types::TextBytes;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Sub-service owning the injected `CompareServicePort` collaborator and thread-safe pattern memo.
 #[derive(Debug)]
@@ -27,7 +28,7 @@ pub(super) struct WordPatternsService<C, I> {
     /// Injected pattern comparison compiler.
     compare: C,
     /// Per-key lock-free initialization memo of compiled matchers.
-    memo: PatternMemo,
+    entries: Mutex<FxHashMap<PatternKey, Arc<OnceLock<CompiledOutcome>>>>,
 }
 
 impl<C, I> WordPatternsService<C, I>
@@ -41,7 +42,7 @@ where
         Self {
             instruments,
             compare,
-            memo: PatternMemo::default(),
+            entries: Mutex::new(FxHashMap::default()),
         }
     }
 
@@ -185,7 +186,7 @@ impl<C: CompareServicePort + Send + Sync, I: Instruments> WordPatternsServicePor
     }
     fn compile(&self, key: &PatternKey) -> CompiledPattern {
         let start = self.instruments.enter(ScreenPoint::PreparePattern.into());
-        let slot = match self.memo.entries.lock() {
+        let slot = match self.entries.lock() {
             Ok(mut guard) => {
                 let entry = guard
                     .entry(key.clone())

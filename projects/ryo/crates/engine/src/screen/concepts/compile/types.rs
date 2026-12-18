@@ -1,10 +1,11 @@
 //! Witness algebra types, compiled witness program, and per-binding root plans.
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::types::{ExactColumn, RowDerivation};
+use crate::screen::concepts::exact::types::ExactColumn;
+use crate::screen::concepts::exact::types::LocationColumn;
+use crate::screen::concepts::exact::types::RowDerivation;
 use crate::screen::concepts::word_patterns::types::{CompiledPattern, PatternKey, PatternText};
-use crate::screen::types::LocationColumn;
 use rustc_hash::FxHashMap;
-use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::DeclaredColumn;
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::WholeNumber;
 use ryo_operators::prepare::types::InputNumber;
@@ -488,7 +489,7 @@ pub struct ClauseCollectionInput<'a> {
     /// Target relation offers controlling own-tree coverage.
     pub offers: &'a FxHashMap<Relation, TargetOffer>,
     /// Language-declared source-word columns.
-    pub source_words: SourceWords,
+    pub word_columns: &'a [DeclaredColumn],
 }
 
 /// Parameters for projecting an input's [`ExactRowState`] across a `Select` or guarded `Antijoin`.
@@ -512,3 +513,21 @@ pub struct ExactProjectionSpec<'a> {
 
 /// Fact slots needed for the certified nodes and the root guard.
 pub(crate) struct CertificateFacts(pub Vec<FactSlot>);
+
+/// Injected preparation collaborators retained by [`super::service::CompileService`].
+pub(super) struct CompilePolicies<C, A, Desc, I> {
+    /// Owned pattern compiler and shared pattern memo.
+    pub(super) patterns: C,
+    /// Provenance analysis selected by the screen composition root.
+    pub(super) exact: A,
+    /// Owned relation description lookup.
+    pub(super) description: Desc,
+    /// Records only the actual compilation pass.
+    pub(super) instruments: I,
+}
+
+/// Bound requirement-derivation state borrowing the language word classifier.
+pub(super) struct CompileRequirementsState<'a, W> {
+    /// Target language identifier classifier.
+    pub(super) classifier: &'a W,
+}

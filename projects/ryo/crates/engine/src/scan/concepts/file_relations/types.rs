@@ -1,13 +1,12 @@
 //! Engine relation classification, catalog metadata snapshot, extent bounds, word-translation
 //! caching, and named relation read types.
+use crate::answers::types::AbsentWord;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::AbsentWord;
 use crate::scan::types::PartialRead;
 use crate::scan::types::{ExecutablePermission, FileRead, InputReadFailure};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use ryo_language::connection::types::FileRelation;
-use ryo_operators::steps::types::RelationInput;
 use ryo_relations::catalog::types::{
     FactForm, NameRef, NodeExtent, Relation, RowScope, TreeReading,
 };
@@ -70,19 +69,6 @@ pub struct CatalogSnapshot {
     pub by_relation: FxHashMap<Relation, CatalogRelationInfo>,
 }
 
-/// Static per-language walk metadata captured once during `share` from `WalkEngine`.
-#[derive(Clone, Debug, Default)]
-pub struct LanguageWalkSnapshot {
-    /// Relations for which `WalkEngine::includes_expansions(rel)` returns `Included`.
-    pub expansions_included: FxHashSet<Relation>,
-    /// Relations for which `WalkEngine::coverage(rel)` returns `Coverage::Absent(_)`.
-    pub absent_coverage: FxHashSet<Relation>,
-    /// Catalog relations bound as `InputSource::Project` (supplied via `project_tables`, not walk).
-    pub project_supplied: FxHashSet<Relation>,
-    /// Catalog relation identity per `RelationInput` for tree-supplied `InputSource::Absent` reads.
-    pub input_relations: FxHashMap<RelationInput, Relation>,
-}
-
 /// File extent bounds used to validate provider-written `Node`, `Span`, and `File` columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExtentBounds {
@@ -109,13 +95,22 @@ pub struct EngineFillRequest<'a> {
     pub executable: Result<ExecutablePermission, &'a InputReadFailure>,
 }
 
+/// Completeness of one synthesized built-in engine relation.
+#[derive(Debug)]
+pub enum EngineFillPartial {
+    /// No partial read recorded during synthesis.
+    Whole,
+    /// File was missing, unreadable, or had permission metadata errors.
+    Partial(PartialRead),
+}
+
 /// Result of synthesizing one built-in engine filesystem relation.
 #[derive(Debug)]
 pub struct EngineFillResult<T> {
     /// Synthesized store table handle.
-    pub(crate) table: T,
-    /// Optional partial read recorded for missing files or metadata failures.
-    pub(crate) partial: Option<PartialRead>,
+    pub table: T,
+    /// Completeness recorded for missing files or metadata failures.
+    pub partial: EngineFillPartial,
 }
 
 /// Caches base-prefix `Half` translations by frozen-dictionary body identity and extends

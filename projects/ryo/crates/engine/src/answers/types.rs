@@ -1,5 +1,4 @@
 //! Public answer word dictionary, row-keeping policy, emit descriptor, placement, and absent-word types.
-use crate::scan::types::{AbsentWord, RowKeeping};
 use crate::screen::types::LocatedNodes;
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::SourcePath;
@@ -11,7 +10,7 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{ByteSpan, RowNumber};
 use ryo_tree::locate::types::{Line, LineColumn};
 use ryo_tree::tree_read::types::FileColumns;
-use std::sync::{Arc, RwLock, RwLockReadGuard};
+use std::sync::Arc;
 
 /// Owned UTF-8 text of one decoded answer word.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -69,8 +68,8 @@ impl From<PathOrdinal> for u32 {
     }
 }
 
-/// Lock-protected symbol and path storage shared across all answers published by one worker run.
-#[derive(Debug, Default)]
+/// Immutable/copy-on-write symbol and path storage shared across published answers.
+#[derive(Clone, Debug, Default)]
 pub(super) struct AnswerWordsStorage {
     /// Distinct retained symbol spellings in assignment order.
     pub symbols: Vec<StoredText>,
@@ -85,14 +84,32 @@ pub(super) struct AnswerWordsStorage {
 /// Shared worker answer dictionary interning texts and paths during row admission.
 #[derive(Clone, Default)]
 pub struct AnswerWords {
-    /// Shared lock-protected symbol and path storage.
-    pub(super) storage: Arc<RwLock<AnswerWordsStorage>>,
+    /// Shared reference-counted symbol and path storage (copy-on-write on new entries).
+    pub(super) storage: Arc<AnswerWordsStorage>,
 }
 
-/// Read-locked view over [`AnswerWords`].
+/// Read-only view over [`AnswerWords`].
 pub struct AnswerWordsRead<'w> {
-    /// Active read lock guard over [`AnswerWordsStorage`].
-    pub(super) guard: RwLockReadGuard<'w, AnswerWordsStorage>,
+    /// Borrowed snapshot of [`AnswerWordsStorage`].
+    pub(super) storage: &'w AnswerWordsStorage,
+}
+
+/// Whether finding publication keeps every row or deduplicates per subject and key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RowKeeping {
+    /// Retain every admitted candidate row including duplicates.
+    EveryRow,
+    /// Retain only the lexicographically first typed payload per `(subject, key...)`.
+    OnePerKey,
+}
+
+/// Identifies whether a source dictionary has a reserved absent word representing SQL-like NULL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AbsentWord {
+    /// No absent word is reserved in the source dictionary.
+    Missing,
+    /// The reserved absent word identifier in the source dictionary.
+    Known(TextId),
 }
 
 /// Which subjects' files a publication pass admits.
@@ -144,8 +161,8 @@ pub enum AnswerPlaces<'a> {
 
 /// Borrowed facts for a materialized emit.
 pub struct PublishAnswers<'a> {
-    /// Shared cross-worker answer word dictionary.
-    pub words: &'a AnswerWords,
+    /// Worker answer word dictionary updated with any newly emitted spellings or paths.
+    pub words: &'a mut AnswerWords,
     /// Prepared program supplying the emit node's schema.
     pub plan: &'a PreparedProgram,
     /// Bound emit layout, retention policy, admitted files, and node origin.

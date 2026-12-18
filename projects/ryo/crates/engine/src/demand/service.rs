@@ -78,7 +78,7 @@ fn full_columns(target: DemandRelation) -> Demand {
 /// Ensures a whole-relation cache fill never receives [`Demand::Key`] row narrowing by widening
 /// any keyed demand to [`full_columns`].
 #[must_use = "Pass the widened Demand into FactAccess::fill."]
-fn safe_whole_demand<'a>(target: DemandRelation, demand: &'a Demand) -> Cow<'a, Demand> {
+fn safe_whole_demand(target: DemandRelation, demand: &Demand) -> Cow<'_, Demand> {
     match demand {
         Demand::Key { .. } => Cow::Owned(full_columns(target)),
         Demand::Columns(_) | Demand::Exists => Cow::Borrowed(demand),
@@ -153,7 +153,7 @@ fn collect_group_demand<'a>(bound: &'a BoundPrograms, target: DemandRelation) ->
 /// that resolve to `target`, widening to [`full_columns`] when no entry matches (unknown) or any
 /// entry carries [`Demand::Key`].
 #[must_use = "Pass the resolved whole-relation Demand into CatalogFillRequest."]
-fn group_whole_demand<'a>(bound: &'a BoundPrograms, target: DemandRelation) -> Cow<'a, Demand> {
+fn group_whole_demand(bound: &BoundPrograms, target: DemandRelation) -> Cow<'_, Demand> {
     match collect_group_demand(bound, target) {
         GroupDemand::Columns(demand) => demand,
         GroupDemand::Exists => Cow::Borrowed(&Demand::Exists),
@@ -221,8 +221,8 @@ struct DemandAccumulator {
 }
 
 /// Accumulates one runnable binding's relation, named, and tree demands into `accum`.
-fn accumulate_binding_demand<H>(
-    shared: &FrozenScan<'_, H>,
+fn accumulate_binding_demand(
+    shared: &FrozenScan<'_>,
     group: &PreparedGroup,
     binding_num: BindingNumber,
     lang_decls: &'static [FileRelation],
@@ -249,10 +249,9 @@ fn accumulate_binding_demand<H>(
             let _old = accum.named_by_name.insert(key, schema);
             accum.demand.needs_native = Presence::Present;
         } else if let Some(schema) = shared
-            .state()
-            .languages
+            .vocabularies
             .iter()
-            .flat_map(|lang| lang.vocabulary.declarations)
+            .flat_map(|vocab| vocab.declarations)
             .find(|candidate| <&str>::from(candidate.name) == decl_name.as_ref())
         {
             let key = AnswerText::from(<&str>::from(schema.name).to_owned());
@@ -294,19 +293,15 @@ struct ResolvedBinding<'s> {
 }
 
 /// Resolves one enabled binding into its [`ResolvedBinding`] or a [`FileRefusal`].
-fn resolve_binding_for_demand<'s, H>(
-    shared: &'s FrozenScan<'s, H>,
+fn resolve_binding_for_demand<'s>(
+    shared: &'s FrozenScan<'s>,
     host_refusals: &BTreeMap<HostSource, FileRefusal>,
     language: FileLanguage,
     binding: BindingPlace,
 ) -> Result<ResolvedBinding<'s>, FileRefusal> {
-    let binding_spec = shared
-        .state()
-        .bindings
-        .get(usize::from(binding.0))
-        .ok_or_else(|| {
-            FileRefusal::Unbound(BindingRefusal::from(MSG_BINDING_OUT_OF_RANGE.to_owned()))
-        })?;
+    let binding_spec = shared.bindings.get(usize::from(binding.0)).ok_or_else(|| {
+        FileRefusal::Unbound(BindingRefusal::from(MSG_BINDING_OUT_OF_RANGE.to_owned()))
+    })?;
     if let Some(refusal) = binding_spec
         .hosted
         .iter()
@@ -318,7 +313,7 @@ fn resolve_binding_for_demand<'s, H>(
         load: binding_spec.load,
         language,
     };
-    let group = shared.state().groups.get(&group_key).ok_or_else(|| {
+    let group = shared.groups.get(&group_key).ok_or_else(|| {
         FileRefusal::Unbound(BindingRefusal::from(MSG_TARGET_NOT_PREPARED.to_owned()))
     })?;
     if let Some(refusal) = group.refusals.get(&binding) {
@@ -335,8 +330,8 @@ fn resolve_binding_for_demand<'s, H>(
 
 /// Computes the per-file [`FileDemand`] for one selection of enabled bindings against `shared`.
 #[must_use = "Inspect FileDemand to determine whether to lend the file and what relations to request."]
-fn compute_file_demand<H>(
-    shared: &FrozenScan<'_, H>,
+fn compute_file_demand(
+    shared: &FrozenScan<'_>,
     host_refusals: &BTreeMap<HostSource, FileRefusal>,
     language: FileLanguage,
     rules: EnabledRules<'_>,
@@ -348,15 +343,14 @@ fn compute_file_demand<H>(
     };
     let lang_decls: &'static [FileRelation] = match language {
         FileLanguage::Claimed(lang_num) => shared
-            .state()
-            .languages
+            .vocabularies
             .get(usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX))
-            .map_or(&[], |lang| lang.vocabulary.declarations),
+            .map_or(&[], |vocab| vocab.declarations),
         FileLanguage::Unclaimed => &[],
     };
 
     for (rule_idx, enabled) in rules.rules.iter().enumerate() {
-        let is_cut = if shared.state().cut_bindings.contains(&enabled.binding) {
+        let is_cut = if shared.cut_bindings.contains(&enabled.binding) {
             Presence::Present
         } else {
             Presence::Absent
@@ -431,10 +425,10 @@ where
     ) -> Cow<'a, Demand> {
         resolve_whole_demand(bound, target, incoming)
     }
-    fn resolve_file_demand<'a, H>(
+    fn resolve_file_demand<'a>(
         &self,
         common_demands: &'a mut FxHashMap<SelectionKey, FileDemand>,
-        shared: &FrozenScan<'_, H>,
+        shared: &FrozenScan<'_>,
         host_refusals: &BTreeMap<HostSource, FileRefusal>,
         language: FileLanguage,
         rules: EnabledRules<'_>,

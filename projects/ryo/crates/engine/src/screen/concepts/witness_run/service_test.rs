@@ -4,7 +4,7 @@ use super::constants::{
     SOFT_CAP_LITERAL_HEADS, SOFT_CAP_LITERAL_PREVIOUS,
 };
 use super::interface::WitnessRunServicePort;
-use super::service::WitnessEvaluator;
+use super::service::WitnessRunService;
 use super::types::RemainingWords;
 use super::types::{
     BitHit, BitWord, DomainMemoAnswer, DomainPrecision, NeedMemoAnswer, WitnessBitMask,
@@ -20,7 +20,7 @@ use crate::screen::concepts::compile::types::{
     WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::fact_words::interface::FactWordsServicePort;
+use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::probe::interface::{ProbeServicePort, ProbeSessionServicePort};
 use crate::screen::concepts::witness_run::interface::WitnessRunSessionServicePort as _;
 use crate::screen::concepts::word_patterns::types::PatternText;
@@ -29,15 +29,11 @@ use crate::screen::interface::ScreenCleanupServicePort as _;
 use crate::screen::interface::ScreenFileServicePort;
 use crate::screen::service_test as screening;
 use crate::screen::service_test::RecordingKit;
-use crate::screen::types::LocatedNodesIter;
-use crate::screen::types::LocationColumn;
-use crate::screen::types::NodeSet;
-use crate::screen::types::ScreenResults;
-use crate::screen::types::ScreenText;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, Occupancy, ParseRecovery, PositionWords, ProjectionCoverage,
     RowsKnown, ScreenScratch, ScreenWord, Screens, Verdict,
 };
+use crate::screen::types::{LocatedNodesIter, NodeSet, ScreenResults, ScreenText};
 use core::iter::Empty;
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -653,21 +649,20 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
         words: None,
         unknown_facts: false,
     };
-    let mut eval = WitnessEvalState::default();
-    eval.start_test_file(
+    let mut scratch = ScreenScratch::default();
+    scratch.eval.start_test_file(
         Count::from(program.needs.len()),
         Count::from(program.domains.len()),
         Count::from(program.facts.len()),
     );
 
-    let first = evaluation(
-        &fact_words::factory::new(
-            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
-            Off,
-        ),
-        &file,
-    )
-    .eval_domain(&program, filter_a, &mut eval);
+    let words = fact_words::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+        Off,
+    );
+    let service = WitnessRunService::new(probe::factory::new(Off), words, Off);
+    let first =
+        WitnessRunService::from((&service, &file, &mut scratch)).eval_domain(&program, filter_a);
     let located_four = match &first {
         DomainMemoAnswer::Nodes { mask, .. } => {
             BitHit::from((mask, Position::from(4_u32))) == BitHit::Present
@@ -675,14 +670,8 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
         DomainMemoAnswer::Unconstrained | DomainMemoAnswer::Pending => false,
     };
     assert!(located_four, "first filter must locate node 4");
-    let second = evaluation(
-        &fact_words::factory::new(
-            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
-            Off,
-        ),
-        &file,
-    )
-    .memoized_need(&program, need_b, &mut eval);
+    let second =
+        WitnessRunService::from((&service, &file, &mut scratch)).memoized_need(&program, need_b);
     assert_eq!(
         second,
         NeedMemoAnswer::Empty,
@@ -694,19 +683,13 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
         "two filters on the same relation/column must build the lazy index only once per file"
     );
 
-    eval.start_test_file(
+    scratch.eval.start_test_file(
         Count::from(program.needs.len()),
         Count::from(program.domains.len()),
         Count::from(program.facts.len()),
     );
-    let _after_reset = evaluation(
-        &fact_words::factory::new(
-            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
-            Off,
-        ),
-        &file,
-    )
-    .eval_domain(&program, filter_a, &mut eval);
+    let _after_reset =
+        WitnessRunService::from((&service, &file, &mut scratch)).eval_domain(&program, filter_a);
     assert_eq!(
         file.fact_calls.load(Ordering::SeqCst),
         2_usize,
@@ -766,49 +749,39 @@ fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
         words: Some(Vec::new()),
         unknown_facts: false,
     };
-    let mut eval = WitnessEvalState::default();
-    eval.start_test_file(
+    let mut scratch = ScreenScratch::default();
+    scratch.eval.start_test_file(
         Count::from(program.needs.len()),
         Count::from(program.domains.len()),
         Count::from(program.facts.len()),
     );
+    let service = WitnessRunService::new(
+        probe::factory::new(Off),
+        fact_words::factory::new(
+            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+            Off,
+        ),
+        Off,
+    );
     assert!(
         matches!(
-            evaluation(
-                &fact_words::factory::new(
-                    crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
-                    Off
-                ),
-                &partial_words_file
-            )
-            .eval_domain(&program, text_dom, &mut eval),
+            WitnessRunService::from((&service, &partial_words_file, &mut scratch))
+                .eval_domain(&program, text_dom),
             DomainMemoAnswer::Unconstrained
         ),
         "partial word coverage must yield Unconstrained"
     );
     assert!(
         matches!(
-            evaluation(
-                &fact_words::factory::new(
-                    crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
-                    Off
-                ),
-                &partial_words_file
-            )
-            .eval_domain(&program, kind_dom, &mut eval),
+            WitnessRunService::from((&service, &partial_words_file, &mut scratch))
+                .eval_domain(&program, kind_dom),
             DomainMemoAnswer::Unconstrained
         ),
         "partial kind coverage must yield Unconstrained"
     );
     assert_eq!(
-        evaluation(
-            &fact_words::factory::new(
-                crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
-                Off
-            ),
-            &partial_words_file
-        )
-        .memoized_need(&program, text_need, &mut eval),
+        WitnessRunService::from((&service, &partial_words_file, &mut scratch))
+            .memoized_need(&program, text_need),
         NeedMemoAnswer::MayHold,
         "partial word coverage must never prove Empty"
     );
@@ -841,22 +814,24 @@ fn unknown_fact_downgrades_both_precision_to_approximate() {
         words: Some(vec![TextId::from(1_u32)]),
         unknown_facts: true,
     };
-    let mut eval = WitnessEvalState::default();
-    eval.start_test_file(
+    let mut scratch = ScreenScratch::default();
+    scratch.eval.start_test_file(
         Count::from(program.needs.len()),
         Count::from(program.domains.len()),
         Count::from(program.facts.len()),
     );
+    let service = WitnessRunService::new(
+        probe::factory::new(Off),
+        fact_words::factory::new(
+            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+            Off,
+        ),
+        Off,
+    );
     assert!(
         matches!(
-            evaluation(
-                &fact_words::factory::new(
-                    crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
-                    Off
-                ),
-                &unknown_fact_file
-            )
-            .eval_domain(&program, both_dom, &mut eval),
+            WitnessRunService::from((&service, &unknown_fact_file, &mut scratch))
+                .eval_domain(&program, both_dom),
             DomainMemoAnswer::Nodes {
                 precision: DomainPrecision::Approximate,
                 ..
@@ -915,20 +890,22 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
         words: Some(vec![TextId::from(1_u32)]),
         unknown_facts: false,
     };
-    let mut eval = WitnessEvalState::default();
-    eval.start_test_file(
+    let mut scratch = ScreenScratch::default();
+    scratch.eval.start_test_file(
         Count::from(program.needs.len()),
         Count::from(program.domains.len()),
         Count::from(program.facts.len()),
     );
-    let answer = evaluation(
-        &fact_words::factory::new(
+    let service = WitnessRunService::new(
+        probe::factory::new(Off),
+        fact_words::factory::new(
             crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
             Off,
         ),
-        &file,
-    )
-    .eval_domain(&program, *compacted_domain, &mut eval);
+        Off,
+    );
+    let answer = WitnessRunService::from((&service, &file, &mut scratch))
+        .eval_domain(&program, *compacted_domain);
     assert!(
         matches!(answer, DomainMemoAnswer::Nodes { mask, .. } if BitHit::from(&mask) == BitHit::Absent)
     );
@@ -1102,15 +1079,4 @@ where
     F: ScreenFileServicePort,
 {
     S::Session::from((owner, file, buffers))
-}
-
-fn evaluation<'a, M, F>(
-    words: &'a M,
-    file: &'a F,
-) -> WitnessEvaluator<&'a M, M::Session<'a, F>, &'a F>
-where
-    M: FactWordsServicePort,
-    F: ScreenFileServicePort,
-{
-    WitnessEvaluator::with(words, M::Session::from((words, file)), file)
 }

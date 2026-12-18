@@ -3,6 +3,7 @@ use crate::fake_store::Store;
 use crate::graph;
 use crate::recorder::PointLog;
 use crate::scan_builder::{DemoHost, DemoProjectTables, RecordingSink};
+use crate::subject::answers::types::RowKeeping;
 use crate::subject::host_tables::interface::HostTablesServicePort;
 use crate::subject::scan::errors::FileRefusal;
 use crate::subject::scan::interface::{
@@ -12,8 +13,8 @@ use crate::subject::scan::interface::{
 use crate::subject::scan::types::{
     BindingLayout, BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers,
     FileBytes, FileLanguage, FileRead, HostSource, InputReadFailure, JobRules, ProjectNotes,
-    RequestPlace, RowKeeping, ScanBinding, ScanInputs, ScanLanguage, ScanLoad, ScanResult,
-    ScanTarget, SelectionNumber, SyntaxGate,
+    RequestPlace, ScanBinding, ScanInputs, ScanLanguage, ScanLoad, ScanResult, ScanTarget,
+    SelectionNumber, SyntaxGate,
 };
 use crate::subject::screen::types::ScreenRequirements;
 use crate::walk_fixture::DemoFileProject;
@@ -35,6 +36,7 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 type HarnessStore = Store;
 
@@ -86,7 +88,7 @@ impl<
         selection: SelectionNumber,
         rules: &[EnabledRule],
         notes: ProjectNotes,
-    ) -> (ScanResult, FileAnswers<HarnessStore>) {
+    ) -> (ScanResult, FileAnswers<<HarnessStore as Tables>::Answers>) {
         self.scan_with_read(
             file_idx,
             FileLanguage::Claimed(LanguageNumber::from(0_u32)),
@@ -109,7 +111,7 @@ impl<
         rules: EnabledRules<'_>,
         notes: ProjectNotes,
         executable: Result<ExecutablePermission, &InputReadFailure>,
-    ) -> (ScanResult, FileAnswers<HarnessStore>) {
+    ) -> (ScanResult, FileAnswers<<HarnessStore as Tables>::Answers>) {
         let projects: [DemoProjectTables; 0] = [];
         let mut answers = FileAnswers::default();
         let outcome = scan_builder::bind(

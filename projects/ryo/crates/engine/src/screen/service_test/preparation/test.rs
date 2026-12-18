@@ -7,7 +7,7 @@ use crate::screen::concepts::compile::types::{
     WitnessProgram,
 };
 use crate::screen::concepts::compile::types::{PatternSlot, Polarity};
-use crate::screen::concepts::exact::interface::ExactServicePort;
+use crate::screen::concepts::exact::interface::{BindingRequirementsServicePort, ExactServicePort};
 use crate::screen::concepts::roots::interface::RootsServicePort;
 use crate::screen::concepts::roots::types::AdmittedBinding;
 use crate::screen::concepts::word_patterns::interface::WordPatternsServicePort;
@@ -19,6 +19,7 @@ use crate::screen::concepts::{compact, compile, cost, roots};
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use instrumentation::Off;
 use rustc_hash::FxHashSet;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_operators::compare::types::Function;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::steps::types::PlanNodeId;
@@ -82,14 +83,17 @@ impl<T: RootsServicePort> RootsServicePort for Certificates<'_, T> {
 }
 
 struct Observed<'a, T>(&'a Mutex<Vec<Event>>, T);
-impl<T> CompileServicePort for Observed<'_, T>
+struct ObservedRequirements<'a, T, W>(&'a T, &'a W);
+impl<'a, T, W> From<(&'a Observed<'_, T>, &'a W)> for ObservedRequirements<'a, T, W> {
+    fn from((owner, classifier): (&'a Observed<'_, T>, &'a W)) -> Self {
+        Self(&owner.1, classifier)
+    }
+}
+impl<T, W> BindingRequirementsServicePort for ObservedRequirements<'_, T, W>
 where
     T: CompileServicePort<Analysis: ExactServicePort>,
+    W: SourceWordsServicePort,
 {
-    type Analysis = T::Analysis;
-    fn is_provider_filled_for_file(&self, relation: Relation) -> Presence {
-        self.1.is_provider_filled_for_file(relation)
-    }
     fn derive_binding_requirements(
         &self,
         programs: &Programs,
@@ -98,8 +102,27 @@ where
         admitted: &[ClauseBinding],
         target: ScreenTarget<'_>,
     ) -> DerivedRequirements {
-        self.1
-            .derive_binding_requirements(programs, requirements, bound, admitted, target)
+        T::Requirements::from((self.0, self.1)).derive_binding_requirements(
+            programs,
+            requirements,
+            bound,
+            admitted,
+            target,
+        )
+    }
+}
+impl<T> CompileServicePort for Observed<'_, T>
+where
+    T: CompileServicePort<Analysis: ExactServicePort>,
+{
+    type Analysis = T::Analysis;
+    type Requirements<'a, W>
+        = ObservedRequirements<'a, T, W>
+    where
+        Self: 'a,
+        W: SourceWordsServicePort + 'a;
+    fn is_provider_filled_for_file(&self, relation: Relation) -> Presence {
+        self.1.is_provider_filled_for_file(relation)
     }
     fn compile_node(
         &self,

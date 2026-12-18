@@ -1,7 +1,6 @@
 //! Per-worker witness evaluation state, bitsets, 4096-slot tagged cache, and lazy indexes.
 use super::constants::INLINE_LITERAL_IDS;
 use crate::screen::concepts::compile::types::{FactSlot, ScopeTag};
-use crate::screen::types::Verdict;
 use rustc_hash::FxHashMap;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::{
@@ -250,10 +249,31 @@ pub(crate) struct RemainingWords<'a> {
     pub column: &'a [TextId],
 }
 
+/// Policies retained by [`super::service::WitnessRunService`].
+pub(super) struct WitnessRunPolicies<I, G, M> {
+    /// Shared file recorder.
+    pub(super) instruments: I,
+    /// Admission policy.
+    pub(super) guards: G,
+    /// Word matching policy.
+    pub(super) words: M,
+}
+
+/// Verdict produced for one cut binding during witness checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CutVerdict {
+    /// All crossing roots proved empty; defer empty outcome pending late coverage.
+    DeferredEmpty,
+    /// Some crossing roots proved empty; record absence mask.
+    Absent,
+    /// Cut binding remains live.
+    Run,
+}
+
 /// Outcome of evaluating a cut binding's crossing roots and origin domains.
 pub(crate) struct CutBindingOutcome {
     /// Resulting checks verdict for the cut binding.
-    pub(super) verdict: Verdict,
+    pub(super) verdict: CutVerdict,
     /// Number of non-empty crossing roots.
     pub(super) alive_roots: Count,
 }

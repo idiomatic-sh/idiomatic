@@ -1,11 +1,10 @@
 //! Queue split-rule outcomes without materializing every empty crossing.
 use super::interface::OutcomesServicePort;
-use super::types::QueuedFrontierKind;
-use super::types::{CutCarry, QueuedFrontier};
+use super::types::{CutCarry, FrontierScope, QueuedFrontier, QueuedFrontierKind};
 use crate::file_visit::types::GroupKey;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::ScanPoint;
-use crate::scan::types::{EnabledRule, PartialRead, ScanCounters};
+use crate::scan::types::{EnabledRule, PartialRead, RuleCount, ScanCounters};
 use instrumentation::Instruments;
 
 /// Reports cross-file handovers to the selected recorder.
@@ -37,7 +36,7 @@ impl<I: Instruments> OutcomesServicePort for OutcomesService<I> {
         queued_frontiers.push(QueuedFrontier {
             binding: enabled.binding,
             request: enabled.request,
-            group: None,
+            group: FrontierScope::Unscoped,
             kind: QueuedFrontierKind::Empty {
                 partial: Vec::new(),
             },
@@ -56,14 +55,16 @@ impl<I: Instruments> OutcomesServicePort for OutcomesService<I> {
         let start = self.instruments.enter(ScanPoint::RuleFrontier.into());
         let (kind, answer) = match carry {
             CutCarry::Refused(refusal) => {
-                counters.refused.increment();
+                counters.refused =
+                    RuleCount::from(u64::from(counters.refused).saturating_add(1_u64));
                 (
                     Some(QueuedFrontierKind::Refused(refusal.clone())),
                     Err(refusal),
                 )
             }
             CutCarry::Rows(inputs) => {
-                counters.productive.increment();
+                counters.productive =
+                    RuleCount::from(u64::from(counters.productive).saturating_add(1_u64));
                 (
                     Some(QueuedFrontierKind::Rows {
                         inputs,
@@ -73,7 +74,7 @@ impl<I: Instruments> OutcomesServicePort for OutcomesService<I> {
                 )
             }
             CutCarry::Empty => {
-                counters.empty.increment();
+                counters.empty = RuleCount::from(u64::from(counters.empty).saturating_add(1_u64));
                 if partials.is_empty() {
                     self.witness_empty_request(enabled, queued);
                     (None, Ok(partials))
@@ -91,7 +92,7 @@ impl<I: Instruments> OutcomesServicePort for OutcomesService<I> {
             queued.push(QueuedFrontier {
                 binding: enabled.binding,
                 request: enabled.request,
-                group: Some(group),
+                group: FrontierScope::Group(group),
                 kind,
             });
         }

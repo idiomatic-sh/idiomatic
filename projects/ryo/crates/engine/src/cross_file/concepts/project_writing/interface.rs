@@ -1,8 +1,8 @@
 //! Write validated project rows into worker tables and per-file slices.
-use crate::cross_file::concepts::population::types::CollectedPartial;
 use crate::cross_file::concepts::population::types::PopulationCatalog;
 use crate::cross_file::concepts::population::types::RelationFileSlice;
 use crate::cross_file::concepts::population::types::{VisitContext, VisitReadRequest};
+use crate::cross_file::types::CollectedPartial;
 use crate::project_tables::types::ProjectFileRead;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;

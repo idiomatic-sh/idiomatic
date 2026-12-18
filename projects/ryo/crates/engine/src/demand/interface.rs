@@ -51,10 +51,10 @@ pub trait DemandServicePort: Send + Sync {
     /// Resolves per-file demand, interning by `(language, selection)` and borrowing directly without
     /// cloning on cache hit.
     #[must_use = "Use the borrowed FileDemand to drive the file visit."]
-    fn resolve_file_demand<'a, H>(
+    fn resolve_file_demand<'a>(
         &self,
         common_demands: &'a mut FxHashMap<SelectionKey, FileDemand>,
-        shared: &FrozenScan<'_, H>,
+        shared: &FrozenScan<'_>,
         host_refusals: &BTreeMap<HostSource, FileRefusal>,
         language: FileLanguage,
         rules: EnabledRules<'_>,

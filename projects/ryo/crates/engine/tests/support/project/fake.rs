@@ -2,7 +2,9 @@
 use crate::fake_store::Store;
 use crate::scan_builder::DemoHost;
 use crate::walk_fixture::DemoFileProject;
+use ryo_engine::cross_file::concepts::evaluate::interface::EvaluateServicePort;
 use ryo_engine::cross_file::concepts::evaluate::types::EvaluationServices;
+use ryo_engine::cross_file::concepts::framing::interface::FramingServicePort;
 use ryo_engine::cross_file::concepts::{
     carry, evaluate, framing, joined, last_reader, packing, population, project_collect,
     project_writing, readiness, repeats,
@@ -21,8 +23,11 @@ use ryo_engine::scan::types::{FileAnswers, ScanResult};
 use ryo_engine::spread::interface::SpreadServicePort as CrossFileSpread;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
-use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
+use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::pack_tables::interface::PackTablesServicePort;
+use ryo_tree::trees::interface::TreesServicePort;
 
 use instrumentation::Instruments;
 use ryo_engine::completeness::types::CompletenessParts;
@@ -56,7 +61,7 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::KindVocabularies;
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_table::table::types::NameText;
-use ryo_tree::trees::interface::TreesServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -298,51 +303,21 @@ where
     );
     let operators = Arc::new(crate::graph::operators(instruments.clone()));
     let framing = || {
-        framing::factory::new(
+        demo_framing(
             Arc::clone(&catalog),
-            joined::factory::new(
-                Arc::clone(&catalog),
-                dictionaries.clone(),
-                instruments.clone(),
-            ),
-            readiness::factory::new(
-                Arc::clone(&catalog),
-                Arc::clone(&operators),
-                instruments.clone(),
-            ),
-            last_reader::factory::new(instruments.clone()),
-            ryo_engine::scan::concepts::file_relations::factory::new(
-                dictionaries.clone(),
-                crate::fake_store::table(instruments.clone()),
-                instruments.clone(),
-            ),
+            Arc::clone(&operators),
+            dictionaries.clone(),
             instruments.clone(),
         )
     };
-    let worker_kit = instruments.clone();
-    let evaluate = evaluate::factory::new(
-        EvaluationServices {
-            stores: Arc::clone(&stores),
-            answers: ryo_engine::answers::factory::new(instruments.clone()),
-            framing: framing(),
-            last_reader: last_reader::factory::new(instruments.clone()),
-            readiness: readiness::factory::new(
-                Arc::clone(&catalog),
-                Arc::clone(&operators),
-                instruments.clone(),
-            ),
-            repeats: repeats::factory::new(Arc::clone(&catalog), instruments.clone()),
-        },
-        CompletenessParts {
-            runner: move |store| crate::workers::runner(store, worker_kit.clone()),
-            operators: Arc::clone(&operators),
-            classifier: ryo_engine::completeness::factory::new(instruments.clone()),
-        },
-        trees.locate(),
+    let evaluate = demo_evaluate(
+        Arc::clone(&stores),
+        Arc::clone(&catalog),
+        Arc::clone(&operators),
+        framing(),
+        trees.clone(),
         budget,
         instruments.clone(),
-        dictionaries.clone(),
-        trees,
     );
     ryo_engine::cross_file::factory::new(
         population,
@@ -360,7 +335,85 @@ where
         },
         dictionaries,
         spread,
-        instruments.clone(),
+        instruments,
+    )
+}
+
+/// Builds a framing collaborator for demo tests.
+fn demo_framing<Cat, Op, D, I>(
+    catalog: Arc<Cat>,
+    operators: Arc<Op>,
+    dictionaries: D,
+    instruments: I,
+) -> impl FramingServicePort<I>
+where
+    Cat: Catalog + Send + Sync,
+    Op: OperatorCatalog + Send + Sync,
+    D: InternServicePort<Instruments = I> + Clone,
+    I: Instruments + Clone,
+{
+    framing::factory::new(
+        Arc::clone(&catalog),
+        joined::factory::new(
+            Arc::clone(&catalog),
+            dictionaries.clone(),
+            instruments.clone(),
+        ),
+        readiness::factory::new(catalog, operators, instruments.clone()),
+        last_reader::factory::new(instruments.clone()),
+        ryo_engine::scan::concepts::file_relations::factory::new(
+            dictionaries,
+            crate::fake_store::table(instruments.clone()),
+            instruments.clone(),
+        ),
+        instruments,
+    )
+}
+
+/// Builds the cross-file evaluation collaborator for demo tests.
+fn demo_evaluate<Cat, Op, Fr, B, Tr, I>(
+    stores: Arc<ProjectStore>,
+    catalog: Arc<Cat>,
+    operators: Arc<Op>,
+    framing: Fr,
+    trees: Tr,
+    budget: B,
+    instruments: I,
+) -> impl EvaluateServicePort<ProjectStores, Locate = Tr::Locate, Kit = I>
+where
+    Cat: Catalog + Send + Sync,
+    Op: OperatorCatalog + Send + Sync,
+    Fr: FramingServicePort<I>,
+    B: RuleBudgetServicePort,
+    Tr: TreesServicePort + Clone,
+    I: Instruments + Clone,
+{
+    let worker_kit = instruments.clone();
+    let dictionaries = crate::workers::dictionaries(instruments.clone());
+    let locate = trees.locate();
+    evaluate::factory::new(
+        EvaluationServices {
+            stores,
+            answers: ryo_engine::answers::factory::new(instruments.clone()),
+            framing,
+            last_reader: last_reader::factory::new(instruments.clone()),
+            readiness: readiness::factory::new(
+                Arc::clone(&catalog),
+                Arc::clone(&operators),
+                instruments.clone(),
+            ),
+            repeats: repeats::factory::new(catalog, instruments.clone()),
+        },
+        CompletenessParts {
+            runner: move |store| crate::workers::runner(store, worker_kit.clone()),
+            operators,
+            classifier: ryo_engine::completeness::factory::new(instruments.clone()),
+        },
+        locate,
+        budget,
+        instruments,
+        dictionaries,
+        trees,
     )
 }
 /// The provider is project-only. A factory supplies the type of the absent file engines.
@@ -375,7 +428,7 @@ pub(crate) fn run<C>(
     requests: CrossFileRun<'_, DemoHost, DemoFileProject>,
     handed: Handovers<C::Store>,
     retained: &mut ClosedPopulations<<C::Store as PackTablesServicePort>::Packed>,
-) -> Result<CrossFileAnswers<C::Store>, CrossFileError>
+) -> Result<CrossFileAnswers<<C::Store as Tables>::Answers>, CrossFileError>
 where
     C: CrossFileServicePort,
 {
@@ -389,7 +442,7 @@ pub(crate) fn scan<S, X>(
     observe: &DemoFileProject,
     projects: &[S::Project],
     file: ScanFile<'_>,
-    answers: &mut FileAnswers<Store>,
+    answers: &mut FileAnswers<<Store as Tables>::Answers>,
 ) -> ScanResult
 where
     S: ScanServicePort<Store = Store>,

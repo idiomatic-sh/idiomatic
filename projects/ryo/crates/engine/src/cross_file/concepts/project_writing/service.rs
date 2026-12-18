@@ -1,7 +1,7 @@
 //! Write validated project rows into worker tables and per-file slices.
 use crate::cross_file::concepts::joined::schema::CheckedFileId;
 use crate::cross_file::concepts::population::types::{
-    CollectedPartial, PopulationCatalog, RelationFileSlice, VisitDrainTarget,
+    PopulationCatalog, RelationFileSlice, VisitDrainTarget,
 };
 use crate::cross_file::concepts::population::types::{VisitContext, VisitReadRequest};
 use crate::cross_file::concepts::project_collect::types::{
@@ -16,11 +16,11 @@ use crate::cross_file::constants::{
     MSG_UNREQUESTED_RELATION_PREFIX, NULL_WORD,
 };
 use crate::cross_file::constants::{MSG_NOT_IN_INVENTORY_SUFFIX, MSG_RECEIPT_DIFFERS};
+use crate::cross_file::types::CollectedPartial;
 use crate::cross_file::types::PartialPlace;
 use crate::project_tables::types::ProjectFileRead;
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
-use crate::scan::types::FileLanguage;
-use crate::scan::types::PartialRead;
+use crate::scan::types::{FileLanguage, PartialRead};
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
@@ -330,17 +330,17 @@ where
 
         for partial in collector.partials {
             match partial.file {
-                None => partials_out.push(PartialRead::catalog(
-                    partial.relation,
-                    partial.cause,
-                    partial.missing,
-                )),
+                None => partials_out.push(PartialRead {
+                    relation: partial.relation.into(),
+                    cause: partial.cause,
+                    lacking: partial.missing,
+                }),
                 Some(file_id) if file_id == target.inventory_at => {
-                    partials_out.push(PartialRead::catalog(
-                        partial.relation,
-                        partial.cause,
-                        partial.missing,
-                    ));
+                    partials_out.push(PartialRead {
+                        relation: partial.relation.into(),
+                        cause: partial.cause,
+                        lacking: partial.missing,
+                    });
                 }
                 Some(_) => {}
             }

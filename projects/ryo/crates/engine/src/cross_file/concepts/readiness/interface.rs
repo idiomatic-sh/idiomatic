@@ -6,6 +6,7 @@ use super::types::ReadinessVerdict;
 use crate::answers::types::AnswerPlace;
 use crate::completeness::types::IncompleteRead;
 use crate::cross_file::concepts::framing::types::FileSource;
+use crate::cross_file::concepts::last_reader::interface::HandoverRetentionServicePort;
 use crate::cross_file::types::RequestFile;
 use crate::scan::errors::FileRefusal;
 use crate::source_read::interface::SourceReadServicePort;
@@ -32,6 +33,12 @@ pub trait ReadinessServicePort: Send + Sync {
         O: SourceReadServicePort + 'a,
         L: Locate + Clone + 'a,
         I: Instruments + 'a;
+    /// Bind live handover retention for inspecting per-file cut frontiers during readiness checks.
+    type Check<'a, S, R>: From<(&'a Self, &'a R)> + ReadinessCheckServicePort<S>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        R: HandoverRetentionServicePort<S> + 'a;
     /// Validates admitted request paths in order against the sorted project inventory, rejecting
     /// unknown paths (`undeclared path {p}`) and duplicates (`duplicate admitted path`).
     ///
@@ -57,18 +64,20 @@ pub trait ReadinessServicePort: Send + Sync {
         carried_nodes: &FxHashSet<PlanNodeId>,
         incomplete: &[IncompleteRead],
     ) -> Result<(), FileRefusal>;
+}
+
+/// Evaluates rule readiness against live retained cut frontiers.
+pub trait ReadinessCheckServicePort<S: Tables> {
     /// Inspects project partials, per-file frontiers, syntax rejections, and absent files to
     /// determine whether a rule is withheld or ready to evaluate with its [`IncompleteRead`] set.
     ///
     /// # Errors
     ///
     /// Propagates any per-file [`FileRefusal`] carried in a cut frontier.
-    fn prepare_request_readiness<S>(
+    fn prepare_request_readiness(
         &self,
         req: &ReadinessRequest<'_, S>,
-    ) -> Result<ReadinessVerdict, FileRefusal>
-    where
-        S: Tables;
+    ) -> Result<ReadinessVerdict, FileRefusal>;
 }
 
 /// Resolve emitted spans in source order.

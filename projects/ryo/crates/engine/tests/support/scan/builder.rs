@@ -1,5 +1,6 @@
 //! Shared scan admission, observers, and worker composition.
 use super::fake_store::{CrossingCounter, Store, TestTable};
+use super::screen_fixture::{DEMO_IDENTIFIERS, DemoIdentifiers};
 use super::{fake_store, program_builder, scan_worker, screen_fixture, walk_fixture, workers};
 use crate::scan_worker::Resources;
 use core::marker::PhantomData;
@@ -35,13 +36,12 @@ use ryo_plan::lower::types::BindingSlice;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ColumnName;
 use ryo_table::table::types::{Count, RowCount};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::iter::Empty;
 /// Static host-table double returning no extra caller-hosted tables.
@@ -202,9 +202,9 @@ pub(crate) fn make_scan_file<'f>(
 }
 
 /// Asserts that `answer` is `RuleAnswer::Rows` with `expected` rows.
-pub(crate) fn assert_rows<S>(answer: &RuleAnswer<S>, expected: usize, label: &str)
+pub(crate) fn assert_rows<A>(answer: &RuleAnswer<A>, expected: usize, label: &str)
 where
-    S: Tables,
+    A: StoredReadServicePort,
 {
     let RuleAnswer::Rows { rows, .. } = answer else {
         panic!("{label}: expected Rows({expected}), got {answer:?}");
@@ -277,11 +277,19 @@ impl<C: CrossingCounter + 'static, W: WorkerWriteServicePort<Store = Store<C>>>
 }
 
 /// Bind the host choices before sharing a scan over a request.
-pub(crate) fn prepare<'a, 'p, S>(service: &'a S, hosts: &'p [S::Host]) -> S::Preparation<'a, 'p>
+pub(crate) fn prepare<'a, 'p, S>(
+    service: &'a S,
+    hosts: &'p [S::Host],
+) -> S::Preparation<'a, 'p, DemoIdentifiers>
 where
     S: ScanServicePort + 'a,
 {
-    S::Preparation::from((service, hosts))
+    S::Preparation::from((
+        service,
+        hosts,
+        core::slice::from_ref(&DEMO_IDENTIFIERS),
+        &DEMO_IDENTIFIERS,
+    ))
 }
 /// Borrow one worker, its observer and sink for an admitted file.
 pub(crate) fn bind<'a, 's, S, O, X>(

@@ -1,19 +1,15 @@
 //! Tests for `NodeSet`, `ScreenScratch`, `Screens`, and auto-trait guarantees.
 use super::concepts::compile::types::{BindingWitnessPlan, RootCertificate, RootIndex};
-use super::concepts::exact::types::Proof;
+use super::concepts::exact::types::{LocationColumn, Proof};
 use super::concepts::witness_run::types::TaggedSlot;
 use super::interface::ScreenCleanupServicePort as _;
-use super::types::RootColumnsIter;
 use super::types::{
-    Availability, NodeSet, Numbering, Occupancy, ScreenRequirements, ScreenScratch, Screens,
-    Verdict,
+    Availability, LocatedNodesIter, NodeSet, Numbering, Occupancy, RootColumnsIter,
+    ScreenRequirements, ScreenResults, ScreenScratch, Screens, Verdict,
 };
 use crate::screen::concepts::compile::constants::{DOMAIN_EMPTY, NEED_EMPTY};
 use crate::screen::concepts::witness_run::types::{BitWord, WitnessBitMask};
 use crate::screen::service_test as screening;
-use crate::screen::types::LocatedNodesIter;
-use crate::screen::types::LocationColumn;
-use crate::screen::types::ScreenResults;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_symbols::lookup::types::{TextCount, TextId};

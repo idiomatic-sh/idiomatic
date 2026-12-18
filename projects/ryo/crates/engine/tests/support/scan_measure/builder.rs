@@ -3,14 +3,15 @@ use crate::fake_store::Store;
 use crate::graph;
 use crate::program_builder::{base, col_glob_any, select_where};
 use crate::scan_builder::{DemoHost, DemoProjectTables, RecordingSink};
+use crate::subject::answers::types::RowKeeping;
 use crate::subject::scan::interface::{
     ScanPreparationServicePort as _, ScanServicePort, ScanSessionServicePort as _,
     ScanWorkersServicePort as _, WorkerStateServicePort as _,
 };
 use crate::subject::scan::types::{
     BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
-    FileLanguage, FileRead, JobRules, ProjectNotes, RequestPlace, RowKeeping, ScanInputs,
-    ScanLanguage, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
+    FileLanguage, FileRead, JobRules, ProjectNotes, RequestPlace, ScanInputs, ScanLanguage,
+    ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
 };
 use crate::subject::screen::types::ScreenRequirements;
 use crate::walk_fixture::DemoFileProject;

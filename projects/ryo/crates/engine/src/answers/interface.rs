@@ -33,8 +33,7 @@ pub trait AnswersServicePort: Send + Sync {
         R: RunServicePort<S> + 'a,
         L: FnMut(ByteSpan) -> AnswerPlace + 'a;
 
-    /// Hold a shared dictionary lock across a decoding loop.
-    /// Drop the guard before interning or publishing into the same dictionary.
+    /// Borrow a read view across a decoding loop.
     fn read<'a>(&self, words: &'a AnswerWords) -> AnswerWordsRead<'a>;
     /// Resolve a symbol spelling.
     fn text(&self, read: &AnswerWordsRead<'_>, cell: CellWord) -> AnswerWord;
@@ -46,7 +45,7 @@ pub trait AnswersServicePort: Send + Sync {
     /// Reject invalid UTF-8 and exhausted identifiers.
     fn intern_symbol(
         &self,
-        words: &AnswerWords,
+        words: &mut AnswerWords,
         bytes: TextBytes<'_>,
     ) -> Result<TextId, ToolMessage>;
     /// Record a source path.
@@ -55,7 +54,7 @@ pub trait AnswersServicePort: Send + Sync {
     /// Reject exhausted identifiers.
     fn intern_path(
         &self,
-        words: &AnswerWords,
+        words: &mut AnswerWords,
         path: SourcePath<'_>,
     ) -> Result<PathOrdinal, ToolMessage>;
 }
@@ -86,7 +85,7 @@ pub trait LocationsServicePort {
     /// Reject paths outside this run or exhausted identifiers.
     fn publish_locations(
         &mut self,
-        words: &AnswerWords,
+        words: &mut AnswerWords,
         ctx: &CertifiedLocationContext<'_>,
     ) -> Result<<Self::Store as WorkerTablesServicePort>::Answers, FileRefusal>;
 }

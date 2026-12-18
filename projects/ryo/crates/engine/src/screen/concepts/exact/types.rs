@@ -1,10 +1,20 @@
 //! Exact-certificate column types, provenance classifications, and proof descriptors.
 use super::constants::INLINE_EXACT_COLUMNS;
 use crate::screen::concepts::clauses::types::{ClauseList, WordClauseOrigin};
-use crate::screen::types::LocationColumn;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::types::Count;
 use ryo_table::table::{schema::ColumnNumber, types::CellKind};
+
+/// A location column of a certified exact answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum LocationColumn {
+    /// The file column.
+    File,
+    /// A node identifier column.
+    Node,
+    /// A byte span column.
+    Span,
+}
 
 /// Ancestor depth of an exact column relative to the certified row's anchor node.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -115,4 +125,20 @@ pub(super) struct ExactColumnsBuf {
     pub(super) inline_len: Count,
     /// Fallback heap vector used only when a schema exceeds 16 columns.
     pub(super) overflow: Vec<ExactColumn>,
+}
+
+/// Collaborators retained by [`super::service::ExactService`].
+pub(super) struct ExactPolicies<Cat, Op, I> {
+    /// Relation shapes and scopes.
+    pub(super) catalog: Cat,
+    /// Resolves calls to operator identities.
+    pub(super) operators: Op,
+    /// Recorder used during clause derivation.
+    pub(super) instruments: I,
+}
+
+/// Bound requirement-derivation state borrowing the language word classifier.
+pub(super) struct ExactRequirementsState<'a, W> {
+    /// Target language identifier classifier.
+    pub(super) classifier: &'a W,
 }

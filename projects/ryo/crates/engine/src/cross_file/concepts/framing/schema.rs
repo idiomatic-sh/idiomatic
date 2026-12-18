@@ -1,4 +1,5 @@
 //! Resolve program layouts and file ordinals before framing.
+use super::types::{ShardScratch, ShardTableCache};
 use crate::cross_file::concepts::joined::schema::CheckedFileId;
 use crate::cross_file::concepts::joined::types::ShardPaths;
 use crate::cross_file::constants::MAX_SHARD_CACHED_TABLES;
@@ -18,6 +19,9 @@ use ryo_relations::cells::types::FileId;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, Count};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::collections::BTreeMap;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::sync::Arc;
 
 /// The selected rule's executable plan and output layout.
@@ -72,8 +76,8 @@ impl TryFrom<(&[FilePath], &mut ShardPaths<'_>)> for NumberedInventory {
 }
 
 /// Translate a host-local file number while leaving other cells untouched.
-pub(super) struct HostCell(pub(super) CellWord);
-impl From<(CellKind, CellWord, &[FileId])> for HostCell {
+pub(super) struct RenumberedHostCell(pub(super) CellWord);
+impl From<(CellKind, CellWord, &[FileId])> for RenumberedHostCell {
     fn from((kind, word, numbers): (CellKind, CellWord, &[FileId])) -> Self {
         if kind == CellKind::File {
             let index = usize::try_from(u64::from(word)).unwrap_or(usize::MAX);
@@ -114,5 +118,24 @@ impl
             let _previous = retained.insert(scope, Arc::clone(&numbers));
         }
         Ok(Self(numbers))
+    }
+}
+
+impl<S: Tables> Default for ShardTableCache<S> {
+    fn default() -> Self {
+        Self {
+            host_tables: BTreeMap::new(),
+            project_tables: BTreeMap::new(),
+            inventory_numbers: FxHashMap::default(),
+            cached_cells: Count::from(0_usize),
+        }
+    }
+}
+
+impl<S: Tables, L, I, W> Debug for ShardScratch<'_, S, L, I, W> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(ShardScratch))
+            .field(stringify!(host_tables), &self.table_cache.host_tables.len())
+            .finish_non_exhaustive()
     }
 }

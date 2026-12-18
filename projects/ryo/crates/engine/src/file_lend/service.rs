@@ -1,20 +1,23 @@
 //! Constructed [`FileLendService`] driving `TypedReader::visit` delivery, no-lend host evaluation,
 //! and scan measurement window closing.
 use super::interface::{FileLendServicePort, NoLendServicePort, ReaderLendServicePort};
-use super::types::WorkerFile;
+use super::types::{
+    DeliverySession, DeliveryState, NoLendState, PendingDelivery, ReaderLendState, WorkerFile,
+};
 use crate::file_visit::types::{FileDemand, ScanScratch};
-use crate::host_tables::interface::HostTablesServicePort;
 use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::scan::concepts::evaluation::interface::{
-    EvaluationServicePort, EvaluationSessionServicePort,
+    EvaluationServicePort, EvaluationSessionServicePort as _,
 };
 use crate::scan::concepts::fact_access::interface::FactAccessServicePort;
-use crate::scan::concepts::rule_eval::types::LentFile;
+use crate::scan::concepts::rule_eval::types::{LentFile, LentFileLoan};
+use crate::scan::constants::LARGE_FILE_SYMBOLS_SHRINK_BYTES;
 use crate::scan::errors::ScanError;
 use crate::scan::interface::CrossFileSinkServicePort;
-use crate::scan::types::FileBytes;
-use crate::scan::types::{BindingLayout, EnabledRule, FileRead, ProjectNotes, ScanFile, ScanPoint};
-use crate::scan::types::{FileAnswers, ScanCounters, ScanResult};
+use crate::scan::types::{
+    BindingLayout, EnabledRule, FileAnswers, FileBytes, FileRead, ProjectNotes, ScanBinding,
+    ScanCounters, ScanFile, ScanPoint, ScanResult,
+};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
@@ -28,71 +31,201 @@ use ryo_language::connection::concepts::typed_reader::interface::{
     ConsumeServicePort, VisitServicePort as _,
 };
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
-use ryo_language::connection::types::FieldRequest;
-use ryo_language::connection::types::NoteRequest;
-use ryo_language::connection::types::VisitRequest;
-use ryo_language::connection::types::WalkRequest;
-use ryo_language::connection::types::WordRequest;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::{
+    FieldRequest, NoteRequest, VisitRequest, WalkRequest, WordRequest,
+};
 use ryo_operators::run::interface::RunServicePort;
-
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::interface::LocateServicePort as Locate;
 use ryo_tree::tree_read::types::Presence;
+use std::panic::{self, AssertUnwindSafe};
 
-/// Track delivery separately from the parser's final success or failure.
-struct DeliveryState<'a, V, S: Tables> {
-    /// Evaluation session borrowing the worker and output.
-    eval: Option<V>,
-    /// Runtime inputs and destination for this file.
-    input: WorkerFile<'a, S>,
-    /// The parser must deliver precisely once.
-    delivered: Count,
-    /// First answer, accepted only after the visit succeeds.
-    result: Option<ScanResult>,
+/// Selected policies retained for all language readers or one active session state.
+pub(super) struct FileLendService<S> {
+    /// Owned policies, active session state, or pending numbered delivery.
+    state: S,
 }
-/// Borrow the facts belonging to this delivery only.
-struct DeliveryReader<'a, C, F>(&'a mut C, &'a mut F);
-impl<'a, C, F> DeliveryReader<'a, C, F> {
-    /// Bind the model to its receiver before delivery.
-    pub(super) fn with(consumer: &'a mut C, facts: &'a mut F) -> Self {
-        Self(consumer, facts)
+
+/// Typed choices retained for the life of the worker.
+pub(super) struct LendPolicies<E, A, Sym, I> {
+    /// Selected evaluation policy.
+    eval: E,
+    /// Access to the reader's fact model.
+    access: A,
+    /// Releases temporary spelling storage.
+    symbols: Sym,
+    /// Measurement adapter shared across all file visits.
+    instruments: I,
+}
+
+impl<S> Debug for FileLendService<S> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(FileLendService))
+            .finish_non_exhaustive()
     }
 }
-impl<'a, C, F> From<(&'a mut C, &'a mut F)> for DeliveryReader<'a, C, F> {
-    fn from((consumer, facts): (&'a mut C, &'a mut F)) -> Self {
-        Self::with(consumer, facts)
+
+impl<P> AsRef<P> for FileLendService<P> {
+    fn as_ref(&self) -> &P {
+        &self.state
     }
 }
-impl<A, I, V, S> NumberedConsumer for FileLendService<&A, &I, DeliveryState<'_, V, S>>
+
+impl<E, A, Sym, I: Instruments> FileLendService<LendPolicies<E, A, Sym, I>> {
+    /// Retain the policies selected by the caller.
+    pub(super) const fn new(eval: E, access: A, symbols: Sym, instruments: I) -> Self {
+        Self {
+            state: LendPolicies {
+                eval,
+                access,
+                symbols,
+                instruments,
+            },
+        }
+    }
+}
+
+impl<'a, 's, S: Tables, I: Instruments, W, D, L, Exec: RunServicePort<S>, X, Pr, O>
+    From<(
+        &'a W,
+        &'a mut ScanScratch<'s, S, L, (), I, Exec>,
+        &'a mut X,
+        &'a [Pr],
+        &'a O,
+    )> for FileLendService<NoLendState<'a, D, ScanScratch<'s, S, L, (), I, Exec>, X, Pr, O>>
 where
+    W: FileLendServicePort<S, I> + AsRef<D>,
+{
+    fn from(
+        (worker, scratch, sink, projects, file_project): (
+            &'a W,
+            &'a mut ScanScratch<'s, S, L, (), I, Exec>,
+            &'a mut X,
+            &'a [Pr],
+            &'a O,
+        ),
+    ) -> Self {
+        Self {
+            state: NoLendState {
+                policies: worker.as_ref(),
+                scratch,
+                sink,
+                projects,
+                file_project,
+            },
+        }
+    }
+}
+
+impl<'a, 's, S: Tables, I: Instruments, W, D, L, Exec: RunServicePort<S>, X, R, Pr, O>
+    From<(
+        &'a W,
+        &'a mut ScanScratch<'s, S, L, (), I, Exec>,
+        &'a mut X,
+        &'a mut R,
+        &'a [Pr],
+        &'a O,
+    )>
+    for FileLendService<ReaderLendState<'a, D, I, ScanScratch<'s, S, L, (), I, Exec>, X, R, Pr, O>>
+where
+    W: FileLendServicePort<S, I> + AsRef<D>,
+{
+    fn from(
+        (worker, scratch, sink, reader, projects, file_project): (
+            &'a W,
+            &'a mut ScanScratch<'s, S, L, (), I, Exec>,
+            &'a mut X,
+            &'a mut R,
+            &'a [Pr],
+            &'a O,
+        ),
+    ) -> Self {
+        Self {
+            state: ReaderLendState {
+                policies: worker.as_ref(),
+                instruments: worker.instruments(),
+                scratch,
+                sink,
+                reader,
+                projects,
+                file_project,
+            },
+        }
+    }
+}
+
+impl<'a, C, F> From<(&'a mut C, &'a mut F)> for FileLendService<DeliverySession<'a, C, F>> {
+    fn from((consumer, facts): (&'a mut C, &'a mut F)) -> Self {
+        Self {
+            state: DeliverySession { consumer, facts },
+        }
+    }
+}
+
+impl<S, I, L, Exec, E, A, X, P, O, Ans> NumberedConsumer
+    for FileLendService<
+        DeliveryState<'_, E, A, ScanScratch<'_, S, L, (), I, Exec>, X, P, O, FileAnswers<Ans>>,
+    >
+where
+    S: Tables<Answers = Ans>,
+    I: Instruments,
+    L: Locate,
+    Exec: RunServicePort<S>,
+    E: EvaluationServicePort<S, I>,
     A: FactAccessServicePort,
-    V: EvaluationSessionServicePort<S, A::Instruments>,
-    S: Tables,
+    X: CrossFileSinkServicePort<S, I>,
+    P: ProjectTablesServicePort<I>,
+    O: FileProject,
 {
     type Session<'a, F>
-        = DeliveryReader<'a, Self, F>
+        = FileLendService<DeliverySession<'a, Self, F>>
     where
         Self: 'a,
         F: FactSource + 'a;
 }
-impl<A, I, V, S, F> ConsumeServicePort
-    for DeliveryReader<'_, FileLendService<&A, &I, DeliveryState<'_, V, S>>, F>
+
+impl<S, I, L, Exec, E, A, X, P, O, F, Ans> ConsumeServicePort
+    for FileLendService<
+        DeliverySession<
+            '_,
+            FileLendService<
+                DeliveryState<
+                    '_,
+                    E,
+                    A,
+                    ScanScratch<'_, S, L, (), I, Exec>,
+                    X,
+                    P,
+                    O,
+                    FileAnswers<Ans>,
+                >,
+            >,
+            F,
+        >,
+    >
 where
+    S: Tables<Answers = Ans>,
+    I: Instruments,
+    L: Locate,
+    Exec: RunServicePort<S>,
+    E: EvaluationServicePort<S, I>,
     A: FactAccessServicePort,
-    V: EvaluationSessionServicePort<S, A::Instruments>,
-    S: Tables,
+    X: CrossFileSinkServicePort<S, I>,
+    P: ProjectTablesServicePort<I>,
+    O: FileProject,
     F: FactSource,
 {
     fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
-        let Self(worker, model) = self;
-        let consumer = &mut worker.binding;
-        consumer.delivered = Count::from(usize::from(consumer.delivered).saturating_add(1_usize));
-        if usize::from(consumer.delivered) == 1_usize {
-            let Some(eval) = consumer.eval.take() else {
+        let DeliverySession { consumer, facts } = self.state;
+        let state = &mut consumer.state;
+        state.delivered = Count::from(usize::from(state.delivered).saturating_add(1_usize));
+        if usize::from(state.delivered) == 1_usize {
+            let Some(pending) = state.delivery.take() else {
                 return;
             };
-            let mut facts = A::File::from((worker.policies, model));
+            let mut access = A::File::from((state.access, facts));
             let lent = LentFile {
                 tree: file.tree,
                 words: file.words,
@@ -101,163 +234,33 @@ where
                 fields: file.fields,
                 completeness: file.completeness,
                 notes: file.notes,
-                facts: &mut facts,
+                facts: &mut access,
                 symbols,
             };
-
-            consumer.result = Some(eval.evaluate_file_body(
-                consumer.input.file,
-                consumer.input.demand,
-                Some(lent),
-                consumer.input.findings,
-            ));
-        }
-    }
-}
-/// Selected policies retained for all language readers.
-pub(super) struct FileLendService<W, I, B = ()> {
-    /// Selected policies or a borrow of the active facts policy.
-    policies: W,
-    /// Measurement adapter shared across all file visits.
-    instruments: I,
-    /// Active language visit or pending numbered delivery.
-    binding: B,
-}
-/// Typed choices retained for the life of the worker.
-pub(super) struct LendPolicies<E, A, Sym> {
-    /// Selected evaluation policy.
-    eval: E,
-    /// Access to the reader's fact model.
-    access: A,
-    /// Releases temporary spelling storage.
-    symbols: Sym,
-}
-impl<W, I, B> Debug for FileLendService<W, I, B> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(FileLendService))
-            .finish_non_exhaustive()
-    }
-}
-impl<W, I> AsRef<W> for FileLendService<W, I> {
-    fn as_ref(&self) -> &W {
-        &self.policies
-    }
-}
-impl<E, A, Sym, I: Instruments> FileLendService<LendPolicies<E, A, Sym>, I> {
-    /// Retain the policies selected by the caller.
-    pub(super) fn new(eval: E, access: A, symbols: Sym, instruments: I) -> Self {
-        Self {
-            policies: LendPolicies {
-                eval,
-                access,
-                symbols,
-            },
-            instruments,
-            binding: (),
+            state.result = Some(
+                E::Session::from((
+                    pending.eval,
+                    pending.scratch,
+                    pending.sink,
+                    pending.projects,
+                    pending.file_project,
+                    LentFileLoan::Lent(lent),
+                ))
+                .evaluate_file_body(
+                    state.input.file,
+                    state.input.demand,
+                    state.input.findings,
+                ),
+            );
         }
     }
 }
 
-impl<'a, 's, S: Tables, I: Instruments, W, D, L, H, Exec: RunServicePort<S>, X, T, R>
-    From<(
-        &'a W,
-        &'a mut ScanScratch<'s, S, L, H, (), I, Exec>,
-        X,
-        R,
-        T,
-    )> for FileLendService<&'a D, &'a I, (&'a mut ScanScratch<'s, S, L, H, (), I, Exec>, X, R, T)>
-where
-    W: FileLendServicePort<S, I> + AsRef<D>,
-{
-    fn from(
-        (worker, buffers, sink, reader, policies): (
-            &'a W,
-            &'a mut ScanScratch<'s, S, L, H, (), I, Exec>,
-            X,
-            R,
-            T,
-        ),
-    ) -> Self {
-        Self {
-            policies: worker.as_ref(),
-            instruments: worker.instruments(),
-            binding: (buffers, sink, reader, policies),
-        }
-    }
-}
-
-impl<'a, 's, S: Tables, I: Instruments, W, D, L, H, Exec: RunServicePort<S>, X, T>
-    From<(&'a W, &'a mut ScanScratch<'s, S, L, H, (), I, Exec>, X, T)>
-    for FileLendService<&'a D, &'a I, (&'a mut ScanScratch<'s, S, L, H, (), I, Exec>, X, (), T)>
-where
-    W: FileLendServicePort<S, I> + AsRef<D>,
-{
-    fn from(
-        (worker, buffers, sink, policies): (
-            &'a W,
-            &'a mut ScanScratch<'s, S, L, H, (), I, Exec>,
-            X,
-            T,
-        ),
-    ) -> Self {
-        Self {
-            policies: worker.as_ref(),
-            instruments: worker.instruments(),
-            binding: (buffers, sink, (), policies),
-        }
-    }
-}
 /// Request grammar fields only for files with an active field projection.
 fn field_request(needs_fields: Presence) -> FieldRequest {
     match needs_fields {
         Presence::Present => FieldRequest::Wanted,
         Presence::Absent => FieldRequest::Unwanted,
-    }
-}
-
-/// Returns the reader's reusable buffers on every exit, including unwinding.
-struct VisitBuffers<'a, 's, S: Tables, L, H, I, Sym: SymbolTable, Exec: RunServicePort<S>> {
-    /// Per-visit symbol storage lent to the reader.
-    symbols: Symbols,
-    /// The worker's symbol table operations.
-    table: &'a Sym,
-    /// Release oversized arenas even if the reader aborts the visit.
-    source_len: Count,
-    /// The scratch state used by the file consumer.
-    scratch: &'a mut ScanScratch<'s, S, L, H, (), I, Exec>,
-}
-impl<'a, 's, S: Tables, L, H, I, Sym: SymbolTable, Exec: RunServicePort<S>>
-    VisitBuffers<'a, 's, S, L, H, I, Sym, Exec>
-{
-    /// Guard the spelling storage while the walk may unwind.
-    pub(super) fn with(
-        symbols: Symbols,
-        table: &'a Sym,
-        source_len: Count,
-        scratch: &'a mut ScanScratch<'s, S, L, H, (), I, Exec>,
-    ) -> Self {
-        Self {
-            symbols,
-            table,
-            source_len,
-            scratch,
-        }
-    }
-}
-
-impl<S: Tables, L, H, I, Sym: SymbolTable, Exec: RunServicePort<S>> Drop
-    for VisitBuffers<'_, '_, S, L, H, I, Sym, Exec>
-{
-    fn drop(&mut self) {
-        if let Some(core) = self.scratch.core_mut() {
-            let mut symbols = std::mem::take(&mut self.symbols);
-            self.table.clear_symbols(&mut symbols);
-            if usize::from(self.source_len)
-                <= crate::scan::constants::LARGE_FILE_SYMBOLS_SHRINK_BYTES
-            {
-                core.visit_symbols = symbols;
-            }
-        }
     }
 }
 
@@ -269,14 +272,43 @@ fn word_request(needs_words: Presence) -> WordRequest {
     }
 }
 
-impl<S: Tables> Debug for WorkerFile<'_, S> {
+/// Expected number of file deliveries for one `TypedReader::visit` call.
+const EXPECTED_DELIVERY_COUNT: usize = 1_usize;
+
+/// Rolls back partial rule outcomes when delivery failed or was duplicated, returning the final result.
+fn finish_visit<A>(
+    visit_res: Result<(), WalkError>,
+    delivered: Count,
+    eval_result: Option<ScanResult>,
+    findings: &mut FileAnswers<A>,
+    findings_before: Count,
+) -> ScanResult {
+    let error = match (visit_res, usize::from(delivered)) {
+        (Err(error), _) => ScanError::Walk(error),
+        (Ok(()), EXPECTED_DELIVERY_COUNT) => {
+            if let Some(result) = eval_result {
+                return result;
+            }
+            ScanError::NotDelivered
+        }
+        (Ok(()), _) => ScanError::NotDelivered,
+    };
+    findings.rules.truncate(usize::from(findings_before));
+    ScanResult {
+        counters: eval_result.map_or_else(ScanCounters::default, |result| result.counters),
+        status: Err(error),
+    }
+}
+
+impl<F> Debug for WorkerFile<'_, F> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(WorkerFile))
             .field(stringify!(file), &self.file)
             .finish_non_exhaustive()
     }
 }
-impl<S, E, A, Sym, I> FileLendServicePort<S, I> for FileLendService<LendPolicies<E, A, Sym>, I>
+
+impl<S, E, A, Sym, I> FileLendServicePort<S, I> for FileLendService<LendPolicies<E, A, Sym, I>>
 where
     S: Tables,
     I: Instruments,
@@ -285,18 +317,11 @@ where
     Sym: SymbolTable + Send + Sync,
 {
     fn instruments(&self) -> &I {
-        &self.instruments
+        &self.state.instruments
     }
-    type Session<'a, 's, L, H, X, Exec, P, O>
+    type Session<'a, 's, L, X, Exec, P, O>
         = FileLendService<
-        &'a LendPolicies<E, A, Sym>,
-        &'a I,
-        (
-            &'a mut ScanScratch<'s, S, L, H, (), I, Exec>,
-            &'a mut X,
-            (),
-            (&'a [P], &'a O),
-        ),
+        NoLendState<'a, LendPolicies<E, A, Sym, I>, ScanScratch<'s, S, L, (), I, Exec>, X, P, O>,
     >
     where
         's: 'a,
@@ -304,21 +329,22 @@ where
         S: 'a,
         I: 'a,
         L: Locate + 'a,
-        H: HostTablesServicePort + 's,
         P: ProjectTablesServicePort<I> + 'a,
         O: FileProject + 'a,
         X: CrossFileSinkServicePort<S, I> + 'a,
         Exec: RunServicePort<S> + 'a;
-    type Visit<'a, 's, L, H, X, Exec, R, P, O>
+    type Visit<'a, 's, L, X, Exec, R, P, O>
         = FileLendService<
-        &'a LendPolicies<E, A, Sym>,
-        &'a I,
-        (
-            &'a mut ScanScratch<'s, S, L, H, (), I, Exec>,
-            &'a mut X,
-            &'a mut R,
-            (&'a [P], &'a O),
-        ),
+        ReaderLendState<
+            'a,
+            LendPolicies<E, A, Sym, I>,
+            I,
+            ScanScratch<'s, S, L, (), I, Exec>,
+            X,
+            R,
+            P,
+            O,
+        >,
     >
     where
         's: 'a,
@@ -326,32 +352,24 @@ where
         S: 'a,
         I: 'a,
         L: Locate + 'a,
-        H: HostTablesServicePort + 's,
         P: ProjectTablesServicePort<I> + 'a,
         O: FileProject + 'a,
         X: CrossFileSinkServicePort<S, I> + 'a,
         Exec: RunServicePort<S> + 'a,
         R: TypedReader + 'a;
 }
-impl<S, E, A, Sym, I, L, H, X, Exec, P, O> NoLendServicePort<S, I>
+
+impl<S, E, A, Sym, I, L, X, Exec, P, O, Ans> NoLendServicePort<Ans>
     for FileLendService<
-        &LendPolicies<E, A, Sym>,
-        &I,
-        (
-            &mut ScanScratch<'_, S, L, H, (), I, Exec>,
-            &mut X,
-            (),
-            (&[P], &O),
-        ),
+        NoLendState<'_, LendPolicies<E, A, Sym, I>, ScanScratch<'_, S, L, (), I, Exec>, X, P, O>,
     >
 where
-    S: Tables,
+    S: Tables<Answers = Ans>,
     I: Instruments,
     E: EvaluationServicePort<S, I> + Send + Sync,
     A: FactAccessServicePort<Instruments = I> + Send + Sync,
     Sym: SymbolTable + Send + Sync,
     L: Locate,
-    H: HostTablesServicePort,
     X: CrossFileSinkServicePort<S, I>,
     P: ProjectTablesServicePort<I>,
     O: FileProject,
@@ -361,36 +379,90 @@ where
         self,
         file: &ScanFile<'_>,
         demand: &FileDemand,
-        findings: &mut FileAnswers<S>,
+        findings: &mut FileAnswers<Ans>,
     ) -> ScanResult {
+        let NoLendState {
+            policies,
+            scratch,
+            sink,
+            projects,
+            file_project,
+        } = self.state;
         E::Session::from((
-            &self.policies.eval,
-            self.binding.0,
-            self.binding.1,
-            self.binding.3,
+            &policies.eval,
+            scratch,
+            sink,
+            projects,
+            file_project,
+            LentFileLoan::<'_, A::Empty<'_>>::Absent,
         ))
-        .evaluate_file_body(file, demand, None::<LentFile<'_, A::Empty<'_>>>, findings)
+        .evaluate_file_body(file, demand, findings)
     }
 }
-impl<S, E, A, Sym, I, L, H, X, Exec, R, P, O> ReaderLendServicePort<S, I>
-    for FileLendService<
-        &LendPolicies<E, A, Sym>,
-        &I,
-        (
-            &mut ScanScratch<'_, S, L, H, (), I, Exec>,
-            &mut X,
-            &mut R,
-            (&[P], &O),
-        ),
+
+impl<S, E, A, Sym, I, L, X, Exec, R, P, O, Ans>
+    FileLendService<
+        ReaderLendState<
+            '_,
+            LendPolicies<E, A, Sym, I>,
+            I,
+            ScanScratch<'_, S, L, (), I, Exec>,
+            X,
+            R,
+            P,
+            O,
+        >,
     >
 where
-    S: Tables,
+    S: Tables<Answers = Ans>,
+    I: Instruments,
+    P: ProjectTablesServicePort<I>,
+    Exec: RunServicePort<S>,
+{
+    /// Resolve whether `file` or any selected layout requires parser notes during `TypedReader::visit`.
+    fn note_request(&self, file: &ScanFile<'_>, bindings: &[ScanBinding]) -> NoteRequest {
+        let layout_reads_notes = |enabled: &EnabledRule| {
+            let Some(spec) = bindings.get(usize::from(enabled.binding.0)) else {
+                return false;
+            };
+            let BindingLayout::Selected(idx) = spec.layout else {
+                return false;
+            };
+            self.state
+                .projects
+                .get(usize::from(idx))
+                .is_some_and(|table| table.reads_in_visit() == NoteRequest::Wanted)
+        };
+        if matches!(file.project, ProjectNotes::Wanted { .. })
+            || file.rules.rules.iter().any(layout_reads_notes)
+        {
+            NoteRequest::Wanted
+        } else {
+            NoteRequest::Unwanted
+        }
+    }
+}
+
+impl<S, E, A, Sym, I, L, X, Exec, R, P, O, Ans> ReaderLendServicePort<Ans>
+    for FileLendService<
+        ReaderLendState<
+            '_,
+            LendPolicies<E, A, Sym, I>,
+            I,
+            ScanScratch<'_, S, L, (), I, Exec>,
+            X,
+            R,
+            P,
+            O,
+        >,
+    >
+where
+    S: Tables<Answers = Ans>,
     I: Instruments,
     E: EvaluationServicePort<S, I> + Send + Sync,
     A: FactAccessServicePort<Instruments = I> + Send + Sync,
     Sym: SymbolTable + Send + Sync,
     L: Locate,
-    H: HostTablesServicePort,
     X: CrossFileSinkServicePort<S, I>,
     P: ProjectTablesServicePort<I>,
     O: FileProject,
@@ -401,65 +473,61 @@ where
         self,
         file: &ScanFile<'_>,
         demand: &FileDemand,
-        findings: &mut FileAnswers<S>,
+        findings: &mut FileAnswers<Ans>,
     ) -> ScanResult {
-        let (scratch, sink, reader, policies) = self.binding;
-        let read_start = self.instruments.enter(ScanPoint::ScanReadParse.into());
-        let Some(core) = scratch.core_mut() else {
-            self.instruments.leave(read_start, &[]);
+        let notes = {
+            let Some(core) = self.state.scratch.core.as_ref() else {
+                let read_start = self
+                    .state
+                    .instruments
+                    .enter(ScanPoint::ScanReadParse.into());
+                self.state.instruments.leave(read_start, &[]);
+                return ScanResult {
+                    counters: ScanCounters::default(),
+                    status: Err(ScanError::NotDelivered),
+                };
+            };
+            self.note_request(file, core.shared.bindings)
+        };
+        let ReaderLendState {
+            policies,
+            instruments,
+            scratch,
+            sink,
+            reader,
+            projects,
+            file_project,
+        } = self.state;
+        let read_start = instruments.enter(ScanPoint::ScanReadParse.into());
+        let Some(core) = scratch.core.as_mut() else {
+            instruments.leave(read_start, &[]);
             return ScanResult {
                 counters: ScanCounters::default(),
                 status: Err(ScanError::NotDelivered),
             };
         };
         let source_bytes: &[u8] = source_bytes(file.read).into();
-        let bindings = core.shared.state().bindings;
-        let layout_reads_notes = |enabled: &EnabledRule| {
-            let Some(spec) = bindings.get(usize::from(enabled.binding.0)) else {
-                return false;
-            };
-            let BindingLayout::Selected(idx) = spec.layout else {
-                return false;
-            };
-            policies
-                .0
-                .get(usize::from(idx))
-                .is_some_and(|project| project.reads_in_visit() == NoteRequest::Wanted)
-        };
-        let notes = if matches!(file.project, ProjectNotes::Wanted { .. })
-            || file.rules.rules.iter().any(layout_reads_notes)
-        {
-            NoteRequest::Wanted
-        } else {
-            NoteRequest::Unwanted
-        };
+        let source_len = source_bytes.len();
         let request = WalkRequest {
             path: file.path,
             file: file.file,
             source: ByteSlice::from(source_bytes),
             fields: field_request(demand.needs_fields),
         };
-        let worker_symbols = std::mem::take(&mut core.visit_symbols);
-        let mut loan = VisitBuffers::with(
-            worker_symbols,
-            &self.policies.symbols,
-            Count::from(source_bytes.len()),
-            scratch,
-        );
-        let symbols = &mut loan.symbols;
-        let findings_before = findings.rules.len();
+        let mut worker_symbols = core::mem::take(&mut core.visit_symbols);
+        let findings_before = Count::from(findings.rules.len());
 
-        let (visit_res, delivered, eval_result) = {
+        let visit_outcome = panic::catch_unwind(AssertUnwindSafe(|| {
             let mut consumer = FileLendService {
-                policies: &self.policies.access,
-                instruments: self.instruments,
-                binding: DeliveryState {
-                    eval: Some(E::Session::from((
-                        &self.policies.eval,
-                        &mut *loan.scratch,
+                state: DeliveryState {
+                    access: &policies.access,
+                    delivery: Some(PendingDelivery {
+                        eval: &policies.eval,
+                        scratch: &mut *scratch,
                         sink,
-                        policies,
-                    ))),
+                        projects,
+                        file_project,
+                    }),
                     input: WorkerFile {
                         file,
                         demand,
@@ -476,34 +544,26 @@ where
                     notes,
                     words: word_request(demand.needs_words),
                 },
-                symbols,
+                &mut worker_symbols,
             );
-            (
-                visit_res,
-                usize::from(consumer.binding.delivered),
-                consumer.binding.result,
-            )
-        };
-        let clear_start = self.instruments.enter(ScanPoint::ScanClear.into());
-        drop(loan);
-        self.instruments.leave(clear_start, &[]);
-        self.instruments.leave(read_start, &[]);
+            (visit_res, consumer.state.delivered, consumer.state.result)
+        }));
 
-        let error = match (visit_res, delivered) {
-            (Err(error), _) => ScanError::Walk(error),
-            (Ok(()), 1) => {
-                if let Some(result) = eval_result {
-                    return result;
-                }
-                ScanError::NotDelivered
+        let clear_start = instruments.enter(ScanPoint::ScanClear.into());
+        if let Some(returned_core) = scratch.core.as_mut() {
+            policies.symbols.clear_symbols(&mut worker_symbols);
+            if source_len <= LARGE_FILE_SYMBOLS_SHRINK_BYTES {
+                returned_core.visit_symbols = worker_symbols;
             }
-            (Ok(()), _) => ScanError::NotDelivered,
-        };
-        findings.rules.truncate(findings_before);
-        ScanResult {
-            counters: eval_result.map_or_else(ScanCounters::default, |result| result.counters),
-            status: Err(error),
         }
+        instruments.leave(clear_start, &[]);
+        instruments.leave(read_start, &[]);
+
+        let (visit_res, delivered, eval_result) = match visit_outcome {
+            Ok(done) => done,
+            Err(payload) => panic::resume_unwind(payload),
+        };
+        finish_visit(visit_res, delivered, eval_result, findings, findings_before)
     }
 }
 

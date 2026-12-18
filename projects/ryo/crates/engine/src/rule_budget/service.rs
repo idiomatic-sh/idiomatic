@@ -5,7 +5,6 @@ use super::types::BudgetCheck;
 use crate::cross_file::types::{CrossFileOutcome, CrossFilePoint};
 use instrumentation::Instruments;
 use ryo_language::author::types::ToolMessage;
-use ryo_operators::prepare::types::RuleOrdinal;
 
 /// Rule budget that always permits every cross-file rule to run while recording the budget point.
 #[derive(Clone, Debug)]
@@ -29,7 +28,7 @@ impl<I> RuleBudgetServicePort for RuleBudgetService<I>
 where
     I: Instruments,
 {
-    fn check(&self, _rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
+    fn check(&self) -> Result<BudgetCheck, ToolMessage> {
         let start = self.instruments.enter(CrossFilePoint::BudgetCheck.into());
         self.instruments.outcome(
             CrossFilePoint::BudgetCheck.into(),

@@ -131,21 +131,27 @@ pub(crate) fn expr_and(left: PlanExpression, right: PlanExpression) -> PlanExpre
     })
 }
 
+/// Emit specification for [`split_planned_rule`].
+#[derive(Clone, Copy)]
+pub(crate) struct SplitEmit<'a> {
+    /// Step ordinal emitted by the rule.
+    pub(crate) step: usize,
+    /// Emit subject label.
+    pub(crate) subject: &'a str,
+    /// Emit subject column ordinal.
+    pub(crate) subject_col: u32,
+    /// Emit key column names.
+    pub(crate) key_cols: &'a [&'a str],
+}
+
 /// Builds a split cross-file `PlannedRule` carrying `crossing_steps` with `crossing_shape`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Split planned rule builder specifies steps, scopes, crossings, shape, and emit metadata."
-)]
 pub(crate) fn split_planned_rule(
     rule: u32,
     steps: Vec<OperatorCall>,
     local_steps: &[usize],
     crossing_steps: &[usize],
     crossing_shape: &Shape,
-    emit_step: usize,
-    subject: &str,
-    subject_col: u32,
-    key_cols: &[&str],
+    emit: SplitEmit<'_>,
 ) -> PlannedRule {
     let mut scopes = vec![StepScope::CrossFile; steps.len()];
     for &idx in local_steps {
@@ -176,13 +182,14 @@ pub(crate) fn split_planned_rule(
         rule: RuleOrdinal::from(rule),
         steps,
         emit: RuleEmit::Written(PlanEmit {
-            step: StepNumber::from(emit_step),
-            subject: EmitSubject::from(subject.to_owned()),
-            key: key_cols
+            step: StepNumber::from(emit.step),
+            subject: EmitSubject::from(emit.subject.to_owned()),
+            key: emit
+                .key_cols
                 .iter()
                 .map(|name| ColumnName::from((*name).to_owned()))
                 .collect(),
-            subject_column: ColumnNumber::from(subject_col),
+            subject_column: ColumnNumber::from(emit.subject_col),
         }),
         cut: RuleCut::Split(Cut {
             steps: scopes.clone(),

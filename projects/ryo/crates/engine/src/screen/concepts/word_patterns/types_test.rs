@@ -1,6 +1,6 @@
 //! Tests for pattern memo types.
 
-use super::types::{PatternKey, PatternMatch, PatternMemo, PatternText, PatternValidity};
+use super::types::{PatternKey, PatternMatch, PatternText, PatternValidity};
 use ryo_operators::compare::types::LiteralText;
 
 #[test]
@@ -10,12 +10,6 @@ fn pattern_key_distinguishes_regex_and_globs() {
     assert_ne!(
         regex_key, glob_key,
         "regex and glob keys with the same text must not collide"
-    );
-    let memo = PatternMemo::default();
-    assert_eq!(
-        memo.entries.lock().map_or(1_usize, |guard| guard.len()),
-        0_usize,
-        "default pattern memo starts empty"
     );
     assert_ne!(
         PatternMatch::Matches,

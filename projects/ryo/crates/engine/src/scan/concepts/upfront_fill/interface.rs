@@ -5,8 +5,9 @@ use crate::file_visit::types::{
 };
 use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::scan::concepts::file_inputs::interface::FileInputsServicePort;
-use crate::scan::concepts::file_relations::types::{CatalogSnapshot, LanguageWalkSnapshot};
+use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::screening_pass::types::FileLend;
+use crate::scan::types::LanguageWalkSnapshot;
 use crate::screen::types::Verdict;
 use instrumentation::Instruments;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
@@ -43,9 +44,9 @@ pub trait UpfrontFillServicePort {
         verdicts: &[Verdict],
     ) -> Vec<Relation>;
     /// Borrow the worker resources needed for group synchronization.
-    type Sync<'a, 's, S, H, R>: From<(
+    type Sync<'a, 's, S, R>: From<(
             &'a Self,
-            &'a FrozenScan<'s, H>,
+            &'a FrozenScan<'s>,
             &'a S,
             &'a mut BTreeMap<GroupKey, GroupWorkerState<S, R>>,
         )> + GroupSyncServicePort
@@ -53,7 +54,6 @@ pub trait UpfrontFillServicePort {
         Self: 'a,
         's: 'a,
         S: Tables + 'a,
-        H: 's,
         R: RunServicePort<S> + 'a;
     /// Borrow the worker resources needed for a group fill.
     type Fill<'a, 'l, 'f, S, R, P, F>: From<(

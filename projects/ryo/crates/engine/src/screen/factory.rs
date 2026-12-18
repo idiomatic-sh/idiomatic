@@ -21,7 +21,7 @@ pub fn new<P, D, C, W, Compiler, Certificates, I>(
     compiler: Compiler,
     certificates: Certificates,
     instruments: I,
-) -> impl ScreenServicePort
+) -> impl ScreenServicePort<Recorder = I>
 where
     P: CostServicePort,
     D: ClauseBindingServicePort,

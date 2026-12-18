@@ -5,12 +5,9 @@ Ryo’s in-memory engine screens files, scans each candidate and combines result
 ## Usage example
 
 ```rust
-use ryo_engine::BudgetCheck;
-use ryo_engine::selection::interface::SelectionServicePort as _;
-use ryo_engine::cross_file::interface::RuleBudgetServicePort as _;
-use ryo_operators::RuleOrdinal;
+use ryo_engine::rule_budget::interface::RuleBudgetServicePort as _;
+use ryo_engine::rule_budget::types::BudgetCheck;
 
-let budget = ryo_engine::factory::new(instrumentation::Off).budget();
-let first_rule = RuleOrdinal::from(0_u32);
-assert_eq!(budget.check(first_rule).unwrap(), BudgetCheck::Fits);
+let budget = ryo_engine::rule_budget::factory::new(instrumentation::Off);
+assert_eq!(budget.check().unwrap(), BudgetCheck::Fits);
 ```

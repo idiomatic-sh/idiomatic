@@ -2,68 +2,71 @@
 use super::types::{ScanScratchCore, SharedScan};
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::scan::types::{FileLanguage, JobRules, ScanInputs};
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_table::tables::types::WorkerShare;
 use ryo_tree::locate::interface::LocateServicePort;
 
-#[cfg(test)]
-use super::types::FrozenScan;
-
 /// Worker behavior supplied to the scan factory.
 pub trait FileVisitServicePort<St: StoreFactory>: Send + Sync {
-    /// Locator chosen for all workers in this scan.
-    type Worker: ryo_operators::run::interface::RunServicePort<St::Store>;
+    /// Operator runner chosen for each worker store.
+    type Worker: RunServicePort<St::Store>;
     /// Line and column resolver.
     type Locate: LocateServicePort;
-    /// Host suppliers are bound before the preparation sees request data.
-    type Preparation<'a, 'p, H>: From<(&'a Self, &'p [H])> + FilePreparationServicePort<'p, St, H>
+    /// Host suppliers and per-language source-word classifiers (plus unclaimed fallback)
+    /// are bound before preparation sees request data.
+    type Preparation<'a, 'p, H, W>: From<(&'a Self, &'p [H], &'p [W], &'p W)>
+        + FilePreparationServicePort<'p, St, H, W>
     where
         Self: 'a,
-        H: HostTablesServicePort + 'p;
-    /// Opens a worker's [`ScanScratchCore`]: clones the locator, seeds group dictionaries and buffers,
-    /// and fills only the [`HostSource`] tables referenced by `rules`.
-    #[cfg(test)]
-    #[must_use = "Store the opened ScanScratchCore inside ScanScratch."]
-    fn open_core<'s, 'p, H>(
-        &self,
-        shared: &'s FrozenScan<'p, H>,
-        share: WorkerShare,
-        rules: JobRules<'s>,
-    ) -> ScanScratchCore<'s, St::Store, Self::Locate, H, Self::Worker>
+        H: HostTablesServicePort + 'p,
+        W: SourceWordsServicePort + 'p;
+    /// Worker core bound for lazy per-language group opening.
+    type LanguageOpener<'a, 's>: From<(
+            &'a Self,
+            &'a mut ScanScratchCore<'s, St::Store, Self::Locate, Self::Worker>,
+        )> + LanguageGroupsServicePort
     where
-        'p: 's,
-        H: HostTablesServicePort;
+        's: 'a,
+        Self: 'a,
+        St::Store: 'a,
+        Self::Locate: 'a,
+        Self::Worker: 'a;
+
     /// Opens a worker's [`ScanScratchCore`] lazily: defers per-language [`GroupWorkerState`]
     /// allocation and zero-copy shared host-table attachment until the first file of each language
     /// that this worker actually visits.
     #[must_use = "Store the opened ScanScratchCore inside ScanScratch."]
-    fn open_core_with_hosts<'s, 'p, H>(
+    fn open_core_with_hosts<'s, 'p>(
         &'s self,
-        shared: &'s SharedScan<'p, H, <St::Store as PackTables>::Packed>,
+        shared: &'s SharedScan<'p, <St::Store as PackTables>::Packed>,
         share: WorkerShare,
         rules: JobRules<'s>,
-    ) -> ScanScratchCore<'s, St::Store, Self::Locate, H, Self::Worker>
+    ) -> ScanScratchCore<'s, St::Store, Self::Locate, Self::Worker>
     where
-        'p: 's,
-        H: HostTablesServicePort;
-    /// Lazily opens every prepared group matching `language` and attaches its shared host tables
-    /// on the worker's first visit to a file of that language.
-    fn ensure_language_groups_opened<H>(
-        &self,
-        core: &mut ScanScratchCore<'_, St::Store, Self::Locate, H, Self::Worker>,
-        language: FileLanguage,
-    );
+        'p: 's;
 }
 
-/// Prepare one scan against the selected host suppliers.
-pub trait FilePreparationServicePort<'p, St: StoreFactory, H: HostTablesServicePort + 'p> {
-    /// Prepare without packing for worker-local test comparisons.
-    #[cfg(test)]
-    fn share(self, inputs: ScanInputs<'p>) -> FrozenScan<'p, H>;
+/// Prepare one scan against the selected host suppliers and source-word classifiers.
+pub trait FilePreparationServicePort<
+    'p,
+    St: StoreFactory,
+    H: HostTablesServicePort + 'p,
+    W: SourceWordsServicePort + 'p,
+>
+{
     /// Prepare shared packed host tables once per load.
     fn share_with_hosts(
         self,
         inputs: ScanInputs<'p>,
-    ) -> SharedScan<'p, H, <St::Store as PackTables>::Packed>;
+    ) -> SharedScan<'p, <St::Store as PackTables>::Packed>;
+}
+
+/// Lazily open prepared language groups on a bound worker core.
+pub trait LanguageGroupsServicePort {
+    /// Lazily opens every prepared group matching `language` and attaches its shared host tables
+    /// on the worker's first visit to a file of that language.
+    fn ensure_language_groups_opened(&mut self, language: FileLanguage);
 }

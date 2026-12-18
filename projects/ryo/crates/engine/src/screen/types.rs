@@ -1,7 +1,9 @@
 //! Public data types, immutable shared `Screens`, `ScreenRequirements`, and worker `ScreenScratch`.
 
+use super::constants::REQUIREMENT_BUCKETS;
 use crate::screen::concepts::clauses::types::{ClauseTable, FileClauseState, RuleRequirements};
 use crate::screen::concepts::compile::types::{RootIndex, WitnessProgram};
+use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::witness_run::types::{BitWord, WitnessBitMask, WitnessEvalState};
 use std::iter::Enumerate;
 use std::iter::Zip;
@@ -9,7 +11,7 @@ use std::slice::Iter;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
-use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::DeclaredColumn;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::bind::types::TreeNeed;
@@ -18,7 +20,7 @@ use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::Presence;
 use std::cell::Ref;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, OnceLock, atomic::AtomicU64};
 
 /// Closed vocabulary of screen measuring points mapped to `instrumentation::PointName`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -116,8 +118,8 @@ pub struct ScreenLanguage<'a> {
     pub kinds: &'a [NameText<'static>],
     /// Preparation vocabulary; file projection uses `ScreenFileServicePort::field_words` indexed by tree code.
     pub fields: &'a [NameText<'static>],
-    /// The language's source words.
-    pub words: SourceWords,
+    /// Declared source-word columns for this language (empty when undeclared).
+    pub word_columns: &'a [DeclaredColumn],
     /// What the language offers for each relation.
     pub relations: &'a [RelationOffer],
 }
@@ -182,9 +184,9 @@ pub struct NodeSet<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct LocatedNodes<'a> {
     /// The location columns of the emit.
-    pub columns: &'a [LocationColumn],
+    pub(crate) columns: &'a [LocationColumn],
     /// The proved nodes.
-    pub nodes: NodeSet<'a>,
+    pub(crate) nodes: NodeSet<'a>,
 }
 
 /// Which projections the language says are complete, so the screen never skips on an incomplete one.
@@ -274,18 +276,33 @@ pub(crate) enum TargetCacheKey {
     Unclaimed,
 }
 
-/// Per-rule lock holding cached file requirements across targets for one loaded `Programs`.
-#[derive(Debug, Default)]
-pub(crate) struct ProgramRequirementSlot {
-    /// Cached requirements keyed by target language.
-    pub by_target: Mutex<FxHashMap<TargetCacheKey, Arc<RuleRequirements>>>,
+/// Write-once cache node holding requirements for one target language inside a rule slot.
+#[derive(Debug)]
+pub(crate) struct TargetCacheEntry {
+    /// Target language key.
+    pub key: TargetCacheKey,
+    /// Cached requirements for `key`.
+    pub requirements: Arc<RuleRequirements>,
+    /// Next distinct target cached for the same rule.
+    pub next: OnceLock<Box<TargetCacheEntry>>,
+}
+
+/// Write-once cache node holding per-target requirements for one rule ordinal.
+#[derive(Debug)]
+pub(crate) struct RuleCacheEntry {
+    /// Rule ordinal stored in this slot.
+    pub rule: RuleOrdinal,
+    /// Head of the write-once per-target requirement list for `rule`.
+    pub by_target: OnceLock<Box<TargetCacheEntry>>,
+    /// Next distinct rule hashed into the same bucket.
+    pub next: OnceLock<Box<RuleCacheEntry>>,
 }
 
 /// Per-program requirement cache belonging to one loaded `Programs`, shared by every worker.
 #[derive(Debug)]
 pub struct ScreenRequirements {
-    /// Per-program lock slots indexed by `RuleOrdinal`, synchronizing each program independently.
-    pub(crate) programs: Mutex<FxHashMap<RuleOrdinal, Arc<ProgramRequirementSlot>>>,
+    /// Write-once lock-free rule buckets partitioned by `RuleOrdinal`.
+    pub(crate) buckets: Box<[OnceLock<Box<RuleCacheEntry>>; REQUIREMENT_BUCKETS]>,
 }
 
 /// Immutable, `Send + Sync` screens shared by workers for one target.
@@ -332,28 +349,6 @@ pub struct ScreenScratch {
     pub(crate) symbol_word_cache: Vec<TextId>,
     /// Whether this file contains a bare non-ASCII identifier-like token.
     pub(crate) non_ascii_bare_word: NonAsciiBareWord,
-}
-
-/// Compactor, cost policy and its recorder.
-#[derive(Debug)]
-pub(crate) struct CostInputs<C, P, I> {
-    /// Compaction policy applied to the ordered instructions.
-    pub compactor: C,
-    /// Price assigned to each witness family.
-    pub price: P,
-    /// Recorder for this preparation pass.
-    pub instruments: I,
-}
-
-/// Sources of relation metadata and operator semantics for screen certification.
-#[derive(Debug)]
-pub(crate) struct ExactInputs<C, O, I> {
-    /// Relation shapes and scopes.
-    pub catalog: C,
-    /// Resolves calls to operator identities.
-    pub operators: O,
-    /// Recorder used during clause derivation.
-    pub instruments: I,
 }
 
 /// The read-only plan summary used by the scheduler.
@@ -419,17 +414,6 @@ pub enum ScreenText<'a> {
 /// One byte in a screened symbol spelling.
 type ScreenByte = u8;
 
-/// A location column of a certified exact answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum LocationColumn {
-    /// The file column.
-    File,
-    /// A node identifier column.
-    Node,
-    /// A byte span column.
-    Span,
-}
-
 /// Location proofs for a binding, retaining a gap for every uncertified root.
 #[derive(Debug)]
 pub struct RootColumnsIter<'a> {
@@ -437,4 +421,44 @@ pub struct RootColumnsIter<'a> {
     pub(super) program: &'a WitnessProgram,
     /// Remaining roots in emit order.
     pub(super) roots: Iter<'a, RootIndex>,
+}
+
+/// Injected collaborator bundle and salted scope counter retained by `ScreenService`.
+pub(super) struct ScreenPolicies<P, D, C, W, Compiler, Certificates, I> {
+    /// Cost-ordering strategy for witness programs.
+    pub(super) price: P,
+    /// Literal clause binder.
+    pub(super) binder: D,
+    /// Contents-pass strategy.
+    pub(super) clauses: C,
+    /// Checks-pass strategy.
+    pub(super) witness_run: W,
+    /// Constructed witness and requirement compiler owning comparison, exact analysis and relation description.
+    pub(super) compiler: Compiler,
+    /// Finalizes and counts the exact root proofs.
+    pub(super) certificates: Certificates,
+    /// Measuring adapter.
+    pub(super) instruments: I,
+    /// Per-instance salted monotonic scope counter tagging each prepared `Screens` for worker caches.
+    pub(super) next_scope: AtomicU64,
+}
+
+/// Bound screen-preparation state pairing a target language identifier classifier.
+pub(super) struct ScreenPrepState<'a, W> {
+    /// Target language identifier classifier.
+    pub(super) classifier: &'a W,
+}
+
+/// Bound per-file screening state borrowing the current file and exclusive worker buffers.
+pub(super) struct ScreenSessionState<'a, F> {
+    /// Current file being screened.
+    pub(super) file: &'a F,
+    /// Exclusive worker buffers.
+    pub(super) buffers: &'a mut ScreenScratch,
+}
+
+/// Bound file-end cleanup state borrowing exclusive worker buffers.
+pub(super) struct ScreenCleanupState<'a> {
+    /// Exclusive worker buffers.
+    pub(super) buffers: &'a mut ScreenScratch,
 }

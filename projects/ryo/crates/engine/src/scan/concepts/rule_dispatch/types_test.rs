@@ -1,7 +1,7 @@
 //! Unit tests for `rule_dispatch::types` (`RuleLoopContext` and `QueuedFrontier`).
 
 use super::types::{PopulatedLayouts, RuleLoopContext};
-use crate::scan::concepts::outcomes::types::{QueuedFrontier, QueuedFrontierKind};
+use crate::scan::concepts::outcomes::types::{FrontierScope, QueuedFrontier, QueuedFrontierKind};
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::{
@@ -62,7 +62,7 @@ fn rule_loop_context_and_queued_frontier_construct() {
     let frontier = QueuedFrontier {
         binding: BindingPlace(Count::from(0_usize)),
         request: RequestPlace::from(0_u32),
-        group: None,
+        group: FrontierScope::Unscoped,
         kind: QueuedFrontierKind::SyntaxRejected,
     };
     assert_eq!(frontier.binding, BindingPlace(Count::from(0_usize)));

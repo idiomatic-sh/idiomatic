@@ -1,17 +1,19 @@
 //! Checked cross-file input projections.
+use super::types::ReadyEntryInput;
 use crate::cross_file::concepts::framing::types::WorkEntry;
-use crate::cross_file::concepts::population::types::{CollectedPopulation, ProjectPopulationSlot};
 use crate::cross_file::concepts::readiness::types::CutPresence;
 use crate::cross_file::constants::{MSG_MISSING_POPULATION_PREFIX, PROJECT_RELATION_LABEL};
 use crate::cross_file::types::CrossFileAnswer;
+use crate::cross_file::types::{CollectedPopulation, ProjectPopulationSlot};
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::types::RuleAnswer;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::{lower::types::BindingSlice, partition::types::RuleCut};
 use ryo_programs::load::types::{ProgramCoverageView, ProgramCutView, Programs, RuleCoverage};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::sync::Arc;
-impl<S: Tables> From<(&WorkEntry, FileRefusal)> for CrossFileAnswer<S> {
+impl<A> From<(&WorkEntry, FileRefusal)> for CrossFileAnswer<A> {
     fn from((entry, refusal): (&WorkEntry, FileRefusal)) -> Self {
         CrossFileAnswer {
             request: entry.request,
@@ -71,5 +73,12 @@ impl<'a> TryFrom<(&'a Programs, RuleOrdinal, BindingSlice)> for ReadPlan<'a> {
             RuleCut::FileLocal | RuleCut::ProjectOnly => CutPresence::Uncut,
         };
         Ok(Self(cut, coverage, presence))
+    }
+}
+
+impl<S: Tables, H, O> Debug for ReadyEntryInput<'_, S, H, O> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(ReadyEntryInput))
+            .finish_non_exhaustive()
     }
 }

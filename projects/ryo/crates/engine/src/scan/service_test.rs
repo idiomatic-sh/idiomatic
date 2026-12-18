@@ -1,115 +1,110 @@
 //! End-to-end unit tests for `ScanService`, `ScanWorkers`, and `WorkerState`.
+use self::scan_worker::Resources as ScanWorkerResources;
 use super::interface::{
     CarryWriterServicePort, ScanPreparationServicePort as _, ScanSessionServicePort as _,
     WorkerStateServicePort as _,
 };
-use crate::project_tables::interface::{FileTablesServicePort, WitnessServicePort};
-use crate::scan::concepts::{
-    evaluation, file_inputs, file_relations, outcomes, rule_dispatch, rule_eval, screening_pass,
-    upfront_fill, word_projection,
+use super::types::{
+    BindingLayout, BindingPlace, CarrySource, CarryTable, CutFrontier, EnabledRule, EnabledRules,
+    ExecutablePermission, FileAnswers, FileBytes, FileLanguage, FileRead, JobRules, ManifestRole,
+    ProjectNotes, RequestPlace, ScanBinding, ScanFile, ScanInputs, ScanLanguage, ScanLoad,
+    ScanTarget, ScanVocabulary, SelectionNumber, SyntaxGate,
 };
-use crate::screen::interface::{ScreenCleanupServicePort, ScreenSessionServicePort};
-use ryo_language::connection::concepts::typed_reader::interface::VisitServicePort;
-use ryo_operators::worker_write::interface::WorkerWriteServicePort;
-use ryo_programs::bind::types::BoundParts;
-use ryo_programs::load::types::ProgramParts;
-use ryo_symbols::lookup::types::TextCount;
-#[path = "../../tests/support/scan_worker/builder.rs"]
-pub(crate) mod scan_worker;
+use crate::answers::types::RowKeeping;
 use crate::file_lend::service_test::TestReader;
+use crate::file_visit::interface::FileVisitServicePort;
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
-use crate::project_tables::interface::ProjectTablesServicePort;
-use crate::project_tables::types::FileTablesRequest;
-use crate::project_tables::types::ProjectFileRead;
-use crate::project_tables::types::WitnessAvailability;
-use crate::scan::errors::FileRefusal;
-use crate::scan::errors::ScanError;
-use crate::scan::interface::CrossFileSinkServicePort;
-use crate::scan::interface::ScanServicePort;
-use crate::scan::types::BindingLayout;
-use crate::scan::types::BindingPlace;
-use crate::scan::types::CarrySource;
-use crate::scan::types::CarryTable;
-use crate::scan::types::CutFrontier;
-use crate::scan::types::EnabledRule;
-use crate::scan::types::EnabledRules;
-use crate::scan::types::ExecutablePermission;
-use crate::scan::types::FileAnswers;
-use crate::scan::types::FileBytes;
-use crate::scan::types::FileLanguage;
-use crate::scan::types::FileRead;
-use crate::scan::types::JobRules;
-use crate::scan::types::ManifestRole;
-use crate::scan::types::ProjectNotes;
-use crate::scan::types::RequestPlace;
-use crate::scan::types::RowKeeping;
-use crate::scan::types::ScanBinding;
-use crate::scan::types::ScanFile;
-use crate::scan::types::ScanInputs;
-use crate::scan::types::ScanLanguage;
-use crate::scan::types::ScanLoad;
-use crate::scan::types::ScanTarget;
-use crate::scan::types::SelectionNumber;
-use crate::scan::types::SyntaxGate;
-use crate::screen::interface::ScreenFileServicePort;
-use crate::screen::interface::ScreenServicePort as Screen;
-use crate::screen::types::ScreenLanguage;
-use crate::screen::types::ScreenRequirements;
-use crate::screen::types::ScreenScratch;
-use crate::screen::types::ScreenTarget;
-use crate::screen::types::Screens;
-use crate::screen::types::Verdict;
+use crate::project_tables::interface::{
+    FileTablesServicePort, ProjectTablesServicePort, WitnessServicePort,
+};
+use crate::project_tables::types::{FileTablesRequest, ProjectFileRead, WitnessAvailability};
+use crate::scan::concepts::evaluation::interface::EvaluationServicePort;
+use crate::scan::concepts::{
+    crossing_origins, evaluation, file_inputs, file_relations, outcomes, rule_dispatch, rule_eval,
+    screening_pass, upfront_fill, word_projection,
+};
+use crate::scan::errors::{FileRefusal, ScanError};
+use crate::scan::interface::{CrossFileSinkServicePort, ScanServicePort};
+use crate::screen::interface::{
+    ScreenCleanupServicePort, ScreenFileServicePort, ScreenPreparationServicePort,
+    ScreenServicePort as Screen, ScreenSessionServicePort,
+};
+use crate::screen::types::{
+    ScreenLanguage, ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
+};
 use crate::whole_file_openers::interface::WholeFileOpenersServicePort;
-pub(crate) use fake_store::trees;
 use fake_store::{LocalTable, NoCount, Store, TestReader as FakeStoreTestReader, TestTable};
-pub(crate) use graph::{compare, relations, relations as catalog};
 use instrumentation::{Instruments, Off};
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
-use ryo_language::author::types::Bytes;
-use ryo_language::author::types::FilePath;
-use ryo_language::author::types::ObservedEntries;
-use ryo_language::author::types::ObservedEntryState;
-use ryo_language::author::types::ProjectSearchScope;
-use ryo_language::author::types::RootPath;
-use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::{
+    Bytes, FilePath, FixedNames, ManifestName, ObservedEntries, ObservedEntryState,
+    PrimaryFileRole, ProjectEntries, ProjectSearchScope, RootPath, SourcePath,
+};
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
-use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_language::connection::concepts::manifest::types::{
+    ManifestText, PerFileSupport, ProjectRequest, Resolved,
+};
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
-use ryo_language::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
-use ryo_language::connection::concepts::typed_reader::interface::TypedReaderServicePort as TypedReader;
-use ryo_language::connection::errors::WalkError;
-use ryo_language::connection::types::LanguageNaming;
-use ryo_language::connection::types::NoteRequest;
-use ryo_language::connection::types::VisitRequest;
-use ryo_operators::prepare::types::HostedNumber;
-use ryo_operators::prepare::types::PreparedProgram;
-use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_language::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort, NumberedConsumerServicePort as NumberedConsumer,
+    TypedReaderServicePort as TypedReader, VisitServicePort,
+};
+use ryo_language::connection::concepts::vocabulary::types::{
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary, WordForm,
+};
+use ryo_language::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
+};
+use ryo_language::connection::errors::{ProjectError, WalkError};
+use ryo_language::connection::interface::ConnectionServicePort as _;
+use ryo_language::connection::types::{
+    Coverage, FileRelation, LanguageBuild, LanguageConnection, LanguageNaming, NoteRequest,
+    ProjectUse, Recognition, RenderSupport, VisitRequest,
+};
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
+use ryo_operators::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use ryo_operators::compare::interface::CompareServicePort;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
+use ryo_operators::prepare::interface::PrepareServicePort;
+use ryo_operators::prepare::types::{HostedNumber, PreparedProgram, RuleOrdinal};
+use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::types::TextCarriage;
+use ryo_operators::scalar_bindings::interface::ScalarBindingsServicePort;
+use ryo_operators::scalar_selection::interface::ScalarSelectionServicePort;
 use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
+use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::{BindingNumber, BindingSlice, StepNodes};
 use ryo_plan::partition::types::RuleCut;
 use ryo_programs::bind::interface::BindServicePort;
-use ryo_programs::bind::types::BindEntry;
-use ryo_programs::bind::types::BindRequest;
-use ryo_programs::bind::types::BoundEmit;
-use ryo_programs::bind::types::BoundPrograms;
-use ryo_programs::bind::types::BoundRule;
-use ryo_programs::bind::types::RuleReads;
-use ryo_programs::load::types::LinkedLanguage;
-use ryo_programs::load::types::Programs;
-use ryo_relations::catalog::types::Relation;
+use ryo_programs::bind::types::{
+    BindEntry, BindRequest, BoundEmit, BoundParts, BoundPrograms, BoundRule, RuleReads,
+};
+use ryo_programs::load::types::{LinkedLanguage, ProgramParts, Programs};
+use ryo_relations::catalog::interface::CatalogServicePort;
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{KindVocabulary, LanguageName};
+use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount};
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, RowNumber, ShapeColumn};
+use ryo_table::table::types::{
+    CellKind, CellWord, ColumnName, Count, NameText, RowNumber, ShapeColumn,
+};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::table_read::interface::TableReadServicePort as _;
+use ryo_table::tables::interface::TablesServicePort;
 use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::tree_read::types::KindBits;
 use ryo_tree::trees::interface::TreesServicePort;
 use std::collections::BTreeMap;
 use std::iter::Empty;
@@ -117,7 +112,6 @@ use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-pub(crate) use workers::{dictionaries, runner};
 
 #[cfg(test)]
 #[path = "../../tests/support/tables/fake.rs"]
@@ -127,8 +121,66 @@ pub(crate) mod fake_store;
 pub(crate) mod graph;
 #[path = "../../tests/support/prepare/builder.rs"]
 mod prepare;
+#[path = "../../tests/support/scan_worker/builder.rs"]
+pub(crate) mod scan_worker;
 #[path = "../../tests/support/worker/builder.rs"]
 pub(crate) mod workers;
+
+/// Build a test trees service for scan unit tests.
+pub(crate) fn trees<I>(kit: I) -> impl TreesServicePort
+where
+    I: Instruments,
+{
+    fake_store::trees(kit)
+}
+
+/// Build a comparison worker for unit tests.
+pub(crate) fn compare<I>(
+    kit: I,
+) -> impl CompareServicePort
++ Send
++ Sync
++ Clone
++ EvaluationBindingServicePort
++ ScalarBindingsServicePort<Selection: ScalarSelectionServicePort + Clone + Send + Sync>
+where
+    I: Instruments,
+{
+    graph::compare(kit)
+}
+
+/// Build a test catalog relations service for scan unit tests.
+pub(crate) fn relations<I>(kit: I) -> impl CatalogServicePort + Send + Sync
+where
+    I: Instruments + Clone,
+{
+    graph::relations(kit)
+}
+
+/// Build a test catalog service alias used by downstream scan and cross-file unit tests.
+pub(crate) fn catalog<I>(kit: I) -> impl CatalogServicePort + Send + Sync
+where
+    I: Instruments + Clone,
+{
+    graph::relations(kit)
+}
+
+/// Build a test interning dictionary service for scan unit tests.
+pub(crate) fn dictionaries<I>(kit: I) -> impl InternServicePort<Instruments = I>
+where
+    I: Instruments + Clone,
+{
+    workers::dictionaries(kit)
+}
+
+/// Build a test operator runner for one worker store share.
+pub(crate) fn runner<S, I>(store: S, kit: I) -> impl RunServicePort<S>
+where
+    S: Tables,
+    I: Instruments,
+{
+    workers::runner(store, kit)
+}
 
 type TestStore = Store;
 
@@ -200,8 +252,38 @@ impl FileProject for TestStub {
         &UNDECLARED
     }
 }
+pub(crate) struct NoopSourceWords;
+impl SourceWordsServicePort for NoopSourceWords {
+    fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for slot in out.iter_mut().take(texts.len()) {
+            *slot = WordForm::NotIdentifier;
+        }
+    }
+}
+
 struct StubScreen;
 impl Screen for StubScreen {
+    type Recorder = Off;
+    fn instruments(&self) -> &Off {
+        &Off
+    }
+    type Preparation<'a, W>
+        = StubScreen
+    where
+        Self: 'a,
+        W: SourceWordsServicePort + 'a;
+    type Session<'a, F>
+        = StubScreen
+    where
+        F: ScreenFileServicePort + 'a;
+    type Cleanup<'a> = StubScreen;
+}
+impl<W> From<(&Self, &W)> for StubScreen {
+    fn from(_: (&Self, &W)) -> Self {
+        Self
+    }
+}
+impl ScreenPreparationServicePort for StubScreen {
     fn prepare_screens(
         &self,
         _programs: &Programs,
@@ -213,11 +295,6 @@ impl Screen for StubScreen {
     ) -> Screens {
         Screens::empty()
     }
-    type Session<'a, F>
-        = StubScreen
-    where
-        F: ScreenFileServicePort + 'a;
-    type Cleanup<'a> = StubScreen;
 }
 impl<F> From<(&Self, &F, &mut ScreenScratch)> for StubScreen {
     fn from(_: (&Self, &F, &mut ScreenScratch)) -> Self {
@@ -383,7 +460,7 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
         openers.clone(),
         stub,
         (StubScreen, StubScreen),
-        scan_worker::Resources {
+        ScanWorkerResources {
             dictionaries: dictionaries(Off),
             table: fake_store::table(Off),
             trees,
@@ -395,11 +472,12 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
     assert_eq!(openers.deliveries.load(Ordering::Relaxed), 1);
 }
 
-fn check<
+static FALLBACK_WORDS: NoopSourceWords = NoopSourceWords;
+
+fn check<S>(service: &S)
+where
     S: ScanServicePort<Instruments = Off, Store = TestStore, Host = TestStub, Project = TestStub>,
->(
-    service: &S,
-) {
+{
     let programs = test_programs();
     let reqs = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
@@ -430,13 +508,14 @@ fn check<
         linked: &language.linked,
         screen: &language.screen,
     }];
-    let shared = S::Preparation::from((service, hosts.as_slice())).share(ScanInputs {
-        loads: &loads,
-        bindings: &bindings,
-        languages: &languages,
-        targets: &targets,
-        paths: &paths,
-    });
+    let shared =
+        S::Preparation::from((service, hosts.as_slice(), &[], &FALLBACK_WORDS)).share(ScanInputs {
+            loads: &loads,
+            bindings: &bindings,
+            languages: &languages,
+            targets: &targets,
+            paths: &paths,
+        });
     let mut scratch = service.open(
         &shared,
         WorkerShare(Count::from(1_usize)),
@@ -501,7 +580,7 @@ fn check_worker_recovery<'s, S>(
     service: &'s S,
     file: ScanFile<'_>,
     scratch: &mut S::Scratch<'s>,
-    findings: &mut FileAnswers<TestStore>,
+    findings: &mut FileAnswers<<TestStore as Tables>::Answers>,
     sink: &mut RecordingSink,
 ) where
     S: ScanServicePort<Store = TestStore, Host = TestStub, Project = TestStub, Instruments = Off>,
@@ -545,24 +624,16 @@ fn check_worker_recovery<'s, S>(
 }
 
 /// Bind the supplied instrument to the vocabulary and its lookup services.
-pub(crate) fn symbols(
-    kit: impl Instruments,
-) -> impl ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort
-+ Clone
-+ Send
-+ Sync {
+pub(crate) fn symbols(kit: impl Instruments) -> impl SymbolTableServicePort + Clone + Send + Sync {
     ryo_language::author::concepts::symbol_table::factory::new(graph::terms(kit.clone()), kit)
 }
-pub(crate) fn test_catalog()
--> impl ryo_operators::operator_catalog::interface::OperatorCatalogServicePort + Send + Sync {
+pub(crate) fn test_catalog() -> impl OperatorCatalogServicePort + Send + Sync {
     graph::operators(Off)
 }
-pub(crate) fn test_prepare() -> impl ryo_operators::prepare::interface::PrepareServicePort + Send {
+pub(crate) fn test_prepare() -> impl PrepareServicePort + Send {
     prepare::preparation(dictionaries(Off), Off)
 }
-pub(crate) fn lower_service(
-    kit: impl Instruments,
-) -> impl ryo_plan::lower::interface::LowerServicePort {
+pub(crate) fn lower_service(kit: impl Instruments) -> impl LowerServicePort {
     graph::lower_with(
         kit.clone(),
         ryo_plan::lower::concepts::canonical::factory::new(kit.clone()),
@@ -570,9 +641,10 @@ pub(crate) fn lower_service(
         graph::partition(kit),
     )
 }
-pub(crate) fn worker<S: ryo_table::worker_tables::interface::WorkerTablesServicePort>(
-    store: S,
-) -> impl ryo_operators::run::interface::RunServicePort<S> {
+pub(crate) fn worker<S>(store: S) -> impl RunServicePort<S>
+where
+    S: Tables,
+{
     runner(store, Off)
 }
 #[test]
@@ -599,13 +671,169 @@ fn scan_fixture_borrows_ordered_rows_from_a_single_posting_list() {
     assert!(std::ptr::eq(nine, rows(9)));
 }
 
+pub(crate) struct PanicOnPerFileProjectEngine;
+
+impl ProjectEngine for PanicOnPerFileProjectEngine {
+    fn coverage(&self, _relation: Relation) -> Coverage {
+        Coverage::Absent(AbsenceCause::NoManifests)
+    }
+
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Unsupported
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        &[]
+    }
+
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _file: FileId,
+        _bytes: &Bytes,
+        _entries: &mut ProjectEntries,
+    ) {
+        panic!("file_entries must not be called when per_file_support is Unsupported");
+    }
+
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut ProjectFileRows,
+    ) -> Result<Resolved, ProjectError> {
+        panic!("file_rows must not be called when per_file_support is Unsupported");
+    }
+
+    fn manifest_names(&self) -> &'static [ManifestName] {
+        &[]
+    }
+
+    fn primary_role(&self, _path: SourcePath<'_>) -> PrimaryFileRole {
+        PrimaryFileRole::Source
+    }
+
+    fn project(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _symbols: &mut Symbols,
+        _out: &mut ProjectFileRows,
+    ) -> Result<Resolved, ProjectError> {
+        Ok(Resolved::default())
+    }
+
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
+}
+
+pub(crate) struct DummyWalkEngine;
+pub(crate) enum UnusedReader {}
+impl NumberedReader for UnusedReader {
+    fn release_tree(&mut self) {
+        match *self {}
+    }
+    type Session<'a, C: NumberedConsumerServicePort + 'a> = Self;
+}
+impl<C> From<(&mut UnusedReader, &mut C)> for UnusedReader {
+    fn from((reader, _): (&mut UnusedReader, &mut C)) -> Self {
+        match *reader {}
+    }
+}
+impl VisitServicePort for UnusedReader {
+    fn visit(&mut self, _visit: VisitRequest<'_>, _symbols: &mut Symbols) -> Result<(), WalkError> {
+        match *self {}
+    }
+}
+
+impl WalkEngine for DummyWalkEngine {
+    fn capabilities(&self) -> Vec<OptionalCapability> {
+        Vec::new()
+    }
+
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::from("")
+    }
+
+    fn coverage(&self, _relation: Relation) -> Coverage {
+        Coverage::Absent(AbsenceCause::NoSuchConstruct)
+    }
+
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+
+    fn kind_count(&self) -> Count {
+        Count::from(0_usize)
+    }
+
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        &[]
+    }
+
+    type Reader<'a> = UnusedReader;
+    fn open(&self) -> Self::Reader<'_> {
+        panic!("open unused in per-file support test");
+    }
+
+    fn projections(&self) -> &'static [Relation] {
+        &[]
+    }
+
+    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
+        Recognition::Declines
+    }
+
+    fn render_support(&self) -> RenderSupport {
+        RenderSupport::Unsupported
+    }
+
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        &[]
+    }
+
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+
+    fn spells(&self, _kind: KindBits) -> TextCarriage {
+        TextCarriage::Omitted
+    }
+
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        &[]
+    }
+
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
+    }
+
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary {
+            kinds: WalkKinds(Vec::new()),
+            fields: FieldNames(Vec::new()),
+            fixed: FixedNames(Vec::new()),
+        }
+    }
+}
+
+pub(crate) fn test_connection() -> LanguageConnection<DummyWalkEngine, PanicOnPerFileProjectEngine>
+{
+    ryo_language::connection::factory::new(DummyWalkEngine, PanicOnPerFileProjectEngine, Off)
+        .connect(
+            LanguageName::from("unsupported-lang".to_owned()),
+            LanguageBuild::from("0.1.0".to_owned()),
+        )
+}
+
 struct TestLanguage {
-    vocabulary: crate::scan::types::ScanVocabulary,
+    vocabulary: ScanVocabulary,
     linked: LinkedLanguage,
     screen: ScreenLanguage<'static>,
 }
 fn make_language() -> TestLanguage {
-    let connection = crate::cross_file::concepts::population::service_test::test_connection();
+    let connection = test_connection();
     let linked = LinkedLanguage {
         vocabulary: KindVocabulary {
             language: LanguageName::from("unsupported-lang".to_owned()),
@@ -620,7 +848,7 @@ fn make_language() -> TestLanguage {
         language: LanguageNumber::from(0_u32),
         kinds: &[],
         fields: &[],
-        words: SourceWords::Undeclared,
+        word_columns: &[],
         relations: &[],
     };
 
@@ -667,19 +895,23 @@ fn test_file(root: &RootPath) -> ScanFile<'_> {
 pub(crate) fn prepare_visit<'a, 'p, V, St, H>(
     visit: &'a V,
     hosts: &'p [H],
-) -> V::Preparation<'a, 'p, H>
+) -> V::Preparation<'a, 'p, H, NoopSourceWords>
 where
-    V: crate::file_visit::interface::FileVisitServicePort<St>,
-    St: ryo_table::tables::interface::TablesServicePort,
-    H: HostTablesServicePort,
+    V: FileVisitServicePort<St>,
+    St: TablesServicePort,
+    H: HostTablesServicePort + 'p,
 {
-    V::Preparation::from((visit, hosts))
+    static FALLBACK: NoopSourceWords = NoopSourceWords;
+    V::Preparation::from((visit, hosts, &[], &FALLBACK))
 }
 
-pub(crate) fn evaluation_with<I: Instruments>(
+pub(crate) fn evaluation_with<I>(
     screen: impl Screen,
     kit: I,
-) -> impl evaluation::interface::EvaluationServicePort<Store, I> {
+) -> impl EvaluationServicePort<Store, I>
+where
+    I: Instruments,
+{
     let symbols = ryo_language::author::concepts::symbol_table::factory::new(
         graph::terms(kit.clone()),
         kit.clone(),
@@ -697,14 +929,7 @@ pub(crate) fn evaluation_with<I: Instruments>(
     );
     let upfront = || upfront_fill::factory::new(inputs.clone(), kit.clone());
     let projection = || word_projection::factory::new(dictionaries(kit.clone()), kit.clone());
-    let pass = screening_pass::factory::new(
-        screen,
-        symbols,
-        projection(),
-        upfront(),
-        projection(),
-        kit.clone(),
-    );
+    let pass = screening_pass::factory::new(screen, symbols, projection(), upfront(), kit.clone());
     let nodes = rule_eval::factory::new(
         crate::answers::factory::new(kit.clone()),
         crate::completeness::factory::new(kit.clone()),
@@ -713,6 +938,7 @@ pub(crate) fn evaluation_with<I: Instruments>(
         kit.clone(),
     );
     let frontiers = outcomes::factory::new(kit.clone());
-    let dispatch = rule_dispatch::factory::new(nodes, frontiers, kit.clone());
+    let origins = crossing_origins::factory::new(kit.clone());
+    let dispatch = rule_dispatch::factory::new(nodes, frontiers, origins, kit.clone());
     evaluation::factory::new(pass, dispatch, upfront(), kit)
 }

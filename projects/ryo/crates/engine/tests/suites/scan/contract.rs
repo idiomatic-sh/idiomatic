@@ -3,12 +3,14 @@ use crate::fake_store::Store;
 use crate::graph;
 use crate::program_builder::{base, col_glob_any, select_where};
 use crate::recorder::PointLog;
-use crate::rule_builder::{antijoin_on, col_eq_text, col_ne_text, expr_and, project_cols};
+use crate::rule_builder::{
+    SplitEmit, antijoin_on, col_eq_text, col_ne_text, expr_and, project_cols,
+};
 use crate::scan_builder::{DemoHost, DemoProjectTables, RecordingSink};
 use crate::scan_harness::{LargeTextHost, ScanHarnessSpec};
 use crate::store_recorder::{CrossingSnapshot, Crossings};
 use crate::subject::answers::interface::AnswersServicePort as _;
-use crate::subject::answers::types::{AnswerText, AnswerWord};
+use crate::subject::answers::types::{AnswerText, AnswerWord, RowKeeping};
 use crate::subject::scan::errors::{FileRefusal, ProviderFault};
 use crate::subject::scan::interface::{
     ScanPreparationServicePort as _, ScanServicePort, ScanSessionServicePort as _,
@@ -16,9 +18,8 @@ use crate::subject::scan::interface::{
 };
 use crate::subject::scan::types::{
     BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
-    FileLanguage, FileRead, InputReadFailure, JobRules, ManifestRole, ProjectNotes, RowKeeping,
-    RuleAnswer, RuleCount, ScanInputs, ScanLanguage, ScanLoad, ScanTarget, SelectionNumber,
-    SyntaxGate,
+    FileLanguage, FileRead, InputReadFailure, JobRules, ManifestRole, ProjectNotes, RuleAnswer,
+    RuleCount, ScanInputs, ScanLanguage, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
 };
 use crate::subject::screen::types::ScreenRequirements;
 use crate::walk_fixture::DemoFileProject;
@@ -37,17 +38,14 @@ use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{Count, RowCount, RowNumber};
 use ryo_table::tables::types::WorkerShare;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
-fn assert_provider_fault<S>(answer: &RuleAnswer<S>, expected: ProviderFault)
+fn assert_provider_fault<A>(answer: &RuleAnswer<A>, expected: ProviderFault)
 where
-    S: Tables,
-    S::Packed: Debug,
+    A: Debug,
 {
     match answer {
         RuleAnswer::Refused(FileRefusal::Provider { fault, .. }) => assert_eq!(*fault, expected),
@@ -413,10 +411,12 @@ fn build_host_and_carry_programs() -> Programs {
             &[0_usize],
             &[0_usize],
             &fn_shape,
-            1_usize,
-            "file",
-            0_u32,
-            &[],
+            SplitEmit {
+                step: 1_usize,
+                subject: "file",
+                subject_col: 0_u32,
+                key_cols: &[],
+            },
         ),
     ];
     rule::build_mixed_programs(&relations, &rules, &KIND_NAMES)
@@ -827,12 +827,12 @@ fn scan_filesystem_line_on_demand_end_to_end() {
         let reader = crate::subject::answers::factory::new(Off);
         let dict = reader.read(words);
         let rn = RowNumber::from(0_u32);
-        assert_eq!(u64::from(rows.cell(rn, ColumnNumber::from(1_u32))), 2_u64);
-        let span = u64::from(rows.cell(rn, ColumnNumber::from(2_u32)));
+        assert_eq!(u64::from(rows.cell(rn, 1_u32.into())), 2_u64);
+        let span = u64::from(rows.cell(rn, 2_u32.into()));
         assert_eq!(span >> 32_u32, 11_u64);
         assert_eq!(span & u64::from(u32::MAX), 29_u64);
         assert_eq!(
-            reader.text(&dict, rows.cell(rn, ColumnNumber::from(3_u32))),
+            reader.text(&dict, rows.cell(rn, 3_u32.into())),
             AnswerWord::Known(AnswerText::from("second needle line".to_owned()))
         );
 
@@ -1215,10 +1215,12 @@ fn split_rule_absent_crossings_skip_carry_gather_and_pack_zero_rows() {
         &[0_usize, 1_usize, 2_usize],
         &[1_usize, 2_usize],
         &tree_shape,
-        3_usize,
-        "file",
-        0_u32,
-        &[],
+        SplitEmit {
+            step: 3_usize,
+            subject: "file",
+            subject_col: 0_u32,
+            key_cols: &[],
+        },
     );
     let programs = rule::build_mixed_programs(
         &[plan::catalog_plan_relation(Relation::SyntaxTree)],
@@ -1371,10 +1373,12 @@ fn split_rule_recovered_file_after_absent_file_does_not_drop_crossings_from_stal
         &[0_usize, 1_usize, 2_usize],
         &[1_usize, 2_usize],
         &tree_shape,
-        3_usize,
-        "file",
-        0_u32,
-        &[],
+        SplitEmit {
+            step: 3_usize,
+            subject: "file",
+            subject_col: 0_u32,
+            key_cols: &[],
+        },
     );
     let programs = rule::build_mixed_programs(
         &[plan::catalog_plan_relation(Relation::SyntaxTree)],

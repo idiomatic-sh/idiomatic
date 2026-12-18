@@ -8,21 +8,21 @@ use ryo_table::table::types::CellWord;
 
 #[test]
 fn answer_words_interns_and_reads_symbols_and_paths() {
-    let words = AnswerWords::default();
+    let mut words = AnswerWords::default();
     let service = super::factory::new(Off);
     let (sym_id, origin) = {
         let sym = service
-            .intern_symbol(&words, TextBytes::from(&b"alpha"[..]))
+            .intern_symbol(&mut words, TextBytes::from(&b"alpha"[..]))
             .expect("intern symbol");
         let dup_sym = service
-            .intern_symbol(&words, TextBytes::from(&b"alpha"[..]))
+            .intern_symbol(&mut words, TextBytes::from(&b"alpha"[..]))
             .expect("dedup symbol");
         assert_eq!(sym, dup_sym);
         let first = service
-            .intern_path(&words, SourcePath::from("src/a.txt"))
+            .intern_path(&mut words, SourcePath::from("src/a.txt"))
             .expect("intern first path");
         let dup = service
-            .intern_path(&words, SourcePath::from("src/a.txt"))
+            .intern_path(&mut words, SourcePath::from("src/a.txt"))
             .expect("dedup path");
         assert_eq!(first, dup);
         (sym, first)

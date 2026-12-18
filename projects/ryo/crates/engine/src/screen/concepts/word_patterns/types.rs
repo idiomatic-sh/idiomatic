@@ -1,10 +1,9 @@
 //! Pattern memoization types, keys, and compiled matchers.
 use regex::bytes::Regex;
-use rustc_hash::FxHashMap;
 use ryo_operators::compare::types::BoundComparison;
 use ryo_operators::compare::types::Function;
 use ryo_operators::compare::types::LiteralText;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 /// Owned text of a regular expression pattern.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -47,13 +46,6 @@ pub enum CompiledOutcome {
     Ready(Arc<CompiledMatcher>),
     /// Pattern binding failed; both polarities must remain possible and certificates invalid.
     Refused,
-}
-
-/// Thread-safe memo of compiled regexes and grouped glob lists.
-#[derive(Debug, Default)]
-pub(crate) struct PatternMemo {
-    /// Map from distinct pattern key to its per-key initialization cell.
-    pub entries: Mutex<FxHashMap<PatternKey, Arc<OnceLock<CompiledOutcome>>>>,
 }
 
 /// Compiled pattern held inside an immutable witness program.

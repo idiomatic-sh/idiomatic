@@ -2,29 +2,27 @@
 //! `CrossFileSinkServicePort`, shard `receive` finalization, and deterministic file-order handover joining.
 use super::schema::SourceNumbers;
 use super::types::SeedPrefix;
-use super::types::{
-    CarriedEntry, FileHandoverRecord, FileHandoverWriter, FinalizeState, FrontierRecord,
-    IntakeState, PackedSuffix, SuffixEnd, WordSlot,
-};
+use super::types::{HandoverWriterState, IntakeState};
+use crate::answers::types::AbsentWord;
 use crate::cross_file::concepts::carry::interface::CarryServicePort;
 use crate::cross_file::concepts::carry::interface::JoinServicePort;
 use crate::cross_file::concepts::carry::types::TransferSeed;
 use crate::cross_file::concepts::joined::schema::CheckedFileId;
 use crate::cross_file::concepts::joined::types::{
-    BlockCount, BlockKey, DispatchedRequest, FrontierSlotKey, JoinedHandovers, LanguageNotes,
-    OwnedCutFrontier,
+    BlockCount, BlockKey, FrontierSlotKey, JoinedHandovers,
 };
 use crate::cross_file::concepts::packing::interface::{
     CarryNumbersServicePort, PackServicePort, PackingServicePort,
 };
 use crate::cross_file::concepts::packing::types::CarryBlock;
 use crate::cross_file::schema::CrossFileCount;
-use crate::cross_file::types::{CrossFilePoint, Handovers};
-use crate::cross_file::types::{Handover, TransferVocabulary};
+use crate::cross_file::types::{
+    CarriedEntry, CrossFilePoint, DispatchedRequest, FileHandoverRecord, FinalizeState,
+    FrontierRecord, Handover, Handovers, LanguageNotes, OwnedCutFrontier, PackedSuffix, SuffixEnd,
+    TransferVocabulary, WordSlot,
+};
 use crate::scan::interface::CarryWriterServicePort;
-use crate::scan::types::AbsentWord;
 use std::collections::hash_map::Entry;
-use std::sync::PoisonError;
 
 use crate::scan::types::BindingPlace;
 use crate::scan::types::{CarrySource, CarryTable, CutFrontier};
@@ -129,7 +127,7 @@ impl<S: Tables> Handover<S> {
     }
 }
 
-impl<S: Tables, I, P> Drop for FileHandoverWriter<'_, S, I, P> {
+impl<S: Tables, D, P> Drop for HandoverWriterState<'_, S, D, P> {
     fn drop(&mut self) {
         if self.intake == IntakeState::Finalized {
             return;
@@ -214,7 +212,7 @@ impl<P, W> From<(P, W)> for CarryService<P, W, ()> {
 }
 impl<S: Tables, D: InternServicePort, P: PackingServicePort, W: WorkerWriteServicePort<Store = S>>
     CarryWriterServicePort<S>
-    for CarryService<&mut CarryService<FileHandoverWriter<'_, S, D, P>, (), ()>, W, ()>
+    for CarryService<&mut CarryService<HandoverWriterState<'_, S, D, P>, (), ()>, W, ()>
 {
     fn carry<'t>(
         self,
@@ -264,7 +262,7 @@ impl<S: Tables, D: InternServicePort, P: PackingServicePort, W: WorkerWriteServi
     }
 }
 impl<S: Tables, I: Instruments, D: InternServicePort<Instruments = I>, P: PackingServicePort>
-    CrossFileSinkServicePort<S, I> for CarryService<FileHandoverWriter<'_, S, D, P>, (), ()>
+    CrossFileSinkServicePort<S, I> for CarryService<HandoverWriterState<'_, S, D, P>, (), ()>
 {
     type Writer<'a, W>
         = CarryService<&'a mut Self, W, ()>
@@ -419,7 +417,7 @@ impl<I: Instruments, D: InternServicePort<Instruments = I>, P: PackingServicePor
             FinalizeState::Finalized => IntakeState::Finalized,
         };
         CarryService::from((
-            FileHandoverWriter {
+            HandoverWriterState {
                 handover,
                 dictionaries: &self.dictionaries,
                 packing: &self.packing,
@@ -611,16 +609,8 @@ impl<I: Instruments, D: InternServicePort<Instruments = I>, P: PackingServicePor
         } else {
             0_usize
         };
-        joined
-            .blocks
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .reserve(total_blocks);
-        joined
-            .frontiers
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .reserve(total_frontiers);
+        joined.blocks.reserve(total_blocks);
+        joined.frontiers.reserve(total_frontiers);
         joined.dispatched_requests.reserve(reserve_dispatched);
 
         let mut wmap: Vec<Half> = Vec::new();
@@ -746,12 +736,12 @@ where
     }
 }
 
-impl<S, I, P> Debug for FileHandoverWriter<'_, S, I, P>
+impl<S, I, P> Debug for HandoverWriterState<'_, S, I, P>
 where
     S: Tables,
 {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(FileHandoverWriter))
+        f.debug_struct(stringify!(HandoverWriterState))
             .field(stringify!(file), &self.file)
             .field(stringify!(blocks), &self.blocks.len())
             .field(stringify!(frontiers), &self.frontiers.len())
@@ -759,7 +749,9 @@ where
     }
 }
 
-impl<S: Tables, D, P> AsRef<IntakeState> for CarryService<FileHandoverWriter<'_, S, D, P>, (), ()> {
+impl<S: Tables, D, P> AsRef<IntakeState>
+    for CarryService<HandoverWriterState<'_, S, D, P>, (), ()>
+{
     fn as_ref(&self) -> &IntakeState {
         &self.instruments.intake
     }

@@ -3,6 +3,8 @@ use crate::fake_store::Store;
 use crate::program_builder::{base, col_glob_any, select_where};
 use crate::project_fixture::DemoLanguagePort;
 use crate::scan_builder::{DemoHost, DemoProjectTables};
+use ryo_engine::answers::types::AbsentWord;
+use ryo_engine::answers::types::RowKeeping;
 use ryo_engine::cross_file::interface::CrossFileServicePort;
 use ryo_engine::cross_file::types::ClosedPopulations;
 use ryo_engine::cross_file::types::ClosedRule;
@@ -17,7 +19,6 @@ use ryo_engine::cross_file::types::RequestFile;
 use ryo_engine::scan::interface::ScanPreparationServicePort as _;
 use ryo_engine::scan::interface::ScanWorkersServicePort as _;
 use ryo_engine::scan::interface::WorkerStateServicePort as _;
-use ryo_engine::scan::types::AbsentWord;
 use ryo_engine::scan::types::BindingPlace;
 use ryo_engine::scan::types::EnabledRule;
 use ryo_engine::scan::types::EnabledRules;
@@ -29,7 +30,6 @@ use ryo_engine::scan::types::FileRead;
 use ryo_engine::scan::types::JobRules;
 use ryo_engine::scan::types::ProjectNotes;
 use ryo_engine::scan::types::RequestPlace;
-use ryo_engine::scan::types::RowKeeping;
 use ryo_engine::scan::types::ScanBinding;
 use ryo_engine::scan::types::ScanFile;
 use ryo_engine::scan::types::ScanInputs;
@@ -81,7 +81,6 @@ use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
-use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{ColumnName, Count};
 use ryo_table::tables::types::WorkerShare;
 
@@ -236,7 +235,7 @@ fn cross_file_repeat_memo_and_closed_population_hit_allocate_fewer_blocks_than_u
 
 fn build_split_select_programs() -> Programs {
     let fn_shape = program_builder::catalog_shape(Relation::Function);
-    let all_cols: Box<[ColumnNumber]> = (0_u32..4_u32).map(ColumnNumber::from).collect();
+    let all_cols = (0_u32..4_u32).map(Into::into).collect();
     let steps = vec![
         base(0_u32),
         select_where(0_usize, col_glob_any("name", "fn_target")),
@@ -248,7 +247,7 @@ fn build_split_select_programs() -> Programs {
         keys: Vec::new(),
         bound: CrossingBound::Reachable(NodeDemand::Column {
             step: StepNumber::from(0_usize),
-            column: ColumnNumber::from(0_u32),
+            column: 0_u32.into(),
             keys: Vec::new(),
         }),
         subject: SubjectScope::AllRows,
@@ -261,7 +260,7 @@ fn build_split_select_programs() -> Programs {
             step: StepNumber::from(1_usize),
             subject: EmitSubject::from("file".to_owned()),
             key: vec![ColumnName::from("span".to_owned())],
-            subject_column: ColumnNumber::from(2_u32),
+            subject_column: 2_u32.into(),
         }),
         cut: RuleCut::Split(Cut {
             steps: scopes.clone(),
@@ -305,7 +304,7 @@ fn build_split_select_programs() -> Programs {
         &mut logical,
         RuleOrdinal::from(0_u32),
         PlanNodeId::from(u32::from(n1)),
-        ColumnNumber::from(2_u32),
+        2_u32.into(),
     );
     let prepared = program_builder::prepare_service()
         .prepare(&logical, &kind_words, &mut dict)

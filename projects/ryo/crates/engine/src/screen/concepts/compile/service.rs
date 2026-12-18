@@ -4,24 +4,25 @@ use super::interface::CompileServicePort;
 use super::types::CertificateFacts;
 use super::types::ClauseCollectionInput;
 use super::types::{
-    BindingWitnessPlan, CompileInput, CompileState, CompileTarget, CrossingDomainRoot, DomainId,
-    EdgeColumns, ExactEligibility, ExactProjectionSpec, ExactRowState, FactAvailability,
-    FactColumnFilter, FactScalarTest, FactSlot, FlagTarget, GateWitness, GuardWitness, NeedId,
-    NodeWitness, PatternSlot, Polarity, RootIndex, ScopeTag, ScreenDomain, ScreenNeed,
-    SyntaxOnlyFlag, TargetOffer, WitnessFact, WitnessProgram,
+    BindingWitnessPlan, CompileInput, CompilePolicies, CompileRequirementsState, CompileState,
+    CompileTarget, CrossingDomainRoot, DomainId, EdgeColumns, ExactEligibility,
+    ExactProjectionSpec, ExactRowState, FactAvailability, FactColumnFilter, FactScalarTest,
+    FactSlot, FlagTarget, GateWitness, GuardWitness, NeedId, NodeWitness, PatternSlot, Polarity,
+    RootIndex, ScopeTag, ScreenDomain, ScreenNeed, SyntaxOnlyFlag, TargetOffer, WitnessFact,
+    WitnessProgram,
 };
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::compile::constants::{DOMAIN_ANY, DOMAIN_EMPTY, NEED_ANY, NEED_EMPTY};
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::interface::{ExactServicePort, RelationFactsServicePort};
+use crate::screen::concepts::exact::interface::{
+    BindingRequirementsServicePort, ExactServicePort, RelationFactsServicePort,
+};
+use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::exact::types::{
     ColumnProvenance, DomainColumnAlignment, ExactField, FactKeyColumn, Proof, RowDerivation,
     TreeDepth,
 };
-use crate::screen::types::LocationColumn;
-use core::fmt::Debug;
-use core::fmt::Error as FmtError;
-use core::fmt::Formatter;
+use core::fmt::{Debug, Error as FmtError, Formatter, Result as FmtResult};
 use ryo_operators::steps::types::StepNumber;
 use ryo_plan::partition::types::NodeDemand;
 
@@ -32,6 +33,7 @@ use crate::screen::constants::{FLAG_FALSE_BYTES, FLAG_TRUE_BYTES};
 use crate::screen::types::{ScreenPoint, ScreenRequirements, ScreenTarget};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::ExpressionPair;
@@ -696,20 +698,40 @@ struct SplitBindingInput<'a> {
     has_late_reads: Presence,
 }
 
-/// Constructed preparation sub-service owning `WordPatternsServicePort`, exact analysis, and `Description`.
-#[derive(Debug)]
-pub(super) struct CompileService<C, A, Desc, I> {
-    /// Owned pattern compiler and shared pattern memo.
-    patterns: C,
-    /// Provenance analysis selected by the screen composition root.
-    exact: A,
-    /// Owned relation description lookup.
-    description: Desc,
-    /// Records only the actual compilation pass.
-    instruments: I,
+/// Constructed preparation service or bound requirement-derivation session.
+pub(super) struct CompileService<P, State = ()> {
+    /// Retained pattern, exact, description, and instrumentation policies.
+    policies: P,
+    /// Idle `()` on root service, or active identifier classifier borrow on requirement sessions.
+    state: State,
 }
 
-impl<C, A, Desc, I: Instruments> CompileService<C, A, Desc, I>
+impl<P, State> Debug for CompileService<P, State> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(CompileService))
+            .finish_non_exhaustive()
+    }
+}
+
+impl<P> AsRef<P> for CompileService<P> {
+    fn as_ref(&self) -> &P {
+        &self.policies
+    }
+}
+
+impl<'a, S, P, W> From<(&'a S, &'a W)> for CompileService<&'a P, CompileRequirementsState<'a, W>>
+where
+    S: AsRef<P>,
+{
+    fn from((owner, classifier): (&'a S, &'a W)) -> Self {
+        Self {
+            policies: owner.as_ref(),
+            state: CompileRequirementsState { classifier },
+        }
+    }
+}
+
+impl<C, A, Desc, I: Instruments> CompileService<CompilePolicies<C, A, Desc, I>>
 where
     C: WordPatternsServicePort,
     A: RelationFactsServicePort,
@@ -719,14 +741,17 @@ where
     #[must_use = "Store CompileService inside ScreenService to prepare witness programs and clauses."]
     pub(super) fn new(patterns: C, exact: A, description: Desc, instruments: I) -> Self {
         Self {
-            patterns,
-            exact,
-            description,
-            instruments,
+            policies: CompilePolicies {
+                patterns,
+                exact,
+                description,
+                instruments,
+            },
+            state: (),
         }
     }
 }
-impl<C, A, Desc, I: Instruments> CompileService<C, A, Desc, I>
+impl<C, A, Desc, I: Instruments> CompileService<CompilePolicies<C, A, Desc, I>>
 where
     C: WordPatternsServicePort,
     A: ExactServicePort + Send + Sync,
@@ -734,10 +759,10 @@ where
 {
     /// Builds the [`WitnessFact`] descriptor for `relation` using owned catalog and description collaborators.
     fn build_fact_entry(&self, relation: Relation, offer: Option<TargetOffer>) -> WitnessFact {
-        let scope = self.exact.scope_of(relation);
+        let scope = self.policies.exact.scope_of(relation);
         let family = if scope == RowScope::Project {
             WitnessFamily::Project
-        } else if self.description.class_of(relation) == Class::Engine {
+        } else if self.policies.description.class_of(relation) == Class::Engine {
             WitnessFamily::Row
         } else {
             WitnessFamily::Fact
@@ -753,8 +778,8 @@ where
                 None => (FactAvailability::Available, Presence::Present),
             }
         };
-        let form = self.exact.fact_form(relation);
-        let key_column = match self.exact.key_column_for(relation, form) {
+        let form = self.policies.exact.fact_form(relation);
+        let key_column = match self.policies.exact.key_column_for(relation, form) {
             FactKeyColumn::Indexed(column) => Some(column),
             FactKeyColumn::Unindexed => None,
         };
@@ -786,7 +811,7 @@ where
         if let Some(&existing) = state.pattern_by_key.get(key) {
             return existing;
         }
-        let compiled = self.patterns.compile(key);
+        let compiled = self.policies.patterns.compile(key);
         let prog = &mut state.program;
         let slot = PatternSlot(prog.patterns.len());
         prog.patterns.push(compiled);
@@ -826,9 +851,10 @@ where
             .offers
             .get(&tree.relation)
             .map_or(Expansions::Included, |item| item.expands);
-        let own_tree = self.exact.covers_own_tree(tree.relation, expands) == TreeCoverage::OwnTree;
+        let own_tree =
+            self.policies.exact.covers_own_tree(tree.relation, expands) == TreeCoverage::OwnTree;
         let (domain, domain_column, edge_columns) =
-            match (self.exact.tree_reading(tree.relation), tree.form) {
+            match (self.policies.exact.tree_reading(tree.relation), tree.form) {
                 (TreeReading::Edges, _) | (_, TreeForm::Edges) => {
                     let has_parent = DomainId::from((&mut state.program, ScreenDomain::HasParent));
                     let parents =
@@ -871,7 +897,8 @@ where
             };
         let need = NeedId::from((&mut state.program, ScreenNeed::Some(domain)));
         let exact = if own_tree {
-            self.exact
+            self.policies
+                .exact
                 .source_exact_row(tree.source, domain, &state.program)
                 .into()
         } else {
@@ -940,6 +967,7 @@ where
                 };
                 let need = NeedId::from((&mut state.program, ScreenNeed::RowExists(slot)));
                 let exact = self
+                    .policies
                     .exact
                     .source_exact_row(source, domain, &state.program)
                     .into();
@@ -978,10 +1006,11 @@ where
             witness: input_witness,
         } = step_test;
         let col_kind = self
+            .policies
             .exact
             .input_column_kind(input.plan, source, test.column)
             .into();
-        let provenance = self.exact.trace_column_provenance(
+        let provenance = self.policies.exact.trace_column_provenance(
             input.plan,
             node,
             test.input,
@@ -992,7 +1021,7 @@ where
             input_witness
                 .domain_column
                 .map_or(DomainColumnAlignment::Different, |domain_column| {
-                    self.exact.domain_column_alignment(
+                    self.policies.exact.domain_column_alignment(
                         input.plan,
                         node,
                         test.input,
@@ -1088,7 +1117,8 @@ where
                 continue;
             }
             if let Proof::Proven(col_info) =
-                self.exact
+                self.policies
+                    .exact
                     .find_source_column(plan, bound_src, &col_ref.column)
             {
                 let candidate = ResolvedSelectCol {
@@ -1116,7 +1146,7 @@ where
         test: FactScalarTest,
         join_state: &mut JoinPropagateState<'_>,
     ) -> Presence {
-        let provenance = self.exact.trace_column_provenance(
+        let provenance = self.policies.exact.trace_column_provenance(
             input.plan,
             cx.node,
             resolved.input,
@@ -1259,7 +1289,7 @@ where
         if resolved.kind != CellKind::Number {
             return;
         }
-        let provenance = self.exact.trace_column_provenance(
+        let provenance = self.policies.exact.trace_column_provenance(
             input.plan,
             cx.node,
             resolved.input,
@@ -1654,7 +1684,8 @@ where
             let out_domain = *input_domains.get(idx)?;
             (out_domain != DOMAIN_ANY)
                 .then(|| {
-                    self.exact
+                    self.policies
+                        .exact
                         .project_exact_from_input(
                             input.plan,
                             ExactProjectionSpec {
@@ -1689,7 +1720,8 @@ where
                 {
                     return None;
                 }
-                self.exact
+                self.policies
+                    .exact
                     .project_exact_same_node(
                         input.plan,
                         cx.node,
@@ -1741,6 +1773,7 @@ where
                 return None;
             }
             return self
+                .policies
                 .exact
                 .project_exact_from_input(
                     input.plan,
@@ -1766,8 +1799,8 @@ where
     /// Reports whether `relation` is a per-file language-provider-filled relation (never engine-
     /// or project-scoped), which is safe to probe lazily during `Screen::checks` for RHS guards.
     fn is_provider_filled_relation(&self, relation: Relation) -> Presence {
-        if self.exact.scope_of(relation) != RowScope::Project
-            && self.description.class_of(relation) != Class::Engine
+        if self.policies.exact.scope_of(relation) != RowScope::Project
+            && self.policies.description.class_of(relation) != Class::Engine
         {
             Presence::Present
         } else {
@@ -1944,7 +1977,7 @@ where
         let default_first = 1_usize - default_partner;
         let seeded_closure_blocks = default_first == 1_usize
             && matches!(sources.get(1_usize), Some(BoundSource::Node(up))
-                if self.exact.operator_name(PreparedNode::from((input.plan, *up)).call)
+                if self.policies.exact.operator_name(PreparedNode::from((input.plan, *up)).call)
                     == OperatorName::Closure);
         let allow_short_circuit = if seeded_closure_blocks {
             Presence::Absent
@@ -2146,7 +2179,7 @@ where
         }
         let summary = PreparedNode::from((input.plan, node)).summary;
         let call = PreparedNode::from((input.plan, node)).call;
-        let op_name = self.exact.operator_name(call);
+        let op_name = self.policies.exact.operator_name(call);
 
         if let SelectCall::Select(select) =
             SelectCall::from(PreparedNode::from((input.plan, node)).call)
@@ -2296,7 +2329,8 @@ where
                 },
             ));
             let extra_facts = merge_fact_slots(&left_exact.extra_facts, &rhs_guard.extra_facts);
-            self.exact
+            self.policies
+                .exact
                 .project_exact_from_input(
                     input.plan,
                     ExactProjectionSpec {
@@ -2351,7 +2385,8 @@ where
             return None;
         }
         let single_exact = [compiled_inputs.first()?.exact.as_ref()?];
-        self.exact
+        self.policies
+            .exact
             .propagate_exact_row(input.plan, node, domain, &single_exact)
             .into()
     }
@@ -2415,7 +2450,7 @@ where
             else {
                 return None;
             };
-            let provenance = self.exact.trace_column_provenance(
+            let provenance = self.policies.exact.trace_column_provenance(
                 input.plan,
                 cross_node,
                 *up_in,
@@ -2568,7 +2603,8 @@ where
                 if let Some(exact_row) = &witness.exact
                     && exact_emit_key_valid(exact_row, &emit.key) == Presence::Present
                     && let Proof::Proven(cert) =
-                        self.exact
+                        self.policies
+                            .exact
                             .build_certificate(&state.program, root_idx, exact_row)
                 {
                     state.program.exact.push(cert);
@@ -3639,24 +3675,15 @@ fn exact_emit_key_valid(row: &ExactRowState, emit_key: &[ColumnNumber]) -> Prese
     }
 }
 
-impl<C, A, Desc, I> CompileServicePort for CompileService<C, A, Desc, I>
+impl<C, A, Desc, I, W> BindingRequirementsServicePort
+    for CompileService<&'_ CompilePolicies<C, A, Desc, I>, CompileRequirementsState<'_, W>>
 where
     C: WordPatternsServicePort,
-    A: RelationFactsServicePort + Send + Sync,
+    A: ExactServicePort + Send + Sync,
     Desc: Description + Send + Sync,
     I: Instruments,
+    W: SourceWordsServicePort,
 {
-    type Analysis = A;
-    fn is_provider_filled_for_file(&self, relation: Relation) -> Presence {
-        if self.exact.scope_of(relation) == RowScope::File
-            && self.description.class_of(relation) != Class::Engine
-            && matches!(self.exact.fact_form(relation), FactForm::Filled { .. })
-        {
-            Presence::Present
-        } else {
-            Presence::Absent
-        }
-    }
     fn derive_binding_requirements(
         &self,
         programs: &Programs,
@@ -3664,12 +3691,38 @@ where
         bound: &BoundPrograms,
         admitted: &[ClauseBinding],
         target: ScreenTarget<'_>,
-    ) -> DerivedRequirements
-    where
-        A: ExactServicePort,
-    {
-        self.exact
+    ) -> DerivedRequirements {
+        A::Requirements::from((&self.policies.exact, self.state.classifier))
             .derive_binding_requirements(programs, requirements, bound, admitted, target)
+    }
+}
+
+impl<C, A, Desc, I> CompileServicePort for CompileService<CompilePolicies<C, A, Desc, I>>
+where
+    C: WordPatternsServicePort,
+    A: RelationFactsServicePort + Send + Sync,
+    Desc: Description + Send + Sync,
+    I: Instruments,
+{
+    type Analysis = A;
+    type Requirements<'a, W>
+        = CompileService<&'a CompilePolicies<C, A, Desc, I>, CompileRequirementsState<'a, W>>
+    where
+        Self: 'a,
+        W: SourceWordsServicePort + 'a,
+        Self::Analysis: ExactServicePort;
+    fn is_provider_filled_for_file(&self, relation: Relation) -> Presence {
+        if self.policies.exact.scope_of(relation) == RowScope::File
+            && self.policies.description.class_of(relation) != Class::Engine
+            && matches!(
+                self.policies.exact.fact_form(relation),
+                FactForm::Filled { .. }
+            )
+        {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
     }
     fn compile_node(
         &self,
@@ -3686,7 +3739,7 @@ where
         let prepared = PreparedNode::from((input.plan, node));
         let (shape, sources) = (prepared.shape, prepared.sources);
         let (summary, call) = (prepared.summary, prepared.call);
-        if self.exact.operator_name(call) == OperatorName::Antijoin
+        if self.policies.exact.operator_name(call) == OperatorName::Antijoin
             && sources.len() == 2_usize
             && matches!(&summary.gate, Gate::AllOf(req) if req.0.as_ref() == [InputNumber::from(0_usize)])
         {
@@ -3792,7 +3845,10 @@ where
     where
         A: ExactServicePort,
     {
-        let start = self.instruments.enter(ScreenPoint::PrepareRoots.into());
+        let start = self
+            .policies
+            .instruments
+            .enter(ScreenPoint::PrepareRoots.into());
         let input = CompileInput {
             loaded: programs,
             plan: BoundPlanView::from(bound).0,
@@ -3802,7 +3858,7 @@ where
         for &entry in admitted {
             self.compile_binding(&mut state, input, bound, entry);
         }
-        self.instruments.leave(start, &[]);
+        self.policies.instruments.leave(start, &[]);
         state.program
     }
     fn collect_asked_first(
@@ -3926,6 +3982,6 @@ impl From<(&WitnessProgram, DomainId, NeedId)> for CertificateFacts {
 
 impl Debug for ClauseCollectionInput<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), FmtError> {
-        Debug::fmt(&(self.symbols, self.offers, self.source_words), f)
+        Debug::fmt(&(self.symbols, self.offers, self.word_columns), f)
     }
 }

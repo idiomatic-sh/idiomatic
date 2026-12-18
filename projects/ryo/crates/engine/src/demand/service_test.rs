@@ -2,11 +2,11 @@
 use super::interface::DemandServicePort;
 use crate::demand::types::DemandRelation;
 
+use crate::answers::types::RowKeeping;
 use crate::file_visit::types::FrozenScan;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::OpenCounters;
-use crate::scan::types::RowKeeping;
 use crate::scan::types::{
     EnabledRule, EnabledRules, FileLanguage, RequestPlace, SelectionNumber, SyntaxGate,
 };
@@ -309,11 +309,10 @@ fn compute_file_demand_records_out_of_range_binding_as_unbound() {
 }
 
 fn check(service: &impl DemandServicePort) {
-    let frozen = FrozenScan::<()> {
+    let frozen = FrozenScan {
         bindings: &[],
-        languages: &[],
+        vocabularies: Box::new([]),
         paths: &[],
-        hosted: &[],
         catalog: crate::scan::concepts::catalog_snapshot::service_test::snapshot(),
         groups: BTreeMap::new(),
         target_languages: FxHashSet::default(),
@@ -381,4 +380,29 @@ fn check(service: &impl DemandServicePort) {
         Presence::Absent
     );
     assert_eq!(cached.len(), 2);
+}
+
+#[test]
+fn demand_relation_captures_catalog_width_and_zero_width_maps_to_exists() {
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
+    let catalog = crate::scan::service_test::catalog(Off);
+    let service = super::factory::new(Off);
+    for &relation in snapshot.all {
+        let demand_rel = DemandRelation::from((&snapshot, relation));
+        let expected_width = catalog.columns(relation).len();
+        assert_eq!(usize::from(demand_rel.width), expected_width);
+        let full = service.full_columns(demand_rel);
+        if expected_width == 0_usize {
+            assert!(matches!(full, Demand::Exists));
+        } else {
+            assert_eq!(demand_columns(&full).len(), expected_width);
+        }
+    }
+    assert!(matches!(
+        service.full_columns(DemandRelation {
+            target: Relation::Function,
+            width: Count::from(0_usize),
+        }),
+        Demand::Exists
+    ));
 }

@@ -1,19 +1,19 @@
 //! Work-entry grouping, shard data/scratch, fact binding, and framed evaluation input types.
 
 use crate::answers::types::AnswerWords;
+use crate::answers::types::RowKeeping;
 use crate::completeness::types::IncompleteRead;
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::last_reader::types::{
     ReaderTracker, RepeatEligibility, WorkScope,
 };
-use crate::cross_file::concepts::population::types::{CollectedPopulation, ProjectPopulationSlot};
 use crate::cross_file::concepts::readiness::types::LocateCache;
 use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, EvaluatedMemo, HostedMemoTable, NodeReuseMemo, ProjectMemoTable,
 };
+use crate::cross_file::types::{CollectedPopulation, ProjectPopulationSlot};
 use crate::cross_file::types::{CrossFileRequest, CrossFileRun};
 use crate::scan::types::BindingPlace;
-use crate::scan::types::RowKeeping;
 
 use crate::scan::types::{FileBytes, RequestPlace, ScanBinding};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -95,14 +95,12 @@ where
 {
     /// Original cross-file run with requests and canonical bindings.
     pub(crate) run: &'r CrossFileRun<'r, H, O>,
-    /// Coordinator-joined handovers (interior-mutable for immediate last-reader release across shards).
+    /// Coordinator-joined handovers supplying shared paths and cut-dispatch metadata.
     pub(crate) joined: &'r JoinedHandovers<S>,
     /// Shared frozen dictionary snapshot of `joined.words`.
     pub(crate) shared_words: &'r FrozenDictionary,
     /// Active run's collected closed project populations indexed by [`ProjectPopulationSlot::Active`].
     pub(crate) active_populations: &'r [Arc<CollectedPopulation<S::Packed>>],
-    /// Atomic last-reader tracker releasing carried blocks and frontiers inside shard execution.
-    pub(crate) tracker: &'r ReaderTracker,
     /// Grouped work entries partitioned into nonempty program groups.
     pub(crate) groups: &'r [Vec<WorkEntry>],
 }

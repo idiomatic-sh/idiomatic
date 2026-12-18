@@ -1,30 +1,32 @@
 //! engine's screening workload.
-use crate::graph;
-use crate::prepare;
 use crate::workers::Workers;
+use crate::{fake_store::Store, graph, prepare, worker};
 use instrumentation::{Instruments, Off};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_engine::answers::interface::{AnswersServicePort, LocationsServicePort};
+use ryo_engine::answers::types::{AnswerPlace, AnswerWords, CertifiedLocationContext, RowKeeping};
 use ryo_engine::screen;
-use ryo_engine::screen::concepts::clauses::types::ClauseBinding;
-use ryo_engine::screen::concepts::compile::constants::DOMAIN_EMPTY;
-use ryo_engine::screen::concepts::compile::constants::NEED_EMPTY;
-use ryo_engine::screen::concepts::compile::types::ExactProjectionSpec;
-use ryo_engine::screen::concepts::compile::types::RootIndex;
-use ryo_engine::screen::concepts::compile::types::WitnessProgram;
+use ryo_engine::screen::concepts::clauses::types::{ClauseBinding, RawClause};
+use ryo_engine::screen::concepts::compile::constants::{DOMAIN_EMPTY, NEED_EMPTY};
 use ryo_engine::screen::concepts::compile::types::{
-    FactScalarTest, FactSlot, FlagTarget, PatternSlot, Polarity, ScopeTag, ScreenDomain,
+    ClauseCollectionInput, ExactProjectionSpec, FactScalarTest, FactSlot, FlagTarget, PatternSlot,
+    Polarity, RootIndex, ScopeTag, ScreenDomain, TargetOffer, WitnessProgram,
 };
-use ryo_engine::screen::concepts::exact::interface::BindingRequirementsServicePort;
+use ryo_engine::screen::concepts::exact::interface::BindingRequirementsServicePort as _;
 use ryo_engine::screen::concepts::exact::interface::ExactServicePort;
 use ryo_engine::screen::concepts::exact::types::ColumnProvenance;
 use ryo_engine::screen::concepts::exact::types::DomainColumnAlignment;
 use ryo_engine::screen::concepts::exact::types::FactKeyColumn;
+use ryo_engine::screen::concepts::exact::types::LocationColumn;
 use ryo_engine::screen::concepts::exact::types::Proof;
 use ryo_engine::screen::concepts::exact::types::SourceColumnInfo;
 use ryo_engine::screen::concepts::fact_words::interface::{
     FactWordsServicePort, FactWordsSessionServicePort,
 };
 use ryo_engine::screen::concepts::probe::types::{CompiledWordMatcher, PatternCheck};
+use ryo_engine::screen::concepts::rule_clauses::interface::{
+    RuleClausesServicePort, WordClausesServicePort,
+};
 use ryo_engine::screen::concepts::witness_run::types::{
     DomainMemoAnswer, FactSlotStatus, NeedMemoAnswer, PreparedTagProbe, TagSlotTable,
     WitnessEvalState,
@@ -37,28 +39,16 @@ use ryo_engine::screen::concepts::{
 };
 use ryo_engine::screen::interface::ScreenFileServicePort;
 use ryo_engine::screen::interface::ScreenServicePort;
-use ryo_engine::screen::types::Availability;
-use ryo_engine::screen::types::Completeness;
-use ryo_engine::screen::types::DomainDemand;
-use ryo_engine::screen::types::Facts;
-use ryo_engine::screen::types::LocationColumn;
-use ryo_engine::screen::types::Numbering;
-use ryo_engine::screen::types::Offered;
-use ryo_engine::screen::types::ParseRecovery;
-use ryo_engine::screen::types::PositionWords;
-use ryo_engine::screen::types::ProjectionCoverage;
-use ryo_engine::screen::types::RelationOffer;
-use ryo_engine::screen::types::RowsKnown;
-use ryo_engine::screen::types::ScreenLanguage;
-use ryo_engine::screen::types::ScreenRequirements;
-use ryo_engine::screen::types::ScreenTarget;
-use ryo_engine::screen::types::ScreenWord;
+use ryo_engine::screen::types::{
+    Availability, Completeness, DomainDemand, Facts, LocatedNodes, NodeSet, Numbering, Offered,
+    ParseRecovery, PositionWords, ProjectionCoverage, RelationOffer, RowsKnown, ScreenLanguage,
+    ScreenRequirements, ScreenTarget, ScreenWord,
+};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort as IdentifierTest;
-use ryo_language::connection::concepts::source_words::types::SourceWords;
-use ryo_language::connection::concepts::vocabulary::types::WordForm;
+use ryo_language::connection::concepts::vocabulary::types::{SegmentSeparator, Spelling, WordForm};
 use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::prepare::types::BoundSource;
 use ryo_operators::prepare::types::FrontierPlace;
@@ -67,6 +57,7 @@ use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::prepare::types::TreeForm;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::BindingNumber;
@@ -84,18 +75,17 @@ use ryo_relations::catalog::types::RowScope;
 use ryo_relations::catalog::types::TreeCoverage;
 use ryo_relations::catalog::types::TreeReading;
 use ryo_relations::catalog::types::{Expansions, Relation};
+use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{KindVocabulary, LanguageName};
 use ryo_replay::ReplayError;
 use ryo_symbols::intern::interface::InternServicePort as Words;
-use ryo_symbols::lookup::types::{TextBytes, TextId};
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::ColumnName;
-
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::NameText;
-use ryo_tree::tree_read::types::{FileSummary, Presence};
+use ryo_table::table::types::{ByteSpan, CellKind, ColumnName, Count, NameText};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use ryo_tree::locate::types::{Line, LineColumn};
+use ryo_tree::tree_read::types::{FileColumns, FileSummary, Presence};
 
 /// Compose the logical planner used for fixture admission.
 pub(crate) fn build_lower() -> impl LowerServicePort {
@@ -163,7 +153,7 @@ const SCREEN_OFFERS: [RelationOffer; 2] = [
 ];
 
 /// Identifier classifier accepting every non-empty word for word-clause screening.
-struct AllIdentifiers;
+pub(crate) struct AllIdentifiers;
 impl IdentifierTest for AllIdentifiers {
     fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
         for (text, slot) in texts.iter().zip(out.iter_mut()) {
@@ -176,11 +166,13 @@ impl IdentifierTest for AllIdentifiers {
     }
 }
 
-/// Static identifier classifier reference for `SourceWords::Declared`.
-static ALL_IDENTIFIERS: AllIdentifiers = AllIdentifiers;
+/// Static identifier classifier reference for screen preparation.
+pub(crate) static ALL_IDENTIFIERS: AllIdentifiers = AllIdentifiers;
 
 /// Select the catalog-backed policy for every screening workload.
-pub(crate) fn build_exact_service<I>(kit: I) -> impl ExactServicePort + Send + Sync
+pub(crate) fn build_exact_service<I>(
+    kit: I,
+) -> impl ExactServicePort + RuleClausesServicePort + Send + Sync
 where
     I: Instruments,
 {
@@ -237,15 +229,11 @@ pub(crate) fn bench_screen_language<'a>(
     kinds: &'a [NameText<'static>],
     fields: &'a [NameText<'static>],
 ) -> ScreenLanguage<'a> {
-    let words = SourceWords::Declared {
-        identifier: |texts, out| ALL_IDENTIFIERS.classify(texts, out),
-        columns: &[],
-    };
     ScreenLanguage {
         language: LanguageNumber::from(0),
         kinds,
         fields,
-        words,
+        word_columns: &[],
         relations: &SCREEN_OFFERS,
     }
 }
@@ -339,11 +327,14 @@ pub(crate) fn verify_corpus_file(file: &impl ScreenFileServicePort) -> Result<()
     Ok(())
 }
 /// Check fixture expectations on a separate instance outside the measured screen pass.
-pub(crate) fn verify_exact_analysis(
-    exact: &impl ExactServicePort,
+pub(crate) fn verify_exact_analysis<E>(
+    exact: &E,
     programs: &Programs,
     bound: &BoundPrograms,
-) -> Result<(), ReplayError> {
+) -> Result<(), ReplayError>
+where
+    E: ExactServicePort + RuleClausesServicePort,
+{
     let binding = BindingNumber(Count::from(0_usize));
     let plan = BoundPlanView::from(bound).0;
     let node = BoundEmitView::from((bound, binding))
@@ -375,8 +366,7 @@ pub(crate) fn verify_exact_analysis(
         binding,
     }];
     let requirements = ScreenRequirements::for_programs(programs);
-    let derived = BindingRequirementsServicePort::derive_binding_requirements(
-        exact,
+    let derived = E::Requirements::from((exact, &ALL_IDENTIFIERS)).derive_binding_requirements(
         programs,
         &requirements,
         bound,
@@ -420,7 +410,58 @@ pub(crate) fn verify_exact_analysis(
     {
         return Err(ReplayError::new("function.name must trace to the catalog"));
     }
+    verify_rule_clause_contracts(exact, plan, node, &offers)?;
     verify_projections(exact, plan, node)
+}
+
+/// Verifies rule-clause collection and spelled/ends-with last-segment clause derivation.
+fn verify_rule_clause_contracts<E>(
+    exact: &E,
+    plan: &PreparedProgram,
+    node: PlanNodeId,
+    offers: &FxHashMap<Relation, TargetOffer>,
+) -> Result<(), ReplayError>
+where
+    E: ExactServicePort + RuleClausesServicePort,
+{
+    let dict_svc = worker::dictionaries(Off);
+    let mut dict = dict_svc.layer(&FrozenDictionary::default());
+    let _absent = dict_svc.reserve(&mut dict, TextBytes::from(b"".as_slice()));
+    let pat_star_dot = dict_svc.reserve(&mut dict, TextBytes::from(b"*.target".as_slice()));
+    let pat_ends_dot = dict_svc.reserve(&mut dict, TextBytes::from(b".target".as_slice()));
+    let frozen = dict_svc.freeze(dict);
+    let clause_ctx = ClauseCollectionInput {
+        plan,
+        symbols: &frozen,
+        offers,
+        word_columns: &[],
+    };
+    let collected = RuleClausesServicePort::collect_rule_clauses(
+        exact,
+        clause_ctx,
+        node,
+        &mut FxHashMap::default(),
+        &mut FxHashSet::default(),
+    );
+    let dot = SegmentSeparator::DOT;
+    let spelled = Option::<RawClause>::from(WordClausesServicePort::plain_spelled_clause(
+        exact,
+        &frozen,
+        &[pat_star_dot],
+        Spelling::LastSegment(dot),
+    ));
+    let ended = Option::<RawClause>::from(WordClausesServicePort::ends_with_last_segment_clause(
+        exact,
+        &frozen,
+        &[pat_ends_dot],
+        dot,
+    ));
+    if collected.shape.items.len() > 16 || spelled.is_none() || ended.is_none() {
+        return Err(ReplayError::new(
+            "last-segment clause derivation failed on exact literal suffix",
+        ));
+    }
+    Ok(())
 }
 
 /// Apply the fixture projection to a tree row with the same location ordinals as a function.
@@ -564,4 +605,57 @@ where
     F: ScreenFileServicePort,
 {
     S::Session::from((worker, file))
+}
+
+/// Publishes certified witness positions via [`LocationsServicePort::publish_locations`]
+/// and verifies exact row count.
+pub(crate) fn publish_certified_screen_locations(
+    located: LocatedNodes<'_>,
+    tree: &FileColumns,
+    path: &str,
+) -> Result<(), ReplayError> {
+    let answers_svc = ryo_engine::answers::factory::new(Off);
+    let mut runner = worker::runner(Store::default(), Off);
+    let mut words = AnswerWords::default();
+    let paths = [SourcePath::from(path)];
+    let mut locate = |_span: ByteSpan| AnswerPlace {
+        line: Line::from(1_u32),
+        column: LineColumn::from(1_u32),
+    };
+    let expected_rows = NodeSet::from(located).into_iter().count();
+    let ctx = CertifiedLocationContext {
+        located,
+        subject: ColumnNumber::from(0_u32),
+        keys: &[],
+        rows: RowKeeping::EveryRow,
+        file: FileId::from(0_u32),
+        paths: &paths,
+        tree,
+    };
+    let published =
+        publish_with_locations(&answers_svc, &mut runner, &mut locate, &mut words, &ctx)?;
+    if usize::from(published.rows()) != expected_rows {
+        return Err(ReplayError::new(
+            "certified location publication row count mismatched located nodes",
+        ));
+    }
+    Ok(())
+}
+
+/// Opens a [`LocationsServicePort`] handle over generic `AnswersServicePort`.
+fn publish_with_locations<A, R, L>(
+    answers: &A,
+    runner: &mut R,
+    locate: &mut L,
+    words: &mut AnswerWords,
+    ctx: &CertifiedLocationContext<'_>,
+) -> Result<<Store as WorkerTablesServicePort>::Answers, ReplayError>
+where
+    A: AnswersServicePort,
+    R: RunServicePort<Store>,
+    L: FnMut(ByteSpan) -> AnswerPlace,
+{
+    let mut locations = A::Locations::<'_, Store, R, L>::from((answers, runner, locate));
+    LocationsServicePort::publish_locations(&mut locations, words, ctx)
+        .map_err(|err| ReplayError::new(format!("certified location publication failed: {err:?}")))
 }

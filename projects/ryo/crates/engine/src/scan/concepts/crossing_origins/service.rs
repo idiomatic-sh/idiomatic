@@ -1,17 +1,16 @@
 //! Crossing projection deduplication registry and per-file carried block batching.
-use super::interface::CrossingOriginsServicePort;
+use super::interface::{CrossingOriginsServicePort, CrossingTablesServicePort};
 use super::types::{
     BatchPopulation, BoundSignature, CarryBatch, CarryRestriction, CarryTableOwnership,
-    CrossingKeySignature, CrossingOutput, CrossingRegistry, CrossingSlot, DemandSignature,
-    KeySignature, KeyWordTest, NodeColumnRole, NodeKeyFilter, StageCarry, StagedCarry,
+    CrossingFilterOutcome, CrossingKeyFilter, CrossingKeySignature, CrossingLookup, CrossingOutput,
+    CrossingRegistry, CrossingSlot, DemandSignature, FilteredCrossing, KeySignature, KeyWordTest,
+    NodeColumnLookup, NodeColumnRole, SharedCarry, StageCarry, StagedCarry,
 };
 use crate::scan::constants::{NODE_COL_CHILD_BYTES, NODE_COL_ID_BYTES};
-use crate::scan::types::ScanPoint;
-use crate::scan::types::{CarriedBlock, CarriedInput, CarryTable};
+use crate::scan::types::{CarriedBlock, CarriedInput, ScanPoint};
 use instrumentation::Instruments;
-use rustc_hash::FxHashSet;
-use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
+use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_plan::partition::types::{Crossing, CrossingBound, CrossingKey, NodeDemand, RuleCut};
 use ryo_programs::bind::types::{BoundCutView, BoundKey, BoundNodeView, BoundPrograms};
@@ -23,6 +22,15 @@ use ryo_table::table::types::{CellKind, CellWord, Count, Position, RowCount, Row
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::{Element, FileColumns, FileSummary};
+
+impl<T> Default for CarryBatch<T> {
+    fn default() -> Self {
+        Self {
+            staged: Vec::new(),
+            shared: FxHashMap::default(),
+        }
+    }
+}
 
 /// Canonicalizes a slice of crossing literal keys for structural deduplication.
 fn canonicalize_keys(keys: &[CrossingKey]) -> Box<[KeySignature]> {
@@ -41,11 +49,16 @@ fn canonicalize_demand(
     demand: &NodeDemand,
 ) -> Option<DemandSignature> {
     Some(match demand {
-        NodeDemand::Column { step, column, keys } => DemandSignature::Column {
-            node: BoundNodeView::from((bound, binding, *step)).0.ok()?,
-            column: *column,
-            keys: canonicalize_keys(keys),
-        },
+        NodeDemand::Column { step, column, keys } => {
+            let Ok(node) = BoundNodeView::from((bound, binding, *step)).0 else {
+                return None;
+            };
+            DemandSignature::Column {
+                node,
+                column: *column,
+                keys: canonicalize_keys(keys),
+            }
+        }
         NodeDemand::Children(inner, extent) => DemandSignature::Children(
             Box::new(canonicalize_demand(bound, binding, inner)?),
             *extent,
@@ -82,146 +95,59 @@ fn canonicalize_bound(
         CrossingBound::Reachable(nodes) => {
             BoundSignature::Reachable(canonicalize_demand(bound, binding, nodes)?)
         }
-        CrossingBound::BelowAncestorDomain(step) => BoundSignature::BelowAncestorDomain(
-            BoundNodeView::from((bound, binding, *step)).0.ok()?,
-        ),
+        CrossingBound::BelowAncestorDomain(step) => {
+            let Ok(node) = BoundNodeView::from((bound, binding, *step)).0 else {
+                return None;
+            };
+            BoundSignature::BelowAncestorDomain(node)
+        }
     })
 }
 
-impl CrossingRegistry {
-    /// Registers every eligible crossing of `binding` from `bound`.
-    pub(crate) fn register_binding(&mut self, bound: &BoundPrograms, binding: BindingNumber) {
-        let Ok(RuleCut::Split(cut)) = BoundCutView::from((bound, binding)).0 else {
-            return;
-        };
-        for (idx, crossing) in cut.crossing.iter().enumerate() {
-            let Some(output) = self.identify_crossing(bound, binding, crossing) else {
-                continue;
-            };
-            let slot = CrossingSlot {
-                binding,
-                index: Count::from(idx),
-            };
-            let _old = self.by_crossing.insert(slot, output);
-        }
-    }
-
-    /// Identifies a crossing by its canonical `(node, retained, bound, keys)` structural signature.
-    fn identify_crossing(
-        &mut self,
-        bound: &BoundPrograms,
-        binding: BindingNumber,
-        crossing: &Crossing,
-    ) -> Option<CrossingOutput> {
-        let node = BoundNodeView::from((bound, binding, crossing.step))
-            .0
-            .ok()?;
-        let key = CrossingKeySignature {
-            node,
-            retained: crossing.columns.0.clone(),
-            bound: canonicalize_bound(bound, binding, &crossing.bound)?,
-            keys: canonicalize_keys(&crossing.keys),
-        };
-        let next_id = u32::try_from(self.outputs.len()).unwrap_or(u32::MAX);
-        Some(*self.outputs.entry(key).or_insert(CrossingOutput(next_id)))
-    }
-
-    /// Returns the shared [`CrossingOutput`] for `slot` if registered.
-    #[must_use = "Use the registered CrossingOutput to share carried blocks across unrestricted rules."]
-    pub(crate) fn output_of(&self, slot: CrossingSlot) -> Option<CrossingOutput> {
-        self.by_crossing.get(&slot).copied()
-    }
+/// Identifies a crossing by its canonical `(node, retained, bound, keys)` structural signature.
+fn identify_crossing(
+    registry: &mut CrossingRegistry,
+    bound: &BoundPrograms,
+    binding: BindingNumber,
+    crossing: &Crossing,
+) -> Option<CrossingOutput> {
+    let Ok(node) = BoundNodeView::from((bound, binding, crossing.step)).0 else {
+        return None;
+    };
+    let key = CrossingKeySignature {
+        node,
+        retained: crossing.columns.0.clone(),
+        bound: canonicalize_bound(bound, binding, &crossing.bound)?,
+        keys: canonicalize_keys(&crossing.keys),
+    };
+    let next_id = u32::try_from(registry.outputs.len()).unwrap_or(u32::MAX);
+    Some(
+        *registry
+            .outputs
+            .entry(key)
+            .or_insert(CrossingOutput(next_id)),
+    )
 }
 
-impl<S> CarryBatch<S>
-where
-    S: Tables,
-{
-    /// Returns the already-staged unrestricted [`CarriedInput`] for `output`, if any.
-    #[must_use = "Reuse an already-staged unrestricted carried block without re-evaluating its crossing."]
-    pub(crate) fn shared_input(&self, output: CrossingOutput) -> Option<CarriedInput> {
-        self.shared.get(&output).copied()
-    }
-
-    /// Records an unrestricted registered crossing that evaluated to zero rows so peer rules
-    /// sharing `output` skip redundant gathering on this file.
-    pub(crate) fn record_shared_empty(&mut self, output: CrossingOutput) {
-        let _old = self.shared.entry(output).or_insert(CarriedInput::Empty);
-    }
-
-    /// Records one crossing's table with explicit ownership discipline for post-flush release.
-    pub(crate) fn stage_entry(
-        &mut self,
-        entry: StageCarry<'_, S::Table>,
-        next_block: &mut CarriedBlock,
-    ) -> CarriedInput {
-        if entry.restriction == CarryRestriction::Unrestricted
-            && let Some(key) = entry.output
-            && let Some(&existing) = self.shared.get(&key)
-        {
-            return existing;
-        }
-        let input = if usize::from(entry.row_count) == 0_usize {
-            CarriedInput::Empty
-        } else {
-            let block = *next_block;
-            *next_block = CarriedBlock::from(u32::from(block).saturating_add(1_u32));
-            self.staged.push(StagedCarry {
-                block,
-                table: entry.table,
-                retained: entry.retained.to_vec().into_boxed_slice(),
-                ownership: entry.ownership,
-            });
-            CarriedInput::Block(block)
+/// Registers every eligible crossing of `binding` from `bound`.
+fn register_binding(
+    registry: &mut CrossingRegistry,
+    bound: &BoundPrograms,
+    binding: BindingNumber,
+) {
+    let Ok(RuleCut::Split(cut)) = BoundCutView::from((bound, binding)).0 else {
+        return;
+    };
+    for (idx, crossing) in cut.crossing.iter().enumerate() {
+        let Some(output) = identify_crossing(registry, bound, binding, crossing) else {
+            continue;
         };
-        if entry.restriction == CarryRestriction::Unrestricted
-            && let Some(key) = entry.output
-        {
-            let _old = self.shared.insert(key, input);
-        }
-        input
+        let slot = CrossingSlot {
+            binding,
+            index: Count::from(idx),
+        };
+        let _old = registry.by_crossing.insert(slot, output);
     }
-
-    /// Releases every newly materialized (`Owned`) carried table back to `buffers`.
-    pub(crate) fn release_owned(self, buffers: &mut impl RunServicePort<S>) {
-        for item in self.staged {
-            if item.ownership == CarryTableOwnership::Owned {
-                buffers.writes().release(item.table);
-            }
-        }
-    }
-
-    /// Borrows all staged blocks as [`CarryTable`] descriptors for one `CrossFileSinkServicePort::carry` call.
-    #[must_use = "Pass the CarryTable iterator to CrossFileSinkServicePort::carry."]
-    pub(crate) fn as_carry_tables(
-        &self,
-    ) -> impl ExactSizeIterator<Item = CarryTable<'_, S::Table>> {
-        self.staged.iter().map(|item| CarryTable {
-            block: item.block,
-            table: &item.table,
-            retained: &item.retained,
-        })
-    }
-
-    /// Reports whether any non-empty carried block was staged for this file.
-    #[must_use = "Inspect whether this file produced any carried blocks."]
-    pub(crate) const fn population(&self) -> BatchPopulation {
-        if self.staged.is_empty() {
-            BatchPopulation::Empty
-        } else {
-            BatchPopulation::NonEmpty
-        }
-    }
-}
-
-/// Checks a table handle's row count by consulting the store reader.
-#[must_use = "Pass row_count to CarryBatch::stage."]
-pub(crate) fn table_row_count<S>(buffers: &mut impl RunServicePort<S>, table: &S::Table) -> RowCount
-where
-    S: Tables,
-{
-    let reader = buffers.as_ref().read(table);
-    reader.rows()
 }
 
 /// Column header bytes for a [`NodeColumnRole`].
@@ -240,184 +166,13 @@ fn column_number_from_index(idx: Count) -> Option<ColumnNumber> {
     }
 }
 
-/// Finds a `CellKind::Node` column matching `role` in `shape`.
-#[must_use = "Use the column ordinal to filter bounded crossings."]
-pub(crate) fn find_node_column(shape: &Shape, role: NodeColumnRole) -> Option<ColumnNumber> {
-    let expected: &[u8] = node_column_role_bytes(role).into();
-    Shape::as_ref(shape)
-        .iter()
-        .enumerate()
-        .find_map(|(idx, col)| {
-            (col.kind == CellKind::Node && col.name.as_ref().as_bytes() == expected)
-                .then(|| column_number_from_index(Count::from(idx)))
-                .flatten()
-        })
-}
-
-/// Exclusive upper bound on tree node positions visible under `extent`.
-#[must_use = "Use the returned upper bound to filter tree traversal positions."]
-pub(crate) fn extent_limit(tree: &FileColumns, extent: NodeExtent) -> Position {
-    match extent {
-        NodeExtent::Own => FileSummary::from(tree).own_end,
-        NodeExtent::Embedded => Position::from(
-            u32::try_from(usize::from(FileSummary::from(tree).elements)).unwrap_or(u32::MAX),
-        ),
-    }
-}
-
-/// Strict ancestors of `seeds` strictly below `limit`, returned sorted and distinct.
-#[must_use = "Use the sorted ancestor positions to restrict bounded crossings."]
-pub(crate) fn ancestors_of(
-    tree: &FileColumns,
-    seeds: &[Position],
-    limit: Position,
-) -> Vec<Position> {
-    let limit_raw = u32::from(limit);
-    let mut seen: FxHashSet<Position> = FxHashSet::default();
-    let mut pending: Vec<Position> = seeds
-        .iter()
-        .copied()
-        .filter(|&pos| u32::from(pos) < limit_raw)
-        .collect();
-    while let Some(pos) = pending.pop() {
-        let parent = Element::from((tree, pos)).parent;
-        if parent != pos && u32::from(parent) < limit_raw && seen.insert(parent) {
-            pending.push(parent);
-        }
-    }
-    let mut out: Vec<Position> = seen.into_iter().collect();
-    out.sort_unstable();
-    out
-}
-
-/// Extracts node positions `< limit` from `column` of `table` on rows matching all `key_words`.
-#[must_use = "Pass the extracted node positions into bounded crossing resolution."]
-pub(crate) fn extract_filtered_node_ids<S>(
-    reader_store: &S,
-    table: &S::Table,
-    rows: RowCount,
-    column: ColumnNumber,
-    key_words: &[KeyWordTest],
-    limit: Position,
-) -> Vec<Position>
-where
-    S: Tables,
-{
-    let limit_raw = u32::from(limit);
-    let reader = reader_store.read(table);
-    let mut out = Vec::new();
-    for row_idx in 0_usize..usize::from(rows) {
-        let Ok(row_u32) = u32::try_from(row_idx) else {
-            break;
-        };
-        let row = RowNumber::from(row_u32);
-        if key_words
-            .iter()
-            .all(|test| reader.cell(row, test.column) == test.word)
-            && let Ok(node_u32) = u32::try_from(u64::from(reader.cell(row, column)))
-            && node_u32 < limit_raw
-        {
-            out.push(Position::from(node_u32));
-        }
-    }
-    out
-}
-
-/// Outcome of filtering one materialized crossing table by node-demand and/or literal keys.
-pub(crate) struct FilteredCrossing<T> {
-    /// Materialized table ready to stage.
-    pub table: T,
-    /// Surviving row count (always > 0).
-    pub rows: RowCount,
-    /// Release ownership discipline for `table`.
-    pub ownership: CarryTableOwnership,
-}
-
-/// Filters `table` to rows satisfying `key_filter` (sorted node positions) and disjunctive `bound_keys`.
-///
-/// Returns `None` if zero rows match, borrows `table` unchanged if every row matches, or writes
-/// a compact `Owned` filtered table using `TableWrite::gather`.
-#[must_use = "Stage the returned FilteredCrossing into CarryBatch."]
-pub(crate) fn filter_crossing_table<S>(
-    reader_store: &S,
-    buffers: &mut impl RunServicePort<S>,
-    shape: &Shape,
-    table: S::Table,
-    total_rows: RowCount,
-    key_filter: Option<NodeKeyFilter<'_>>,
-    bound_keys: &[BoundKey],
-) -> Option<FilteredCrossing<S::Table>>
-where
-    S: Tables,
-{
-    if key_filter.is_none() && bound_keys.is_empty() {
-        return Some(FilteredCrossing {
-            table,
-            rows: total_rows,
-            ownership: CarryTableOwnership::Borrowed,
-        });
-    }
-    let total = usize::from(total_rows);
-    let reader = reader_store.read(&table);
-    let mut matching = Vec::new();
-    for row_idx in 0_usize..total {
-        let Ok(row_u32) = u32::try_from(row_idx) else {
-            break;
-        };
-        let row = RowNumber::from(row_u32);
-        let node_ok = match key_filter {
-            Some(filter) => u32::try_from(u64::from(reader.cell(row, filter.column)))
-                .is_ok_and(|id| filter.allowed.binary_search(&Position::from(id)).is_ok()),
-            None => true,
-        };
-        if !node_ok {
-            continue;
-        }
-        let keys_ok = bound_keys.is_empty()
-            || bound_keys.iter().any(|key| {
-                reader.cell(row, key.column) == CellWord::from(u64::from(u32::from(key.word)))
-            });
-        if keys_ok {
-            matching.push(row);
-        }
-    }
-    if matching.is_empty() {
-        return None;
-    }
-    if matching.len() == total {
-        return Some(FilteredCrossing {
-            table,
-            rows: total_rows,
-            ownership: CarryTableOwnership::Borrowed,
-        });
-    }
-    let width = Shape::as_ref(shape).len();
-    let all_cols: Vec<ColumnNumber> = (0_usize..width)
-        .filter_map(|idx| column_number_from_index(Count::from(idx)))
-        .collect();
-    let prepared = buffers.writes().prepare(shape);
-    let mut writer = buffers
-        .writes()
-        .write(&prepared, RowCount::from(matching.len()));
-    writer.gather(
-        all_cols
-            .iter()
-            .map(|&col| matching.iter().map(move |&row| reader.cell(row, col))),
-        RowCount::from(matching.len()),
-    );
-    let filtered_table = writer.finish();
-    Some(FilteredCrossing {
-        table: filtered_table,
-        rows: RowCount::from(matching.len()),
-        ownership: CarryTableOwnership::Owned,
-    })
-}
-
-/// Register the shared crossing outputs of a split binding.
+/// Register the shared crossing outputs of a split binding and coordinate carry batching.
 #[derive(Debug)]
-pub(super) struct CrossingOriginsService<I> {
-    /// Measuring adapter supplied at construction.
+pub(super) struct CrossingOriginsService<I, State = ()> {
+    /// Measuring adapter supplied at construction, or borrowed owner policy.
     instruments: I,
+    /// Idle `()` on root service, or borrowed store/write buffers on a table session.
+    state: State,
 }
 
 impl<I> CrossingOriginsService<I>
@@ -426,7 +181,154 @@ where
 {
     /// Bind the recorder when the scan service is built.
     pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+        Self {
+            instruments,
+            state: (),
+        }
+    }
+}
+
+/// Borrowed store reader and write buffer for one crossing-table operation.
+pub(super) struct CrossingTablesState<'a, W, S> {
+    /// Store reader for materialized crossing tables.
+    reader_store: &'a S,
+    /// Write buffer for filtered crossing tables and releases.
+    buffers: &'a mut W,
+}
+
+impl<'a, Policy, W, S> From<(&'a Policy, &'a S, &'a mut W)>
+    for CrossingOriginsService<&'a Policy, CrossingTablesState<'a, W, S>>
+{
+    fn from((policy, reader_store, buffers): (&'a Policy, &'a S, &'a mut W)) -> Self {
+        Self {
+            instruments: policy,
+            state: CrossingTablesState {
+                reader_store,
+                buffers,
+            },
+        }
+    }
+}
+
+impl<Policy, W, S> CrossingTablesServicePort<S>
+    for CrossingOriginsService<&'_ Policy, CrossingTablesState<'_, W, S>>
+where
+    S: Tables,
+    W: WorkerWriteServicePort<Store = S>,
+{
+    fn table_row_count(&self, table: &S::Table) -> RowCount {
+        let reader = self.state.reader_store.read(table);
+        reader.rows()
+    }
+
+    fn extract_filtered_node_ids(
+        &self,
+        table: &S::Table,
+        rows: RowCount,
+        column: ColumnNumber,
+        key_words: &[KeyWordTest],
+        limit: Position,
+    ) -> Vec<Position> {
+        let limit_raw = u32::from(limit);
+        let reader = self.state.reader_store.read(table);
+        let mut out = Vec::new();
+        for row_idx in 0_usize..usize::from(rows) {
+            let Ok(row_u32) = u32::try_from(row_idx) else {
+                break;
+            };
+            let row = RowNumber::from(row_u32);
+            if key_words
+                .iter()
+                .all(|test| reader.cell(row, test.column) == test.word)
+                && let Ok(node_u32) = u32::try_from(u64::from(reader.cell(row, column)))
+                && node_u32 < limit_raw
+            {
+                out.push(Position::from(node_u32));
+            }
+        }
+        out
+    }
+
+    fn filter_crossing_table(
+        &mut self,
+        shape: &Shape,
+        table: S::Table,
+        total_rows: RowCount,
+        key_filter: CrossingKeyFilter<'_>,
+        bound_keys: &[BoundKey],
+    ) -> CrossingFilterOutcome<S::Table> {
+        if matches!(key_filter, CrossingKeyFilter::None) && bound_keys.is_empty() {
+            return CrossingFilterOutcome::Matched(FilteredCrossing {
+                table,
+                rows: total_rows,
+                ownership: CarryTableOwnership::Borrowed,
+            });
+        }
+        let total = usize::from(total_rows);
+        let reader = self.state.reader_store.read(&table);
+        let mut matching = Vec::new();
+        for row_idx in 0_usize..total {
+            let Ok(row_u32) = u32::try_from(row_idx) else {
+                break;
+            };
+            let row = RowNumber::from(row_u32);
+            let node_ok = match key_filter {
+                CrossingKeyFilter::Nodes(filter) => {
+                    u32::try_from(u64::from(reader.cell(row, filter.column)))
+                        .is_ok_and(|id| filter.allowed.binary_search(&Position::from(id)).is_ok())
+                }
+                CrossingKeyFilter::None => true,
+            };
+            if !node_ok {
+                continue;
+            }
+            let keys_ok = bound_keys.is_empty()
+                || bound_keys.iter().any(|key| {
+                    reader.cell(row, key.column) == CellWord::from(u64::from(u32::from(key.word)))
+                });
+            if keys_ok {
+                matching.push(row);
+            }
+        }
+        if matching.is_empty() {
+            return CrossingFilterOutcome::Empty;
+        }
+        if matching.len() == total {
+            return CrossingFilterOutcome::Matched(FilteredCrossing {
+                table,
+                rows: total_rows,
+                ownership: CarryTableOwnership::Borrowed,
+            });
+        }
+        let width = Shape::as_ref(shape).len();
+        let all_cols: Vec<ColumnNumber> = (0_usize..width)
+            .filter_map(|idx| column_number_from_index(Count::from(idx)))
+            .collect();
+        let prepared = self.state.buffers.prepare(shape);
+        let mut writer = self
+            .state
+            .buffers
+            .write(&prepared, RowCount::from(matching.len()));
+        writer.gather(
+            all_cols
+                .iter()
+                .map(|&col| matching.iter().map(move |&row| reader.cell(row, col))),
+            RowCount::from(matching.len()),
+        );
+        let filtered_table = writer.finish();
+        CrossingFilterOutcome::Matched(FilteredCrossing {
+            table: filtered_table,
+            rows: RowCount::from(matching.len()),
+            ownership: CarryTableOwnership::Owned,
+        })
+    }
+
+    fn release_owned(&mut self, batch: CarryBatch<S::Table>) {
+        for item in batch.staged {
+            if item.ownership == CarryTableOwnership::Owned {
+                self.state.buffers.release(item.table);
+            }
+        }
     }
 }
 
@@ -442,7 +344,122 @@ where
     ) {
         self.instruments
             .measure(ScanPoint::ShareCrossings.into(), || {
-                registry.register_binding(bound, binding);
+                register_binding(registry, bound, binding);
             });
     }
+
+    fn output_of(&self, registry: &CrossingRegistry, slot: CrossingSlot) -> CrossingLookup {
+        match registry.by_crossing.get(&slot).copied() {
+            Some(output) => CrossingLookup::Registered(output),
+            None => CrossingLookup::Unregistered,
+        }
+    }
+
+    fn shared_input<T>(&self, batch: &CarryBatch<T>, output: CrossingOutput) -> SharedCarry {
+        match batch.shared.get(&output).copied() {
+            Some(input) => SharedCarry::Recorded(input),
+            None => SharedCarry::Unrecorded,
+        }
+    }
+
+    fn record_shared_empty<T>(&self, batch: &mut CarryBatch<T>, output: CrossingOutput) {
+        let _old = batch.shared.entry(output).or_insert(CarriedInput::Empty);
+    }
+
+    fn stage_entry<T>(
+        &self,
+        batch: &mut CarryBatch<T>,
+        entry: StageCarry<'_, T>,
+        next_block: &mut CarriedBlock,
+    ) -> CarriedInput {
+        if entry.restriction == CarryRestriction::Unrestricted
+            && let CrossingLookup::Registered(key) = entry.output
+            && let Some(&existing) = batch.shared.get(&key)
+        {
+            return existing;
+        }
+        let input = if usize::from(entry.row_count) == 0_usize {
+            CarriedInput::Empty
+        } else {
+            let block = *next_block;
+            *next_block = CarriedBlock::from(u32::from(block).saturating_add(1_u32));
+            batch.staged.push(StagedCarry {
+                block,
+                table: entry.table,
+                retained: entry.retained.to_vec().into_boxed_slice(),
+                ownership: entry.ownership,
+            });
+            CarriedInput::Block(block)
+        };
+        if entry.restriction == CarryRestriction::Unrestricted
+            && let CrossingLookup::Registered(key) = entry.output
+        {
+            let _old = batch.shared.insert(key, input);
+        }
+        input
+    }
+
+    fn population<T>(&self, batch: &CarryBatch<T>) -> BatchPopulation {
+        if batch.staged.is_empty() {
+            BatchPopulation::Empty
+        } else {
+            BatchPopulation::NonEmpty
+        }
+    }
+
+    fn find_node_column(&self, shape: &Shape, role: NodeColumnRole) -> NodeColumnLookup {
+        let expected: &[u8] = node_column_role_bytes(role).into();
+        let found = Shape::as_ref(shape)
+            .iter()
+            .enumerate()
+            .find_map(|(idx, col)| {
+                (col.kind == CellKind::Node && col.name.as_ref().as_bytes() == expected)
+                    .then(|| column_number_from_index(Count::from(idx)))
+                    .flatten()
+            });
+        match found {
+            Some(col) => NodeColumnLookup::Found(col),
+            None => NodeColumnLookup::Missing,
+        }
+    }
+
+    fn extent_limit(&self, tree: &FileColumns, extent: NodeExtent) -> Position {
+        match extent {
+            NodeExtent::Own => FileSummary::from(tree).own_end,
+            NodeExtent::Embedded => Position::from(
+                u32::try_from(usize::from(FileSummary::from(tree).elements)).unwrap_or(u32::MAX),
+            ),
+        }
+    }
+
+    fn ancestors_of(
+        &self,
+        tree: &FileColumns,
+        seeds: &[Position],
+        limit: Position,
+    ) -> Vec<Position> {
+        let limit_raw = u32::from(limit);
+        let mut seen: FxHashSet<Position> = FxHashSet::default();
+        let mut pending: Vec<Position> = seeds
+            .iter()
+            .copied()
+            .filter(|&pos| u32::from(pos) < limit_raw)
+            .collect();
+        while let Some(pos) = pending.pop() {
+            let parent = Element::from((tree, pos)).parent;
+            if parent != pos && u32::from(parent) < limit_raw && seen.insert(parent) {
+                pending.push(parent);
+            }
+        }
+        let mut out: Vec<Position> = seen.into_iter().collect();
+        out.sort_unstable();
+        out
+    }
+
+    type Tables<'a, W, S>
+        = CrossingOriginsService<&'a Self, CrossingTablesState<'a, W, S>>
+    where
+        Self: 'a,
+        W: WorkerWriteServicePort<Store = S> + 'a,
+        S: Tables + 'a;
 }

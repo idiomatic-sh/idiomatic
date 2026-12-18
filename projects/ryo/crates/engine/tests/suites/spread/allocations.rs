@@ -22,13 +22,16 @@ fn allocation_budget() {
     assert_eq!(after.total_blocks, before.total_blocks);
     assert_eq!(after.curr_bytes, before.curr_bytes);
 }
-fn exercise<S: SpreadServicePort<Store>>(service: &S) {
+fn exercise<S>(service: &S)
+where
+    S: SpreadServicePort<Store>,
+{
     for count in 1_usize..=1024_usize {
         let jobs = CrossFileJobs {
             group_count: Count::from(1_usize),
             registered_work: Count::from(count),
         };
         let session = S::Session::from((service, |_, _| Ok(JobAnswers::default())));
-        assert!(std::hint::black_box(session.spread(jobs)).is_ok());
+        assert_eq!(std::hint::black_box(session.spread(jobs)).err(), None);
     }
 }

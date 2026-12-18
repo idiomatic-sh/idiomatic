@@ -5,47 +5,30 @@ use crate::{corpus, programs, screening, walk};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 
-use ryo_engine::screen::concepts::exact::types::Proof;
+use ryo_engine::screen::concepts::clauses::interface::ClausesServicePort;
+use ryo_engine::screen::concepts::exact::types::{LocationColumn, Proof};
 use ryo_engine::screen::concepts::probe::interface::{
     ProbeServicePort, ProbeSessionServicePort as _,
 };
-use ryo_engine::screen::interface::{ScreenCleanupServicePort as _, ScreenSessionServicePort as _};
-use ryo_engine::screen::types::Completeness;
-use ryo_engine::screen::types::DomainDemand;
-use ryo_engine::screen::types::Facts;
-use ryo_engine::screen::types::LocatedNodesIter;
-use ryo_engine::screen::types::LocationColumn;
-use ryo_engine::screen::types::Occupancy;
-use ryo_engine::screen::types::ParseRecovery;
-use ryo_engine::screen::types::PositionWords;
-use ryo_engine::screen::types::ScreenText;
-use ryo_engine::screen::types::{RootColumnsIter, ScreenDemand, ScreenPlan, ScreenResults};
-
-use ryo_programs::load::types::ProgramSymbolsView;
-
-use ryo_engine::screen::interface::ScreenFileServicePort;
-use ryo_engine::screen::interface::ScreenServicePort;
-use ryo_engine::screen::types::ProjectionCoverage;
-use ryo_engine::screen::types::RowsKnown;
-use ryo_engine::screen::types::ScreenRequirements;
-use ryo_engine::screen::types::ScreenScratch;
-use ryo_engine::screen::types::ScreenTarget;
-use ryo_engine::screen::types::ScreenWord;
-use ryo_engine::screen::types::Verdict;
-use ryo_language::author::types::ByteSlice;
-use ryo_language::author::types::SourcePath;
-
-use ryo_operators::prepare::types::FrontierPlace;
-
-use ryo_operators::prepare::types::RuleOrdinal;
-
+use ryo_engine::screen::concepts::witness_run::interface::WitnessRunServicePort;
+use ryo_engine::screen::concepts::{clauses, fact_words, probe, witness_run, word_patterns};
+use ryo_engine::screen::interface::{
+    ScreenCleanupServicePort as _, ScreenFileServicePort, ScreenPreparationServicePort as _,
+    ScreenServicePort, ScreenSessionServicePort as _,
+};
+use ryo_engine::screen::types::{
+    Completeness, DomainDemand, Facts, LocatedNodesIter, NodeSet, Occupancy, ParseRecovery,
+    PositionWords, ProjectionCoverage, RootColumnsIter, RowsKnown, ScreenDemand, ScreenPlan,
+    ScreenRequirements, ScreenResults, ScreenScratch, ScreenTarget, ScreenText, ScreenWord,
+    Screens, Verdict,
+};
+use ryo_language::author::types::{ByteSlice, SourcePath};
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
+use ryo_operators::prepare::types::{FrontierPlace, RuleOrdinal};
 use ryo_plan::lower::types::{BindingNumber, BindingSlice, WorkerRule};
 use ryo_programs::bind::interface::BindServicePort as _;
-use ryo_programs::bind::types::BindLanguage;
-use ryo_programs::bind::types::BindRequest;
-use ryo_programs::bind::types::BoundPrograms;
-use ryo_programs::bind::types::TreeNeed;
-use ryo_programs::load::types::Programs;
+use ryo_programs::bind::types::{BindLanguage, BindRequest, BoundPrograms, TreeNeed};
+use ryo_programs::load::types::{ProgramSymbolsView, Programs};
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_replay::{
@@ -54,18 +37,11 @@ use ryo_replay::{
 use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
-use ryo_symbols::lookup::types::TextCount;
-use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
+use ryo_symbols::lookup::types::{TextBytes, TextCount, TextId, TextLookup};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::CellKind;
-use ryo_table::table::types::CellWord;
-use ryo_table::table::types::Count;
-use ryo_table::table::types::Position;
-use ryo_table::table::types::RowNumber;
-
-use ryo_engine::screen::types::Screens;
+use ryo_table::table::types::{CellKind, CellWord, Count, Position, RowNumber};
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
@@ -373,7 +349,7 @@ fn verify_screen_views() -> Result<(), ReplayError> {
     let (kinds, fields) = screening::screen_vocab();
     let lang = screening::bench_screen_language(&kinds, &fields);
     let bindings = [BindingNumber(Count::from(0)), BindingNumber(Count::from(1))];
-    let screens = state.0.prepare_screens(
+    let screens = prepare_screens_with(&state.0, &screening::ALL_IDENTIFIERS).prepare_screens(
         &state.1,
         &ScreenRequirements::for_programs(&state.1),
         &state.2,
@@ -412,17 +388,17 @@ fn verify_screen_views() -> Result<(), ReplayError> {
     let mut guarded = [Verdict::Skip, Verdict::ExactCandidate];
     let unknown = BindingNumber(Count::from(2_usize));
     let mut probe_scratch = ScreenScratch::default();
-    let survivors = probe_session(
-        &ryo_engine::screen::concepts::probe::factory::new(Off),
-        &view,
-        &mut probe_scratch,
-    )
-    .resolve(&screens, &[bindings[0], unknown], &mut guarded);
+    let survivors = probe_session(&probe::factory::new(Off), &view, &mut probe_scratch).resolve(
+        &screens,
+        &[bindings[0], unknown],
+        &mut guarded,
+    );
     if survivors != Count::from(1_usize) || guarded != [Verdict::Skip, Verdict::Run] {
         return Err(ReplayError::new(
             "row guards changed a skip or lost an unknown binding",
         ));
     }
+    verify_screen_instruments(&state.0);
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run; 2];
     {
@@ -441,24 +417,14 @@ fn verify_screen_views() -> Result<(), ReplayError> {
             ScreenResults::from(&scratch).literal_positions
         )));
     }
-    for (binding, positions) in bindings.into_iter().zip([&[2_u32, 3, 4][..], &[2_u32][..]]) {
-        let mut locations = LocatedNodesIter::from((&scratch, &screens, binding));
-        let first = locations
-            .next()
-            .ok_or_else(|| ReplayError::new("missing certified location"))?;
-        if locations.next().is_some()
-            || first.columns != columns
-            || Occupancy::from(&first.nodes) != Occupancy::Occupied
-            || !first
-                .nodes
-                .into_iter()
-                .eq(positions.iter().copied().map(Position::from))
-        {
-            return Err(ReplayError::new(format!(
-                "incorrect locations for {binding:?}"
-            )));
-        }
-    }
+    check_located_bindings(
+        &scratch,
+        &screens,
+        &bindings,
+        columns,
+        file.2.as_ref(),
+        &file.0,
+    )?;
     verify_cleanup(
         &state.0,
         &mut scratch,
@@ -467,6 +433,63 @@ fn verify_screen_views() -> Result<(), ReplayError> {
         &bindings,
     )
 }
+
+/// Checks certified node locations for each binding in [`verify_screen_views`].
+fn check_located_bindings(
+    scratch: &ScreenScratch,
+    screens: &Screens,
+    bindings: &[BindingNumber; 2],
+    columns: [LocationColumn; 3],
+    tree: &FileColumns,
+    path: &str,
+) -> Result<(), ReplayError> {
+    for (binding, positions) in bindings
+        .iter()
+        .copied()
+        .zip([&[2_u32, 3, 4][..], &[2_u32][..]])
+    {
+        let mut locations = LocatedNodesIter::from((scratch, screens, binding));
+        let first = locations
+            .next()
+            .ok_or_else(|| ReplayError::new("missing certified location"))?;
+        let first_cols: &[LocationColumn] = first.into();
+        let first_nodes = NodeSet::from(first);
+        if locations.next().is_some()
+            || first_cols != columns
+            || Occupancy::from(&first_nodes) != Occupancy::Occupied
+            || !first_nodes
+                .into_iter()
+                .eq(positions.iter().copied().map(Position::from))
+        {
+            return Err(ReplayError::new(format!(
+                "incorrect locations for {binding:?}"
+            )));
+        }
+        if binding == bindings[0] {
+            screening::publish_certified_screen_locations(first, tree, path)?;
+        }
+    }
+    Ok(())
+}
+
+/// Checks instrument accessors across screen, clauses, probe, and witness-run policies.
+fn verify_screen_instruments(screen: &impl ScreenServicePort) {
+    let _screen_kit = ScreenServicePort::instruments(screen);
+    let clause_policy = clauses::factory::new(Off);
+    let _clause_kit = ClausesServicePort::instruments(&clause_policy);
+    let probe_policy = probe::factory::new(Off);
+    let _probe_kit = ProbeServicePort::instruments(&probe_policy);
+    let witness_policy = witness_run::factory::new(
+        probe::factory::new(Off),
+        fact_words::factory::new(
+            word_patterns::factory::new(crate::graph::compare(Off), Off),
+            Off,
+        ),
+        Off,
+    );
+    let _witness_kit = WitnessRunServicePort::instruments(&witness_policy);
+}
+
 /// Releasing a file must invalidate all its located nodes.
 fn verify_cleanup(
     screen: &impl ScreenServicePort,
@@ -516,7 +539,7 @@ where
         [RuleOrdinal::from(0), RuleOrdinal::from(1)],
         [BindingNumber(Count::from(0)), BindingNumber(Count::from(1))],
     );
-    let screens = state.0.prepare_screens(
+    let screens = S::Preparation::from((&state.0, &screening::ALL_IDENTIFIERS)).prepare_screens(
         &state.1,
         &reqs,
         &state.2,
@@ -718,4 +741,13 @@ where
     F: ScreenFileServicePort,
 {
     S::Session::from((owner, file, buffers))
+}
+
+/// Bind an identifier classifier to the selected screening owner before preparing screens.
+fn prepare_screens_with<'a, S, W>(owner: &'a S, classifier: &'a W) -> S::Preparation<'a, W>
+where
+    S: ScreenServicePort,
+    W: SourceWordsServicePort,
+{
+    S::Preparation::from((owner, classifier))
 }

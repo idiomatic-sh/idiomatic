@@ -26,12 +26,12 @@ pub trait ScreeningPassServicePort<Kit: Instruments>: Send + Sync {
     /// Share this worker policy with evaluation.
     fn screen(&self) -> &Self::Screen;
     /// Borrowed worker for the active file.
-    type File<'a, 's, 'f, 'l, 't, S, L, H, P, F, R>: From<(
+    type File<'a, 's, 'f, 'l, 't, S, L, P, F, R>: From<(
             &'a Self,
             &'a ScanFile<'f>,
             &'a [P],
             FileLend<'l, 't, F>,
-            &'a mut ScanScratch<'s, S, L, H, (), Kit, R>,
+            &'a mut ScanScratch<'s, S, L, (), Kit, R>,
         )> + ScreenedFileServicePort
     where
         Self: 'a,
@@ -41,7 +41,6 @@ pub trait ScreeningPassServicePort<Kit: Instruments>: Send + Sync {
         'l: 'a,
         S: Tables + 'a,
         L: Locate + 'a,
-        H: 's,
         P: ProjectTablesServicePort<Kit> + 'a,
         F: FactAccess + 'l,
         R: RunServicePort<S> + 'a;

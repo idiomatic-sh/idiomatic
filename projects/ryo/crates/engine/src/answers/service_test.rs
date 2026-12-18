@@ -14,15 +14,14 @@ use super::types::AnswerWords;
 use super::types::NodeOrigin;
 use super::types::PublishAnswers;
 
-use super::types::{AnswerPlaces, CertifiedLocationContext};
+use super::types::RowKeeping;
+use super::types::{AbsentWord, AnswerPlaces, CertifiedLocationContext};
 use crate::scan::constants::NULL_WORD;
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test;
 use crate::scan::service_test::fake_store::Store;
-use crate::scan::types::AbsentWord;
-use crate::scan::types::RowKeeping;
+use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::witness_run::types::BitWord;
-use crate::screen::types::LocationColumn;
 use crate::screen::types::{LocatedNodes, NodeSet};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -144,9 +143,10 @@ fn retained_rows<A>(
         SourcePath::from("b"),
         SourcePath::from("c"),
     ];
+    let mut words = AnswerWords::default();
     let kept = A::Session::<'_, Store, _, _>::from((service, &mut buffers, &dict))
         .publish(PublishAnswers {
-            words: &AnswerWords::default(),
+            words: &mut words,
             plan: &plan,
             emit: AnswerEmit {
                 bound: &bound,
@@ -250,7 +250,7 @@ where
         key: Box::new([]),
     };
     let paths = [SourcePath::from("mod/a.src")];
-    let words = AnswerWords::default();
+    let mut words = AnswerWords::default();
 
     let place = AnswerPlace {
         line: Line::from(1_u32),
@@ -258,7 +258,7 @@ where
     };
     let all_rows = A::Session::<'_, Store, _, _>::from((service, &mut buffers, &dict))
         .publish(PublishAnswers {
-            words: &words,
+            words: &mut words,
 
             plan: &plan,
             emit: AnswerEmit {
@@ -285,7 +285,7 @@ where
     };
     let deduped = A::Session::<'_, Store, _, _>::from((service, &mut buffers, &dict))
         .publish(PublishAnswers {
-            words: &words,
+            words: &mut words,
 
             plan: &plan,
             emit: AnswerEmit {
@@ -344,10 +344,10 @@ where
         key: Box::new([]),
     };
     let dict = service_test::dictionaries(Off).layer(&FrozenDictionary::default());
-    let words = AnswerWords::default();
+    let mut words = AnswerWords::default();
     let published = A::Session::<'_, Store, _, _>::from((service, &mut buffers, &dict))
         .publish(PublishAnswers {
-            words: &words,
+            words: &mut words,
 
             plan: &plan,
             emit: AnswerEmit {
@@ -385,7 +385,7 @@ where
         sink.leave_node(3_u32.into());
         let _finished = sink.finished();
     }
-    let words = AnswerWords::default();
+    let mut words = AnswerWords::default();
     let mut locator = service_test::fake_store::trees(Off).locate();
     let bit_words = [BitWord(0b10_u64)];
     let columns = [
@@ -409,13 +409,13 @@ where
 
     let mut locate = |span| locate_test_span(&mut locator, b"abc", span);
     let answers = A::Locations::<'_, Store, _, _>::from((service, &mut buffers, &mut locate))
-        .publish_locations(&words, &ctx)
+        .publish_locations(&mut words, &ctx)
         .expect("certified");
     assert_eq!(answers.rows(), RowCount::from(1_usize));
 
     let bad_ctx = CertifiedLocationContext { paths: &[], ..ctx };
     let err = A::Locations::<'_, Store, _, _>::from((service, &mut buffers, &mut locate))
-        .publish_locations(&words, &bad_ctx);
+        .publish_locations(&mut words, &bad_ctx);
     assert!(matches!(err, Err(FileRefusal::Answer(_))));
     let snapshot = kit.snapshot().expect("balanced on success and refusal");
     let points = &snapshot

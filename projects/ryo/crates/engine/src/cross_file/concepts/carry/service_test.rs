@@ -1,23 +1,24 @@
 //! Unit tests for `WorkerTransfer`, `CrossFileSinkServicePort` on `FileHandover`, and `CarryService`.
 use super::interface::CarryServicePort;
 use super::interface::JoinServicePort as _;
+use super::types::IntakeState;
 use super::types::SeedPrefix;
-use super::types::{FinalizeState, IntakeState};
+use crate::answers::types::AbsentWord;
 use crate::cross_file::concepts::carry::types::TransferSeed;
 use crate::cross_file::concepts::joined::interface::{
-    JoinedServicePort, JoinedSessionServicePort as _,
+    JoinedFrontiersServicePort as _, JoinedServicePort,
 };
-use crate::cross_file::concepts::joined::types::{
-    BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
+use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey, JoinedHandovers};
+use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
+use crate::cross_file::concepts::last_reader::types::ReaderTracker;
+use crate::cross_file::types::{
+    FinalizeState, Handover, Handovers, OwnedCutFrontier, TransferVocabulary,
 };
-use crate::cross_file::types::Handovers;
-use crate::cross_file::types::{Handover, TransferVocabulary};
 use crate::scan::interface::CarryWriterServicePort as _;
-use crate::scan::types::AbsentWord;
 use ryo_operators::run::interface::RunServicePort;
 use std::sync::Arc;
 
-use crate::scan::types::{BindingPlace, PartialRead};
+use crate::scan::types::{BindingPlace, PartialRead, PartialRelation};
 use crate::scan::types::{CarriedBlock, CarriedInput, CarrySource, CarryTable, CutFrontier};
 
 use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
@@ -25,6 +26,7 @@ use crate::scan::interface::CrossFileSinkServicePort;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{FileLanguage, RequestPlace};
 use instrumentation::Off;
+use rustc_hash::FxHashMap;
 use ryo_language::author::types::Bytes;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
@@ -40,6 +42,7 @@ use ryo_relations::row_writer::types::Missing;
 use ryo_relations::terms::types::{ReasonName, UnknownName, UnknownReason};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextId};
+use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -568,11 +571,11 @@ fn build_mixed_frontier_handover(b0: BindingPlace, req0: RequestPlace) -> Handov
         "partial-free Empty frontier must not allocate a FileHandoverRecord"
     );
     // File 1: Empty frontier WITH a PartialRead must be preserved for Unknown/Antijoin soundness.
-    let partial_reads = [PartialRead::named(
-        RelationName::from("decl".to_owned()),
-        PartialCause::from("partial".to_owned()),
-        Missing::Any,
-    )];
+    let partial_reads = [PartialRead {
+        relation: PartialRelation::Named(RelationName::from("decl".to_owned())),
+        cause: PartialCause::from("partial".to_owned()),
+        lacking: Missing::Any,
+    }];
     {
         let mut sink = carry_svc.file(&mut handover);
         sink.frontier(
@@ -623,7 +626,7 @@ where
     let handover = build_mixed_frontier_handover(b0, req0);
 
     let mut coord = factory.worker(WorkerShare(Count::from(1_usize)));
-    let joined = join(&carry_svc, &mut coord)
+    let mut joined = join(&carry_svc, &mut coord)
         .join_handovers(Handovers(vec![handover]), SeedPrefix::Empty)
         .expect("join succeeds");
     assert_eq!(usize::from(joined.live_frontier_count()), 3_usize);
@@ -660,9 +663,16 @@ where
         }],
         emit: StepScope::CrossFile,
     };
+    let last_reader = crate::cross_file::concepts::last_reader::factory::new(Off);
+    let retention = open_retention(
+        &last_reader,
+        ReaderTracker::default(),
+        std::mem::take(&mut joined.blocks),
+        std::mem::take(&mut joined.frontiers),
+    );
     let mut buffers =
         crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
-    let tables = J::Session::<'_, TestStore, _>::from((policy, &mut buffers, ()))
+    let tables = J::Frontiers::<'_, TestStore, _, _>::from((policy, &mut buffers, &retention))
         .build_joined_frontiers(
             &cut,
             &[
@@ -681,7 +691,7 @@ where
         .get(&InputNumber::from(0_usize))
         .expect("crossing 0 table");
     assert_eq!(usize::from(buffers.as_ref().read(tbl).rows()), 0_usize);
-    let err = J::Session::<'_, TestStore, _>::from((policy, &mut buffers, ()))
+    let err = J::Frontiers::<'_, TestStore, _, _>::from((policy, &mut buffers, &retention))
         .build_joined_frontiers(
             &cut,
             &[FileId::from(0_u32), FileId::from(3_u32)],
@@ -694,7 +704,7 @@ where
         err,
         FileRefusal::Project(ProjectRefusal::from("boom".to_owned()))
     );
-    let missing_err = J::Session::<'_, TestStore, _>::from((policy, &mut buffers, ()))
+    let missing_err = J::Frontiers::<'_, TestStore, _, _>::from((policy, &mut buffers, &retention))
         .build_joined_frontiers(
             &cut,
             &[FileId::from(0_u32), FileId::from(99_u32)],
@@ -770,8 +780,6 @@ where
     assert!(matches!(
         joined
             .frontiers
-            .read()
-            .expect("read")
             .get(&FrontierSlotKey {
                 file: first,
                 binding,
@@ -780,6 +788,18 @@ where
             .map(Arc::as_ref),
         Some(OwnedCutFrontier::SyntaxRejected)
     ));
+}
+
+fn open_retention<R>(
+    service: &R,
+    tracker: ReaderTracker,
+    blocks: FxHashMap<BlockKey, Arc<<TestStore as PackTablesServicePort>::Packed>>,
+    frontiers: FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>,
+) -> R::Retention<'_, TestStore>
+where
+    R: LastReaderServicePort,
+{
+    R::Retention::from((service, tracker, blocks, frontiers))
 }
 
 pub(super) fn handover(

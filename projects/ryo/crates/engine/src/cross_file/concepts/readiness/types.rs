@@ -3,7 +3,7 @@
 
 use crate::completeness::types::IncompleteRead;
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
-use crate::cross_file::concepts::population::types::CollectedPopulation;
+use crate::cross_file::types::CollectedPopulation;
 use crate::cross_file::types::{CrossFilePartial, RequestFile};
 use crate::scan::types::BindingPlace;
 
@@ -11,6 +11,7 @@ use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::Bytes;
 use ryo_language::author::types::FilePath;
+use ryo_language::author::types::SourcePath;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_programs::load::types::Programs;
 use ryo_programs::load::types::RuleCoverage;
@@ -106,4 +107,24 @@ pub struct LocateCache<L, I> {
     pub(crate) on_disk_bytes_total: Count,
     /// Per-shard byte budget above which oldest resident disk byte entries are evicted.
     pub(crate) on_disk_byte_budget: Count,
+}
+
+/// Collaborators owned by `ReadinessService`.
+pub(super) struct ReadinessPolicies<C, A, I> {
+    /// Shared relation catalog metadata.
+    pub(super) relations: C,
+    /// Shared operator catalog metadata.
+    pub(super) operators: A,
+    /// Recorder for candidate locations.
+    pub(super) instruments: I,
+}
+
+/// File metadata identifying one cut frontier slot inspected by `ReadinessService`.
+pub(super) struct FrontierTarget<'a> {
+    /// File identifier in request numbering.
+    pub(super) file_id: FileId,
+    /// Repository-relative path of the file.
+    pub(super) path: SourcePath<'a>,
+    /// Map resolving repository paths to joined file identifiers.
+    pub(super) path_ids: &'a FxHashMap<FilePath, FileId>,
 }

@@ -2,8 +2,8 @@
 use super::interface::CarryServicePort as _;
 use crate::cross_file::types::TransferVocabulary;
 
+use crate::answers::types::AbsentWord;
 use crate::scan::interface::CarryWriterServicePort as _;
-use crate::scan::types::AbsentWord;
 
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileLanguage;

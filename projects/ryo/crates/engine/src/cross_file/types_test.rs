@@ -4,8 +4,8 @@ use super::types::{
     ClosedRule, CrossFilePartial, PartialPlace, ProjectAuthority, ProjectReach, ProjectRoot,
     RequestDependencies, RequestFile, RequestUnread, ShardCount, ShardOrdinal,
 };
+use crate::answers::types::RowKeeping;
 use crate::rule_budget::types::BudgetCheck;
-use crate::scan::types::RowKeeping;
 
 use crate::scan::errors::PartialCause;
 use crate::scan::types::PartialRelation;

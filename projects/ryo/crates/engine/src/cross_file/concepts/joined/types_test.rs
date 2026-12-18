@@ -48,7 +48,7 @@ where
         frontiers: &frontiers,
         empty_tree: &empty_tree,
     };
-    let inputs = J::Inputs::from((inputs, (), ()));
+    let inputs = J::Inputs::from(inputs);
     assert!(matches!(inputs.phase(), RunPhase::AfterLastFile(subjects) if subjects.0 == admitted));
     assert!(matches!(
         inputs.frontier(FrontierPlace {
@@ -68,6 +68,6 @@ where
         absent: TextId::from(0_u32),
     };
     assert_eq!(res.base_paths.len(), 1_usize);
-    let mut res = J::Resources::from((res, (), ()));
+    let mut res = J::Resources::from(res);
     let _render = res.renderer();
 }

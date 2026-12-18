@@ -1,17 +1,13 @@
 //! Opaque shard job batch (`CrossFileJobs`) and tagged answer accumulator (`JobAnswers`).
 use crate::cross_file::types::CrossFileAnswer;
 use ryo_table::table::types::Count;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Tagged cross-file answer preserving its original coordinator request/rule order across shards.
-pub(crate) struct TaggedAnswer<S>
-where
-    S: Tables,
-{
+pub(crate) struct TaggedAnswer<A> {
     /// Original dense work order index assigned before grouping.
     pub order: Count,
     /// Produced cross-file rule answer.
-    pub answer: CrossFileAnswer<S>,
+    pub answer: CrossFileAnswer<A>,
 }
 
 /// Size of a call's batch, used to select its parallelism.
@@ -24,10 +20,7 @@ pub struct CrossFileJobs {
 }
 
 /// Opaque tagged answer accumulator merged at the coordinator.
-pub struct JobAnswers<S>
-where
-    S: Tables,
-{
+pub struct JobAnswers<A> {
     /// Tagged answers in shard completion order (sorted by `order` at the coordinator).
-    pub(crate) entries: Vec<TaggedAnswer<S>>,
+    pub(crate) entries: Vec<TaggedAnswer<A>>,
 }

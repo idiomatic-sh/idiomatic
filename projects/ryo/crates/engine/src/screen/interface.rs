@@ -6,8 +6,10 @@ use super::types::{
     ScreenScratch, ScreenTarget, ScreenWord, Screens, Verdict,
 };
 use crate::screen::types::ScreenText;
+use instrumentation::Instruments;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_operators::prepare::types::FrontierPlace;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
@@ -24,16 +26,17 @@ use std::borrow::Cow;
 
 /// Prepares shared screens on the call owner and screens each file in two passes.
 pub trait ScreenServicePort: Send + Sync {
-    /// Expands each distinct admitted rule through `bound` and prepares shared immutable screens.
-    fn prepare_screens(
-        &self,
-        programs: &Programs,
-        requirements: &ScreenRequirements,
-        bound: &BoundPrograms,
-        admitted: &[RuleOrdinal],
-        target: ScreenTarget<'_>,
-        words: &mut Dictionary,
-    ) -> Screens;
+    /// Recorder instrumenting screen preparation, passes, and root checks.
+    type Recorder: Instruments;
+
+    /// Shared instrumentation recorder bound into this screen service.
+    fn instruments(&self) -> &Self::Recorder;
+
+    /// Bind the target language's identifier classifier before preparing shared immutable screens.
+    type Preparation<'a, W>: From<(&'a Self, &'a W)> + ScreenPreparationServicePort
+    where
+        Self: 'a,
+        W: SourceWordsServicePort + 'a;
 
     /// File-end maintenance bound to the same worker buffers.
     type Cleanup<'a>: From<(&'a Self, &'a mut ScreenScratch)> + ScreenCleanupServicePort
@@ -44,6 +47,20 @@ pub trait ScreenServicePort: Send + Sync {
     where
         Self: 'a,
         F: ScreenFileServicePort + 'a;
+}
+
+/// Prepares shared immutable screens using a bound identifier classifier.
+pub trait ScreenPreparationServicePort {
+    /// Expands each distinct admitted rule through `bound` and prepares shared immutable screens.
+    fn prepare_screens(
+        &self,
+        programs: &Programs,
+        requirements: &ScreenRequirements,
+        bound: &BoundPrograms,
+        admitted: &[RuleOrdinal],
+        target: ScreenTarget<'_>,
+        words: &mut Dictionary,
+    ) -> Screens;
 }
 
 /// Runs the selected pass on a bound file.

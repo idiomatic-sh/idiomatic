@@ -1,29 +1,26 @@
 //! Per-file grouping and grammar word projection.
-use crate::file_visit::types::{FrozenScan, GroupKey};
+use crate::file_visit::types::{GroupKey, PreparedGroup};
 use crate::scan::concepts::file_inputs::types::WordSlice;
-use crate::scan::concepts::screening_pass::types::{FieldVocabulary, FileLend};
+use crate::scan::concepts::screening_pass::types::FieldVocabulary;
 use crate::scan::concepts::upfront_fill::types::GroupRuleEntry;
-use crate::scan::types::ScanFile;
-use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
+use crate::scan::types::{ScanBinding, ScanFile};
+use ryo_language::NameText;
 use ryo_symbols::intern::types::Dictionary;
 use std::collections::BTreeMap;
 
-/// Group admitted file entries by load and language.
-pub trait FileEntryGrouperServicePort: Send + Sync {
-    /// Preserve binding order within each group.
-    fn group<H>(
+/// Group admitted file entries by load and language and project per-file grammar field names.
+pub trait WordProjectionServicePort: Send + Sync {
+    /// Preserve binding order within each prepared `(load, language)` group.
+    fn group(
         &self,
-        shared: &FrozenScan<'_, H>,
+        bindings: &[ScanBinding],
+        groups: &BTreeMap<GroupKey, PreparedGroup>,
         file: &ScanFile<'_>,
     ) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>>;
-}
-
-/// Project file-specific grammar field names.
-pub trait FieldWordsServicePort: Send + Sync {
-    /// Preserve fixed vocabulary and refresh dynamic fields on the current loan.
-    fn refresh_file_fields<F: FactAccess>(
+    /// Preserve fixed vocabulary and refresh dynamic fields for the current file.
+    fn refresh_file_fields(
         &self,
-        lend: &FileLend<'_, '_, F>,
+        fields: &[NameText<'_>],
         vocab: FieldVocabulary,
         dict: &mut Dictionary,
         buf: &mut WordSlice,

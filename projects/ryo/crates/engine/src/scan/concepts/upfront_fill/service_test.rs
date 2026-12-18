@@ -3,7 +3,7 @@
 use super::interface::{GroupFillServicePort as _, UpfrontFillServicePort};
 use super::types::FillStage;
 use super::types::{GroupRuleEntry, UpfrontFillContext};
-use crate::answers::types::AnswerWords;
+use crate::answers::types::{AbsentWord, AnswerWords};
 use crate::file_visit::types::{
     GroupWorkerState, PreparedGroup, ReleaseSchedule, UpfrontRelationIndex,
 };
@@ -18,12 +18,12 @@ use crate::scan::concepts::file_inputs::interface::{
     CacheResetServicePort as _, FileInputsServicePort,
 };
 use crate::scan::concepts::file_inputs::types::{FileFactCache, RelationSlot, WordSlice};
-use crate::scan::concepts::file_relations::types::{LanguageWalkSnapshot, WordTranslationCache};
+use crate::scan::concepts::file_relations::types::WordTranslationCache;
 use crate::scan::concepts::screening_pass::types::FileLend;
 use crate::scan::concepts::{file_inputs, file_relations};
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::{self, fake_store};
-use crate::scan::types::AbsentWord;
+use crate::scan::types::LanguageWalkSnapshot;
 use crate::scan::types::{
     BindingLayout, EnabledRules, ExecutablePermission, FileBytes, FileLanguage, FileRead,
     ProjectNotes, ScanFile, SelectionNumber,

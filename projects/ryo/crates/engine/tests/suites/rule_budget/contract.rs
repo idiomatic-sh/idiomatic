@@ -9,9 +9,9 @@ fn public_contract() {
     let second = PointLog::default();
     let left = crate::subject::rule_budget::factory::new(first.clone());
     let right = crate::subject::rule_budget::factory::new(second.clone());
-    assert_eq!(left.check(0_u32.into()), Ok(BudgetCheck::Fits));
-    assert_eq!(left.check(1_u32.into()), Ok(BudgetCheck::Fits));
-    assert_eq!(right.check(0_u32.into()), Ok(BudgetCheck::Fits));
+    assert_eq!(left.check(), Ok(BudgetCheck::Fits));
+    assert_eq!(left.check(), Ok(BudgetCheck::Fits));
+    assert_eq!(right.check(), Ok(BudgetCheck::Fits));
     let point = "cross_file.budget.check";
     assert_eq!(first.pair(point), (2, 2));
     assert_eq!(first.outcomes(point), ["fits", "fits"]);

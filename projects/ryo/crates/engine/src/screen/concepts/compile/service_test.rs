@@ -10,7 +10,9 @@ use crate::screen::concepts::clauses::types::ClauseBinding;
 use crate::screen::concepts::compile::constants::{DOMAIN_ANY, DOMAIN_EMPTY, NEED_ANY, NEED_EMPTY};
 use crate::screen::concepts::cost::interface::CostServicePort as _;
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::interface::{ExactServicePort, RelationFactsServicePort};
+use crate::screen::concepts::exact::interface::{
+    BindingRequirementsServicePort as _, ExactServicePort, RelationFactsServicePort,
+};
 use crate::screen::concepts::exact::types::Proof;
 use crate::screen::concepts::roots::types::AdmittedBinding;
 use crate::screen::concepts::word_patterns::types::PatternText;
@@ -18,6 +20,8 @@ use crate::screen::concepts::{compact, cost};
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_operators::compare::types::AliasName;
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ExpressionColumn;
@@ -66,7 +70,7 @@ use ryo_relations::catalog::types::{Expansions, FactForm, Relation, RowScope};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
+use ryo_table::table::types::{CellKind, ColumnName, Count, NameText, ShapeColumn};
 use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
 
 #[test]
@@ -1140,7 +1144,14 @@ fn compiler_contract() {
         Off,
     ));
 }
-fn check(service: &impl CompileServicePort<Analysis: ExactServicePort>) {
+struct NoWords;
+impl SourceWordsServicePort for NoWords {
+    fn classify(&self, _texts: &[NameText<'_>], _out: &mut [WordForm]) {}
+}
+fn check<C>(service: &C)
+where
+    C: CompileServicePort<Analysis: ExactServicePort>,
+{
     let (programs, bound, _, _) = crate::screen::service_test::parity_programs();
     let rule = RuleOrdinal::from(0_u32);
     let binding = *BoundBindingsView::from((&bound, rule))
@@ -1154,7 +1165,7 @@ fn check(service: &impl CompileServicePort<Analysis: ExactServicePort>) {
         Presence::Present
     );
     assert_eq!(
-        service
+        C::Requirements::from((service, &NoWords))
             .derive_binding_requirements(
                 &programs,
                 &requirements,

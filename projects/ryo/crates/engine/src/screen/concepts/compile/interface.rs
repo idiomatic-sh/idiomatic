@@ -2,34 +2,30 @@
 use super::types::{
     CompileInput, CompileState, CompileTarget, NodeWitness, ScopeTag, WitnessProgram,
 };
-use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
-use crate::screen::concepts::exact::interface::{ExactServicePort, RelationFactsServicePort};
+use crate::screen::concepts::exact::interface::{
+    BindingRequirementsServicePort, ExactServicePort, RelationFactsServicePort,
+};
 use crate::screen::concepts::roots::types::AdmittedBinding;
-use crate::screen::types::{ScreenRequirements, ScreenTarget};
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_programs::bind::types::BoundPrograms;
 use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_tree::tree_read::types::Presence;
+
 /// Caller-selected compilation policy for one screening scope.
 pub trait CompileServicePort: Send + Sync {
     /// Metadata suffices to decide provider eligibility. Full compilation also needs provenance.
     type Analysis: RelationFactsServicePort;
+    /// Bind the target language's identifier classifier before deriving binding requirements.
+    type Requirements<'a, W>: From<(&'a Self, &'a W)> + BindingRequirementsServicePort
+    where
+        Self: 'a,
+        W: SourceWordsServicePort + 'a,
+        Self::Analysis: ExactServicePort;
     /// Reports whether `relation` is a file-scoped provider-filled relation to ask before checks.
     #[must_use = "Include eligible provider-filled relations in asked_first."]
     fn is_provider_filled_for_file(&self, relation: Relation) -> Presence;
-    /// Derives and caches unbound prerequisite clauses for all admitted bindings.
-    #[must_use = "Pass the derived requirements into bind_clause_atoms to build the ClauseTable."]
-    fn derive_binding_requirements(
-        &self,
-        programs: &Programs,
-        requirements: &ScreenRequirements,
-        bound: &BoundPrograms,
-        admitted: &[ClauseBinding],
-        target: ScreenTarget<'_>,
-    ) -> DerivedRequirements
-    where
-        Self::Analysis: ExactServicePort;
     /// Compiles one `PlanNodeId` in the merged `PreparedProgram` bottom-up.
     fn compile_node(
         &self,

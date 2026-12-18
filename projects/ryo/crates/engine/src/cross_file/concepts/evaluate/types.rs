@@ -1,17 +1,17 @@
 //! Publication request descriptor and evaluation gate enums for cross-file rule evaluation.
 
 use crate::answers::types::AnswerWords;
+use crate::answers::types::{AbsentWord, RowKeeping};
 use crate::completeness::types::IncompleteRead;
 use crate::cross_file::concepts::framing::types::{FileSource, WorkEntry};
 use crate::cross_file::concepts::joined::types::{JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::last_reader::types::WorkScope;
-use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, HostedMemoTable, ProjectMemoTable,
 };
+use crate::cross_file::types::CollectedPopulation;
 use crate::cross_file::types::CrossFileRequest;
 use crate::scan::types::ScanBinding;
-use crate::scan::types::{AbsentWord, RowKeeping};
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::FilePath;
 use ryo_operators::prepare::types::PreparedProgram;
@@ -108,7 +108,7 @@ where
     /// Worker symbol dictionary used to decode emitted words.
     pub(crate) words: &'a Dictionary,
     /// Shared answer-side word table reused across published answers.
-    pub(crate) answer_words: &'a AnswerWords,
+    pub(crate) answer_words: &'a mut AnswerWords,
 }
 
 /// Worker policies bound when opening a shard evaluator.

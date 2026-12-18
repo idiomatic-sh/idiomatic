@@ -1,31 +1,32 @@
+// ignore: idiomatic.arch/file-length - Cohesive screening facade and view-conversion layer combining ScreenService preparation/session/cleanup ports with ScreenPlan, ScreenDemand, LocatedNodesIter, NodeSetIter, and RootColumnsIter.
 //! Owner-side screen preparation and two-pass per-file screening service.
-use super::concepts::clause_binding::interface::ClauseBindingServicePort;
-use super::concepts::clauses::interface::ClausesServicePort;
-use super::concepts::clauses::interface::ClausesSessionServicePort as _;
-use super::concepts::clauses::types::{ClauseBinding, ClauseTable};
-use super::concepts::compile::types::{
-    CompileTarget, FactAvailability, ScopeTag, TargetOffer, WitnessProgram,
+use super::concepts::{
+    clause_binding::interface::ClauseBindingServicePort,
+    clauses::{
+        interface::{ClausesServicePort, ClausesSessionServicePort as _},
+        types::{ClauseBinding, ClauseTable},
+    },
+    compile::{
+        interface::CompileServicePort,
+        types::{CompileTarget, FactAvailability, ScopeTag, TargetOffer, WitnessProgram},
+    },
+    cost::interface::CostServicePort,
+    exact::{
+        interface::{BindingRequirementsServicePort as _, ExactServicePort},
+        types::{LocationColumn, Proof},
+    },
+    roots::{interface::RootsServicePort, types::AdmittedBinding},
+    witness_run::{
+        constants::{
+            BITS_PER_WORD, SOFT_CAP_ACTIVE_BINDINGS, SOFT_CAP_CLAUSE_SCRATCH,
+            SOFT_CAP_DISTINCT_SEEN_WORDS, SOFT_CAP_DISTINCT_UNIQUE, SOFT_CAP_FACT_COLUMNS,
+            SOFT_CAP_LITERAL_HEADS, SOFT_CAP_LITERAL_PREVIOUS, SOFT_CAP_VERDICT_MAPS,
+        },
+        interface::{WitnessRunServicePort, WitnessRunSessionServicePort as _},
+        types::{BitWord, TaggedSlot},
+    },
+    word_patterns::types::PatternText,
 };
-use super::concepts::cost::interface::CostServicePort;
-use super::concepts::exact::interface::ExactServicePort;
-use super::concepts::exact::types::Proof;
-use super::concepts::roots::interface::RootsServicePort;
-use super::concepts::witness_run::constants::{
-    SOFT_CAP_ACTIVE_BINDINGS, SOFT_CAP_DISTINCT_SEEN_WORDS, SOFT_CAP_DISTINCT_UNIQUE,
-    SOFT_CAP_FACT_COLUMNS, SOFT_CAP_LITERAL_HEADS, SOFT_CAP_LITERAL_PREVIOUS,
-};
-use super::types::ScreenText;
-use super::types::{LocationColumn, RootColumnsIter};
-use crate::screen::concepts::compile::interface::CompileServicePort;
-use crate::screen::concepts::witness_run::constants::SOFT_CAP_CLAUSE_SCRATCH;
-use core::ops::Index;
-
-use super::concepts::roots::types::AdmittedBinding;
-use super::concepts::witness_run::constants::{BITS_PER_WORD, SOFT_CAP_VERDICT_MAPS};
-use super::concepts::witness_run::interface::WitnessRunServicePort;
-use super::concepts::witness_run::interface::WitnessRunSessionServicePort as _;
-use super::concepts::witness_run::types::{BitWord, TaggedSlot};
-use super::concepts::word_patterns::types::PatternText;
 use super::constants::{
     COUNT_ROWS_IN, COUNT_ROWS_OUT, OUTCOME_ABSENT, OUTCOME_DEFERRED_EMPTY, OUTCOME_EXACT_CANDIDATE,
     OUTCOME_RUN, OUTCOME_SKIP, POINT_CHECKS_EXACT, POINT_CHECKS_FACT_WORDS,
@@ -35,64 +36,59 @@ use super::constants::{
     POINT_PREPARE_ROWS_AND_SKIPS, POINT_PREPARE_SCREENS, POINT_SCREEN_CHECKS,
     POINT_SCREEN_CONTENTS,
 };
-use super::interface::ScreenSessionServicePort;
-use super::interface::{ScreenFileServicePort, ScreenServicePort};
+use super::interface::{
+    ScreenCleanupServicePort, ScreenFileServicePort, ScreenPreparationServicePort,
+    ScreenServicePort, ScreenSessionServicePort,
+};
 use super::types::{
     Availability, LocatedNodes, LocatedNodesIter, NodeSet, NodeSetIter, NonAsciiBareWord,
-    Occupancy, ScreenCount, ScreenDemand, ScreenOutcome, ScreenPlan, ScreenPoint,
-    ScreenRequirements, ScreenResults, ScreenScratch, ScreenTarget, Screens, Verdict,
+    Occupancy, RootColumnsIter, ScreenCleanupState, ScreenCount, ScreenDemand, ScreenOutcome,
+    ScreenPlan, ScreenPoint, ScreenPolicies, ScreenPrepState, ScreenRequirements, ScreenResults,
+    ScreenScratch, ScreenSessionState, ScreenTarget, ScreenText, Screens, Verdict,
 };
-use instrumentation::{CountName, OutcomeName, PointName};
-use ryo_programs::bind::types::BoundBindingsView;
-use ryo_programs::bind::types::BoundGateReadsView;
-use ryo_programs::bind::types::BoundReadsView;
-
-use crate::screen::interface::ScreenCleanupServicePort;
-
-use instrumentation::{CountAmount, Instruments, MeasurementCount};
+use core::fmt::{Debug, Formatter, Result as FmtResult};
+use core::ops::Index;
+use instrumentation::{
+    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
+};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
-use ryo_programs::bind::types::BoundPrograms;
-use ryo_programs::bind::types::TreeNeed;
+use ryo_programs::bind::types::{
+    BoundBindingsView, BoundGateReadsView, BoundPrograms, BoundReadsView, TreeNeed,
+};
 use ryo_programs::load::types::Programs;
-use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::TextCount;
+use ryo_symbols::{intern::types::Dictionary, lookup::types::TextCount};
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
-use std::collections::BTreeSet;
-use std::collections::hash_map::RandomState;
+use std::array;
+use std::collections::{BTreeSet, hash_map::RandomState};
 use std::hash::BuildHasher as _;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicU64, Ordering},
+};
 
-/// Concrete [`ScreenServicePort`] service holding its injected collaborators and per-instance scope counter.
-pub(super) struct ScreenPolicies<P, D, C, W, Compiler, Certificates, I>
-where
-    P: CostServicePort,
-    D: ClauseBindingServicePort,
-    C: ClausesServicePort,
-    W: WitnessRunServicePort,
-    Compiler: CompileServicePort<Analysis: ExactServicePort>,
-    Certificates: RootsServicePort,
-    I: Instruments,
-{
-    /// Cost-ordering strategy for witness programs.
-    price: P,
-    /// Literal clause binder.
-    binder: D,
-    /// Contents-pass strategy.
-    clauses: C,
-    /// Checks-pass strategy.
-    witness_run: W,
-    /// Constructed witness and requirement compiler owning comparison, exact analysis and relation description.
-    compiler: Compiler,
-    /// Finalizes and counts the exact root proofs.
-    certificates: Certificates,
-    /// Measuring adapter.
-    instruments: I,
-    /// Per-instance salted monotonic scope counter tagging each prepared `Screens` for worker caches.
-    next_scope: AtomicU64,
+/// Constructed [`ScreenServicePort`] service or bound preparation/session/cleanup session.
+pub(super) struct ScreenService<P, State = ()> {
+    /// Retained collaborators and scope counter (borrowed `&ScreenPolicies` on active sessions, `()` on cleanup).
+    policies: P,
+    /// Idle `()` on root service, or active preparation/session/cleanup borrows.
+    state: State,
+}
+
+impl<P, State> Debug for ScreenService<P, State> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(ScreenService))
+            .finish_non_exhaustive()
+    }
+}
+
+impl<P> AsRef<P> for ScreenService<P> {
+    fn as_ref(&self) -> &P {
+        &self.policies
+    }
 }
 
 impl<P, D, C, W, Compiler, Certificates, I>
@@ -121,7 +117,7 @@ where
         let high_prefix = (salt_hash & u64::from(u32::MAX - 1_u32)) << 32_u32;
         let initial_scope = high_prefix | 1_u64;
         Self {
-            owner: ScreenPolicies {
+            policies: ScreenPolicies {
                 price,
                 binder,
                 clauses,
@@ -131,8 +127,41 @@ where
                 instruments,
                 next_scope: AtomicU64::new(initial_scope),
             },
-            file: (),
-            buffers: (),
+            state: (),
+        }
+    }
+}
+
+impl<'a, S, P, W> From<(&'a S, &'a W)> for ScreenService<&'a P, ScreenPrepState<'a, W>>
+where
+    S: AsRef<P>,
+{
+    fn from((owner, classifier): (&'a S, &'a W)) -> Self {
+        Self {
+            policies: owner.as_ref(),
+            state: ScreenPrepState { classifier },
+        }
+    }
+}
+
+impl<'a, S, P, F> From<(&'a S, &'a F, &'a mut ScreenScratch)>
+    for ScreenService<&'a P, ScreenSessionState<'a, F>>
+where
+    S: AsRef<P>,
+{
+    fn from((owner, file, buffers): (&'a S, &'a F, &'a mut ScreenScratch)) -> Self {
+        Self {
+            policies: owner.as_ref(),
+            state: ScreenSessionState { file, buffers },
+        }
+    }
+}
+
+impl<'a, O> From<(&'a O, &'a mut ScreenScratch)> for ScreenService<(), ScreenCleanupState<'a>> {
+    fn from((_owner, buffers): (&'a O, &'a mut ScreenScratch)) -> Self {
+        Self {
+            policies: (),
+            state: ScreenCleanupState { buffers },
         }
     }
 }
@@ -235,6 +264,47 @@ where
     Certificates: RootsServicePort,
     I: Instruments,
 {
+    type Recorder = I;
+    fn instruments(&self) -> &I {
+        &self.policies.instruments
+    }
+    type Preparation<'a, Cl>
+        = ScreenService<
+        &'a ScreenPolicies<P, D, C, W, Compiler, Certificates, I>,
+        ScreenPrepState<'a, Cl>,
+    >
+    where
+        Self: 'a,
+        Cl: SourceWordsServicePort + 'a;
+    type Session<'a, F>
+        = ScreenService<
+        &'a ScreenPolicies<P, D, C, W, Compiler, Certificates, I>,
+        ScreenSessionState<'a, F>,
+    >
+    where
+        Self: 'a,
+        F: ScreenFileServicePort + 'a;
+    type Cleanup<'a>
+        = ScreenService<(), ScreenCleanupState<'a>>
+    where
+        Self: 'a;
+}
+
+impl<P, D, C, W, Compiler, Certificates, I, Cl> ScreenPreparationServicePort
+    for ScreenService<
+        &'_ ScreenPolicies<P, D, C, W, Compiler, Certificates, I>,
+        ScreenPrepState<'_, Cl>,
+    >
+where
+    P: CostServicePort,
+    D: ClauseBindingServicePort,
+    C: ClausesServicePort,
+    W: WitnessRunServicePort,
+    Compiler: CompileServicePort<Analysis: ExactServicePort>,
+    Certificates: RootsServicePort,
+    I: Instruments,
+    Cl: SourceWordsServicePort,
+{
     fn prepare_screens(
         &self,
         programs: &Programs,
@@ -245,17 +315,17 @@ where
         words: &mut Dictionary,
     ) -> Screens {
         let start = self
-            .owner
+            .policies
             .instruments
             .enter(ScreenPoint::PrepareScreens.into());
         if admitted.is_empty() {
             let counts = io_counts(Count::from(0_usize), Count::from(0_usize));
-            self.owner.instruments.leave(start, &counts);
+            self.policies.instruments.leave(start, &counts);
             return Screens::empty();
         }
 
         let live_start = self
-            .owner
+            .policies
             .instruments
             .enter(ScreenPoint::PrepareLive.into());
         let mut distinct_rules = BTreeSet::new();
@@ -274,46 +344,47 @@ where
         }
         let compile_target = build_compile_target(target);
         let live_counts = in_count(Count::from(witness_bindings.len()));
-        self.owner.instruments.leave(live_start, &live_counts);
+        self.policies.instruments.leave(live_start, &live_counts);
         if witness_bindings.is_empty() {
             let counts = io_counts(Count::from(admitted.len()), Count::from(0_usize));
-            self.owner.instruments.leave(start, &counts);
+            self.policies.instruments.leave(start, &counts);
             return Screens::empty();
         }
 
-        let raw_scope = self.owner.next_scope.fetch_add(1_u64, Ordering::Relaxed);
+        let raw_scope = self.policies.next_scope.fetch_add(1_u64, Ordering::Relaxed);
         let scope_tag = ScopeTag(raw_scope);
-        let mut program = self.owner.compiler.compile_witness_roots(
+        let mut program = self.policies.compiler.compile_witness_roots(
             programs,
             bound,
             &witness_bindings,
             &compile_target,
             scope_tag,
         );
-        self.owner.certificates.finalize(&mut program.exact);
+        self.policies.certificates.finalize(&mut program.exact);
 
-        self.owner.price.arrange(&mut program);
+        self.policies.price.arrange(&mut program);
 
-        let derived = CompileServicePort::derive_binding_requirements(
-            &self.owner.compiler,
-            programs,
-            requirements,
-            bound,
-            &clause_bindings,
-            target,
-        );
+        let derived =
+            Compiler::Requirements::from((&self.policies.compiler, self.state.classifier))
+                .derive_binding_requirements(
+                    programs,
+                    requirements,
+                    bound,
+                    &clause_bindings,
+                    target,
+                );
 
         let prepared_clauses = self
-            .owner
+            .policies
             .binder
             .bind_clause_atoms(&derived, bound, target, words, &program);
 
         let rows_start = self
-            .owner
+            .policies
             .instruments
             .enter(ScreenPoint::PrepareRowsAndSkips.into());
         let asked_first =
-            self.owner
+            self.policies
                 .compiler
                 .collect_asked_first(&program, bound, &witness_bindings);
         let tree_needs = collect_binding_tree_needs(
@@ -323,17 +394,17 @@ where
             &prepared_clauses.extra_tree_needs,
         );
         let word_intern_bindings = self
-            .owner
+            .policies
             .certificates
             .collect_word_intern_bindings(&program, &witness_bindings);
         let rows_counts = out_count(Count::from(program.roots.len()));
-        self.owner.instruments.leave(rows_start, &rows_counts);
+        self.policies.instruments.leave(rows_start, &rows_counts);
 
         let counts = io_counts(
             Count::from(admitted.len()),
             Count::from(witness_bindings.len()),
         );
-        self.owner.instruments.leave(start, &counts);
+        self.policies.instruments.leave(start, &counts);
         Screens {
             program,
             clauses: prepared_clauses.table,
@@ -343,23 +414,12 @@ where
             requirement_programs: prepared_clauses.insertions,
         }
     }
-
-    type Session<'a, F>
-        = ScreenService<&'a Self, &'a F, &'a mut ScreenScratch>
-    where
-        Self: 'a,
-        F: ScreenFileServicePort + 'a;
-    type Cleanup<'a>
-        = ScreenService<&'a Self, (), &'a mut ScreenScratch>
-    where
-        Self: 'a;
 }
 
 impl<P, D, C, W, Compiler, Certificates, I, F: ScreenFileServicePort> ScreenSessionServicePort
     for ScreenService<
-        &ScreenService<ScreenPolicies<P, D, C, W, Compiler, Certificates, I>>,
-        &F,
-        &mut ScreenScratch,
+        &'_ ScreenPolicies<P, D, C, W, Compiler, Certificates, I>,
+        ScreenSessionState<'_, F>,
     >
 where
     P: CostServicePort,
@@ -376,13 +436,21 @@ where
         bindings: &[BindingNumber],
         verdicts: &mut [Verdict],
     ) {
-        C::Session::from((&self.owner.owner.clauses, self.file, &mut *self.buffers))
-            .contents(screens, bindings, verdicts);
+        C::Session::from((
+            &self.policies.clauses,
+            self.state.file,
+            &mut *self.state.buffers,
+        ))
+        .contents(screens, bindings, verdicts);
     }
 
     fn checks(&mut self, screens: &Screens, bindings: &[BindingNumber], verdicts: &mut [Verdict]) {
-        W::Session::from((&self.owner.owner.witness_run, self.file, &mut *self.buffers))
-            .checks(screens, bindings, verdicts);
+        W::Session::from((
+            &self.policies.witness_run,
+            self.state.file,
+            &mut *self.state.buffers,
+        ))
+        .checks(screens, bindings, verdicts);
     }
 }
 
@@ -449,7 +517,7 @@ impl ScreenRequirements {
     #[must_use = "Retain ScreenRequirements alongside Programs across calls to share derived clauses."]
     pub fn for_programs(_programs: &Programs) -> Self {
         Self {
-            programs: Mutex::new(FxHashMap::default()),
+            buckets: Box::new(array::from_fn(|_| OnceLock::new())),
         }
     }
 }
@@ -469,10 +537,10 @@ impl Screens {
     }
 }
 
-impl<W> ScreenCleanupServicePort for ScreenService<&W, (), &mut ScreenScratch> {
+impl ScreenCleanupServicePort for ScreenService<(), ScreenCleanupState<'_>> {
     fn clear_ephemeral_words(&mut self, base_count: TextCount) {
         let limit = u64::from(base_count);
-        for slot in &mut self.buffers.eval.tag_cache.slots {
+        for slot in &mut self.state.buffers.eval.tag_cache.slots {
             if u64::from(u32::from(slot.subject)) >= limit {
                 *slot = TaggedSlot::default();
             }
@@ -480,7 +548,7 @@ impl<W> ScreenCleanupServicePort for ScreenService<&W, (), &mut ScreenScratch> {
     }
 
     fn end_file_and_shrink(&mut self) {
-        let buffers = &mut *self.buffers;
+        let buffers = &mut *self.state.buffers;
         let clauses = &mut buffers.clauses;
         clauses.present_fields.clear();
         clauses.present_fields.shrink_to(SOFT_CAP_CLAUSE_SCRATCH);
@@ -688,6 +756,16 @@ impl<'a> Iterator for LocatedNodesIter<'a> {
         })
     }
 }
+impl<'a> From<LocatedNodes<'a>> for &'a [LocationColumn] {
+    fn from(located: LocatedNodes<'a>) -> Self {
+        located.columns
+    }
+}
+impl<'a> From<LocatedNodes<'a>> for NodeSet<'a> {
+    fn from(located: LocatedNodes<'a>) -> Self {
+        located.nodes
+    }
+}
 impl From<&NodeSet<'_>> for Occupancy {
     fn from(nodes: &NodeSet<'_>) -> Self {
         if nodes.words.iter().any(|word| word.0 != 0_u64) {
@@ -720,34 +798,6 @@ impl Iterator for NodeSetIter<'_> {
         self.bits.0 &= self.bits.0.wrapping_sub(1_u64);
         let pos = u32::try_from(usize::from(self.base).saturating_add(tz)).unwrap_or(u32::MAX);
         Some(Position::from(pos))
-    }
-}
-
-/// One configured screen or its file-local working view.
-pub(super) struct ScreenService<W, F = (), B = ()> {
-    /// Policies or their borrowed owner.
-    owner: W,
-    /// Current file when bound.
-    file: F,
-    /// Borrowed buffers during execution and cleanup.
-    buffers: B,
-}
-impl<W, F, B> From<(W, F, B)> for ScreenService<W, F, B> {
-    fn from((owner, file, buffers): (W, F, B)) -> Self {
-        Self {
-            owner,
-            file,
-            buffers,
-        }
-    }
-}
-impl<W, B> From<(W, B)> for ScreenService<W, (), B> {
-    fn from((owner, buffers): (W, B)) -> Self {
-        Self {
-            owner,
-            file: (),
-            buffers,
-        }
     }
 }
 

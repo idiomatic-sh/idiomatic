@@ -3,11 +3,12 @@
 use super::super::types::{GroupTableCopy, LineCells, WordTranslationCache};
 use super::super::types::{NamedEntry, NamedReadResult};
 use super::FileRelationsService;
+use crate::answers::types::AbsentWord;
 use crate::host_tables::types::HostValue;
 use crate::scan::constants::NULL_WORD;
 use crate::scan::errors::{FileRefusal, PartialCause};
+use crate::scan::types::FileBytes;
 use crate::scan::types::PartialRead;
-use crate::scan::types::{AbsentWord, FileBytes};
 use instrumentation::Instruments;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FileRows;
@@ -167,11 +168,11 @@ impl<T> NamedReadResult<T> {
         if let FileRows::Partial(message) = rows_status {
             self.partials.push(NamedEntry {
                 relation: rel_name.clone(),
-                value: PartialRead::named(
-                    rel_name.clone(),
-                    PartialCause::from(message.as_ref().to_owned()),
-                    Missing::Any,
-                ),
+                value: PartialRead {
+                    relation: rel_name.clone().into(),
+                    cause: PartialCause::from(message.as_ref().to_owned()),
+                    lacking: Missing::Any,
+                },
             });
         }
         Presence::Present

@@ -3,21 +3,20 @@ use super::concepts::carry::interface::JoinServicePort as _;
 use super::concepts::carry::types::SeedPrefix;
 use super::concepts::population::interface::PopulationReadServicePort as _;
 use super::interface::{CrossFileSessionServicePort, ProjectSessionServicePort};
-use super::types::CoalescedCollectionGroup;
-use super::types::PopulationCollectContext;
 use crate::cross_file::concepts::carry::types::TransferSeed;
 use crate::cross_file::concepts::evaluate::interface::ShardServicePort as _;
 use crate::cross_file::schema::CrossFileCount;
-use crate::cross_file::types::{ClosedPopulations, Handover, TransferVocabulary};
+use crate::cross_file::types::{
+    ClosedPopulations, CollectedPopulation, Handover, InventoryInputsDigest, ProjectPopulationSlot,
+    RequestFile, TransferVocabulary,
+};
 use core::ops::Deref;
 use rustc_hash::FxHashMap;
 
 use super::concepts::framing::types::{RequestIndex, ShardData};
 use super::concepts::joined::types::JoinedHandovers;
 use super::concepts::population::interface::PopulationServicePort;
-use super::concepts::population::types::{
-    CollectedPopulation, CollectedRequests, InventoryInputsDigest, ProjectPopulationSlot,
-};
+use super::concepts::population::types::CollectedRequests;
 use super::concepts::project_collect::interface::CollectSessionServicePort as _;
 use super::concepts::project_collect::types::{
     ActivePopulation, ClosedCollectRequest, ObservationFreshness,
@@ -29,12 +28,14 @@ use super::types::{
     CrossFileAnswers, CrossFilePoint, CrossFileRun, CrossFileWorkers, Handovers, ProjectAuthority,
     ProjectInputs, RequestDependencies, RequestUnread,
 };
+use crate::answers::types::AbsentWord;
 use crate::cross_file::concepts::carry::interface::CarryServicePort;
 use crate::cross_file::concepts::evaluate::interface::EvaluateServicePort;
 use crate::cross_file::concepts::framing::interface::FramingServicePort;
-use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
+use crate::cross_file::concepts::last_reader::interface::{
+    HandoverRetentionServicePort as _, LastReaderServicePort,
+};
 use crate::cross_file::concepts::project_collect::interface::ProjectCollectServicePort;
-use crate::scan::types::AbsentWord;
 use crate::source_read::interface::SourceReadServicePort;
 use crate::spread::interface::DispatchServicePort as _;
 use crate::spread::interface::SpreadServicePort;
@@ -43,6 +44,7 @@ use crate::spread::types::CrossFileJobs;
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::scan::types::RuleAnswer;
 
+use crate::scan::errors::FileRefusal;
 use crate::scan::interface::CrossFileSinkServicePort;
 use crate::scan::types::RequestPlace;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
@@ -58,8 +60,54 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::Count;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::sync::Arc;
 
-use super::types::CollectedRequestSlots;
+/// Mutable accumulators populated while resolving coalesced closed-project populations.
+struct CollectedRequestSlots<P>
+where
+    P: Send + Sync + 'static,
+{
+    /// Deduplicated active closed populations indexed by [`ProjectPopulationSlot::Active`].
+    active_populations: Vec<Arc<CollectedPopulation<P>>>,
+    /// Per-request population slot assignments.
+    pop_slots: Vec<ProjectPopulationSlot>,
+    /// Per-request consulted/observed dependency metadata in original request order.
+    dependencies_by_req: Vec<Option<RequestDependencies>>,
+    /// Per-request unread file lists in original request order.
+    unread_by_req: Vec<Option<RequestUnread>>,
+}
+
+/// Group of requests sharing identical closed-project collection inputs whose wanted relations
+/// can be coalesced into one closed collection pass.
+struct CoalescedCollectionGroup {
+    /// Representative request index supplying the shared [`ProjectInputs`] and `inventory_files`.
+    representative: RequestIndex,
+    /// Content digest of the representative request's inventory inputs.
+    inputs_digest: InventoryInputsDigest,
+    /// Indices into `run.requests` belonging to this group.
+    members: Vec<RequestIndex>,
+    /// Sorted deduplicated union of wanted project relations across [`Self::members`].
+    union_wanted: Vec<Relation>,
+}
+
+/// Per-request wanted relation lists paired with coalesced closed-project collection groups.
+struct CoalescedPlan {
+    /// Per-request sorted deduplicated wanted relations (`empty` when no request wants any).
+    per_req_wanted: Vec<Vec<Relation>>,
+    /// Coalesced request groups sharing identical inventory inputs.
+    groups: Vec<CoalescedCollectionGroup>,
+}
+
+/// Whether requests inside a coalesced group share the exact union or request distinct subsets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WantedSubsets {
+    /// Every request in the group asks for the full union wanted set.
+    Shared,
+    /// At least one request asks for a strict subset of the group union.
+    Distinct,
+}
+
 /// Whether two [`ProjectAuthority`] values denote the same repository authority.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AuthorityMatch {
@@ -118,46 +166,69 @@ fn same_collection_inputs(
     }
 }
 
-impl<P> CollectedRequestSlots<P>
+/// Allocates empty per-request slots sized for `req_count`.
+fn empty_request_slots<P>(req_count: Count) -> CollectedRequestSlots<P>
 where
     P: Send + Sync + 'static,
 {
-    /// Allocates empty per-request slots sized for `req_count`.
-    fn empty(req_count: Count) -> Self {
-        let len = usize::from(req_count);
-        Self {
-            active_populations: Vec::new(),
-            pop_slots: vec![ProjectPopulationSlot::None; len],
-            dependencies_by_req: vec![None; len],
-            unread_by_req: vec![None; len],
-        }
+    let len = usize::from(req_count);
+    CollectedRequestSlots {
+        active_populations: Vec::new(),
+        pop_slots: vec![ProjectPopulationSlot::None; len],
+        dependencies_by_req: vec![None; len],
+        unread_by_req: vec![None; len],
     }
+}
 
-    /// Records one collected population into `pop_slots`, `dependencies_by_req`, and `unread_by_req`.
-    fn record_member(
-        &mut self,
-        req_idx: RequestIndex,
-        req_place: RequestPlace,
-        slot: Count,
-        pop: &CollectedPopulation<P>,
-    ) {
-        if let Some(target) = self.pop_slots.get_mut(req_idx.0) {
-            *target = ProjectPopulationSlot::Active(slot);
+/// Records one collected population into `slots`.
+fn record_collected_member<P>(
+    slots: &mut CollectedRequestSlots<P>,
+    req_idx: RequestIndex,
+    req_place: RequestPlace,
+    slot: Count,
+    pop: &CollectedPopulation<P>,
+) where
+    P: Send + Sync + 'static,
+{
+    if let Some(target) = slots.pop_slots.get_mut(req_idx.0) {
+        *target = ProjectPopulationSlot::Active(slot);
+    }
+    if let Some(dep_slot) = slots.dependencies_by_req.get_mut(req_idx.0) {
+        *dep_slot = Some(RequestDependencies {
+            request: req_place,
+            consulted: pop.consulted.clone(),
+            observed: pop.observed.clone(),
+        });
+    }
+    if !pop.refused.is_empty()
+        && let Some(unread_slot) = slots.unread_by_req.get_mut(req_idx.0)
+    {
+        *unread_slot = Some(RequestUnread {
+            request: req_place,
+            files: pop.refused.clone().into_boxed_slice(),
+        });
+    }
+}
+
+/// Records the outcome of collecting an exact-subset fallback member into `slots`.
+fn record_fallback_outcome<P>(
+    slots: &mut CollectedRequestSlots<P>,
+    member_idx: RequestIndex,
+    member_place: RequestPlace,
+    outcome: Result<ActivePopulation<P>, FileRefusal>,
+) where
+    P: Send + Sync + 'static,
+{
+    match outcome {
+        Ok(ActivePopulation(pop)) => {
+            let slot = Count::from(slots.active_populations.len());
+            record_collected_member(slots, member_idx, member_place, slot, pop.as_ref());
+            slots.active_populations.push(pop);
         }
-        if let Some(dep_slot) = self.dependencies_by_req.get_mut(req_idx.0) {
-            *dep_slot = Some(RequestDependencies {
-                request: req_place,
-                consulted: pop.consulted.clone(),
-                observed: pop.observed.clone(),
-            });
-        }
-        if !pop.refused.is_empty()
-            && let Some(unread_slot) = self.unread_by_req.get_mut(req_idx.0)
-        {
-            *unread_slot = Some(RequestUnread {
-                request: req_place,
-                files: pop.refused.clone().into_boxed_slice(),
-            });
+        Err(refusal) => {
+            if let Some(target) = slots.pop_slots.get_mut(member_idx.0) {
+                *target = ProjectPopulationSlot::Refused(refusal);
+            }
         }
     }
 }
@@ -357,143 +428,8 @@ where
     Spread: SpreadServicePort<F::Store>,
     I: Instruments,
 {
-    /// Collects one coalesced request group using its union `wanted` set, falling back to exact
-    /// per-member collection if distinct subsets hit a refusal or unread file.
-    fn resolve_coalesced_group(
-        &self,
-        coord_store: &mut F::Store,
-        ctx: &mut PopulationCollectContext<'_, F::Store>,
-        mut group: CoalescedCollectionGroup,
-    ) {
-        group.union_wanted.sort_unstable();
-        group.union_wanted.dedup();
-        let Some(rep_req) = self.binding.requests.get(group.representative.0) else {
-            return;
-        };
-        let has_distinct_subsets = group.members.iter().any(|&idx| {
-            ctx.per_req_wanted
-                .get(idx.0)
-                .is_some_and(|member_wanted| member_wanted != &group.union_wanted)
-        });
-        let union_will_refuse_files = has_distinct_subsets
-            && rep_req.inventory_files.iter().any(|file| {
-                matches!(
-                    file,
-                    crate::cross_file::types::RequestFile::Unread { .. }
-                        | crate::cross_file::types::RequestFile::Absent { .. }
-                )
-            });
-        let union_outcome = if union_will_refuse_files {
-            None
-        } else {
-            let union_collect = ClosedCollectRequest {
-                inputs: &rep_req.inputs,
-                inventory_files: rep_req.inventory_files,
-                joined: ctx.joined,
-                wanted: &group.union_wanted,
-            };
-            Some(
-                Collect::Session::<'_, F::Store, O>::from((
-                    &self.selected.selected.workers.project_collect,
-                    (&mut *coord_store, rep_req.observe),
-                ))
-                .ensure_closed_population(&union_collect, ctx.retained),
-            )
-        };
-        match union_outcome {
-            Some(Ok(ActivePopulation(pop)))
-                if (!has_distinct_subsets || pop.refused.is_empty())
-                    && group.members.iter().all(|&member_idx| {
-                        member_idx == group.representative
-                            || self
-                                .binding
-                                .requests
-                                .get(member_idx.0)
-                                .is_some_and(|member_req| {
-                                    ObservationFreshness::from((
-                                        member_req.observe,
-                                        pop.observed.as_slice(),
-                                    )) == ObservationFreshness::Fresh
-                                })
-                    }) =>
-            {
-                let slot = Count::from(ctx.slots.active_populations.len());
-                for &member_idx in &group.members {
-                    if let Some(member_req) = self.binding.requests.get(member_idx.0) {
-                        ctx.slots
-                            .record_member(member_idx, member_req.request, slot, pop.as_ref());
-                    }
-                }
-                ctx.slots.active_populations.push(pop);
-            }
-            Some(Err(refusal)) if !has_distinct_subsets => {
-                // A refusal has no receipt to verify against a second observer.
-                // The group starts with its representative, whose result is already known.
-                if let Some((first, other)) = group.members.split_first() {
-                    if let Some(target) = ctx.slots.pop_slots.get_mut(first.0) {
-                        *target = ProjectPopulationSlot::Refused(refusal);
-                    }
-                    self.collect_group_members_individually(coord_store, ctx, other);
-                }
-            }
-            None | Some(Ok(_) | Err(_)) => {
-                self.collect_group_members_individually(coord_store, ctx, &group.members);
-            }
-        }
-    }
-
-    /// Collects each member request in `members` with its own exact `wanted` relation subset.
-    fn collect_group_members_individually(
-        &self,
-        coord_store: &mut F::Store,
-        ctx: &mut PopulationCollectContext<'_, F::Store>,
-        members: &[RequestIndex],
-    ) {
-        for &member_idx in members {
-            let (Some(member_req), Some(member_wanted)) = (
-                self.binding.requests.get(member_idx.0),
-                ctx.per_req_wanted.get(member_idx.0),
-            ) else {
-                continue;
-            };
-            let collect_req = ClosedCollectRequest {
-                inputs: &member_req.inputs,
-                inventory_files: member_req.inventory_files,
-                joined: ctx.joined,
-                wanted: member_wanted,
-            };
-            match Collect::Session::<'_, F::Store, O>::from((
-                &self.selected.selected.workers.project_collect,
-                (&mut *coord_store, member_req.observe),
-            ))
-            .ensure_closed_population(&collect_req, ctx.retained)
-            {
-                Ok(ActivePopulation(pop)) => {
-                    let slot = Count::from(ctx.slots.active_populations.len());
-                    ctx.slots
-                        .record_member(member_idx, member_req.request, slot, pop.as_ref());
-                    ctx.slots.active_populations.push(pop);
-                }
-                Err(refusal) => {
-                    if let Some(target) = ctx.slots.pop_slots.get_mut(member_idx.0) {
-                        *target = ProjectPopulationSlot::Refused(refusal);
-                    }
-                }
-            }
-        }
-    }
-    /// Collects or reuses closed project populations, coalescing requests that share identical
-    /// inventory inputs into one union collection pass (falling back to per-request exact `wanted`
-    /// collection if the union returns an error or refused files).
-    fn collect_request_populations(
-        &self,
-        coord_store: &mut F::Store,
-        joined: &JoinedHandovers<F::Store>,
-        retained: &mut ClosedPopulations<<F::Store as PackTables>::Packed>,
-    ) -> CollectedRequests<<F::Store as PackTables>::Packed>
-    where
-        O: FileProject,
-    {
+    /// Plans coalesced request groups sharing identical closed-project collection inputs.
+    fn plan_coalesced_groups(&self, joined: &JoinedHandovers<F::Store>) -> CoalescedPlan {
         let run = &self.binding;
         let workers = &self.selected.selected.workers;
         let mut per_req_wanted: Vec<Vec<Relation>> = Vec::new();
@@ -542,6 +478,29 @@ where
                 }
             }
         }
+        CoalescedPlan {
+            per_req_wanted,
+            groups,
+        }
+    }
+
+    /// Collects or reuses closed project populations, coalescing requests that share identical
+    /// inventory inputs into one union collection pass (falling back to per-request exact `wanted`
+    /// collection if the union returns an error or refused files).
+    fn collect_request_populations(
+        &self,
+        joined: &JoinedHandovers<F::Store>,
+        retained: &mut ClosedPopulations<<F::Store as PackTables>::Packed>,
+    ) -> CollectedRequests<<F::Store as PackTables>::Packed>
+    where
+        O: FileProject,
+    {
+        let run = &self.binding;
+        let workers = &self.selected.selected.workers;
+        let CoalescedPlan {
+            per_req_wanted,
+            groups,
+        } = self.plan_coalesced_groups(joined);
         if groups.is_empty() {
             return CollectedRequests {
                 active_populations: Vec::new(),
@@ -551,26 +510,135 @@ where
             };
         }
 
-        let mut ctx = PopulationCollectContext {
-            per_req_wanted: &per_req_wanted,
-            joined,
-            retained,
-            slots: CollectedRequestSlots::empty(Count::from(run.requests.len())),
-        };
-        for group in groups {
-            self.resolve_coalesced_group(coord_store, &mut ctx, group);
+        let mut coord_store = workers.stores.worker(WorkerShare(Count::from(1_usize)));
+        let mut slots = empty_request_slots(Count::from(run.requests.len()));
+        for mut group in groups {
+            group.union_wanted.sort_unstable();
+            group.union_wanted.dedup();
+            let Some(rep_req) = run.requests.get(group.representative.0) else {
+                continue;
+            };
+            let subsets = if group.members.iter().any(|&idx| {
+                per_req_wanted
+                    .get(idx.0)
+                    .is_some_and(|member_wanted| member_wanted != &group.union_wanted)
+            }) {
+                WantedSubsets::Distinct
+            } else {
+                WantedSubsets::Shared
+            };
+            let union_will_refuse_files = subsets == WantedSubsets::Distinct
+                && rep_req.inventory_files.iter().any(|file| {
+                    matches!(
+                        file,
+                        RequestFile::Unread { .. } | RequestFile::Absent { .. }
+                    )
+                });
+            let union_outcome = if union_will_refuse_files {
+                None
+            } else {
+                let union_collect = ClosedCollectRequest {
+                    inputs: &rep_req.inputs,
+                    inventory_files: rep_req.inventory_files,
+                    joined,
+                    wanted: &group.union_wanted,
+                };
+                Some(
+                    Collect::Session::<'_, F::Store, O>::from((
+                        &workers.project_collect,
+                        (&mut coord_store, rep_req.observe),
+                    ))
+                    .ensure_closed_population(&union_collect, retained),
+                )
+            };
+            let fallback_members =
+                self.classify_group_outcome(union_outcome, &group, subsets, &mut slots);
+            for &member_idx in fallback_members {
+                let (Some(member_req), Some(member_wanted)) = (
+                    run.requests.get(member_idx.0),
+                    per_req_wanted.get(member_idx.0),
+                ) else {
+                    continue;
+                };
+                let collect_req = ClosedCollectRequest {
+                    inputs: &member_req.inputs,
+                    inventory_files: member_req.inventory_files,
+                    joined,
+                    wanted: member_wanted,
+                };
+                let outcome = Collect::Session::<'_, F::Store, O>::from((
+                    &workers.project_collect,
+                    (&mut coord_store, member_req.observe),
+                ))
+                .ensure_closed_population(&collect_req, retained);
+                record_fallback_outcome(&mut slots, member_idx, member_req.request, outcome);
+            }
         }
+        drop(coord_store);
 
         CollectedRequests {
-            active_populations: ctx.slots.active_populations,
-            pop_slots: ctx.slots.pop_slots,
-            dependencies: ctx
-                .slots
-                .dependencies_by_req
-                .into_iter()
-                .flatten()
-                .collect(),
-            unread: ctx.slots.unread_by_req.into_iter().flatten().collect(),
+            active_populations: slots.active_populations,
+            pop_slots: slots.pop_slots,
+            dependencies: slots.dependencies_by_req.into_iter().flatten().collect(),
+            unread: slots.unread_by_req.into_iter().flatten().collect(),
+        }
+    }
+
+    /// Resolves whether a coalesced union outcome applies to the whole group or returns fallback members.
+    fn classify_group_outcome<'g>(
+        &self,
+        union_outcome: Option<
+            Result<ActivePopulation<<F::Store as PackTables>::Packed>, FileRefusal>,
+        >,
+        group: &'g CoalescedCollectionGroup,
+        subsets: WantedSubsets,
+        slots: &mut CollectedRequestSlots<<F::Store as PackTables>::Packed>,
+    ) -> &'g [RequestIndex]
+    where
+        O: FileProject,
+    {
+        let requests = self.binding.requests;
+        match union_outcome {
+            Some(Ok(ActivePopulation(pop)))
+                if (subsets == WantedSubsets::Shared || pop.refused.is_empty())
+                    && group.members.iter().all(|&member_idx| {
+                        member_idx == group.representative
+                            || requests.get(member_idx.0).is_some_and(|member_req| {
+                                ObservationFreshness::from((
+                                    member_req.observe,
+                                    pop.observed.as_slice(),
+                                )) == ObservationFreshness::Fresh
+                            })
+                    }) =>
+            {
+                let slot = Count::from(slots.active_populations.len());
+                for &member_idx in &group.members {
+                    if let Some(member_req) = requests.get(member_idx.0) {
+                        record_collected_member(
+                            slots,
+                            member_idx,
+                            member_req.request,
+                            slot,
+                            pop.as_ref(),
+                        );
+                    }
+                }
+                slots.active_populations.push(pop);
+                &[]
+            }
+            Some(Err(refusal)) if subsets == WantedSubsets::Shared => {
+                // A refusal has no receipt to verify against a second observer.
+                // The group starts with its representative, whose result is already known.
+                if let Some((first, other)) = group.members.split_first() {
+                    if let Some(target) = slots.pop_slots.get_mut(first.0) {
+                        *target = ProjectPopulationSlot::Refused(refusal);
+                    }
+                    other
+                } else {
+                    &[]
+                }
+            }
+            None | Some(Ok(_) | Err(_)) => &group.members,
         }
     }
 }
@@ -619,29 +687,30 @@ where
         self,
         handed: Handovers<F::Store>,
         retained: &mut ClosedPopulations<<F::Store as PackTables>::Packed>,
-    ) -> Result<CrossFileAnswers<F::Store>, CrossFileError> {
+    ) -> Result<CrossFileAnswers<<F::Store as Tables>::Answers>, CrossFileError> {
         let selected = &self.selected.selected;
         let workers = &selected.workers;
         let kit = &self.selected.binding;
         let run = &self.binding;
         let phase_start = kit.enter(CrossFilePoint::CrossFile.into());
-        let mut coord_store = workers.stores.worker(WorkerShare(Count::from(1_usize)));
         let base_prefix = run.requests.first().map_or(SeedPrefix::Empty, |req| {
             SeedPrefix::Program(ProgramSymbolsView::from(req.programs).0)
         });
-        let mut joined = match Transfer::Join::from((&workers.carry, &mut coord_store))
-            .join_handovers(handed, base_prefix)
-        {
-            Ok(joined) => joined,
-            Err(_err) => {
-                kit.leave(phase_start, &[]);
-                return Err(CrossFileError::WorkersFailed);
+        let mut joined = {
+            let mut coord_store = workers.stores.worker(WorkerShare(Count::from(1_usize)));
+            match Transfer::Join::from((&workers.carry, &mut coord_store))
+                .join_handovers(handed, base_prefix)
+            {
+                Ok(joined) => joined,
+                Err(_err) => {
+                    kit.leave(phase_start, &[]);
+                    return Err(CrossFileError::WorkersFailed);
+                }
             }
         };
 
-        let collected = self.collect_request_populations(&mut coord_store, &joined, retained);
-        // Release the coordinator store, LanguageNotes, and ManifestText before shard evaluation.
-        drop(coord_store);
+        let collected = self.collect_request_populations(&joined, retained);
+        // Release LanguageNotes and ManifestText before shard evaluation.
         joined.notes = FxHashMap::default();
         joined.manifests = FxHashMap::default();
         let work_plan = workers
@@ -655,17 +724,22 @@ where
         ));
         kit.leave(share_start, &[]);
 
+        let retention = Readers::Retention::from((
+            &workers.last_reader,
+            work_plan.tracker,
+            std::mem::take(&mut joined.blocks),
+            std::mem::take(&mut joined.frontiers),
+        ));
         let spread_result = {
             let data = ShardData {
                 run,
                 joined: &joined,
                 shared_words: &shared_words,
                 active_populations: &collected.active_populations,
-                tracker: &work_plan.tracker,
                 groups: &work_plan.groups,
             };
             let runner = |ordinal, width| {
-                Shard::Shard::from((&workers.evaluate, &data)).run_shard(ordinal, width)
+                Shard::Shard::from((&workers.evaluate, &data, &retention)).run_shard(ordinal, width)
             };
             let jobs = CrossFileJobs {
                 group_count: Count::from(work_plan.groups.len()),
@@ -674,8 +748,9 @@ where
             Spread::Session::from((&selected.spread, runner)).spread(jobs)
         };
 
-        LastReaderServicePort::release_all(&workers.last_reader, &work_plan.tracker, &joined);
-        drop(work_plan);
+        retention.release_all();
+        drop(retention);
+        drop(work_plan.groups);
         drop(shared_words);
         drop(joined);
         let CollectedRequests {
@@ -694,22 +769,24 @@ where
                 return Err(error);
             }
         };
-        let total_rows: u64 = rules
-            .iter()
-            .map(|entry| match &entry.answer {
-                RuleAnswer::Rows { rows, .. } => {
-                    u64::try_from(usize::from(rows.rows())).unwrap_or(u64::MAX)
-                }
-                RuleAnswer::Empty { .. } | RuleAnswer::Refused(_) | RuleAnswer::SyntaxRejected => {
-                    0_u64
-                }
-            })
-            .sum();
+        let total_rows = CountAmount::from(
+            rules
+                .iter()
+                .map(|entry| match &entry.answer {
+                    RuleAnswer::Rows { rows, .. } => {
+                        u64::try_from(usize::from(rows.rows())).unwrap_or(u64::MAX)
+                    }
+                    RuleAnswer::Empty { .. }
+                    | RuleAnswer::Refused(_)
+                    | RuleAnswer::SyntaxRejected => 0_u64,
+                })
+                .sum::<u64>(),
+        );
         kit.leave(
             phase_start,
             &[MeasurementCount {
                 name: CrossFileCount::RowsOut.into(),
-                value: CountAmount::from(total_rows),
+                value: total_rows,
             }],
         );
         Ok(CrossFileAnswers {

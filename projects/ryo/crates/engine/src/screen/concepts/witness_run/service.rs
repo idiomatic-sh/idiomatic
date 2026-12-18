@@ -6,6 +6,7 @@ use super::constants::{
     UNSUPPORTED_SCOPE,
 };
 use super::types::CutBindingOutcome;
+use super::types::CutVerdict;
 use super::types::LiteralIdSet;
 use super::types::RemainingWords;
 use super::types::UncutRootOutcome;
@@ -13,30 +14,30 @@ use super::types::{
     BitHit, BitWord, DistinctWordScan, DomainMemoAnswer, DomainPrecision, FactSlotStatus,
     LazyFactIndex, LazyFactWordCache, LiteralPosIndex, NeedMemoAnswer, PosLink, PredicateTag,
     PreparedTagProbe, SlotVerdict, TagSlotTable, TaggedSlot, WitnessBitMask, WitnessEvalState,
+    WitnessRunPolicies,
 };
 use crate::screen::concepts::compile::constants::{DOMAIN_ANY, DOMAIN_EMPTY, NEED_ANY, NEED_EMPTY};
 use crate::screen::concepts::compile::types::{
     BindingWitnessPlan, ConjunctionKind, DomainId, NeedId, ReachMode, ScopeTag, ScreenDomain,
     ScreenNeed as Need, StepDirection, SyntaxOnlyFlag, WitnessEdge, WitnessProgram,
 };
-use crate::screen::concepts::fact_words::interface::FactWordsSessionServicePort;
+use crate::screen::concepts::fact_words::interface::FactWordsSessionServicePort as _;
 use crate::screen::concepts::probe::interface::{ProbeServicePort, ProbeSessionServicePort as _};
 use crate::screen::concepts::witness_evaluation::interface::WitnessEvaluationServicePort;
-use crate::screen::concepts::witness_policies::interface::WitnessPoliciesServicePort;
 use crate::screen::concepts::witness_run::interface::WitnessRunServicePort;
 use crate::screen::concepts::witness_run::interface::WitnessRunSessionServicePort;
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::ops::{BitAnd, BitOr};
 
 use crate::screen::concepts::fact_words::interface::FactWordsServicePort;
 use crate::screen::concepts::probe::types::CompiledWordMatcher;
 use crate::screen::concepts::probe::types::PatternCheck;
 use crate::screen::concepts::word_patterns::interface::WordPatternsServicePort as _;
-use crate::screen::concepts::word_patterns::types::{CompiledOutcome, PatternMatch};
+use crate::screen::concepts::word_patterns::types::{CompiledOutcome, PatternMatch, PatternText};
 use crate::screen::interface::ScreenFileServicePort;
-use crate::screen::types::NodeSet;
 use crate::screen::types::{
-    DomainDemand, PositionWords, ProjectionCoverage, ScreenCount, ScreenOutcome, ScreenPoint,
-    ScreenScratch, Screens, Verdict,
+    DomainDemand, NodeSet, PositionWords, ProjectionCoverage, ScreenCount, ScreenOutcome,
+    ScreenPoint, ScreenScratch, Screens, Verdict,
 };
 use DomainMemoAnswer as Ans;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
@@ -481,80 +482,93 @@ impl LiteralIdSet {
     }
 }
 
-/// The selected fact reader and language of one file.
-pub(super) struct WitnessEvaluator<W, R, F> {
-    /// Policy for matching raw paths.
-    words: W,
-    /// Fact session bound to this file.
-    matches: R,
-    /// Tree and projection inputs.
-    file: F,
+/// Paired witness-run session and answer returned by by-value domain and need transitions.
+struct EvalStep<State, Out> {
+    /// Updated session continuing checks evaluation.
+    next: State,
+    /// Computed memo answer for the step.
+    value: Out,
 }
-impl<W, R, F> WitnessEvaluator<W, R, F> {
-    /// Tie matching and text access to the same file.
-    pub(super) fn with(words: W, matches: R, file: F) -> Self {
+
+/// Witness evaluator with selected guard, fact reader, and recorder, or bound per-file session.
+pub(super) struct WitnessRunService<P, State = ()> {
+    /// Shared guard, word-match, and recorder policies (borrowed `&WitnessRunPolicies` on active sessions).
+    policies: P,
+    /// Idle `()` on root service, or active per-file borrows on a session.
+    state: State,
+}
+
+impl<P, State> Debug for WitnessRunService<P, State> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(WitnessRunService))
+            .finish_non_exhaustive()
+    }
+}
+
+impl<P> AsRef<P> for WitnessRunService<P> {
+    fn as_ref(&self) -> &P {
+        &self.policies
+    }
+}
+
+impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort>
+    WitnessRunService<WitnessRunPolicies<I, G, M>>
+{
+    /// Bind the caller's policies once.
+    pub(super) const fn new(guards: G, words: M, instruments: I) -> Self {
         Self {
-            words,
-            matches,
-            file,
+            policies: WitnessRunPolicies {
+                instruments,
+                guards,
+                words,
+            },
+            state: (),
         }
     }
 }
-impl<M: FactWordsServicePort, R: FactWordsSessionServicePort, F: ScreenFileServicePort>
-    WitnessEvaluator<&M, R, &F>
+
+impl<'a, S, P, F> From<(&'a S, &'a F, &'a mut ScreenScratch)>
+    for WitnessRunService<&'a P, WitnessSessionState<'a, F>>
+where
+    S: AsRef<P>,
 {
-    /// Evaluate an edge only when candidates need its endpoint.
-    fn eval_lazy_edge(
+    fn from((owner, file, buffers): (&'a S, &'a F, &'a mut ScreenScratch)) -> Self {
+        Self {
+            policies: owner.as_ref(),
+            state: WitnessSessionState { file, buffers },
+        }
+    }
+}
+
+/// Bound per-file checks session state borrowing the file and exclusive worker buffers.
+pub(super) struct WitnessSessionState<'a, F> {
+    /// Tree and projection inputs.
+    pub(super) file: &'a F,
+    /// Exclusive scratch for this file.
+    pub(super) buffers: &'a mut ScreenScratch,
+}
+
+impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFileServicePort>
+    WitnessRunService<&'_ WitnessRunPolicies<I, G, M>, WitnessSessionState<'_, F>>
+{
+    /// Combines target answers and edge-filters `candidates`, extracted to keep `eval_lazy_edge` short.
+    fn finish_lazy_edge_eval(
         &self,
-        program: &WitnessProgram,
         edge: WitnessEdge,
-        eval: &mut WitnessEvalState,
+        cand_prec: DomainPrecision,
     ) -> DomainMemoAnswer {
-        let cand_reads_facts =
-            program.syntax_only.get(edge.candidates.0).copied() == Some(SyntaxOnlyFlag::ReadsFacts);
-        let target_syntax_only =
-            program.syntax_only.get(edge.targets.0).copied() == Some(SyntaxOnlyFlag::SyntaxOnly);
-        if cand_reads_facts && target_syntax_only {
-            self.ensure_domain(program, edge.targets, eval);
-            if let Some(Ans::Nodes { mask, .. }) = eval.domain_answers.get(edge.targets.0)
-                && BitHit::from(mask) == BitHit::Absent
-            {
-                return Ans::approx(WitnessBitMask::default());
-            }
-        }
-        self.ensure_domain(program, edge.candidates, eval);
-        let (cand_mask_empty, cand_prec) = match eval.domain_answers.get(edge.candidates.0) {
-            Some(Ans::Nodes { mask, precision }) => {
-                (BitHit::from(mask) == BitHit::Absent, *precision)
-            }
-            Some(Ans::Unconstrained | Ans::Pending) | None => return Ans::Unconstrained,
-        };
-        if cand_mask_empty {
-            return Ans::Nodes {
-                mask: WitnessBitMask::default(),
-                precision: cand_prec,
-            };
-        }
-        if edge.reach == ReachMode::Direct
-            && matches!(eval.domain_answers.get(edge.targets.0), Some(Ans::Pending))
-            && is_pure_text_literals(program, edge.targets, Count::from(0_usize))
-                == Presence::Present
-            && let Some(Ans::Nodes {
-                mask: candidates, ..
-            }) = eval.domain_answers.get(edge.candidates.0)
-            && let Some(direct) =
-                self.filter_direct_edge_text_literals(program, edge, candidates, cand_prec)
-        {
-            return direct;
-        }
-        self.ensure_domain(program, edge.targets, eval);
         let Some(Ans::Nodes {
             mask: candidates, ..
-        }) = eval.domain_answers.get(edge.candidates.0)
+        }) = self
+            .state
+            .buffers
+            .eval
+            .domain_answers
+            .get(edge.candidates.0)
         else {
             return Ans::Unconstrained;
         };
-        let Some(targets) = eval.domain_answers.get(edge.targets.0) else {
+        let Some(targets) = self.state.buffers.eval.domain_answers.get(edge.targets.0) else {
             return Ans::Unconstrained;
         };
         let precision = match targets {
@@ -562,79 +576,164 @@ impl<M: FactWordsServicePort, R: FactWordsSessionServicePort, F: ScreenFileServi
                 mask: target_mask,
                 precision: target_prec,
             } => {
+                let prec = cand_prec.combine(*target_prec);
                 if BitHit::from(target_mask) == BitHit::Absent {
                     return Ans::Nodes {
                         mask: WitnessBitMask::default(),
-                        precision: cand_prec.combine(*target_prec),
+                        precision: prec,
                     };
                 }
-                cand_prec.combine(*target_prec)
+                prec
             }
             Ans::Unconstrained | Ans::Pending => DomainPrecision::Approximate,
         };
-        let mask = filter_edge_candidates(self.file.tree(), edge, candidates, targets);
+        let mask = filter_edge_candidates(self.state.file.tree(), edge, candidates, targets);
         Ans::Nodes { mask, precision }
     }
-    /// Fill the per-file memo for a reachable domain.
-    fn ensure_domain(&self, program: &WitnessProgram, id: DomainId, eval: &mut WitnessEvalState) {
-        if id == DOMAIN_ANY || id == DOMAIN_EMPTY {
-            return;
+
+    /// Evaluate an edge only when candidates need its endpoint.
+    fn eval_lazy_edge(
+        self,
+        program: &WitnessProgram,
+        edge: WitnessEdge,
+    ) -> EvalStep<Self, DomainMemoAnswer> {
+        let mut this = self;
+        let cand_reads_facts =
+            program.syntax_only.get(edge.candidates.0).copied() == Some(SyntaxOnlyFlag::ReadsFacts);
+        let target_syntax_only =
+            program.syntax_only.get(edge.targets.0).copied() == Some(SyntaxOnlyFlag::SyntaxOnly);
+        if cand_reads_facts && target_syntax_only {
+            this = this.ensure_domain(program, edge.targets);
+            if let Some(Ans::Nodes { mask, .. }) =
+                this.state.buffers.eval.domain_answers.get(edge.targets.0)
+                && BitHit::from(mask) == BitHit::Absent
+            {
+                return EvalStep {
+                    next: this,
+                    value: Ans::approx(WitnessBitMask::default()),
+                };
+            }
         }
-        if let Some(cached) = eval.domain_answers.get(id.0)
+        this = this.ensure_domain(program, edge.candidates);
+        let (cand_mask_empty, cand_prec) = match this
+            .state
+            .buffers
+            .eval
+            .domain_answers
+            .get(edge.candidates.0)
+        {
+            Some(Ans::Nodes { mask, precision }) => {
+                (BitHit::from(mask) == BitHit::Absent, *precision)
+            }
+            Some(Ans::Unconstrained | Ans::Pending) | None => {
+                return EvalStep {
+                    next: this,
+                    value: Ans::Unconstrained,
+                };
+            }
+        };
+        if cand_mask_empty {
+            return EvalStep {
+                next: this,
+                value: Ans::Nodes {
+                    mask: WitnessBitMask::default(),
+                    precision: cand_prec,
+                },
+            };
+        }
+        if edge.reach == ReachMode::Direct
+            && matches!(
+                this.state.buffers.eval.domain_answers.get(edge.targets.0),
+                Some(Ans::Pending)
+            )
+            && is_pure_text_literals(program, edge.targets, Count::from(0_usize))
+                == Presence::Present
+            && let Some(Ans::Nodes {
+                mask: candidates, ..
+            }) = this
+                .state
+                .buffers
+                .eval
+                .domain_answers
+                .get(edge.candidates.0)
+            && let Some(direct) =
+                this.filter_direct_edge_text_literals(program, edge, candidates, cand_prec)
+        {
+            return EvalStep {
+                next: this,
+                value: direct,
+            };
+        }
+        this = this.ensure_domain(program, edge.targets);
+        let value = this.finish_lazy_edge_eval(edge, cand_prec);
+        EvalStep { next: this, value }
+    }
+    /// Fill the per-file memo for a reachable domain.
+    fn ensure_domain(self, program: &WitnessProgram, id: DomainId) -> Self {
+        if id == DOMAIN_ANY || id == DOMAIN_EMPTY {
+            return self;
+        }
+        if let Some(cached) = self.state.buffers.eval.domain_answers.get(id.0)
             && !matches!(cached, DomainMemoAnswer::Pending)
         {
-            return;
+            return self;
         }
-        let result = if let Some(Some(edge)) = program.edges.get(id.0).copied() {
-            self.eval_lazy_edge(program, edge, eval)
+        let EvalStep { next, value } = if let Some(Some(edge)) = program.edges.get(id.0).copied() {
+            self.eval_lazy_edge(program, edge)
         } else if let Some(domain) = program.domains.get(id.0) {
-            self.compute_domain(program, domain, eval)
+            self.compute_domain(program, domain)
         } else {
-            DomainMemoAnswer::Unconstrained
+            EvalStep {
+                next: self,
+                value: DomainMemoAnswer::Unconstrained,
+            }
         };
-        if let Some(slot) = eval.domain_answers.get_mut(id.0) {
-            *slot = result;
+        if let Some(slot) = next.state.buffers.eval.domain_answers.get_mut(id.0) {
+            *slot = value;
         }
+        next
     }
     #[cfg(test)]
-    pub(super) fn eval_domain(
-        &self,
-        program: &WitnessProgram,
-        id: DomainId,
-        eval: &mut WitnessEvalState,
-    ) -> DomainMemoAnswer {
+    pub(super) fn eval_domain(self, program: &WitnessProgram, id: DomainId) -> DomainMemoAnswer {
         if id == DOMAIN_ANY {
             return DomainMemoAnswer::Unconstrained;
         }
         if id == DOMAIN_EMPTY {
             return DomainMemoAnswer::exact(WitnessBitMask::default());
         }
-        self.ensure_domain(program, id, eval);
-        match eval.domain_answers.get(id.0) {
+        let next = self.ensure_domain(program, id);
+        match next.state.buffers.eval.domain_answers.get(id.0) {
             Some(cached) => cached.clone(),
             None => DomainMemoAnswer::Unconstrained,
         }
     }
     /// Apply a required parent or child relationship.
     fn eval_neighbors(
-        &self,
+        self,
         program: &WitnessProgram,
         inner: DomainId,
         direction: StepDirection,
-        eval: &mut WitnessEvalState,
-    ) -> DomainMemoAnswer {
-        self.ensure_domain(program, inner, eval);
-        let Some(DomainMemoAnswer::Nodes { mask, precision }) = eval.domain_answers.get(inner.0)
+    ) -> EvalStep<Self, DomainMemoAnswer> {
+        let this = self.ensure_domain(program, inner);
+        let Some(DomainMemoAnswer::Nodes { mask, precision }) =
+            this.state.buffers.eval.domain_answers.get(inner.0)
         else {
-            return DomainMemoAnswer::Unconstrained;
+            return EvalStep {
+                next: this,
+                value: DomainMemoAnswer::Unconstrained,
+            };
         };
         if BitHit::from(mask) == BitHit::Absent {
-            return DomainMemoAnswer::Nodes {
-                mask: WitnessBitMask::default(),
-                precision: *precision,
+            let precision = *precision;
+            return EvalStep {
+                next: this,
+                value: DomainMemoAnswer::Nodes {
+                    mask: WitnessBitMask::default(),
+                    precision,
+                },
             };
         }
-        let tree = self.file.tree();
+        let tree = this.state.file.tree();
         let mut out = WitnessBitMask::default();
         match direction {
             StepDirection::ToParent => {
@@ -653,32 +752,59 @@ impl<M: FactWordsServicePort, R: FactWordsSessionServicePort, F: ScreenFileServi
                 }
             }
         }
-        DomainMemoAnswer::Nodes {
-            mask: out,
-            precision: *precision,
+        let precision = *precision;
+        EvalStep {
+            next: this,
+            value: DomainMemoAnswer::Nodes {
+                mask: out,
+                precision,
+            },
         }
     }
     /// Retain candidates whose text may match.
     fn intersect_mask_text_matching(
-        &self,
+        self,
         program: &WitnessProgram,
-        lhs_mask: &WitnessBitMask,
-        lhs_precision: DomainPrecision,
+        lhs_domain: DomainId,
         check: PatternCheck,
-        tag_cache: &mut TagSlotTable,
-    ) -> DomainMemoAnswer {
-        if self.file.complete().words != ProjectionCoverage::Complete {
-            return DomainMemoAnswer::approx(lhs_mask.clone());
+    ) -> EvalStep<Self, DomainMemoAnswer> {
+        let Self { policies, state } = self;
+        let Some(Ans::Nodes {
+            mask: lhs_mask,
+            precision: lhs_precision,
+        }) = state.buffers.eval.domain_answers.get(lhs_domain.0)
+        else {
+            return EvalStep {
+                next: Self { policies, state },
+                value: DomainMemoAnswer::Unconstrained,
+            };
+        };
+        let lhs_precision = *lhs_precision;
+        if state.file.complete().words != ProjectionCoverage::Complete {
+            return EvalStep {
+                value: DomainMemoAnswer::approx(lhs_mask.clone()),
+                next: Self { policies, state },
+            };
         }
-        let PositionWords::Projected(words) = self.file.words() else {
-            return DomainMemoAnswer::approx(lhs_mask.clone());
+        let PositionWords::Projected(words) = state.file.words() else {
+            return EvalStep {
+                value: DomainMemoAnswer::approx(lhs_mask.clone()),
+                next: Self { policies, state },
+            };
         };
         let Some(pattern) = program.patterns.get(check.slot.0) else {
-            return DomainMemoAnswer::approx(lhs_mask.clone());
+            return EvalStep {
+                value: DomainMemoAnswer::approx(lhs_mask.clone()),
+                next: Self { policies, state },
+            };
         };
         if matches!(pattern.outcome, CompiledOutcome::Refused) {
-            return DomainMemoAnswer::approx(lhs_mask.clone());
+            return EvalStep {
+                value: DomainMemoAnswer::approx(lhs_mask.clone()),
+                next: Self { policies, state },
+            };
         }
+        let tag_cache = &mut state.buffers.eval.tag_cache;
         let matcher = CompiledWordMatcher {
             prepared: PreparedTagProbe::from((
                 &mut *tag_cache,
@@ -688,6 +814,7 @@ impl<M: FactWordsServicePort, R: FactWordsSessionServicePort, F: ScreenFileServi
             polarity: check.polarity,
             pattern,
         };
+        let word_matcher = M::Session::from((&policies.words, state.file));
         let mut last: Option<LastFilteredWord> = None;
         let mut mask = WitnessBitMask::default();
         let mut saw_unknown = Presence::Absent;
@@ -702,9 +829,8 @@ impl<M: FactWordsServicePort, R: FactWordsSessionServicePort, F: ScreenFileServi
             let hit = match last {
                 Some(prev) if prev.word == word => prev.hit,
                 Some(_) | None => {
-                    let computed = self
-                        .matches
-                        .match_compiled_word_in_cache(matcher, word, tag_cache);
+                    let computed =
+                        word_matcher.match_compiled_word_in_cache(matcher, word, tag_cache);
                     last = Some(LastFilteredWord {
                         word,
                         hit: computed,
@@ -718,49 +844,68 @@ impl<M: FactWordsServicePort, R: FactWordsSessionServicePort, F: ScreenFileServi
                 PatternMatch::Matches => mask.extend([pos]),
             }
         }
-        if saw_unknown == Presence::Present {
+        let value = if saw_unknown == Presence::Present {
             DomainMemoAnswer::approx(lhs_mask.clone())
         } else {
             DomainMemoAnswer::Nodes {
                 mask,
                 precision: lhs_precision,
             }
+        };
+        EvalStep {
+            next: Self { policies, state },
+            value,
         }
     }
     /// Identify all positions matching the selected pattern.
     fn eval_text_matching_domain(
-        &self,
+        self,
         program: &WitnessProgram,
         check: PatternCheck,
-        eval: &mut WitnessEvalState,
-    ) -> DomainMemoAnswer {
-        if self.file.complete().words != ProjectionCoverage::Complete {
-            return DomainMemoAnswer::Unconstrained;
+    ) -> EvalStep<Self, DomainMemoAnswer> {
+        let Self { policies, state } = self;
+        if state.file.complete().words != ProjectionCoverage::Complete {
+            return EvalStep {
+                next: Self { policies, state },
+                value: DomainMemoAnswer::Unconstrained,
+            };
         }
-        let PositionWords::Projected(words) = self.file.words() else {
-            return DomainMemoAnswer::Unconstrained;
+        let PositionWords::Projected(words) = state.file.words() else {
+            return EvalStep {
+                next: Self { policies, state },
+                value: DomainMemoAnswer::Unconstrained,
+            };
         };
         let Some(pattern) = program.patterns.get(check.slot.0) else {
-            return DomainMemoAnswer::Unconstrained;
+            return EvalStep {
+                next: Self { policies, state },
+                value: DomainMemoAnswer::Unconstrained,
+            };
         };
         if matches!(pattern.outcome, CompiledOutcome::Refused) {
-            return DomainMemoAnswer::Unconstrained;
+            return EvalStep {
+                next: Self { policies, state },
+                value: DomainMemoAnswer::Unconstrained,
+            };
         }
+        let tag_cache = &mut state.buffers.eval.tag_cache;
         let matcher = CompiledWordMatcher {
             prepared: PreparedTagProbe::from((
-                &mut eval.tag_cache,
+                &mut *tag_cache,
                 program.scope_tag,
                 Count::from(check.slot.0),
             )),
             polarity: check.polarity,
             pattern,
         };
+        let word_matcher = M::Session::from((&policies.words, state.file));
         let zero_word = TextId::from(0_u32);
-        let zero_match =
-            self.matches
-                .match_compiled_word_in_cache(matcher, zero_word, &mut eval.tag_cache);
+        let zero_match = word_matcher.match_compiled_word_in_cache(matcher, zero_word, tag_cache);
         if zero_match == PatternMatch::Unknown {
-            return DomainMemoAnswer::Unconstrained;
+            return EvalStep {
+                next: Self { policies, state },
+                value: DomainMemoAnswer::Unconstrained,
+            };
         }
         let mut last = LastFilteredWord {
             word: zero_word,
@@ -773,9 +918,7 @@ impl<M: FactWordsServicePort, R: FactWordsSessionServicePort, F: ScreenFileServi
             } else if word == last.word {
                 last.hit
             } else {
-                let computed =
-                    self.matches
-                        .match_compiled_word_in_cache(matcher, word, &mut eval.tag_cache);
+                let computed = word_matcher.match_compiled_word_in_cache(matcher, word, tag_cache);
                 last = LastFilteredWord {
                     word,
                     hit: computed,
@@ -783,7 +926,12 @@ impl<M: FactWordsServicePort, R: FactWordsSessionServicePort, F: ScreenFileServi
                 computed
             };
             match hit {
-                PatternMatch::Unknown => return DomainMemoAnswer::Unconstrained,
+                PatternMatch::Unknown => {
+                    return EvalStep {
+                        next: Self { policies, state },
+                        value: DomainMemoAnswer::Unconstrained,
+                    };
+                }
                 PatternMatch::Misses => {}
                 PatternMatch::Matches => {
                     if let Ok(pos_u32) = u32::try_from(idx) {
@@ -792,8 +940,535 @@ impl<M: FactWordsServicePort, R: FactWordsSessionServicePort, F: ScreenFileServi
                 }
             }
         }
+        EvalStep {
+            next: Self { policies, state },
+            value: DomainMemoAnswer::exact(mask),
+        }
+    }
+    /// Intersect candidates with the union of literal postings.
+    fn intersect_mask_text_literals(
+        &self,
+        program: &WitnessProgram,
+        lhs_domain: DomainId,
+        rhs: DomainId,
+    ) -> DomainMemoAnswer {
+        let Some(Ans::Nodes {
+            mask: lhs_mask,
+            precision: lhs_precision,
+        }) = self.state.buffers.eval.domain_answers.get(lhs_domain.0)
+        else {
+            return DomainMemoAnswer::Unconstrained;
+        };
+        let lhs_precision = *lhs_precision;
+        if self.state.file.complete().words != ProjectionCoverage::Complete {
+            return DomainMemoAnswer::approx(lhs_mask.clone());
+        }
+        let PositionWords::Projected(words) = self.state.file.words() else {
+            return DomainMemoAnswer::approx(lhs_mask.clone());
+        };
+        let mut targets = LiteralIdSet::empty();
+        self.collect_pure_text_literal_ids(program, rhs, &mut targets);
+        if targets.is_empty() == Presence::Present {
+            return DomainMemoAnswer::Nodes {
+                mask: WitnessBitMask::default(),
+                precision: lhs_precision,
+            };
+        }
+        let mut mask = WitnessBitMask::default();
+        if let Some(single_id) = targets.single() {
+            for pos in NodeSet::from_words(&lhs_mask.words) {
+                let idx = usize::try_from(u32::from(pos)).unwrap_or(usize::MAX);
+                if words.get(idx).copied() == Some(single_id) {
+                    mask.extend([pos]);
+                }
+            }
+        } else {
+            for pos in NodeSet::from_words(&lhs_mask.words) {
+                let idx = usize::try_from(u32::from(pos)).unwrap_or(usize::MAX);
+                if words
+                    .get(idx)
+                    .is_some_and(|&word| targets.contains(word) == Presence::Present)
+                {
+                    mask.extend([pos]);
+                }
+            }
+        }
+        DomainMemoAnswer::Nodes {
+            mask,
+            precision: lhs_precision,
+        }
+    }
+    /// Stop at an empty operand in cost order.
+    fn eval_both_domain(
+        self,
+        program: &WitnessProgram,
+        left: DomainId,
+        right: DomainId,
+    ) -> EvalStep<Self, DomainMemoAnswer> {
+        let left_reads_facts =
+            program.syntax_only.get(left.0).copied() == Some(SyntaxOnlyFlag::ReadsFacts);
+        let right_syntax_only =
+            program.syntax_only.get(right.0).copied() == Some(SyntaxOnlyFlag::SyntaxOnly);
+        let left_is_text_scan = matches!(
+            program.domains.get(left.0),
+            Some(ScreenDomain::TextMatching { .. })
+        ) || is_pure_text_literals(program, left, Count::from(0_usize))
+            == Presence::Present;
+        let right_is_text_scan = matches!(
+            program.domains.get(right.0),
+            Some(ScreenDomain::TextMatching { .. })
+        ) || is_pure_text_literals(program, right, Count::from(0_usize))
+            == Presence::Present;
+        let (first, second) = if (left_reads_facts && right_syntax_only)
+            || (right_syntax_only && left_is_text_scan && !right_is_text_scan)
+        {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        let mut this = self.ensure_domain(program, first);
+        if let Some(Ans::Nodes { mask, .. }) = this.state.buffers.eval.domain_answers.get(first.0) {
+            if BitHit::from(mask) == BitHit::Absent {
+                return EvalStep {
+                    next: this,
+                    value: Ans::approx(WitnessBitMask::default()),
+                };
+            }
+            if matches!(
+                this.state.buffers.eval.domain_answers.get(second.0),
+                Some(Ans::Pending)
+            ) {
+                if let Some(ScreenDomain::TextMatching { pattern, polarity }) =
+                    program.domains.get(second.0)
+                {
+                    return this.intersect_mask_text_matching(
+                        program,
+                        first,
+                        PatternCheck {
+                            slot: *pattern,
+                            polarity: *polarity,
+                        },
+                    );
+                }
+                if is_pure_text_literals(program, second, Count::from(0_usize)) == Presence::Present
+                {
+                    let value = this.intersect_mask_text_literals(program, first, second);
+                    return EvalStep { next: this, value };
+                }
+            }
+        }
+        this = this.ensure_domain(program, second);
+        let value = match (
+            this.state.buffers.eval.domain_answers.get(first.0),
+            this.state.buffers.eval.domain_answers.get(second.0),
+        ) {
+            (
+                Some(Ans::Nodes {
+                    mask: lm,
+                    precision: lp,
+                }),
+                Some(Ans::Nodes {
+                    mask: rm,
+                    precision: rp,
+                }),
+            ) => Ans::Nodes {
+                mask: lm & rm,
+                precision: lp.combine(*rp),
+            },
+            (Some(Ans::Nodes { mask, .. }), Some(Ans::Unconstrained | Ans::Pending) | None)
+            | (Some(Ans::Unconstrained | Ans::Pending) | None, Some(Ans::Nodes { mask, .. })) => {
+                Ans::approx(mask.clone())
+            }
+            (
+                Some(Ans::Unconstrained | Ans::Pending) | None,
+                Some(Ans::Unconstrained | Ans::Pending) | None,
+            ) => Ans::Unconstrained,
+        };
+        EvalStep { next: this, value }
+    }
+    /// Combine alternatives without losing unknown coverage.
+    fn eval_either_domain(
+        self,
+        program: &WitnessProgram,
+        left: DomainId,
+        right: DomainId,
+    ) -> EvalStep<Self, DomainMemoAnswer> {
+        let this = self
+            .ensure_domain(program, left)
+            .ensure_domain(program, right);
+        let value = match (
+            this.state.buffers.eval.domain_answers.get(left.0),
+            this.state.buffers.eval.domain_answers.get(right.0),
+        ) {
+            (
+                Some(Ans::Nodes {
+                    mask: lm,
+                    precision: lp,
+                }),
+                Some(Ans::Nodes {
+                    mask: rm,
+                    precision: rp,
+                }),
+            ) => Ans::Nodes {
+                mask: lm | rm,
+                precision: lp.combine(*rp),
+            },
+            (Some(Ans::Nodes { .. } | Ans::Unconstrained | Ans::Pending) | None, _) => {
+                Ans::Unconstrained
+            }
+        };
+        EvalStep { next: this, value }
+    }
+    /// Builds an exact domain mask from sorted slice of element positions.
+    fn mask_from_positions(ids: &[Position]) -> DomainMemoAnswer {
+        let mut mask = ids
+            .last()
+            .copied()
+            .map_or_else(WitnessBitMask::default, WitnessBitMask::with_max_position);
+        for &pos in ids {
+            mask.extend([pos]);
+        }
         DomainMemoAnswer::exact(mask)
     }
+
+    /// Evaluates the set of non-root elements in `self.state.file`'s tree.
+    fn eval_has_parent_domain(&self) -> DomainMemoAnswer {
+        let tree = self.state.file.tree();
+        let elem_count = usize::from(FileSummary::from(tree).elements);
+        let mut mask = if elem_count == 0_usize {
+            WitnessBitMask::default()
+        } else {
+            WitnessBitMask {
+                words: vec![BitWord(0_u64); elem_count.div_ceil(BITS_PER_WORD)],
+            }
+        };
+        for raw in 0_usize..elem_count {
+            if let Ok(pos_u32) = u32::try_from(raw) {
+                let pos = Position::from(pos_u32);
+                if Element::from((tree, pos)).parent != pos {
+                    mask.extend([pos]);
+                }
+            }
+        }
+        DomainMemoAnswer::exact(mask)
+    }
+
+    /// Evaluates a literal `ScreenDomain::Text` domain against the file's projected word table.
+    fn eval_text_domain(self, spelling: &PatternText) -> EvalStep<Self, DomainMemoAnswer> {
+        let Self { policies, state } = self;
+        let value = if state.file.complete().words == ProjectionCoverage::Complete {
+            match state.file.words() {
+                PositionWords::NotProjected => DomainMemoAnswer::Unconstrained,
+                PositionWords::Projected(words) => {
+                    match state.file.find(TextBytes::from(spelling.0.as_bytes())) {
+                        TextLookup::Found(word_id) => {
+                            DomainMemoAnswer::exact(WitnessBitMask::positions_of(
+                                &mut state.buffers.eval.literal_positions,
+                                word_id,
+                                words,
+                            ))
+                        }
+                        TextLookup::Missing => DomainMemoAnswer::exact(WitnessBitMask::default()),
+                    }
+                }
+            }
+        } else {
+            DomainMemoAnswer::Unconstrained
+        };
+        EvalStep {
+            next: Self { policies, state },
+            value,
+        }
+    }
+
+    /// Dispatch a domain instruction conservatively.
+    fn compute_domain(
+        self,
+        program: &WitnessProgram,
+        domain: &ScreenDomain,
+    ) -> EvalStep<Self, DomainMemoAnswer> {
+        match domain {
+            ScreenDomain::Any => EvalStep {
+                next: self,
+                value: DomainMemoAnswer::Unconstrained,
+            },
+            ScreenDomain::Empty => EvalStep {
+                next: self,
+                value: DomainMemoAnswer::exact(WitnessBitMask::default()),
+            },
+            ScreenDomain::HasParent => {
+                let value = self.eval_has_parent_domain();
+                EvalStep { next: self, value }
+            }
+            ScreenDomain::Kind(kind) => {
+                let value = if self.state.file.complete().kinds == ProjectionCoverage::Complete {
+                    Self::mask_from_positions(&self.state.file.tree()[*kind])
+                } else {
+                    DomainMemoAnswer::Unconstrained
+                };
+                EvalStep { next: self, value }
+            }
+            ScreenDomain::Field(field) => {
+                let value = if self.state.file.complete().fields == ProjectionCoverage::Complete {
+                    Self::mask_from_positions(&self.state.file.tree()[*field])
+                } else {
+                    DomainMemoAnswer::Unconstrained
+                };
+                EvalStep { next: self, value }
+            }
+            ScreenDomain::Text(spelling) => self.eval_text_domain(spelling),
+            ScreenDomain::TextMatching { pattern, polarity } => self.eval_text_matching_domain(
+                program,
+                PatternCheck {
+                    slot: *pattern,
+                    polarity: *polarity,
+                },
+            ),
+            ScreenDomain::Fact { .. }
+            | ScreenDomain::FactMatching { .. }
+            | ScreenDomain::FactScalar { .. } => {
+                let Self { policies, state } = self;
+                let value = M::Session::from((&policies.words, state.file)).eval_fact_domain(
+                    program,
+                    domain,
+                    &mut state.buffers.eval,
+                );
+                EvalStep {
+                    next: Self { policies, state },
+                    value,
+                }
+            }
+            ScreenDomain::Both { left, right } => self.eval_both_domain(program, *left, *right),
+            ScreenDomain::Either { left, right } => self.eval_either_domain(program, *left, *right),
+            ScreenDomain::Parents(inner) => {
+                self.eval_neighbors(program, *inner, StepDirection::ToParent)
+            }
+            ScreenDomain::Children(inner) => {
+                self.eval_neighbors(program, *inner, StepDirection::ToChild)
+            }
+        }
+    }
+    /// Check projection coverage before certifying a result.
+    fn exact_preconditions_met(&self, plan: &BindingWitnessPlan) -> Presence {
+        let complete = self.state.file.complete();
+        if self.state.file.read_in_part().is_empty()
+            && complete.words == ProjectionCoverage::Complete
+            && complete.kinds == ProjectionCoverage::Complete
+            && matches!(self.state.file.words(), PositionWords::Projected(_))
+            && !plan.roots.is_empty()
+        {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn memoized_need(self, program: &WitnessProgram, id: NeedId) -> NeedMemoAnswer {
+        let EvalStep {
+            next,
+            value: answer,
+        } = self.eval_need(program, id);
+        let second = next.eval_need(program, id);
+        assert_eq!(
+            second.value, answer,
+            "memoized and first need decisions must agree"
+        );
+        answer
+    }
+    /// Evaluates a compound conjunction, disjunction, or domain-emptiness `Need` expression.
+    fn eval_compound_need(
+        self,
+        program: &WitnessProgram,
+        need: &Need,
+    ) -> EvalStep<Self, NeedMemoAnswer> {
+        match need {
+            Need::Some(domain) => {
+                let next = self.ensure_domain(program, *domain);
+                let value = if matches!(
+                    next.state.buffers.eval.domain_answers.get(domain.0),
+                    Some(DomainMemoAnswer::Nodes { mask, .. }) if BitHit::from(mask) == BitHit::Absent
+                ) {
+                    NeedMemoAnswer::Empty
+                } else {
+                    NeedMemoAnswer::MayHold
+                };
+                EvalStep { next, value }
+            }
+            Need::Both { left, right } => {
+                let EvalStep { next, value } = self.eval_need(program, *left);
+                if value == NeedMemoAnswer::Empty {
+                    EvalStep {
+                        next,
+                        value: NeedMemoAnswer::Empty,
+                    }
+                } else {
+                    next.eval_need(program, *right)
+                }
+            }
+            Need::Either { left, right } => {
+                let EvalStep { next, value } = self.eval_need(program, *left);
+                if value == NeedMemoAnswer::MayHold {
+                    EvalStep {
+                        next,
+                        value: NeedMemoAnswer::MayHold,
+                    }
+                } else {
+                    next.eval_need(program, *right)
+                }
+            }
+            Need::Terms { kind, terms } => {
+                let (short, default_ans) = match kind {
+                    ConjunctionKind::All => (NeedMemoAnswer::Empty, NeedMemoAnswer::MayHold),
+                    ConjunctionKind::Any => (NeedMemoAnswer::MayHold, NeedMemoAnswer::Empty),
+                };
+                let mut this = self;
+                let mut result = default_ans;
+                for &term in terms {
+                    let step = this.eval_need(program, term);
+                    this = step.next;
+                    if step.value == short {
+                        result = short;
+                        break;
+                    }
+                }
+                EvalStep {
+                    next: this,
+                    value: result,
+                }
+            }
+            Need::Any
+            | Need::Empty
+            | Need::InvalidPattern(_)
+            | Need::PathMatches { .. }
+            | Need::SyntaxMatches { .. }
+            | Need::RowExists(_)
+            | Need::FactColumnMatches { .. }
+            | Need::FactColumnScalar { .. } => EvalStep {
+                next: self,
+                value: NeedMemoAnswer::MayHold,
+            },
+        }
+    }
+
+    /// Evaluates a direct path, syntax, or fact-table `Need` leaf expression.
+    fn eval_evidence_need(
+        self,
+        program: &WitnessProgram,
+        need: &Need,
+    ) -> EvalStep<Self, NeedMemoAnswer> {
+        let Self { policies, state } = self;
+        let value =
+            match need {
+                Need::PathMatches { pattern, polarity } => {
+                    let path: &str = state.file.path().into();
+                    match policies.words.patterns().match_bytes_direct(
+                        program,
+                        *pattern,
+                        TextBytes::from(path.as_bytes()),
+                        *polarity,
+                    ) {
+                        PatternMatch::Matches | PatternMatch::Unknown => NeedMemoAnswer::MayHold,
+                        PatternMatch::Misses => NeedMemoAnswer::Empty,
+                    }
+                }
+                Need::SyntaxMatches { pattern, polarity } => M::Session::from((
+                    &policies.words,
+                    state.file,
+                ))
+                .eval_syntax_matches(program, *pattern, *polarity, &mut state.buffers.eval),
+                Need::RowExists(slot) => match M::Session::from((&policies.words, state.file))
+                    .probe_fact_exists(program, *slot, &mut state.buffers.eval)
+                {
+                    FactSlotStatus::Empty => NeedMemoAnswer::Empty,
+                    FactSlotStatus::Occupied | FactSlotStatus::Unknown | FactSlotStatus::Unread => {
+                        NeedMemoAnswer::MayHold
+                    }
+                },
+                Need::FactColumnMatches {
+                    slot,
+                    column,
+                    pattern,
+                    polarity,
+                } => M::Session::from((&policies.words, state.file)).evaluate(
+                    program,
+                    *slot,
+                    *column,
+                    PatternCheck {
+                        slot: *pattern,
+                        polarity: *polarity,
+                    },
+                    &mut state.buffers.eval,
+                ),
+                Need::FactColumnScalar { slot, column, test } => {
+                    M::Session::from((&policies.words, state.file))
+                        .eval_fact_column_scalar(program, *slot, *column, *test)
+                }
+                Need::Any
+                | Need::Empty
+                | Need::InvalidPattern(_)
+                | Need::Some(_)
+                | Need::Both { .. }
+                | Need::Either { .. }
+                | Need::Terms { .. } => NeedMemoAnswer::MayHold,
+            };
+        EvalStep {
+            next: Self { policies, state },
+            value,
+        }
+    }
+
+    /// Memoize a need without excluding unresolved evidence.
+    fn eval_need(self, program: &WitnessProgram, id: NeedId) -> EvalStep<Self, NeedMemoAnswer> {
+        if id == NEED_ANY {
+            return EvalStep {
+                next: self,
+                value: NeedMemoAnswer::MayHold,
+            };
+        }
+        if id == NEED_EMPTY {
+            return EvalStep {
+                next: self,
+                value: NeedMemoAnswer::Empty,
+            };
+        }
+        if let Some(&cached) = self.state.buffers.eval.need_answers.get(id.0)
+            && cached != NeedMemoAnswer::Pending
+        {
+            return EvalStep {
+                next: self,
+                value: cached,
+            };
+        }
+        let Some(need) = program.needs.get(id.0) else {
+            return EvalStep {
+                next: self,
+                value: NeedMemoAnswer::MayHold,
+            };
+        };
+        let EvalStep { next, value } = match need {
+            Need::Any | Need::InvalidPattern(_) => EvalStep {
+                next: self,
+                value: NeedMemoAnswer::MayHold,
+            },
+            Need::Empty => EvalStep {
+                next: self,
+                value: NeedMemoAnswer::Empty,
+            },
+            Need::Some(_) | Need::Both { .. } | Need::Either { .. } | Need::Terms { .. } => {
+                self.eval_compound_need(program, need)
+            }
+            Need::PathMatches { .. }
+            | Need::SyntaxMatches { .. }
+            | Need::RowExists(_)
+            | Need::FactColumnMatches { .. }
+            | Need::FactColumnScalar { .. } => self.eval_evidence_need(program, need),
+        };
+        if let Some(entry) = next.state.buffers.eval.need_answers.get_mut(id.0) {
+            *entry = value;
+        }
+        EvalStep { next, value }
+    }
+
     /// Recognize a disjunction suitable for the literal index.
     fn collect_pure_text_literal_ids(
         &self,
@@ -804,7 +1479,7 @@ impl<M: FactWordsServicePort, R: FactWordsSessionServicePort, F: ScreenFileServi
         match program.domains.get(id.0) {
             Some(ScreenDomain::Text(spelling)) => {
                 if let TextLookup::Found(word_id) =
-                    self.file.find(TextBytes::from(spelling.0.as_bytes()))
+                    self.state.file.find(TextBytes::from(spelling.0.as_bytes()))
                 {
                     out.insert(word_id);
                 }
@@ -816,6 +1491,7 @@ impl<M: FactWordsServicePort, R: FactWordsSessionServicePort, F: ScreenFileServi
             _ => {}
         }
     }
+
     /// Check whether an edge endpoint has the requested word.
     fn filter_direct_edge_text_literals(
         &self,
@@ -824,10 +1500,10 @@ impl<M: FactWordsServicePort, R: FactWordsSessionServicePort, F: ScreenFileServi
         candidates: &WitnessBitMask,
         cand_prec: DomainPrecision,
     ) -> Option<DomainMemoAnswer> {
-        if self.file.complete().words != ProjectionCoverage::Complete {
+        if self.state.file.complete().words != ProjectionCoverage::Complete {
             return None;
         }
-        let PositionWords::Projected(words) = self.file.words() else {
+        let PositionWords::Projected(words) = self.state.file.words() else {
             return None;
         };
         let mut targets = LiteralIdSet::empty();
@@ -838,7 +1514,7 @@ impl<M: FactWordsServicePort, R: FactWordsSessionServicePort, F: ScreenFileServi
                 precision: cand_prec,
             });
         }
-        let tree = self.file.tree();
+        let tree = self.state.file.tree();
         let mut out = WitnessBitMask::default();
         match edge.direction {
             StepDirection::ToChild => {
@@ -878,493 +1554,25 @@ impl<M: FactWordsServicePort, R: FactWordsSessionServicePort, F: ScreenFileServi
             precision: cand_prec,
         })
     }
-    /// Intersect candidates with the union of literal postings.
-    fn intersect_mask_text_literals(
-        &self,
-        program: &WitnessProgram,
-        lhs_mask: &WitnessBitMask,
-        lhs_precision: DomainPrecision,
-        rhs: DomainId,
-    ) -> DomainMemoAnswer {
-        if self.file.complete().words != ProjectionCoverage::Complete {
-            return DomainMemoAnswer::approx(lhs_mask.clone());
-        }
-        let PositionWords::Projected(words) = self.file.words() else {
-            return DomainMemoAnswer::approx(lhs_mask.clone());
-        };
-        let mut targets = LiteralIdSet::empty();
-        self.collect_pure_text_literal_ids(program, rhs, &mut targets);
-        if targets.is_empty() == Presence::Present {
-            return DomainMemoAnswer::Nodes {
-                mask: WitnessBitMask::default(),
-                precision: lhs_precision,
-            };
-        }
-        let mut mask = WitnessBitMask::default();
-        if let Some(single_id) = targets.single() {
-            for pos in NodeSet::from_words(&lhs_mask.words) {
-                let idx = usize::try_from(u32::from(pos)).unwrap_or(usize::MAX);
-                if words.get(idx).copied() == Some(single_id) {
-                    mask.extend([pos]);
-                }
-            }
-        } else {
-            for pos in NodeSet::from_words(&lhs_mask.words) {
-                let idx = usize::try_from(u32::from(pos)).unwrap_or(usize::MAX);
-                if words
-                    .get(idx)
-                    .is_some_and(|&word| targets.contains(word) == Presence::Present)
-                {
-                    mask.extend([pos]);
-                }
-            }
-        }
-        DomainMemoAnswer::Nodes {
-            mask,
-            precision: lhs_precision,
-        }
-    }
-    /// Stop at an empty operand in cost order.
-    fn eval_both_domain(
-        &self,
-        program: &WitnessProgram,
-        left: DomainId,
-        right: DomainId,
-        eval: &mut WitnessEvalState,
-    ) -> DomainMemoAnswer {
-        let left_reads_facts =
-            program.syntax_only.get(left.0).copied() == Some(SyntaxOnlyFlag::ReadsFacts);
-        let right_syntax_only =
-            program.syntax_only.get(right.0).copied() == Some(SyntaxOnlyFlag::SyntaxOnly);
-        let left_is_text_scan = matches!(
-            program.domains.get(left.0),
-            Some(ScreenDomain::TextMatching { .. })
-        ) || is_pure_text_literals(program, left, Count::from(0_usize))
-            == Presence::Present;
-        let right_is_text_scan = matches!(
-            program.domains.get(right.0),
-            Some(ScreenDomain::TextMatching { .. })
-        ) || is_pure_text_literals(program, right, Count::from(0_usize))
-            == Presence::Present;
-        let (first, second) = if (left_reads_facts && right_syntax_only)
-            || (right_syntax_only && left_is_text_scan && !right_is_text_scan)
-        {
-            (right, left)
-        } else {
-            (left, right)
-        };
-        self.ensure_domain(program, first, eval);
-        if let Some(Ans::Nodes { mask, precision }) = eval.domain_answers.get(first.0) {
-            if BitHit::from(mask) == BitHit::Absent {
-                return Ans::approx(WitnessBitMask::default());
-            }
-            if matches!(eval.domain_answers.get(second.0), Some(Ans::Pending)) {
-                if let Some(ScreenDomain::TextMatching { pattern, polarity }) =
-                    program.domains.get(second.0)
-                {
-                    return self.intersect_mask_text_matching(
-                        program,
-                        mask,
-                        *precision,
-                        PatternCheck {
-                            slot: *pattern,
-                            polarity: *polarity,
-                        },
-                        &mut eval.tag_cache,
-                    );
-                }
-                if is_pure_text_literals(program, second, Count::from(0_usize)) == Presence::Present
-                {
-                    return self.intersect_mask_text_literals(program, mask, *precision, second);
-                }
-            }
-        }
-        self.ensure_domain(program, second, eval);
-        match (
-            eval.domain_answers.get(first.0),
-            eval.domain_answers.get(second.0),
-        ) {
-            (
-                Some(Ans::Nodes {
-                    mask: lm,
-                    precision: lp,
-                }),
-                Some(Ans::Nodes {
-                    mask: rm,
-                    precision: rp,
-                }),
-            ) => Ans::Nodes {
-                mask: lm & rm,
-                precision: lp.combine(*rp),
-            },
-            (Some(Ans::Nodes { mask, .. }), Some(Ans::Unconstrained | Ans::Pending) | None)
-            | (Some(Ans::Unconstrained | Ans::Pending) | None, Some(Ans::Nodes { mask, .. })) => {
-                Ans::approx(mask.clone())
-            }
-            (
-                Some(Ans::Unconstrained | Ans::Pending) | None,
-                Some(Ans::Unconstrained | Ans::Pending) | None,
-            ) => Ans::Unconstrained,
-        }
-    }
-    /// Combine alternatives without losing unknown coverage.
-    fn eval_either_domain(
-        &self,
-        program: &WitnessProgram,
-        left: DomainId,
-        right: DomainId,
-        eval: &mut WitnessEvalState,
-    ) -> DomainMemoAnswer {
-        self.ensure_domain(program, left, eval);
-        self.ensure_domain(program, right, eval);
-        match (
-            eval.domain_answers.get(left.0),
-            eval.domain_answers.get(right.0),
-        ) {
-            (
-                Some(Ans::Nodes {
-                    mask: lm,
-                    precision: lp,
-                }),
-                Some(Ans::Nodes {
-                    mask: rm,
-                    precision: rp,
-                }),
-            ) => Ans::Nodes {
-                mask: lm | rm,
-                precision: lp.combine(*rp),
-            },
-            (Some(Ans::Nodes { .. } | Ans::Unconstrained | Ans::Pending) | None, _) => {
-                Ans::Unconstrained
-            }
-        }
-    }
-    /// Dispatch a domain instruction conservatively.
-    fn compute_domain(
-        &self,
-        program: &WitnessProgram,
-        domain: &ScreenDomain,
-        eval: &mut WitnessEvalState,
-    ) -> DomainMemoAnswer {
-        let tree = self.file.tree();
-        match domain {
-            ScreenDomain::Any => DomainMemoAnswer::Unconstrained,
-            ScreenDomain::Empty => DomainMemoAnswer::exact(WitnessBitMask::default()),
-            ScreenDomain::HasParent => {
-                let elem_count = usize::from(FileSummary::from(tree).elements);
-                let mut mask = if elem_count == 0_usize {
-                    WitnessBitMask::default()
-                } else {
-                    WitnessBitMask {
-                        words: vec![BitWord(0_u64); elem_count.div_ceil(BITS_PER_WORD)],
-                    }
-                };
-                for raw in 0_usize..elem_count {
-                    if let Ok(pos_u32) = u32::try_from(raw) {
-                        let pos = Position::from(pos_u32);
-                        if Element::from((tree, pos)).parent != pos {
-                            mask.extend([pos]);
-                        }
-                    }
-                }
-                DomainMemoAnswer::exact(mask)
-            }
-            ScreenDomain::Kind(kind) => {
-                if self.file.complete().kinds != ProjectionCoverage::Complete {
-                    return DomainMemoAnswer::Unconstrained;
-                }
-                let ids = &tree[*kind];
-                let mut mask = ids
-                    .last()
-                    .copied()
-                    .map_or_else(WitnessBitMask::default, WitnessBitMask::with_max_position);
-                for &pos in ids {
-                    mask.extend([pos]);
-                }
-                DomainMemoAnswer::exact(mask)
-            }
-            ScreenDomain::Field(field) => {
-                if self.file.complete().fields != ProjectionCoverage::Complete {
-                    return DomainMemoAnswer::Unconstrained;
-                }
-                let ids = &tree[*field];
-                let mut mask = ids
-                    .last()
-                    .copied()
-                    .map_or_else(WitnessBitMask::default, WitnessBitMask::with_max_position);
-                for &pos in ids {
-                    mask.extend([pos]);
-                }
-                DomainMemoAnswer::exact(mask)
-            }
-            ScreenDomain::Text(spelling) => {
-                if self.file.complete().words != ProjectionCoverage::Complete {
-                    return DomainMemoAnswer::Unconstrained;
-                }
-                match self.file.words() {
-                    PositionWords::NotProjected => DomainMemoAnswer::Unconstrained,
-                    PositionWords::Projected(words) => {
-                        match self.file.find(TextBytes::from(spelling.0.as_bytes())) {
-                            TextLookup::Found(word_id) => {
-                                DomainMemoAnswer::exact(WitnessBitMask::positions_of(
-                                    &mut eval.literal_positions,
-                                    word_id,
-                                    words,
-                                ))
-                            }
-                            TextLookup::Missing => {
-                                DomainMemoAnswer::exact(WitnessBitMask::default())
-                            }
-                        }
-                    }
-                }
-            }
-            ScreenDomain::TextMatching { pattern, polarity } => self.eval_text_matching_domain(
-                program,
-                PatternCheck {
-                    slot: *pattern,
-                    polarity: *polarity,
-                },
-                eval,
-            ),
-            ScreenDomain::Fact { .. }
-            | ScreenDomain::FactMatching { .. }
-            | ScreenDomain::FactScalar { .. } => {
-                self.matches.eval_fact_domain(program, domain, eval)
-            }
-            ScreenDomain::Both { left, right } => {
-                self.eval_both_domain(program, *left, *right, eval)
-            }
-            ScreenDomain::Either { left, right } => {
-                self.eval_either_domain(program, *left, *right, eval)
-            }
-            ScreenDomain::Parents(inner) => {
-                self.eval_neighbors(program, *inner, StepDirection::ToParent, eval)
-            }
-            ScreenDomain::Children(inner) => {
-                self.eval_neighbors(program, *inner, StepDirection::ToChild, eval)
-            }
-        }
-    }
-    /// Check projection coverage before certifying a result.
-    fn exact_preconditions_met(&self, plan: &BindingWitnessPlan) -> Presence {
-        let complete = self.file.complete();
-        if self.file.read_in_part().is_empty()
-            && complete.words == ProjectionCoverage::Complete
-            && complete.kinds == ProjectionCoverage::Complete
-            && matches!(self.file.words(), PositionWords::Projected(_))
-            && !plan.roots.is_empty()
-        {
-            Presence::Present
-        } else {
-            Presence::Absent
-        }
-    }
-    #[cfg(test)]
-    pub(super) fn memoized_need(
-        &self,
-        program: &WitnessProgram,
-        id: NeedId,
-        eval: &mut WitnessEvalState,
-    ) -> NeedMemoAnswer {
-        let answer = self.eval_need(program, id, eval);
-        assert_eq!(
-            self.eval_need(program, id, eval),
-            answer,
-            "memoized and first need decisions must agree"
-        );
-        answer
-    }
-    /// Memoize a need without excluding unresolved evidence.
-    fn eval_need(
-        &self,
-        program: &WitnessProgram,
-        id: NeedId,
-        eval: &mut WitnessEvalState,
-    ) -> NeedMemoAnswer {
-        if id == NEED_ANY {
-            return NeedMemoAnswer::MayHold;
-        }
-        if id == NEED_EMPTY {
-            return NeedMemoAnswer::Empty;
-        }
-        if let Some(&cached) = eval.need_answers.get(id.0)
-            && cached != NeedMemoAnswer::Pending
-        {
-            return cached;
-        }
-        let Some(need) = program.needs.get(id.0) else {
-            return NeedMemoAnswer::MayHold;
-        };
-        let answer = match need {
-            Need::Any | Need::InvalidPattern(_) => NeedMemoAnswer::MayHold,
-            Need::Empty => NeedMemoAnswer::Empty,
-            Need::Some(domain) => {
-                self.ensure_domain(program, *domain, eval);
-                if matches!(eval.domain_answers.get(domain.0), Some(DomainMemoAnswer::Nodes { mask, .. }) if BitHit::from(mask)==BitHit::Absent)
-                {
-                    NeedMemoAnswer::Empty
-                } else {
-                    NeedMemoAnswer::MayHold
-                }
-            }
-            Need::Both { left, right } => {
-                if self.eval_need(program, *left, eval) == NeedMemoAnswer::Empty {
-                    NeedMemoAnswer::Empty
-                } else {
-                    self.eval_need(program, *right, eval)
-                }
-            }
-            Need::Either { left, right } => {
-                if self.eval_need(program, *left, eval) == NeedMemoAnswer::MayHold {
-                    NeedMemoAnswer::MayHold
-                } else {
-                    self.eval_need(program, *right, eval)
-                }
-            }
-            Need::Terms { kind, terms } => {
-                let (short, default_ans) = match kind {
-                    ConjunctionKind::All => (NeedMemoAnswer::Empty, NeedMemoAnswer::MayHold),
-                    ConjunctionKind::Any => (NeedMemoAnswer::MayHold, NeedMemoAnswer::Empty),
-                };
-                let mut result = default_ans;
-                for &term in terms {
-                    if self.eval_need(program, term, eval) == short {
-                        result = short;
-                        break;
-                    }
-                }
-                result
-            }
-            Need::PathMatches { pattern, polarity } => {
-                let path: &str = self.file.path().into();
-                match self.words.patterns().match_bytes_direct(
-                    program,
-                    *pattern,
-                    TextBytes::from(path.as_bytes()),
-                    *polarity,
-                ) {
-                    PatternMatch::Matches | PatternMatch::Unknown => NeedMemoAnswer::MayHold,
-                    PatternMatch::Misses => NeedMemoAnswer::Empty,
-                }
-            }
-            Need::SyntaxMatches { pattern, polarity } => self
-                .matches
-                .eval_syntax_matches(program, *pattern, *polarity, eval),
-            Need::RowExists(slot) => match self.matches.probe_fact_exists(program, *slot, eval) {
-                FactSlotStatus::Empty => NeedMemoAnswer::Empty,
-                FactSlotStatus::Occupied | FactSlotStatus::Unknown | FactSlotStatus::Unread => {
-                    NeedMemoAnswer::MayHold
-                }
-            },
-            Need::FactColumnMatches {
-                slot,
-                column,
-                pattern,
-                polarity,
-            } => self.matches.evaluate(
-                program,
-                *slot,
-                *column,
-                PatternCheck {
-                    slot: *pattern,
-                    polarity: *polarity,
-                },
-                eval,
-            ),
-            Need::FactColumnScalar { slot, column, test } => self
-                .matches
-                .eval_fact_column_scalar(program, *slot, *column, *test),
-        };
-        if let Some(entry) = eval.need_answers.get_mut(id.0) {
-            *entry = answer;
-        }
-        answer
-    }
 }
-/// Witness evaluator with selected guard, fact reader, and recorder.
-pub(super) struct WitnessRunService<I, G, M, B = ()> {
-    /// Shared file recorder.
-    instruments: I,
-    /// Admission policy.
-    guards: G,
-    /// Word policy or its bound evaluator.
-    evaluator: M,
-    /// Exclusive scratch for this file.
-    buffers: B,
-}
-impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort> WitnessRunService<I, G, M> {
-    /// Bind the caller's policies once.
-    pub(super) fn new(guards: G, words: M, instruments: I) -> Self {
-        Self {
-            instruments,
-            guards,
-            evaluator: words,
-            buffers: (),
-        }
-    }
-}
+
 impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort> WitnessRunServicePort
-    for WitnessRunService<I, G, M>
+    for WitnessRunService<WitnessRunPolicies<I, G, M>>
 {
     type Recorder = I;
     fn instruments(&self) -> &I {
-        &self.instruments
+        &self.policies.instruments
     }
     type Session<'a, F>
-        = WitnessRunService<
-        &'a I,
-        &'a G,
-        WitnessEvaluator<&'a M, M::Session<'a, F>, &'a F>,
-        &'a mut ScreenScratch,
-    >
+        = WitnessRunService<&'a WitnessRunPolicies<I, G, M>, WitnessSessionState<'a, F>>
     where
         Self: 'a,
         F: ScreenFileServicePort + 'a;
 }
-impl<'a, W: WitnessRunServicePort + WitnessPoliciesServicePort, F: ScreenFileServicePort, B>
-    From<(&'a W, &'a F, B)>
-    for WitnessRunService<
-        &'a W::Recorder,
-        &'a W::Guards,
-        WitnessEvaluator<&'a W::Words, <W::Words as FactWordsServicePort>::Session<'a, F>, &'a F>,
-        B,
-    >
-{
-    fn from((owner, file, buffers): (&'a W, &'a F, B)) -> Self {
-        let words = owner.words();
-        Self {
-            instruments: WitnessRunServicePort::instruments(owner),
-            guards: owner.guards(),
-            evaluator: WitnessEvaluator::with(
-                words,
-                <W::Words as FactWordsServicePort>::Session::from((words, file)),
-                file,
-            ),
-            buffers,
-        }
-    }
-}
-impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort> WitnessPoliciesServicePort
-    for WitnessRunService<I, G, M>
-{
-    type Guards = G;
-    type Words = M;
-    fn guards(&self) -> &G {
-        &self.guards
-    }
-    fn words(&self) -> &M {
-        &self.evaluator
-    }
-}
-impl<
-    I: Instruments,
-    G: ProbeServicePort,
-    M: FactWordsServicePort,
-    R: FactWordsSessionServicePort,
-    F: ScreenFileServicePort,
-> WitnessEvaluationServicePort
-    for WitnessRunService<&I, &G, WitnessEvaluator<&M, R, &F>, &mut ScreenScratch>
+
+impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFileServicePort>
+    WitnessEvaluationServicePort
+    for WitnessRunService<&'_ WitnessRunPolicies<I, G, M>, WitnessSessionState<'_, F>>
 {
     fn evaluate_cut_binding(
         &mut self,
@@ -1379,11 +1587,14 @@ impl<
         let mut alive_roots = 0_usize;
         for (idx, &root_idx) in plan.roots.iter().enumerate() {
             if let Some(&need_id) = prog_state.roots.get(root_idx.0) {
-                if self
-                    .evaluator
-                    .eval_need(program, need_id, &mut self.buffers.eval)
-                    == NeedMemoAnswer::Empty
-                {
+                let step = WitnessRunService {
+                    policies: self.policies,
+                    state: WitnessSessionState {
+                        file: self.state.file,
+                        buffers: &mut *self.state.buffers,
+                    },
+                };
+                if step.eval_need(program, need_id).value == NeedMemoAnswer::Empty {
                     if let Some(slot) = absent_mask.get_mut(idx) {
                         *slot = Presence::Absent;
                     }
@@ -1397,28 +1608,34 @@ impl<
                 rule: plan.rule,
                 input: domain_root.input,
             };
-            if self.evaluator.file.projection_domain(binding, place) == DomainDemand::Needed
+            if self.state.file.projection_domain(binding, place) == DomainDemand::Needed
                 && let Some(&need_id) = prog_state.roots.get(domain_root.root.0)
-                && self
-                    .evaluator
-                    .eval_need(program, need_id, &mut self.buffers.eval)
-                    == NeedMemoAnswer::Empty
-                && let Some(slot) = absent_mask.get_mut(usize::from(domain_root.input))
             {
-                *slot = Presence::Absent;
+                let step = WitnessRunService {
+                    policies: self.policies,
+                    state: WitnessSessionState {
+                        file: self.state.file,
+                        buffers: &mut *self.state.buffers,
+                    },
+                };
+                if step.eval_need(program, need_id).value == NeedMemoAnswer::Empty
+                    && let Some(slot) = absent_mask.get_mut(usize::from(domain_root.input))
+                {
+                    *slot = Presence::Absent;
+                }
             }
         }
         let any_absent = absent_mask.contains(&Presence::Absent);
         let all_absent =
             !absent_mask.is_empty() && absent_mask.iter().all(|&item| item == Presence::Absent);
         let verdict = if all_absent {
-            let _old = self.buffers.absent.insert(binding, absent_mask);
-            Verdict::DeferredEmpty
+            let _old = self.state.buffers.absent.insert(binding, absent_mask);
+            CutVerdict::DeferredEmpty
         } else if any_absent {
-            let _old = self.buffers.absent.insert(binding, absent_mask);
-            Verdict::Absent
+            let _old = self.state.buffers.absent.insert(binding, absent_mask);
+            CutVerdict::Absent
         } else {
-            Verdict::Run
+            CutVerdict::Run
         };
         CutBindingOutcome {
             verdict,
@@ -1444,28 +1661,36 @@ impl<
             let Some(cert) = prog_state.exact.get(cert_pos) else {
                 return Presence::Absent;
             };
-            if self
-                .evaluator
-                .eval_need(program, cert.guard, &mut self.buffers.eval)
-                != NeedMemoAnswer::Empty
-            {
+            let guard_step = WitnessRunService {
+                policies: self.policies,
+                state: WitnessSessionState {
+                    file: self.state.file,
+                    buffers: &mut *self.state.buffers,
+                },
+            };
+            if guard_step.eval_need(program, cert.guard).value != NeedMemoAnswer::Empty {
                 return Presence::Absent;
             }
-            let all_facts_known = cert.facts.iter().all(|&slot| {
-                prog_state.facts.get(slot.0).is_some_and(|fact| {
-                    !self.evaluator.file.read_in_part().contains(&fact.relation)
-                }) && self.evaluator.matches.probe_fact_exists(
-                    program,
-                    slot,
-                    &mut self.buffers.eval,
-                ) != FactSlotStatus::Unknown
-            });
+            let all_facts_known =
+                cert.facts.iter().all(|&slot| {
+                    prog_state.facts.get(slot.0).is_some_and(|fact| {
+                        !self.state.file.read_in_part().contains(&fact.relation)
+                    }) && M::Session::from((&self.policies.words, self.state.file))
+                        .probe_fact_exists(program, slot, &mut self.state.buffers.eval)
+                        != FactSlotStatus::Unknown
+                });
             if !all_facts_known {
                 return Presence::Absent;
             }
-            self.evaluator
-                .ensure_domain(program, cert.nodes, &mut self.buffers.eval);
-            match self.buffers.eval.domain_answers.get(cert.nodes.0) {
+            let domain_step = WitnessRunService {
+                policies: self.policies,
+                state: WitnessSessionState {
+                    file: self.state.file,
+                    buffers: &mut *self.state.buffers,
+                },
+            };
+            let _done = domain_step.ensure_domain(program, cert.nodes);
+            match self.state.buffers.eval.domain_answers.get(cert.nodes.0) {
                 Some(DomainMemoAnswer::Nodes {
                     mask,
                     precision: DomainPrecision::Exact,
@@ -1483,7 +1708,7 @@ impl<
                 }
             }
         }
-        let _old = self.buffers.exact.insert(binding, masks);
+        let _old = self.state.buffers.exact.insert(binding, masks);
         Presence::Present
     }
     fn evaluate_uncut_roots(
@@ -1496,9 +1721,14 @@ impl<
         let mut alive_roots = 0_usize;
         for root_idx in &plan.roots {
             let is_empty = prog_state.roots.get(root_idx.0).is_some_and(|&need_id| {
-                self.evaluator
-                    .eval_need(program, need_id, &mut self.buffers.eval)
-                    == NeedMemoAnswer::Empty
+                let step = WitnessRunService {
+                    policies: self.policies,
+                    state: WitnessSessionState {
+                        file: self.state.file,
+                        buffers: &mut *self.state.buffers,
+                    },
+                };
+                step.eval_need(program, need_id).value == NeedMemoAnswer::Empty
             });
             if !is_empty {
                 alive_roots = alive_roots.saturating_add(1_usize);
@@ -1519,13 +1749,16 @@ impl<
         binding: BindingNumber,
         plan: &BindingWitnessPlan,
     ) -> Presence {
-        if self.evaluator.exact_preconditions_met(plan) == Presence::Absent {
+        if self.exact_preconditions_met(plan) == Presence::Absent {
             return Presence::Absent;
         }
-        let exact_start = self.instruments.enter(ScreenPoint::ChecksExact.into());
+        let exact_start = self
+            .policies
+            .instruments
+            .enter(ScreenPoint::ChecksExact.into());
         let certified = self.certify_exact_nodes(screens, binding, plan);
         let certified_count = u64::from(certified == Presence::Present);
-        self.instruments.leave(
+        self.policies.instruments.leave(
             exact_start,
             &[MeasurementCount {
                 name: ScreenCount::RowsOut.into(),
@@ -1543,15 +1776,22 @@ impl<
         self.reset_checks_scratch(screens);
         let prog_state = &screens.program;
         let mut survivors = usize::from(
-            G::Session::from((self.guards, self.evaluator.file, &mut *self.buffers))
-                .resolve(screens, bindings, verdicts),
+            G::Session::from((
+                &self.policies.guards,
+                self.state.file,
+                &mut *self.state.buffers,
+            ))
+            .resolve(screens, bindings, verdicts),
         );
         let mut alive_roots = 0_usize;
 
-        let witness_start = self.instruments.enter(ScreenPoint::ChecksWitness.into());
-        let active_len = self.buffers.eval.active_bindings.len();
+        let witness_start = self
+            .policies
+            .instruments
+            .enter(ScreenPoint::ChecksWitness.into());
+        let active_len = self.state.buffers.eval.active_bindings.len();
         for pos in 0_usize..active_len {
-            let Some(&idx_count) = self.buffers.eval.active_bindings.get(pos) else {
+            let Some(&idx_count) = self.state.buffers.eval.active_bindings.get(pos) else {
                 break;
             };
             let idx = usize::from(idx_count);
@@ -1564,14 +1804,19 @@ impl<
             let Some(verdict) = verdicts.get_mut(idx) else {
                 continue;
             };
-            let prev_pairs = usize::from(self.buffers.eval.distinct_pairs);
-            self.buffers.eval.distinct_pairs = Count::from(prev_pairs.saturating_add(1_usize));
+            let prev_pairs = usize::from(self.state.buffers.eval.distinct_pairs);
+            self.state.buffers.eval.distinct_pairs =
+                Count::from(prev_pairs.saturating_add(1_usize));
 
             if usize::from(plan.crossing_count) > 0_usize {
                 let outcome = self.evaluate_cut_binding(screens, binding, plan);
                 alive_roots = alive_roots.saturating_add(usize::from(outcome.alive_roots));
-                *verdict = outcome.verdict;
-                if outcome.verdict == Verdict::Run {
+                *verdict = match outcome.verdict {
+                    CutVerdict::DeferredEmpty => Verdict::DeferredEmpty,
+                    CutVerdict::Absent => Verdict::Absent,
+                    CutVerdict::Run => Verdict::Run,
+                };
+                if outcome.verdict == CutVerdict::Run {
                     survivors = survivors.saturating_add(1_usize);
                 }
                 continue;
@@ -1595,7 +1840,7 @@ impl<
                 survivors = survivors.saturating_add(1_usize);
             }
         }
-        self.instruments.leave(
+        self.policies.instruments.leave(
             witness_start,
             &[MeasurementCount {
                 name: ScreenCount::RowsOut.into(),
@@ -1606,26 +1851,24 @@ impl<
     }
     fn reset_checks_scratch(&mut self, screens: &Screens) {
         let prog_state = &screens.program;
-        self.buffers.absent.clear();
-        self.buffers.exact.clear();
-        self.buffers.eval.reset_file(
+        self.state.buffers.absent.clear();
+        self.state.buffers.exact.clear();
+        self.state.buffers.eval.reset_file(
             Count::from(prog_state.needs.len()),
             Count::from(prog_state.domains.len()),
             Count::from(prog_state.facts.len()),
         );
     }
 }
-impl<
-    I: Instruments,
-    G: ProbeServicePort,
-    M: FactWordsServicePort,
-    R: FactWordsSessionServicePort,
-    F: ScreenFileServicePort,
-> WitnessRunSessionServicePort
-    for WitnessRunService<&I, &G, WitnessEvaluator<&M, R, &F>, &mut ScreenScratch>
+impl<I: Instruments, G: ProbeServicePort, M: FactWordsServicePort, F: ScreenFileServicePort>
+    WitnessRunSessionServicePort
+    for WitnessRunService<&'_ WitnessRunPolicies<I, G, M>, WitnessSessionState<'_, F>>
 {
     fn checks(&mut self, screens: &Screens, bindings: &[BindingNumber], verdicts: &mut [Verdict]) {
-        let start = self.instruments.enter(ScreenPoint::ScreenChecks.into());
+        let start = self
+            .policies
+            .instruments
+            .enter(ScreenPoint::ScreenChecks.into());
         let not_skipped_before = verdicts
             .iter()
             .take(bindings.len())
@@ -1640,7 +1883,8 @@ impl<
                 Verdict::ExactCandidate => ScreenOutcome::ExactCandidate,
                 Verdict::DeferredEmpty => ScreenOutcome::DeferredEmpty,
             };
-            self.instruments
+            self.policies
+                .instruments
                 .outcome(ScreenPoint::ScreenChecks.into(), outcome.into());
         }
         let counts = [
@@ -1653,7 +1897,7 @@ impl<
                 value: CountAmount::from(u64::try_from(usize::from(survivors)).unwrap_or(u64::MAX)),
             },
         ];
-        self.instruments.leave(start, &counts);
+        self.policies.instruments.leave(start, &counts);
     }
 }
 impl Default for TaggedSlot {

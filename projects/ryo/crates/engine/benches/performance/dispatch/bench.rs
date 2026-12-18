@@ -93,13 +93,6 @@ macro_rules! scan_dispatch {
 }
 single_dispatch!(ScreenPlan, screen::ScreenReplay, "screen.prepare_screens");
 single_dispatch!(ScreenOrder, screen::ScreenReplay, "screen.prepare.arrange");
-scan_dispatch!(
-    OpenWorker,
-    scan::ScanReplay,
-    "engine.execute.open",
-    "execute.open",
-    <scan::ScanReplay as ReplayCase<ComponentKit, Setup>>::prepare
-);
 single_dispatch!(
     JoinRequests,
     cross_file::CrossFileReplay,
@@ -120,7 +113,6 @@ single_dispatch!(
     cross_file::CrossFileReplay,
     "cross_file.last_reader.count"
 );
-single_dispatch!(SpreadJobs, cross_file::CrossFileReplay, "cross_file.spread");
 single_dispatch!(
     FrameProgram,
     cross_file::CrossFileReplay,
@@ -168,13 +160,6 @@ scan_dispatch!(
     "engine.scan.miss",
     "execute.scan",
     |capture, kit| scan::branch_case(capture, kit, Branch::Miss)
-);
-scan_dispatch!(
-    ScanRead,
-    scan::ScanReplay,
-    "engine.scan.read",
-    "execute.scan.read_parse",
-    |capture, kit| scan::branch_case(capture, kit, Branch::Match)
 );
 scan_dispatch!(
     ScanCheck,
@@ -286,13 +271,6 @@ scan_dispatch!(
     "execute.scan.reset_facts",
     |capture, kit| scan::branch_case(capture, kit, Branch::Match)
 );
-scan_dispatch!(
-    ResolveDemand,
-    scan::ScanReplay,
-    "engine.scan.demand",
-    "execute.scan.demand",
-    |capture, kit| scan::branch_case(capture, kit, Branch::Match)
-);
 single_dispatch!(
     RecoveredGuards,
     screen::ScreenReplay,
@@ -319,6 +297,13 @@ scan_dispatch!(
     scan::ScanReplay<1>,
     "engine.scan.facts.fill",
     "execute.facts.fill",
+    <scan::ScanReplay<1> as ReplayCase<ComponentKit, Setup>>::prepare
+);
+scan_dispatch!(
+    FileRelationsSnapshot,
+    scan::ScanReplay<1>,
+    "engine.file_relations.snapshot",
+    "engine.file_relations.snapshot",
     <scan::ScanReplay<1> as ReplayCase<ComponentKit, Setup>>::prepare
 );
 single_dispatch!(

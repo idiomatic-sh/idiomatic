@@ -4,10 +4,11 @@ use crate::fake_store::Store;
 use crate::program_builder::base;
 use crate::project_fixture::DemoLanguagePort;
 use crate::recorder::PointLog;
-use crate::rule_builder::project_cols;
+use crate::rule_builder::{SplitEmit, project_cols};
 use crate::scan_builder::DemoHost;
 use ryo_engine::answers::interface::AnswersServicePort as _;
 use ryo_engine::answers::types::AnswerWord;
+use ryo_engine::answers::types::RowKeeping;
 use ryo_engine::cross_file::errors::CrossFileError;
 use ryo_engine::cross_file::interface::CrossFileServicePort;
 use ryo_engine::cross_file::interface::PopulationReachServicePort as _;
@@ -26,7 +27,6 @@ use ryo_engine::scan::errors::FileRefusal;
 use ryo_engine::scan::types::BindingPlace;
 use ryo_engine::scan::types::FileBytes;
 use ryo_engine::scan::types::RequestPlace;
-use ryo_engine::scan::types::RowKeeping;
 use ryo_engine::scan::types::RuleAnswer;
 use ryo_engine::scan::types::ScanBinding;
 use ryo_engine::spread::types::CrossFileJobs;
@@ -37,6 +37,7 @@ use crate::{
     rule_builder as rule, scan_builder as file,
 };
 use core::fmt::Debug;
+use core::sync::atomic::AtomicUsize;
 use instrumentation::Off;
 use ryo_language::author::types::FilePath;
 use ryo_language::author::types::GivenProjectInventory;
@@ -49,17 +50,14 @@ use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::schema::ColumnNumber;
+use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::types::{Count, RowCount, RowNumber};
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
-fn extract_file_name_pairs<S>(ans: &CrossFileAnswers<S>) -> Vec<(AnswerWord, AnswerWord)>
+fn extract_file_name_pairs<A>(ans: &CrossFileAnswers<A>) -> Vec<(AnswerWord, AnswerWord)>
 where
-    S: Tables,
-    S::Packed: Debug,
+    A: StoredReadServicePort,
 {
     let RuleAnswer::Rows { rows, words, .. } = &ans.rules[0].answer else {
         panic!("expected 2 cross-file rows, got {:?}", ans.rules[0].answer);
@@ -70,8 +68,8 @@ where
     let mut pairs = Vec::new();
     for idx in 0_u32..2_u32 {
         let row = RowNumber::from(idx);
-        let path = decoder.path(&dict, rows.cell(row, ColumnNumber::from(0_u32)));
-        let sym = decoder.text(&dict, rows.cell(row, ColumnNumber::from(2_u32)));
+        let path = decoder.path(&dict, rows.cell(row, 0_u32.into()));
+        let sym = decoder.text(&dict, rows.cell(row, 2_u32.into()));
         pairs.push((path, sym));
     }
     pairs
@@ -108,10 +106,12 @@ fn build_split_programs() -> Programs {
         &[0_usize],
         &[0_usize],
         &fn_shape,
-        1_usize,
-        "file",
-        0_u32,
-        &["span"],
+        SplitEmit {
+            step: 1_usize,
+            subject: "file",
+            subject_col: 0_u32,
+            key_cols: &["span"],
+        },
     );
     rule::build_mixed_programs(
         &[plan::catalog_plan_relation(Relation::Function)],
@@ -299,7 +299,8 @@ fn check_receipt_budget_and_sharding(
             },
         },
         SelectiveBudget {
-            exceed_rule: Some(RuleOrdinal::from(0_u32)),
+            exceed_call: Some(1_usize),
+            calls: AtomicUsize::new(0_usize),
             read_error: None,
         },
         Off,
@@ -327,7 +328,8 @@ fn check_receipt_budget_and_sharding(
         port,
         ryo_engine::spread::factory::new::<Store>(Off),
         SelectiveBudget {
-            exceed_rule: None,
+            exceed_call: None,
+            calls: AtomicUsize::new(0_usize),
             read_error: Some(Message::from("rss unreadable".to_owned())),
         },
         Off,
@@ -418,18 +420,11 @@ fn cross_file_closed_populations_receipt_budget_sharding_and_repeat_memo() {
         file::make_scan_binding(0_u32),
         file::make_scan_binding(1_u32),
     ];
-    let closed_pair = [
-        ClosedRule {
-            binding: BindingPlace(Count::from(0_usize)),
-            rule: RuleOrdinal::from(0_u32),
-            rows: RowKeeping::EveryRow,
-        },
-        ClosedRule {
-            binding: BindingPlace(Count::from(1_usize)),
-            rule: RuleOrdinal::from(1_u32),
-            rows: RowKeeping::EveryRow,
-        },
-    ];
+    let closed_pair = [0_u32, 1].map(|idx| ClosedRule {
+        binding: BindingPlace(Count::from(usize::try_from(idx).expect("idx fits usize"))),
+        rule: RuleOrdinal::from(idx),
+        rows: RowKeeping::EveryRow,
+    });
     let mk_req = |place| CrossFileRequest::<DemoHost, DemoFileProject> {
         programs: &programs,
         request: RequestPlace::from(place),
@@ -453,17 +448,18 @@ fn cross_file_closed_populations_receipt_budget_sharding_and_repeat_memo() {
         &mut retained,
     )
     .expect("duplicate cross_file requests succeed");
-    assert_eq!(ans.rules.len(), 4_usize);
-    assert_eq!(port.call_count(), 1_usize);
-    assert_eq!(ans.dependencies.len(), 2_usize);
+    assert_eq!(
+        (ans.rules.len(), port.call_count(), ans.dependencies.len()),
+        (4_usize, 1_usize, 2_usize)
+    );
     for entry in &ans.rules {
         file::assert_rows(&entry.answer, 2_usize, "FilePackage row count");
     }
     let (prior_enters, prior_leaves) = log.pair("cross_file.repeats.prior");
-    assert!(prior_enters > 0_usize && prior_enters == prior_leaves);
     assert!(
-        log.count_sum("cross_file.repeats.prior", "rows_out") > 0_u64,
-        "repeat memo check must record at least one actual hit (rows_out > 0)"
+        prior_enters > 0_usize
+            && prior_enters == prior_leaves
+            && log.count_sum("cross_file.repeats.prior", "rows_out") > 0_u64
     );
 
     check_receipt_budget_and_sharding(port, &dup_reqs[0], &bindings, &mut retained);
@@ -616,11 +612,11 @@ fn cross_file_seventy_distinct_populations_in_one_call_succeed_and_promote_lru()
     );
 }
 
-fn decode_module_identity_rows<S>(
-    answer: &RuleAnswer<S>,
+fn decode_module_identity_rows<A>(
+    answer: &RuleAnswer<A>,
 ) -> Vec<(String, String, String, String, String)>
 where
-    S: Tables,
+    A: StoredReadServicePort,
 {
     let RuleAnswer::Rows { rows, words, .. } = answer else {
         panic!("expected ModuleIdentity rows, got {answer:?}");
@@ -628,38 +624,32 @@ where
     let row_count = usize::from(rows.rows());
     let decoder = ryo_engine::answers::factory::new(Off);
     let dict = decoder.read(words);
-    let mut decoded = Vec::with_capacity(row_count);
+    let mut rows_out = Vec::with_capacity(row_count);
     for idx in 0_usize..row_count {
         let row = RowNumber::from(u32::try_from(idx).expect("row fits u32"));
         let unwrap_known = |word: AnswerWord, label: &str| match word {
             AnswerWord::Known(text) => text.as_ref().to_owned(),
             AnswerWord::Unknown => panic!("{label} on row {idx} must not be NULL/Unknown"),
         };
-        decoded.push((
+        rows_out.push((
+            unwrap_known(decoder.path(&dict, rows.cell(row, 0_u32.into())), "file"),
+            unwrap_known(decoder.text(&dict, rows.cell(row, 1_u32.into())), "path"),
             unwrap_known(
-                decoder.path(&dict, rows.cell(row, ColumnNumber::from(0_u32))),
-                "file",
-            ),
-            unwrap_known(
-                decoder.text(&dict, rows.cell(row, ColumnNumber::from(1_u32))),
-                "path",
-            ),
-            unwrap_known(
-                decoder.text(&dict, rows.cell(row, ColumnNumber::from(2_u32))),
+                decoder.text(&dict, rows.cell(row, 2_u32.into())),
                 "module_name",
             ),
             unwrap_known(
-                decoder.text(&dict, rows.cell(row, ColumnNumber::from(3_u32))),
+                decoder.text(&dict, rows.cell(row, 3_u32.into())),
                 "package_name",
             ),
             unwrap_known(
-                decoder.text(&dict, rows.cell(row, ColumnNumber::from(4_u32))),
+                decoder.text(&dict, rows.cell(row, 4_u32.into())),
                 "package_root_name",
             ),
         ));
     }
-    decoded.sort();
-    decoded
+    rows_out.sort();
+    rows_out
 }
 
 #[test]

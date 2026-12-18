@@ -12,12 +12,8 @@ fn allocation_budget() {
     let budget = crate::subject::rule_budget::factory::new(Off);
     let _profiler = crate::profile("rule-budget/check");
     let before = HeapStats::get();
-    for ordinal in 0_u32..1024 {
-        let rule = std::hint::black_box(ordinal.into());
-        assert_eq!(
-            std::hint::black_box(budget.check(rule)),
-            Ok(BudgetCheck::Fits)
-        );
+    for _ in 0_u32..1024 {
+        assert_eq!(std::hint::black_box(budget.check()), Ok(BudgetCheck::Fits));
     }
     let after = HeapStats::get();
     assert_eq!(after.total_blocks, before.total_blocks);

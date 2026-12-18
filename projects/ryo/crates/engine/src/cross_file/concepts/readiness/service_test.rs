@@ -1,15 +1,16 @@
 //! Unit tests for `ReadinessService`, path admission checks, and Decision 22 span placement.
-use super::interface::CandidateServicePort as _;
-use super::interface::ReadinessServicePort;
+use super::interface::{
+    CandidateServicePort as _, ReadinessCheckServicePort as _, ReadinessServicePort,
+};
 use super::types::{CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict};
 use crate::completeness::types::{IncompleteRead, IncompleteScope};
 use crate::cross_file::concepts::framing::types::FileSource;
-use crate::cross_file::concepts::joined::types::{
-    FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
-};
+use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey, JoinedHandovers};
+use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
+use crate::cross_file::concepts::last_reader::types::ReaderTracker;
 use crate::cross_file::constants::{MSG_ABSENT_FILE, MSG_WITHHELD_SKIPPED};
 use crate::cross_file::schema::CrossFileCount;
-use crate::cross_file::types::{CrossFilePoint, PartialPlace, RequestFile};
+use crate::cross_file::types::{CrossFilePoint, OwnedCutFrontier, PartialPlace, RequestFile};
 use crate::scan::types::BindingPlace;
 use crate::source_read::interface::SourceReadServicePort;
 use crate::source_read::types::ProjectSource;
@@ -274,12 +275,24 @@ fn empty_joined() -> JoinedHandovers<TestStore> {
             .layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
-        blocks: RwLock::new(FxHashMap::default()),
-        frontiers: RwLock::new(FxHashMap::default()),
+        blocks: FxHashMap::default(),
+        frontiers: FxHashMap::default(),
         dispatched_requests: Vec::new(),
         notes: FxHashMap::default(),
         manifests: FxHashMap::default(),
     }
+}
+
+fn open_retention<'a, R>(
+    service: &'a R,
+    joined: &mut JoinedHandovers<TestStore>,
+) -> R::Retention<'a, TestStore>
+where
+    R: LastReaderServicePort,
+{
+    let blocks: FxHashMap<BlockKey, _> = std::mem::take(&mut joined.blocks);
+    let frontiers: FxHashMap<FrontierSlotKey, _> = std::mem::take(&mut joined.frontiers);
+    R::Retention::from((service, ReaderTracker::default(), blocks, frontiers))
 }
 
 #[test]
@@ -291,7 +304,10 @@ fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
     );
     check(&svc);
 }
-fn check(svc: &impl ReadinessServicePort) {
+fn check<V>(svc: &V)
+where
+    V: ReadinessServicePort,
+{
     let (plan, input, root) = crate::cross_file::service_test::ordered_plan();
     let mut carried = FxHashSet::default();
     let missing = [IncompleteRead {
@@ -326,22 +342,36 @@ fn check(svc: &impl ReadinessServicePort) {
         FilePath::from("a.txt".to_owned()),
         FilePath::from("b.txt".to_owned()),
     ];
-    let no_frontiers = empty_joined();
+    let last_reader = crate::cross_file::concepts::last_reader::factory::new(Off);
+    assert_readiness_cases(svc, rule, &progs, &cov, &inv, &last_reader);
+}
 
+fn assert_readiness_cases<V>(
+    svc: &V,
+    rule: RuleOrdinal,
+    progs: &Programs,
+    cov: &RuleCoverage,
+    inv: &[FilePath],
+    last_reader: &impl LastReaderServicePort,
+) where
+    V: ReadinessServicePort,
+{
+    let no_frontiers = empty_joined();
+    let empty_retention = open_retention(last_reader, &mut empty_joined());
     let request = |cut_presence, files, joined| ReadinessRequest {
-        programs: &progs,
+        programs: progs,
         rule,
-        coverage: &cov,
+        coverage: cov,
         binding: BindingPlace(Count::from(0_usize)),
         request: RequestPlace::from(0_u32),
         files,
-        inventory: &inv,
+        inventory: inv,
         cut_presence,
         population: None,
         joined,
     };
     // 1. Empty listed files over nonempty inventory with frontier -> Withheld, empty skipped, 2 partials.
-    let v1 = svc
+    let v1 = V::Check::from((svc, &empty_retention))
         .prepare_request_readiness(&request(CutPresence::Split, &[], &no_frontiers))
         .expect("ok");
     assert_withheld(v1, &[], 2_usize);
@@ -356,17 +386,18 @@ fn check(svc: &impl ReadinessServicePort) {
         },
         Arc::new(OwnedCutFrontier::SyntaxRejected),
     )]);
+    let joined_retention = open_retention(last_reader, &mut joined);
     let files = [RequestFile::Absent {
         file: FileId::from(0_u32),
         path: SourcePath::from("a.txt"),
     }];
-    let v2 = svc
+    let v2 = V::Check::from((svc, &joined_retention))
         .prepare_request_readiness(&request(CutPresence::Split, &files, &joined))
         .expect("ok");
     assert_withheld(v2, &[FilePath::from("a.txt".to_owned())], 1_usize);
 
     // 3. Uncut rule reading filesystem.file adds absent-file partial once.
-    let v3 = svc
+    let v3 = V::Check::from((svc, &joined_retention))
         .prepare_request_readiness(&request(CutPresence::Uncut, &files, &joined))
         .expect("ok");
     match v3 {
@@ -389,8 +420,10 @@ fn check(svc: &impl ReadinessServicePort) {
         },
         Arc::new(OwnedCutFrontier::Refused(FileRefusal::OverBudget)),
     )]);
+    let refused_retention = open_retention(last_reader, &mut refused);
     assert_eq!(
-        svc.prepare_request_readiness(&request(CutPresence::Split, &files, &refused))
+        V::Check::from((svc, &refused_retention))
+            .prepare_request_readiness(&request(CutPresence::Split, &files, &refused))
             .unwrap_err(),
         FileRefusal::OverBudget
     );

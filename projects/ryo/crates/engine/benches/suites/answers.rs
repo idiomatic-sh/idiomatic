@@ -3,10 +3,9 @@ use crate::{corpus, fake_store::Store, prepare, worker};
 use instrumentation::Off;
 use ryo_engine::answers::interface::{AnswersServicePort, AnswersSessionServicePort as _};
 use ryo_engine::answers::types::{
-    AdmittedFiles, AnswerEmit, AnswerPlace, AnswerPlaces, AnswerWord, AnswerWords, NodeOrigin,
-    PublishAnswers,
+    AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerPlaces, AnswerWord, AnswerWords,
+    NodeOrigin, PublishAnswers, RowKeeping,
 };
-use ryo_engine::scan::types::{AbsentWord, RowKeeping};
 use ryo_language::author::types::SourcePath;
 use ryo_operators::operator_catalog::types::{OperatorCall, ProjectArguments};
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
@@ -135,13 +134,13 @@ impl<A: AnswersServicePort + 'static, R: RunServicePort<Store> + 'static>
         ]);
         let table = writer.finish();
         worker.seed(node, table);
-        let words = AnswerWords::default();
+        let mut words = AnswerWords::default();
         // Reserve unrelated spellings so publication must translate both source identifiers.
         let _prior_path = service
-            .intern_path(&words, SourcePath::from("before"))
+            .intern_path(&mut words, SourcePath::from("before"))
             .map_err(|error| ReplayError::new(format!("path: {error:?}")))?;
         let _prior_symbol = service
-            .intern_symbol(&words, TextBytes::from(&b"before"[..]))
+            .intern_symbol(&mut words, TextBytes::from(&b"before"[..]))
             .map_err(|error| ReplayError::new(format!("symbol: {error:?}")))?;
         let bound = BoundEmit {
             node,

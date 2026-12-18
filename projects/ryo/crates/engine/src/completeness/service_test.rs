@@ -1,7 +1,7 @@
 //! Unit tests for `restrict_uncertain`, `covered_empty`, and `reachable_partials`.
 use super::interface::{CompletenessServicePort, RestrictionServicePort as _};
 use super::service;
-use super::service::EmptinessProof;
+use super::service::{CompletenessService, EmptinessProof, RestrictionState};
 use super::types::NamedPartial;
 use super::types::{IncompleteRead, IncompleteScope};
 use crate::completeness::types::CompletenessParts;
@@ -194,20 +194,21 @@ impl<D: InternServicePort<Instruments = Off>> Resources for DummyResources<D> {
     }
 }
 
-fn restrict<
-    R: Run<Store>,
-    P: CompletenessServicePort,
-    Op: OperatorCatalogServicePort,
-    T: TreeReadServicePort,
-    D: InternServicePort<Instruments = Off>,
->(
+fn restrict<R, P, Op, T, D>(
     completeness: &mut CompletenessParts<R, P, Op>,
     inputs: &mut DummyInputs<T>,
     resources: &mut DummyResources<D>,
     plan: &PreparedProgram,
     node: PlanNodeId,
     incomplete: &[IncompleteRead],
-) -> Result<(), OperatorFault> {
+) -> Result<(), OperatorFault>
+where
+    R: Run<Store>,
+    P: CompletenessServicePort,
+    Op: OperatorCatalogServicePort,
+    T: TreeReadServicePort,
+    D: InternServicePort<Instruments = Off>,
+{
     P::Restriction::<'_, Store, _, _, _, _>::from((
         &completeness.classifier,
         &mut completeness.runner,
@@ -355,9 +356,9 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
     completeness.runner.clear_file_memo();
     completeness.runner.request_ended();
     assert!(matches!(completeness.runner.table(anti), NodeTable::Absent));
-    let (plan, left, right, anti) = antijoin_program(StepScope::CrossFile);
-    let incomplete = [IncompleteRead {
-        input: right,
+    let (cross_plan, left, cross_right, cross_anti) = antijoin_program(StepScope::CrossFile);
+    let cross_incomplete = [IncompleteRead {
+        input: cross_right,
         scope: IncompleteScope::File(FileId::from(1_u32)),
     }];
     let mut cross_inputs = DummyInputs {
@@ -372,12 +373,12 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
         &mut completeness,
         &mut cross_inputs,
         &mut resources,
-        &plan,
-        anti,
-        &incomplete,
+        &cross_plan,
+        cross_anti,
+        &cross_incomplete,
     )
     .expect("cross-file restrict");
-    if let NodeTable::Materialized(table) = completeness.runner.table(anti) {
+    if let NodeTable::Materialized(table) = completeness.runner.table(cross_anti) {
         let reader = completeness.runner.as_ref().read(&table);
         assert_eq!(reader.rows(), RowCount::from(1_usize));
         assert_eq!(
@@ -388,7 +389,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
         panic!("expected filtered table");
     }
 
-    // Covered empty and reachable partials: if `left` is proved empty, `anti` is covered empty.
+    // Covered empty and reachable partials: if `left` is proved empty, `cross_anti` is covered empty.
     let to_proof = |matched: bool| {
         if matched {
             EmptinessProof::ProvedEmpty
@@ -397,14 +398,15 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
         }
     };
     assert_eq!(
-        service::covered_empty(&plan, anti, |node| to_proof(node == left)),
+        service::covered_empty(&cross_plan, cross_anti, |node| to_proof(node == left)),
         EmptinessProof::ProvedEmpty
     );
     assert_eq!(
-        service::covered_empty(&plan, anti, |node| to_proof(node == right)),
+        service::covered_empty(&cross_plan, cross_anti, |node| to_proof(node == right)),
         EmptinessProof::NotProved
     );
-    let reached = service::reachable_partials(&plan, anti, |node| to_proof(node == left));
+    let reached =
+        service::reachable_partials(&cross_plan, cross_anti, |node| to_proof(node == left));
     assert!(reached.is_empty());
     let _count = service_test::dictionaries(Off).count(&resources.dict);
 }
@@ -524,9 +526,9 @@ fn withholding_avoids_the_runner_but_scoped_filtering_propagates_its_fault() {
     completeness.runner.clear_file_memo();
     completeness.runner.request_ended();
     assert!(matches!(completeness.runner.table(anti), NodeTable::Absent));
-    let (plan, _left, right, anti) = antijoin_program(StepScope::CrossFile);
-    let incomplete = [IncompleteRead {
-        input: right,
+    let (cross_plan, _cross_left, cross_right, cross_anti) = antijoin_program(StepScope::CrossFile);
+    let cross_incomplete = [IncompleteRead {
+        input: cross_right,
         scope: IncompleteScope::File(FileId::from(1_u32)),
     }];
     let mut cross_inputs = DummyInputs {
@@ -539,9 +541,9 @@ fn withholding_avoids_the_runner_but_scoped_filtering_propagates_its_fault() {
             &mut completeness,
             &mut cross_inputs,
             &mut resources,
-            &plan,
-            anti,
-            &incomplete
+            &cross_plan,
+            cross_anti,
+            &cross_incomplete
         ),
         Err(OperatorFault::Withheld(7_u32.into()))
     );
@@ -584,7 +586,7 @@ impl<P: Classifier> Classifier for Selected<P> {
 }
 impl<P: Classifier> CompletenessServicePort for Selected<P> {
     type Restriction<'a, S, R, Op, Input, Context>
-        = service::RestrictionReader<'a, Self, R, Op, Input, Context>
+        = CompletenessService<&'a Self, RestrictionState<'a, S, R, Op, Input, Context>>
     where
         Self: 'a,
         S: Tables,

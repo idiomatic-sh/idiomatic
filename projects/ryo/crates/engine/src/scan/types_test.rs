@@ -10,12 +10,12 @@ use super::types::{
     InputReadFailure, ManifestRole, ProjectNotes, RequestPlace, ScanCount, ScanLanguage,
     ScanOutcome, ScanPoint, SelectionNumber, SyntaxGate,
 };
+use crate::answers::types::RowKeeping;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::CarrySource;
 use crate::scan::types::PartialRead;
 use crate::scan::types::PartialRelation;
-use crate::scan::types::RowKeeping;
 use crate::scan::types::RuleAnswer;
 use core::fmt::Debug;
 use instrumentation::{CountName, OutcomeName, PointName};
@@ -24,6 +24,7 @@ use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::RelationName;
 use ryo_relations::row_writer::types::Missing;
 use ryo_table::table::types::Count;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 #[test]
 fn newtype_conversions_roundtrip() {
@@ -51,7 +52,7 @@ fn newtype_conversions_roundtrip() {
 #[test]
 fn file_answers_clear_and_defaults_work() {
     type TestStore = Store;
-    let mut answers = FileAnswers::<TestStore>::default();
+    let mut answers = FileAnswers::<<TestStore as Tables>::Answers>::default();
     answers.rules.push(RuleOutcome {
         binding: BindingPlace(Count::from(0_usize)),
         answer: RuleAnswer::Empty {
@@ -63,7 +64,7 @@ fn file_answers_clear_and_defaults_work() {
         },
     });
     assert_eq!(answers.rules.len(), 1_usize);
-    answers.clear();
+    answers.rules.clear();
     assert!(answers.rules.is_empty());
 
     let counters = ScanCounters::default();
@@ -195,23 +196,27 @@ fn borrowed_scan_handles_are_copyable_and_debuggable_without_a_recorder() {
 }
 
 #[test]
-fn partial_read_constructors_and_accessors() {
+fn partial_read_variants_match_expected_relation_forms() {
     let rel = Relation::FilesystemLine;
-    let cat = PartialRead::catalog(rel, PartialCause::from("part".to_owned()), Missing::Any);
-    assert_eq!(cat.catalog_relation(), Some(rel));
+    let cat = PartialRead {
+        relation: PartialRelation::Catalog(rel),
+        cause: PartialCause::from("part".to_owned()),
+        lacking: Missing::Any,
+    };
+    assert_eq!(cat.relation, PartialRelation::Catalog(rel));
 
-    let named = PartialRead::named(
-        RelationName::from("ext".to_owned()),
-        PartialCause::from("missing".to_owned()),
-        Missing::Any,
-    );
-    assert_eq!(named.catalog_relation(), None);
+    let named = PartialRead {
+        relation: PartialRelation::Named(RelationName::from("ext".to_owned())),
+        cause: PartialCause::from("missing".to_owned()),
+        lacking: Missing::Any,
+    };
+    assert!(!matches!(named.relation, PartialRelation::Catalog(_)));
 }
 
 #[test]
 fn file_answers_and_counters_behave_as_expected() {
     type TestStore = Store;
-    let mut answers = FileAnswers::<TestStore>::default();
+    let mut answers = FileAnswers::<<TestStore as Tables>::Answers>::default();
     answers.rules.push(RuleOutcome {
         binding: BindingPlace(Count::from(0_usize)),
         answer: RuleAnswer::Empty {
@@ -220,7 +225,7 @@ fn file_answers_and_counters_behave_as_expected() {
     });
     assert_ne!(format!("{answers:?}"), "");
     assert_eq!(answers.rules.len(), 1_usize);
-    answers.clear();
+    answers.rules.clear();
     assert!(answers.rules.is_empty());
 
     let rc = RuleCount::from(5_u64);

@@ -4,9 +4,8 @@ use crate::screen::concepts::compile::types::ExactProjectionSpec;
 use crate::screen::concepts::exact::interface::ProjectExactServicePort;
 use crate::screen::concepts::{
     compile::constants::{DOMAIN_EMPTY, NEED_EMPTY},
-    exact::types::{ExactField, Proof},
+    exact::types::{ExactField, LocationColumn, Proof},
 };
-use crate::screen::types::LocationColumn;
 use instrumentation::Off;
 use ryo_operators::prepare::types::InputNumber;
 use ryo_tree::tree_read::types::Presence;

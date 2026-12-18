@@ -10,10 +10,12 @@ use crate::scan::types::RequestPlace;
 use instrumentation::Off;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_table::table::types::Count;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 type TestStore = Store;
+type TestAnswers = <Store as WorkerTablesServicePort>::Answers;
 
-fn empty_answer(req: u32, rule: u32) -> CrossFileAnswer<TestStore> {
+fn empty_answer(req: u32, rule: u32) -> CrossFileAnswer<TestAnswers> {
     CrossFileAnswer {
         request: RequestPlace::from(req),
         rule: RuleOrdinal::from(rule),
@@ -27,7 +29,7 @@ fn empty_answer(req: u32, rule: u32) -> CrossFileAnswer<TestStore> {
 
 #[test]
 fn job_answers_append_restores_original_order() {
-    let mut shard_a = JobAnswers::<TestStore>::default();
+    let mut shard_a = JobAnswers::<TestAnswers>::default();
     shard_a.entries.push(TaggedAnswer {
         order: Count::from(2_usize),
         answer: empty_answer(2, 10),
@@ -37,7 +39,7 @@ fn job_answers_append_restores_original_order() {
         answer: empty_answer(0, 10),
     });
 
-    let mut shard_b = JobAnswers::<TestStore>::default();
+    let mut shard_b = JobAnswers::<TestAnswers>::default();
     shard_b.entries.push(TaggedAnswer {
         order: Count::from(1_usize),
         answer: empty_answer(1, 20),
@@ -63,7 +65,7 @@ where
     Policy: SpreadServicePort<TestStore>,
 {
     let runner = |ordinal: ShardOrdinal, width: ShardCount| {
-        let mut answers = JobAnswers::<TestStore>::default();
+        let mut answers = JobAnswers::<TestAnswers>::default();
         answers.entries.push(TaggedAnswer {
             order: Count::from(usize::try_from(u32::from(ordinal)).unwrap_or(0)),
             answer: empty_answer(u32::from(ordinal), u32::from(width)),

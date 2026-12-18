@@ -1,9 +1,12 @@
 //! Unit tests for `FileLendService::visit_with_reader` and live note demand.
 use super::interface::{FileLendServicePort, NoLendServicePort as _, ReaderLendServicePort as _};
 
-use crate::file_visit::interface::{FilePreparationServicePort as _, FileVisitServicePort};
+use crate::answers::types::RowKeeping;
+use crate::file_visit::interface::{
+    FilePreparationServicePort as _, FileVisitServicePort, LanguageGroupsServicePort as _,
+};
 use crate::file_visit::types::GroupPreparation;
-use crate::file_visit::types::{FileDemand, FilePreparation, ScanScratch};
+use crate::file_visit::types::{FileDemand, FilePreparation, ScanScratch, VocabularyResources};
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
 use crate::project_tables::interface::ProjectTablesServicePort;
@@ -14,16 +17,16 @@ use crate::project_tables::types::WitnessAvailability;
 use crate::scan::concepts::evaluation::interface::{
     EvaluationServicePort, EvaluationSessionServicePort,
 };
-use crate::scan::concepts::rule_eval::types::LentFile;
+use crate::scan::concepts::rule_eval::types::LentFileLoan;
 use crate::scan::errors::{FileRefusal, ScanError};
-use crate::scan::interface::CrossFileSinkServicePort;
-use crate::scan::service_test as wiring;
-use crate::scan::service_test::RecordingSink;
+use crate::scan::interface::{CarryWriterServicePort, CrossFileSinkServicePort};
 use crate::scan::service_test::fake_store::Store;
-use crate::scan::service_test::{fake_store, graph, worker};
+use crate::scan::service_test::{fake_store, workers};
 use crate::scan::types::BindingPlace;
+use crate::scan::types::CarrySource;
+use crate::scan::types::CarryTable;
+use crate::scan::types::CutFrontier;
 use crate::scan::types::FileAnswers;
-use crate::scan::types::RowKeeping;
 use crate::scan::types::RuleAnswer;
 use crate::scan::types::RuleOutcome;
 use crate::scan::types::ScanCounters;
@@ -33,8 +36,10 @@ use crate::scan::types::{
     FileRead, JobRules, ProjectNotes, RequestPlace, ScanBinding, ScanFile, ScanInputs, ScanLoad,
     ScanTarget, SelectionNumber, SyntaxGate,
 };
-use crate::screen::interface::{ScreenCleanupServicePort, ScreenSessionServicePort};
-use crate::screen::interface::{ScreenFileServicePort, ScreenServicePort as Screen};
+use crate::screen::interface::{
+    ScreenCleanupServicePort, ScreenFileServicePort, ScreenPreparationServicePort,
+    ScreenServicePort as Screen, ScreenSessionServicePort,
+};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
 use instrumentation::{Instruments, Off};
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
@@ -54,6 +59,9 @@ use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort, NamedFillServicePort,
 };
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_language::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
 use ryo_language::connection::concepts::typed_reader::interface::TypedReaderServicePort as TypedReader;
 use ryo_language::connection::concepts::typed_reader::interface::{
@@ -61,6 +69,7 @@ use ryo_language::connection::concepts::typed_reader::interface::{
 };
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FileCompleteness;
@@ -79,6 +88,7 @@ use ryo_operators::render_rows::types::RenderOutcome;
 use ryo_operators::render_rows::types::RenderRequest;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_plan::lower::types::{BindingNumber, BindingSlice, StepNodes};
 use ryo_plan::partition::types::RuleCut;
 use ryo_programs::bind::interface::BindServicePort;
@@ -91,16 +101,20 @@ use ryo_programs::bind::types::BoundRule;
 use ryo_programs::bind::types::RuleReads;
 use ryo_programs::load::types::ProgramParts;
 use ryo_programs::load::types::Programs;
+use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
+use ryo_relations::terms::interface::TermsServicePort;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextCount;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
+use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{Count, NameText};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::interface::LocateServicePort;
 use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::trees::interface::TreesServicePort as _;
@@ -110,6 +124,79 @@ use std::panic::AssertUnwindSafe;
 use std::path::Path;
 
 type TestStore = Store;
+
+#[derive(Default)]
+struct NoopSink;
+
+struct NoopCarryWriter;
+
+impl<W> From<(&mut NoopSink, W)> for NoopCarryWriter {
+    fn from(_: (&mut NoopSink, W)) -> Self {
+        Self
+    }
+}
+
+impl<S: Tables> CarryWriterServicePort<S> for NoopCarryWriter {
+    fn carry<'t>(
+        self,
+        _: CarrySource<'_>,
+        _: FileId,
+        _: impl IntoIterator<Item = CarryTable<'t, S::Table>>,
+    ) -> Result<(), TableError>
+    where
+        S::Table: 't,
+    {
+        Ok(())
+    }
+}
+
+impl<S: Tables, I: Instruments> CrossFileSinkServicePort<S, I> for NoopSink {
+    type Writer<'a, W>
+        = NoopCarryWriter
+    where
+        Self: 'a,
+        W: WorkerWriteServicePort<Store = S> + 'a;
+
+    fn frontier(&mut self, _: FileId, _: BindingPlace, _: RequestPlace, _: CutFrontier<'_>) {}
+
+    fn notes(&mut self, _: FileId, _: LanguageNumber, _: Bytes) {}
+
+    fn manifest(&mut self, _: FileId, _: ManifestText) {}
+}
+
+fn test_terms(kit: impl Instruments) -> impl TermsServicePort + Send + Sync + Clone {
+    ryo_relations::terms::factory::new(
+        kit.clone(),
+        ryo_relations::terms::collections::vocabularies::declaration_kind::factory::new(
+            kit.clone(),
+        ),
+        ryo_relations::terms::collections::vocabularies::parameter_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::value_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::mapping_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::dependency_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::dependency_origin::factory::new(kit),
+    )
+}
+
+fn test_relations(kit: impl Instruments) -> impl CatalogServicePort + Send + Sync {
+    let description = ryo_relations::description::factory::new(kit.clone());
+    let terms = test_terms(kit.clone());
+    let cells = ryo_relations::cells::factory::new(kit.clone());
+    let writer = ryo_relations::row_writer::factory::new(kit.clone());
+    let form = ryo_relations::form::factory::new(cells.clone(), writer.clone(), kit.clone());
+    ryo_relations::factory::new(description, terms, cells, writer, form, kit)
+}
+
+fn test_symbols(kit: impl Instruments) -> impl SymbolTable + Clone + Send + Sync {
+    ryo_language::author::concepts::symbol_table::factory::new(test_terms(kit.clone()), kit)
+}
+
+fn test_worker<S>(store: S) -> impl RunServicePort<S>
+where
+    S: Tables,
+{
+    workers::runner(store, Off)
+}
 
 struct EmptyHost;
 impl HostTablesServicePort for EmptyHost {
@@ -216,8 +303,38 @@ impl BindServicePort for StubBind {
     }
 }
 
+struct NoopSourceWords;
+impl SourceWordsServicePort for NoopSourceWords {
+    fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
+        for (_, slot) in texts.iter().zip(out.iter_mut()) {
+            *slot = WordForm::NotIdentifier;
+        }
+    }
+}
+
 struct StubScreen;
 impl Screen for StubScreen {
+    type Recorder = Off;
+    fn instruments(&self) -> &Off {
+        &Off
+    }
+    type Preparation<'a, W>
+        = StubScreen
+    where
+        Self: 'a,
+        W: SourceWordsServicePort + 'a;
+    type Session<'a, F>
+        = StubScreen
+    where
+        F: ScreenFileServicePort + 'a;
+    type Cleanup<'a> = StubScreen;
+}
+impl<W> From<(&Self, &W)> for StubScreen {
+    fn from(_: (&Self, &W)) -> Self {
+        Self
+    }
+}
+impl ScreenPreparationServicePort for StubScreen {
     fn prepare_screens(
         &self,
         _programs: &Programs,
@@ -229,11 +346,6 @@ impl Screen for StubScreen {
     ) -> Screens {
         Screens::empty()
     }
-    type Session<'a, F>
-        = StubScreen
-    where
-        F: ScreenFileServicePort + 'a;
-    type Cleanup<'a> = StubScreen;
 }
 impl<F> From<(&Self, &F, &mut ScreenScratch)> for StubScreen {
     fn from(_: (&Self, &F, &mut ScreenScratch)) -> Self {
@@ -256,7 +368,7 @@ impl ScreenCleanupServicePort for StubScreen {
     fn end_file_and_shrink(&mut self) {}
 }
 fn empty_programs() -> Programs {
-    let dict_service = wiring::dictionaries(Off);
+    let dict_service = workers::dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
     Programs::from(ProgramParts {
@@ -289,37 +401,49 @@ fn make_scan_file<'a>(enabled: &'a [EnabledRule], root: &'a RootPath) -> ScanFil
 
 /// One append per delivery makes duplicates and rollback visible.
 struct Append;
-impl<B, X, T> From<(&Self, B, X, T)> for Append {
-    fn from(_: (&Self, B, X, T)) -> Self {
+impl<B, X, Pr, O, F> From<(&Self, B, X, &[Pr], &O, LentFileLoan<'_, F>)> for Append
+where
+    F: FactSource,
+{
+    fn from(
+        (_owner, _worker, _sink, _projects, _observe, lent): (
+            &Self,
+            B,
+            X,
+            &[Pr],
+            &O,
+            LentFileLoan<'_, F>,
+        ),
+    ) -> Self {
+        if let LentFileLoan::Lent(model) = lent {
+            assert_eq!(model.facts.fills_are_complete(), FillCompleteness::Complete);
+        }
         Self
     }
 }
 impl EvaluationServicePort<TestStore, Off> for Append {
-    type Session<'a, 's, L, H, X, Exec, P, O>
-        = Append
+    fn instruments(&self) -> &Off {
+        &Off
+    }
+    type Session<'a, 's, 'f, L, X, Exec, P, O, F>
+        = Self
     where
         's: 'a,
+        'f: 'a,
         L: LocateServicePort + 'a,
-        H: 's,
         X: CrossFileSinkServicePort<TestStore, Off> + 'a,
         P: ProjectTablesServicePort<Off> + 'a,
         O: FileProject + 'a,
-        Exec: RunServicePort<TestStore> + 'a;
+        Exec: RunServicePort<TestStore> + 'a,
+        F: FactSource + 'f;
 }
-impl EvaluationSessionServicePort<TestStore, Off> for Append {
-    fn evaluate_file_body<F>(
+impl EvaluationSessionServicePort<<TestStore as Tables>::Answers> for Append {
+    fn evaluate_file_body(
         self,
         file: &ScanFile<'_>,
         _: &FileDemand,
-        lent: Option<LentFile<'_, F>>,
-        findings: &mut FileAnswers<TestStore>,
-    ) -> ScanResult
-    where
-        F: FactSource,
-    {
-        if let Some(model) = lent {
-            assert_eq!(model.facts.fills_are_complete(), FillCompleteness::Complete);
-        }
+        findings: &mut FileAnswers<<TestStore as Tables>::Answers>,
+    ) -> ScanResult {
         for entry in file.rules.rules {
             findings.rules.push(RuleOutcome {
                 binding: entry.binding,
@@ -338,14 +462,14 @@ fn make_test_lend_svc() -> impl FileLendServicePort<TestStore, Off> {
     super::factory::new(
         Append,
         crate::scan::concepts::fact_access::factory::new(Off),
-        wiring::symbols(Off),
+        test_symbols(Off),
         Off,
     )
 }
 fn make_test_visit_svc() -> impl FileVisitServicePort<Store> {
     let trees = fake_store::trees(Off);
     let hosts = crate::scan::concepts::file_relations::factory::new(
-        wiring::dictionaries(Off),
+        workers::dictionaries(Off),
         fake_store::table(Off),
         Off,
     );
@@ -356,7 +480,7 @@ fn make_test_visit_svc() -> impl FileVisitServicePort<Store> {
         Off,
     );
     let groups = GroupPreparation {
-        catalog: crate::scan::concepts::catalog_snapshot::factory::new(graph::relations(Off), Off),
+        catalog: crate::scan::concepts::catalog_snapshot::factory::new(test_relations(Off), Off),
         upfront: crate::scan::concepts::upfront_fill::factory::new(words, Off),
         registrar: crate::scan::concepts::crossing_origins::factory::new(Off),
     };
@@ -368,19 +492,23 @@ fn make_test_visit_svc() -> impl FileVisitServicePort<Store> {
         },
         trees.locate(),
         groups,
-        graph::terms(Off),
-        wiring::dictionaries(Off),
-        fake_store::table(Off),
+        VocabularyResources {
+            terms: test_terms(Off),
+            dictionaries: workers::dictionaries(Off),
+            table: fake_store::table(Off),
+        },
         hosts,
-        worker,
+        test_worker,
         Off,
     )
 }
+static FALLBACK_WORDS: NoopSourceWords = NoopSourceWords;
+
 fn with_visit<V>(
     visit: &V,
     run: impl FnOnce(
         ScanFile<'_>,
-        &mut ScanScratch<'_, TestStore, V::Locate, EmptyHost, (), Off, V::Worker>,
+        &mut ScanScratch<'_, TestStore, V::Locate, (), Off, V::Worker>,
         (&[StubProject], &StubObserve),
     ),
 ) where
@@ -406,19 +534,21 @@ fn with_visit<V>(
         bindings: &places,
     }];
     let (hosts, paths) = ([EmptyHost; 0], [SourcePath::from("a.src")]);
-
-    let shared = wiring::prepare_visit(visit, &hosts).share(ScanInputs {
-        loads: &loads,
-        bindings: &bindings,
-        languages: &[],
-        targets: &targets,
-        paths: &paths,
-    });
-    let core = visit.open_core(
+    let shared = V::Preparation::from((visit, hosts.as_slice(), &[], &FALLBACK_WORDS))
+        .share_with_hosts(ScanInputs {
+            loads: &loads,
+            bindings: &bindings,
+            languages: &[],
+            targets: &targets,
+            paths: &paths,
+        });
+    let mut core = visit.open_core_with_hosts(
         &shared,
         WorkerShare(Count::from(1_usize)),
         JobRules(&places),
     );
+    V::LanguageOpener::from((visit, &mut core))
+        .ensure_language_groups_opened(FileLanguage::Unclaimed);
     let open_counters = core.open_counters;
     let mut scratch = ScanScratch::from_parts(Some(core), open_counters, Vec::new(), Off);
     let (observe, root) = (
@@ -443,17 +573,13 @@ fn unavailable_worker_refuses_visit_without_touching_loaned_symbols() {
     with_visit(&make_test_visit_svc(), |file, scratch, policies| {
         let lend_svc = make_test_lend_svc();
         let mut findings = FileAnswers::default();
-        let mut sink = RecordingSink::default();
+        let mut sink = NoopSink;
         // Refusing a visit without the core must not discard the retained symbol table.
-        let core = scratch.core_mut().expect("worker core");
+        let core = scratch.core.as_mut().expect("worker core");
         let empty = ByteSlice::from(&b""[..]);
         let marker = NameText::from("retained");
-        let symbol = SymbolTable::intern_derived(
-            &wiring::symbols(Off),
-            &mut core.visit_symbols,
-            empty,
-            marker,
-        );
+        let symbol =
+            SymbolTable::intern_derived(&test_symbols(Off), &mut core.visit_symbols, empty, marker);
         let loan = Option::take(&mut scratch.core);
         let missing = visit_test_reader(
             policies,
@@ -467,14 +593,9 @@ fn unavailable_worker_refuses_visit_without_touching_loaned_symbols() {
         assert!(matches!(missing.status, Err(ScanError::NotDelivered)));
         assert!(scratch.core.is_none());
         scratch.core = loan;
-        let retained = scratch.core_mut().expect("worker core");
+        let retained = scratch.core.as_mut().expect("worker core");
         assert_eq!(
-            SymbolTable::text_of(
-                &wiring::symbols(Off),
-                &retained.visit_symbols,
-                empty,
-                symbol
-            ),
+            SymbolTable::text_of(&test_symbols(Off), &retained.visit_symbols, empty, symbol),
             SymbolText::Text(marker),
         );
     });
@@ -485,16 +606,16 @@ fn reader_unwind_clears_and_reuses_the_worker_symbol_arena() {
     with_visit(&make_test_visit_svc(), |file, scratch, policies| {
         let service = make_test_lend_svc();
         let mut findings = FileAnswers::default();
-        let mut sink = RecordingSink::default();
+        let mut sink = NoopSink;
         let empty = ByteSlice::from(&b""[..]);
-        let table = wiring::symbols(Off);
+        let table = test_symbols(Off);
         let address = |symbols: &Symbols, symbol| match table.text_of(symbols, empty, symbol) {
             SymbolText::Text(text) => Some(<&str>::from(text).as_ptr()),
             SymbolText::NoBytes | SymbolText::NotUtf8 => None,
         };
 
         // A short spelling on retry must fit the worker's existing derived-byte allocation.
-        let symbols = &mut scratch.core_mut().expect("worker core").visit_symbols;
+        let symbols = &mut scratch.core.as_mut().expect("worker core").visit_symbols;
         let spelling = "retained".repeat(64);
         let first = table.intern_derived(symbols, empty, NameText::from(spelling.as_str()));
         let retained = address(symbols, first).expect("stored spelling");
@@ -516,7 +637,8 @@ fn reader_unwind_clears_and_reuses_the_worker_symbol_arena() {
         ));
 
         let returned = &mut scratch
-            .core_mut()
+            .core
+            .as_mut()
             .expect("returned worker core")
             .visit_symbols;
         assert_eq!(table.text_of(returned, empty, first), SymbolText::NoBytes);
@@ -530,7 +652,7 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
     with_visit(&make_test_visit_svc(), |file, scratch, policies| {
         let lend_svc = make_test_lend_svc();
         let mut findings = FileAnswers::default();
-        let mut sink = RecordingSink::default();
+        let mut sink = NoopSink;
         let observed = visit_test_reader(
             policies,
             &lend_svc,
@@ -541,18 +663,19 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
             &mut TestReader::CheckNotes(NoteRequest::Wanted),
         );
         assert!(matches!(observed.status, Err(ScanError::NotDelivered)));
-        let mut read = |mut reader: TestReader, output: &mut FileAnswers<TestStore>| {
-            visit_test_reader(
-                policies,
-                &lend_svc,
-                file,
-                scratch,
-                output,
-                &mut sink,
-                &mut reader,
-            )
-            .status
-        };
+        let mut read =
+            |mut reader: TestReader, output: &mut FileAnswers<<TestStore as Tables>::Answers>| {
+                visit_test_reader(
+                    policies,
+                    &lend_svc,
+                    file,
+                    scratch,
+                    output,
+                    &mut sink,
+                    &mut reader,
+                )
+                .status
+            };
         for count in [0, 2] {
             assert!(matches!(
                 read(TestReader::Deliver(count), &mut findings),
@@ -581,7 +704,7 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
 fn walk_error_after_delivery_preserves_prior_findings_and_allows_worker_reuse() {
     with_visit(&make_test_visit_svc(), |file, scratch, policies| {
         let service = make_test_lend_svc();
-        let mut sink = RecordingSink::default();
+        let mut sink = NoopSink;
         let prior = BindingPlace(Count::from(1_usize));
         let mut findings = FileAnswers::default();
         findings.rules.push(RuleOutcome {
@@ -590,18 +713,19 @@ fn walk_error_after_delivery_preserves_prior_findings_and_allows_worker_reuse() 
                 partial: Vec::new(),
             },
         });
-        let mut read = |mut reader: TestReader, output: &mut FileAnswers<TestStore>| {
-            visit_test_reader(
-                policies,
-                &service,
-                file,
-                scratch,
-                output,
-                &mut sink,
-                &mut reader,
-            )
-            .status
-        };
+        let mut read =
+            |mut reader: TestReader, output: &mut FileAnswers<<TestStore as Tables>::Answers>| {
+                visit_test_reader(
+                    policies,
+                    &service,
+                    file,
+                    scratch,
+                    output,
+                    &mut sink,
+                    &mut reader,
+                )
+                .status
+            };
 
         assert!(matches!(
             read(TestReader::FailAfterDelivery, &mut findings),
@@ -622,9 +746,9 @@ fn visit_test_reader<R, L, S, Exec>(
     policies: (&[StubProject], &StubObserve),
     lend_svc: &S,
     file: ScanFile<'_>,
-    scratch: &mut ScanScratch<'_, TestStore, L, EmptyHost, (), Off, Exec>,
-    findings: &mut FileAnswers<TestStore>,
-    sink: &mut RecordingSink,
+    scratch: &mut ScanScratch<'_, TestStore, L, (), Off, Exec>,
+    findings: &mut FileAnswers<<TestStore as Tables>::Answers>,
+    sink: &mut NoopSink,
     reader: &mut R,
 ) -> ScanResult
 where
@@ -634,7 +758,7 @@ where
     L: LocateServicePort,
 {
     let demand = FileDemand::default();
-    S::Visit::from((lend_svc, scratch, sink, reader, policies))
+    S::Visit::from((lend_svc, scratch, sink, reader, policies.0, policies.1))
         .visit_with_reader(&file, &demand, findings)
 }
 struct DummyFacts;
@@ -720,8 +844,8 @@ impl<C: NumberedConsumer> VisitServicePort for TestVisit<'_, C> {
             TestReader::FailAfterDelivery => 1_usize,
             TestReader::Deliver(count) => *count,
         };
-        let mut fact_words = wiring::dictionaries(Off).layer(&FrozenDictionary::default());
-        let mut named_words = wiring::dictionaries(Off).layer(&FrozenDictionary::default());
+        let mut fact_words = workers::dictionaries(Off).layer(&FrozenDictionary::default());
+        let mut named_words = workers::dictionaries(Off).layer(&FrozenDictionary::default());
         let notes = Bytes::default();
         let fields = FieldNames(Vec::new());
         let mut facts = DummyFacts;
@@ -761,7 +885,7 @@ where
     with_visit(&make_test_visit_svc(), |file, scratch, policies| {
         let demand = FileDemand::default();
         let mut findings = FileAnswers::default();
-        let mut sink = RecordingSink::default();
+        let mut sink = NoopSink;
         assert_eq!(
             visit_test_reader(
                 policies,
@@ -777,7 +901,7 @@ where
         );
         assert_eq!(findings.rules.len(), 0);
         assert_eq!(
-            S::Session::from((service, &mut *scratch, &mut sink, policies))
+            S::Session::from((service, &mut *scratch, &mut sink, policies.0, policies.1))
                 .evaluate_no_lend(&file, &demand, &mut findings)
                 .status,
             Ok(())

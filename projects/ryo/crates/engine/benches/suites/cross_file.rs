@@ -2,23 +2,26 @@
 use super::scan;
 use crate::corpus::{EngineFixture, FixtureFile, ProjectionAnswers};
 use crate::fake_store::Store;
-use crate::population::BenchLanguagePort;
+use crate::population::{self as bench_population, BenchLanguagePort};
 use crate::walk::{EmptyHost, UNDECLARED_SCOPE};
-use crate::workers::Workers;
+use crate::workers::{self, BenchMissing, Workers};
 use crate::{corpus, programs};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use rustc_hash::FxHashMap;
 use ryo_engine::answers::interface::AnswersServicePort as _;
-use ryo_engine::answers::types::AnswerWord;
-use ryo_engine::completeness::types::CompletenessParts;
-use ryo_engine::cross_file::concepts::evaluate::types::EvaluationServices;
+use ryo_engine::answers::types::{AnswerWord, RowKeeping};
+use ryo_engine::completeness::interface::CompletenessServicePort as EngineCompleteness;
+use ryo_engine::cross_file::concepts::evaluate::interface::EvaluateServicePort;
+use ryo_engine::cross_file::concepts::joined::types::FrontierSlotKey;
+use ryo_engine::cross_file::concepts::last_reader::interface::{
+    HandoverRetentionServicePort, LastReaderServicePort,
+};
+use ryo_engine::cross_file::concepts::last_reader::types::{ReaderTracker, RetainedSlot};
 use ryo_engine::cross_file::concepts::population::interface::PopulationReadServicePort as _;
 use ryo_engine::cross_file::concepts::population::interface::PopulationServicePort;
-use ryo_engine::cross_file::concepts::population::types::PopulationParts;
-use ryo_engine::cross_file::concepts::population::types::ProjectSourceParts;
 use ryo_engine::cross_file::concepts::{
-    carry, evaluate, framing, joined, last_reader, packing, population, project_collect,
-    project_writing, readiness, repeats,
+    carry, joined, last_reader, packing, project_collect, project_writing,
 };
 use ryo_engine::cross_file::interface::CrossFileServicePort;
 use ryo_engine::cross_file::interface::{
@@ -27,96 +30,49 @@ use ryo_engine::cross_file::interface::{
 };
 use ryo_engine::cross_file::types::{
     ClosedPopulations, ClosedRule, CrossFileAnswers, CrossFileRequest, CrossFileRun,
-    CrossFileWorkers, Handovers, ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot,
-    RequestFile,
+    CrossFileWorkers, Handovers, OwnedCutFrontier, ProjectAuthority, ProjectInputs, ProjectReach,
+    ProjectRoot, RequestFile,
 };
-use ryo_engine::missing::interface::MissingServicePort as MissingContribution;
 use ryo_engine::scan::types::{
-    BindingLayout, BindingPlace, FileBytes, RequestPlace, RowKeeping, RuleAnswer, ScanBinding,
+    BindingLayout, BindingPlace, FileBytes, RequestPlace, RuleAnswer, ScanBinding,
 };
-use ryo_engine::source_read::interface::SourceReadServicePort as CrossFileSource;
-use ryo_engine::source_read::types::ProjectSource;
-use ryo_language::author::types::{
-    EntryObservation, FilePath, GivenProjectInventory, ObservedEntries, ObservedEntryState,
-    ProjectSearchScope, RootPath, SourcePath, ToolMessage,
+use ryo_language::author::types::{FilePath, GivenProjectInventory, RootPath, SourcePath};
+use ryo_operators::{
+    completeness::{interface::CompletenessServicePort, types::AbsenceSensitivity},
+    operator_catalog::{
+        interface::OperatorCatalogServicePort as OperatorCatalog, types::OperatorName,
+    },
+    prefix::interface::PrefixServicePort,
+    prepare::types::{PreparedNode, RuleOrdinal},
+    steps::types::PlanNodeId,
 };
-use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
-use ryo_language::connection::types::LanguageConnection;
-use ryo_operators::prepare::types::PreparedNode;
-use ryo_programs::load::types::{ProgramEmitView, ProgramPlanView, Programs};
-use ryo_relations::catalog::interface::CatalogServicePort as _;
-use std::collections::HashMap;
-
-use ryo_operators::completeness::interface::CompletenessServicePort;
-use ryo_operators::completeness::types::AbsenceSensitivity;
-use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
-use ryo_operators::operator_catalog::types::OperatorName;
-use ryo_operators::prefix::interface::PrefixServicePort;
-use ryo_operators::prepare::types::RuleOrdinal;
-use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::lower::types::BindingSlice;
-use ryo_relations::catalog::types::Relation;
-use ryo_relations::cells::types::FileId;
+use ryo_programs::load::types::{ProgramEmitView, ProgramPlanView, Programs};
+use ryo_relations::{
+    catalog::{interface::CatalogServicePort, types::Relation},
+    cells::types::FileId,
+};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::intern::interface::InternServicePort as Words;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::interface::TableServicePort;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{Count, RowNumber};
-use ryo_tree::tree_read::types::Presence;
-use ryo_tree::trees::interface::TreesServicePort;
-use std::hint;
-use std::marker::PhantomData;
-use std::path::Path;
-use std::sync::Arc;
+use ryo_table::{
+    stored_read::interface::StoredReadServicePort as _,
+    table::{
+        interface::TableServicePort,
+        schema::ColumnNumber,
+        types::{Count, RowNumber},
+    },
+    worker_tables::interface::WorkerTablesServicePort as Tables,
+};
+use ryo_tree::{tree_read::types::Presence, trees::interface::TreesServicePort};
+use std::{hint, marker::PhantomData, sync::Arc};
 
 /// Worker store type used by cross-file benchmarks.
 type BenchStore = Store;
 /// Shared store factory type used by cross-file benchmarks.
 type BenchStores = Store;
-/// The project has no per-file connections. Use the corpus worker type without opening a worker.
-pub(crate) fn empty_connections<I, D, O, T, A, Prefix, W>(
-    _: &Workers<I, D, O, T, A, Prefix>,
-    _: impl Fn(Arc<HashMap<u32, FixtureFile>>, I, D, T) -> Result<W, ReplayError>,
-) -> [LanguageConnection<W, EmptyHost>; 0] {
-    []
-}
-
-/// [`MissingContribution`] and [`FileProject`] doubles for cross-file runs.
-pub(crate) struct BenchMissing;
-impl MissingContribution for BenchMissing {
-    fn missing_contribution(&self, _: &RootPath, path: &FilePath) -> ToolMessage {
-        ToolMessage::from(format!("missing {}", path.as_ref()))
-    }
-}
-impl FileProject for BenchMissing {
-    fn entry(&self, _: &Path) -> ObservedEntryState {
-        ObservedEntryState::File
-    }
-    fn entries(&self, paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::from(
-            paths
-                .iter()
-                .map(|path| EntryObservation {
-                    path: path.clone(),
-                    state: ObservedEntryState::File,
-                })
-                .collect::<Vec<_>>(),
-        )
-    }
-    fn search_scope(&self) -> &ProjectSearchScope {
-        &UNDECLARED_SCOPE
-    }
-}
-
-impl CrossFileSource for BenchMissing {
-    fn read_bytes(&self, _path: SourcePath<'_>) -> ProjectSource {
-        ProjectSource::Unavailable
-    }
-}
 
 /// Observed totals `(rules, joined_rows, dependencies, reach_whole)` from one [`CrossFileReplay`] run.
-pub(crate) struct CrossFileObserved([u64; 4], CrossFileAnswers<BenchStore>);
+pub(crate) struct CrossFileObserved([u64; 4], CrossFileAnswers<<BenchStore as Tables>::Answers>);
 
 /// `OnePerKey` keeps the lexicographically first token-link payload per member file.
 fn joined_rows(fixture: &EngineFixture) -> Result<Vec<(String, [u64; 5])>, ReplayError> {
@@ -149,7 +105,7 @@ fn joined_rows(fixture: &EngineFixture) -> Result<Vec<(String, [u64; 5])>, Repla
 /// Verify all original requests, including the result reused by repeat memoization.
 fn verify_join<const REQUESTS: usize>(
     expected: &[(String, [u64; 5])],
-    answers: &CrossFileAnswers<BenchStore>,
+    answers: &CrossFileAnswers<<BenchStore as Tables>::Answers>,
 ) -> Result<(), ReplayError> {
     if !answers.unread.is_empty()
         || answers.rules.len() != REQUESTS
@@ -243,12 +199,15 @@ fn check_completeness(
 }
 
 /// Check the selected builder against the captured reach before timing the coordinator.
-fn check_population<P: PopulationServicePort>(
+fn check_population<P>(
     builder: &P,
     programs: &Programs,
     inventory: &[FilePath],
     whole: u64,
-) -> Result<(), ReplayError> {
+) -> Result<(), ReplayError>
+where
+    P: PopulationServicePort,
+{
     if builder.supports_in_visit(inventory, &[Relation::WorkspaceMember]) != Presence::Absent {
         return Err(ReplayError::new(
             "the corpus port has no per-file language connections",
@@ -305,6 +264,78 @@ pub(crate) struct CrossFilePrepared<
 type VerifiedState<I, D, O, T, A, Prefix, S> =
     Result<CrossFilePrepared<I, D, O, T, A, Prefix, S>, ReplayError>;
 
+/// Verifies completeness classification and joined-phase contracts before coordinator construction.
+fn check_bench_contracts<I, D, O, T, A, Prefix, Cat, Op, Cls>(
+    workers: &Workers<I, D, O, T, A, Prefix>,
+    catalog: &Arc<Cat>,
+    operators: &Op,
+    programs: &Programs,
+    sample_path: Option<&FilePath>,
+    classifier: &Cls,
+) -> Result<(), ReplayError>
+where
+    I: Instruments + Clone,
+    D: Words<Instruments = I>,
+    O: Words<Instruments = Off>,
+    T: TreesServicePort,
+    A: TableServicePort + 'static,
+    Prefix: PrefixServicePort + 'static,
+    Cat: CatalogServicePort + Send + Sync,
+    Op: OperatorCatalog,
+    Cls: EngineCompleteness,
+{
+    check_completeness(classifier, closed_emit(programs, operators)?)?;
+    if let Some(path) = sample_path {
+        let joined_check = joined::factory::new(
+            Arc::clone(catalog),
+            workers.dictionaries.clone(),
+            workers.kit.clone(),
+        );
+        bench_population::verify_joined_phase_contract(
+            &joined_check,
+            &workers.dictionaries,
+            &workers.trees,
+            path,
+        )?;
+    }
+    check_handover_retention(&last_reader::factory::new(Off))?;
+    Ok(())
+}
+
+/// Verifies `HandoverRetentionServicePort::frontier` and `release_all` cleanup behavior.
+fn check_handover_retention<R>(last_reader: &R) -> Result<(), ReplayError>
+where
+    R: LastReaderServicePort,
+{
+    let key = FrontierSlotKey {
+        file: FileId::from(0_u32),
+        binding: BindingPlace(Count::from(0_usize)),
+        request: RequestPlace::from(0_u32),
+    };
+    let mut frontiers = FxHashMap::default();
+    let _prev = frontiers.insert(
+        key,
+        Arc::new(OwnedCutFrontier::Empty {
+            partial: Box::new([]),
+        }),
+    );
+    let retention = R::Retention::<'_, BenchStore>::from((
+        last_reader,
+        ReaderTracker::default(),
+        FxHashMap::default(),
+        frontiers,
+    ));
+    let live = HandoverRetentionServicePort::frontier(&retention, key);
+    HandoverRetentionServicePort::release_all(&retention);
+    let released = HandoverRetentionServicePort::frontier(&retention, key);
+    if !matches!(live, RetainedSlot::Live(_)) || !matches!(released, RetainedSlot::Released) {
+        return Err(ReplayError::new(
+            "handover retention frontier did not transition from live to released on release_all",
+        ));
+    }
+    Ok(())
+}
+
 /// Builds a [`CrossFilePrepared`] harness from decoded corpus files, memberships, and kit.
 fn build_cross_file_state<I, D, O, T, A, Prefix>(
     present: &str,
@@ -328,11 +359,13 @@ where
     A: TableServicePort + 'static,
     D: Words<Instruments = I>,
     O: Words<Instruments = Off>,
-    I: Instruments + Clone,
+    I: Instruments + Clone + 'static,
 {
-    let instruments = workers.kit.clone();
-    let dictionaries = workers.dictionaries.clone();
-    let trees = workers.trees.clone();
+    let (instruments, dictionaries, trees) = (
+        workers.kit.clone(),
+        workers.dictionaries.clone(),
+        workers.trees.clone(),
+    );
     let programs = programs::build_engine_programs(present);
     let inv: Vec<_> = files
         .iter()
@@ -347,7 +380,7 @@ where
     let language = Arc::new(BenchLanguagePort(
         memberships,
         PhantomData::<I>,
-        empty_connections(&workers, crate::walk::corpus_numbered),
+        workers::empty_connections(&workers, crate::walk::corpus_numbered),
         Arc::clone(&symbols),
     ));
     let writers = project_writing::factory::new(
@@ -364,83 +397,35 @@ where
         writers,
         catalog.form(),
     );
-    let population = population::factory::new(
-        PopulationParts {
-            description: ryo_relations::description::factory::new(instruments.clone()),
-            projector: catalog.form(),
-            sources: ProjectSourceParts {
-                language,
-                stores: Arc::clone(&stores),
-                catalog: Arc::clone(&catalog),
-                symbols,
-                dictionaries: dictionaries.clone(),
-            },
-        },
-        |parts, kit| {
-            project_writing::factory::new(
-                Arc::clone(&parts.catalog),
-                Arc::clone(&parts.symbols),
-                parts.dictionaries.clone(),
-                kit,
-            )
-        },
+    let population = workers::build_bench_population(
+        language,
+        Arc::clone(&stores),
+        Arc::clone(&catalog),
+        symbols,
+        dictionaries.clone(),
         instruments.clone(),
     );
     let operators = Arc::new(crate::graph::operators(Off));
     check_population(&population, &programs, &inv, whole)?;
     let classifier = ryo_engine::completeness::factory::new(instruments.clone());
-    check_completeness(&classifier, closed_emit(&programs, operators.as_ref())?)?;
-    let framing = || {
-        framing::factory::new(
-            Arc::clone(&catalog),
-            joined::factory::new(
-                Arc::clone(&catalog),
-                dictionaries.clone(),
-                instruments.clone(),
-            ),
-            readiness::factory::new(
-                Arc::clone(&catalog),
-                Arc::clone(&operators),
-                instruments.clone(),
-            ),
-            last_reader::factory::new(instruments.clone()),
-            ryo_engine::scan::concepts::file_relations::factory::new(
-                dictionaries.clone(),
-                workers.table.clone(),
-                instruments.clone(),
-            ),
-            instruments.clone(),
-        )
-    };
-    // The component clock belongs to Engine. Operators have their own replay matrix.
-    let prefix = workers.prefix.clone();
-    let unmeasured = workers.unmeasured.clone();
-    let evaluate = evaluate::factory::new(
-        EvaluationServices {
-            stores: Arc::clone(&stores),
-            answers: ryo_engine::answers::factory::new(instruments.clone()),
-            framing: framing(),
-            last_reader: last_reader::factory::new(instruments.clone()),
-            readiness: readiness::factory::new(
-                Arc::clone(&catalog),
-                Arc::clone(&operators),
-                instruments.clone(),
-            ),
-            repeats: repeats::factory::new(Arc::clone(&catalog), instruments.clone()),
-        },
-        CompletenessParts {
-            runner: move |store| {
-                crate::worker::runner_with(store, Off, prefix.clone(), unmeasured.clone())
-            },
-            operators: Arc::clone(&operators),
-            classifier,
-        },
-        trees.locate(),
-        ryo_engine::rule_budget::factory::new(instruments.clone()),
-        instruments.clone(),
+    check_bench_contracts(
+        &workers,
+        &catalog,
+        operators.as_ref(),
+        &programs,
+        inv.first(),
+        &classifier,
+    )?;
+    let evaluate = workers::build_bench_evaluate(
+        &workers,
+        Arc::clone(&stores),
+        &catalog,
+        &operators,
+        classifier,
+        trees.clone(),
         dictionaries.clone(),
-        trees,
     );
+    let _observer = EvaluateServicePort::observer(&evaluate);
     let svc = ryo_engine::cross_file::factory::new(
         population,
         CrossFileWorkers {
@@ -451,13 +436,13 @@ where
                 packing::factory::new(instruments.clone()),
             ),
             project_collect,
-            framing: framing(),
+            framing: workers::build_bench_framing(&workers, &catalog, &operators),
             evaluate,
             last_reader: last_reader::factory::new(instruments.clone()),
         },
         dictionaries,
         ryo_engine::spread::factory::new(instruments.clone()),
-        instruments.clone(),
+        instruments,
     );
     Ok(CrossFilePrepared {
         service: svc,
@@ -619,7 +604,7 @@ pub(crate) fn cross_file_workers<I>(kit: I) -> impl CrossFileSetup<I> + 'static
 where
     I: Instruments,
 {
-    let kit = crate::workers::bind(kit);
+    let kit = workers::bind(kit);
     move |fixture: EngineFixture| {
         build_cross_file_state(
             &fixture.present_word,
@@ -706,13 +691,7 @@ pub(crate) fn receive_and_evaluate(bencher: Bencher<'_, '_>, count: u32) {
         .map(|idx| corpus::synthetic_file(idx, "target"))
         .collect();
     let memberships: Vec<(u32, u32)> = (0_u32..count).map(|idx| (0_u32, idx)).collect();
-    let state = build_cross_file_state(
-        "target",
-        files,
-        memberships,
-        1_u64,
-        crate::workers::bind(Off),
-    );
+    let state = build_cross_file_state("target", files, memberships, 1_u64, workers::bind(Off));
     assert!(
         state.is_ok(),
         "synthetic project setup failed: {:?}",

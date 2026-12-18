@@ -1,5 +1,5 @@
 //! Unit tests for `ProjectRowCollector` staging rows and partials.
-use super::types::ProjectedRows;
+use super::types::StagedProjectRows;
 use super::types::{ProjectRowCollector, RawWord, RowWidth};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -16,16 +16,16 @@ use ryo_table::table::types::ByteSpan;
 #[test]
 fn project_row_collector_stages_rows_and_partials() {
     let projector = crate::scan::service_test::catalog(Off).form();
-    let mut collector = ProjectedRows(&projector, ProjectRowCollector::default());
+    let mut collector = StagedProjectRows(&projector, ProjectRowCollector::default());
     collector.write(FilesystemFileRow {
         path: FileId::from(3_u32),
     });
-    <ProjectedRows<_> as Rows<FilesystemFileRow>>::partial(
+    <StagedProjectRows<_> as Rows<FilesystemFileRow>>::partial(
         &mut collector,
         ReportText::from("incomplete"),
         Missing::Any,
     );
-    <ProjectedRows<_> as Rows<FilesystemFileRow>>::partial_at(
+    <StagedProjectRows<_> as Rows<FilesystemFileRow>>::partial_at(
         &mut collector,
         FileId::from(1_u32),
         ReportText::from("file partial"),
@@ -66,7 +66,7 @@ fn draining_typed_project_rows_preserves_words_and_partial_scope() {
         path: FileId::from(11),
     });
     let form = projector.form();
-    let mut output = ProjectedRows(&form, ProjectRowCollector::default());
+    let mut output = StagedProjectRows(&form, ProjectRowCollector::default());
     let _delivery = Delivery::from((&mut staged, &mut output));
     let collector = output.1;
     assert_eq!(collector.words, [3, 7, 8_589_934_603, 97, 11].map(RawWord));

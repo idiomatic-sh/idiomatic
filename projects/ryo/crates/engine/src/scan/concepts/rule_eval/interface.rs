@@ -1,13 +1,11 @@
-//! A node execution bound to the current rule, file and worker.
-use super::types::{LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext};
+//! Node evaluation contract and single-node execution handle trait.
+use super::types::{CutStep, LentFileLoan, LocalEmitTarget, NodeEvalContext};
 use crate::answers::interface::AnswersServicePort;
 use crate::answers::types::AnswerPlace;
 use crate::completeness::interface::CompletenessServicePort;
 use crate::file_visit::types::GroupWorkerState;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::FileBytes;
-use crate::scan::types::PartialRead;
-use crate::scan::types::RuleAnswer;
+use crate::scan::types::{FileBytes, PartialRead, RuleAnswer};
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::steps::types::PlanNodeId;
@@ -17,31 +15,12 @@ use ryo_table::table::types::{ByteSpan, Position};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::FileColumns;
 
-/// Run one node while its worker buffers are exclusively borrowed.
-pub trait RuleEvalServicePort<S: Tables> {
-    /// Materialize an intermediate crossing and extend partial reads from lazy fills.
-    ///
-    /// # Errors
-    /// Returns a refusal if the operator cannot evaluate or materialize the crossing.
-    fn evaluate_cut_step(
-        self,
-        node: PlanNodeId,
-        partials: &mut Vec<PartialRead>,
-    ) -> Result<Option<MaterializedCut<S::Table>>, FileRefusal>;
-
-    /// Publish the current rule's local result while the operator frame is live.
-    ///
-    /// # Errors
-    /// Returns a refusal if evaluation or publication of the local answer fails.
-    fn evaluate_local_emit(
-        self,
-        request: LocalEmitRequest<'_>,
-    ) -> Result<RuleAnswer<S>, FileRefusal>;
-}
-
-/// Select the scoped execution type at scan construction. A worker must be
+/// Select the scoped node evaluator at scan construction. A worker must be
 /// constructible for every provider loan and locator the scan can encounter.
-pub trait NodeFactoryServicePort<S: Tables, I>: Sized {
+pub trait RuleEvalServicePort<S, I>: Sized
+where
+    S: Tables,
+{
     /// Coverage policy shared by direct and restricted execution.
     type Classifier: CompletenessServicePort;
     /// The same answer policy is shared by computed and certified rows.
@@ -58,36 +37,47 @@ pub trait NodeFactoryServicePort<S: Tables, I>: Sized {
         tree: &'a FileColumns,
         parent: Position,
     ) -> impl Iterator<Item = Position> + 'a;
-    /// Execution specialized to this provider, locator and borrow window.
-    type Worker<'a, 'f, F, Loc, Exec: RunServicePort<S> + 'a>: RuleEvalServicePort<S>
-        + NodeWorkerServicePort<'a, 'f, Self, S, F, Loc, I, Exec>
+    /// Execution specialized to this provider, locator, and borrow window.
+    type Worker<'a, 'f, F, Loc, Exec>: NodeEvalServicePort<S>
+        + From<(
+            &'a Self,
+            &'a NodeEvalContext<'a, S, S::Table>,
+            &'a mut GroupWorkerState<S, Exec>,
+            &'a mut LentFileLoan<'f, F>,
+            &'a mut Loc,
+        )>
     where
         Self: 'a,
         S: 'a,
         I: 'f,
         F: FactAccess + 'f,
         Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace + 'a,
+        Exec: RunServicePort<S> + 'a,
         'f: 'a;
 }
 
-/// Constructor for the worker selected by the injected factory.
-pub trait NodeWorkerServicePort<
-    'a,
-    'f,
-    Factory,
+/// Run one node while its worker buffers are exclusively borrowed.
+pub trait NodeEvalServicePort<S>
+where
     S: Tables,
-    F: FactAccess,
-    Loc,
-    I,
-    Exec: RunServicePort<S>,
->
 {
-    /// Bind the current node's resources for exactly one execution.
-    fn new(
-        factory: &'a Factory,
-        ctx: &'a NodeEvalContext<'a, S>,
-        worker_group: &'a mut GroupWorkerState<S, Exec>,
-        lent: &'a mut Option<LentFile<'f, F>>,
-        locate: &'a mut Loc,
-    ) -> Self;
+    /// Materialize an intermediate crossing and extend partial reads from lazy fills.
+    ///
+    /// # Errors
+    /// Returns a refusal if the operator cannot evaluate or materialize the crossing.
+    fn evaluate_cut_step(
+        self,
+        node: PlanNodeId,
+        partials: &mut Vec<PartialRead>,
+    ) -> Result<CutStep<S::Table>, FileRefusal>;
+
+    /// Publish the current rule's local result while the operator frame is live.
+    ///
+    /// # Errors
+    /// Returns a refusal if evaluation or publication of the local answer fails.
+    fn evaluate_local_emit(
+        self,
+        target: LocalEmitTarget<'_>,
+        partials: Vec<PartialRead>,
+    ) -> Result<RuleAnswer<S::Answers>, FileRefusal>;
 }

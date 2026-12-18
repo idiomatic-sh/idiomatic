@@ -1,6 +1,6 @@
 //! A missing population and an explicit refusal must remain distinct from file-only work.
 use super::schema::ActiveProject;
-use crate::cross_file::concepts::population::types::{CollectedPopulation, ProjectPopulationSlot};
+use crate::cross_file::types::{CollectedPopulation, ProjectPopulationSlot};
 use crate::scan::errors::FileRefusal;
 use ryo_table::table::types::Count;
 use std::sync::Arc;

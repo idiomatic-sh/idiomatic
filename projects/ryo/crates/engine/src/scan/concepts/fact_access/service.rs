@@ -223,16 +223,16 @@ impl<I: Instruments> FileFactsServicePort for NoFactReader<'_, FactAccessService
         let Self::Missing { absent, .. } = self;
         match *absent {}
     }
-    fn notes(&mut self, _tree: &FileColumns, _bytes: ByteSlice<'_>, _out: &mut Bytes) {
-        let Self::Missing { absent, .. } = self;
+    fn notes(&mut self, tree: &FileColumns, bytes: ByteSlice<'_>, out: &mut Bytes) {
+        let (Self::Missing { absent, .. }, _, _, _) = (self, tree, bytes, out);
         match *absent {}
     }
     fn render(
         &mut self,
-        _request: RenderRequest<'_>,
-        _words: &mut Dictionary,
+        request: RenderRequest<'_>,
+        words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
-        let Self::Missing { absent, .. } = self;
+        let (Self::Missing { absent, .. }, _, _) = (self, request, words);
         match *absent {}
     }
 }

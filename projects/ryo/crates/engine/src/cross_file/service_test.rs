@@ -1,9 +1,7 @@
 //! Integration unit tests for `CrossFileService` across `project_population`, `receive`, and
 //! `cross_file`.
-use super::concepts::carry::types::FinalizeState;
 use super::concepts::evaluate::types::EvaluationServices;
 use super::concepts::population::interface::PopulationLayoutServicePort;
-use super::concepts::population::service_test::{DummyWalkEngine, PanicOnPerFileProjectEngine};
 use super::concepts::population::types::{PopulationBuild, PopulationParts, ProjectSourceParts};
 use super::concepts::{
     carry, evaluate, framing, joined, last_reader, packing, population, project_collect,
@@ -16,6 +14,7 @@ use super::interface::{
 use super::types::{CrossFileAnswers, CrossFileWorkers};
 use crate::cross_file::types::ClosedPopulations;
 use crate::missing::interface::MissingServicePort;
+use crate::scan::service_test::{DummyWalkEngine, PanicOnPerFileProjectEngine};
 use ryo_language::author::types::{
     DependencyFingerprint, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries,
     ObservedEntryState, ProjectDependency, ProjectDependencyState, ProjectEntries,
@@ -32,12 +31,12 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use super::errors::CrossFileError;
 use super::interface::CrossFileServicePort;
 use super::types::{
-    ClosedRule, CrossFileRequest, CrossFileRun, Handovers, ProjectAuthority, ProjectInputs,
-    ProjectReach, ProjectRoot, RequestFile, ShardCount, ShardOrdinal,
+    ClosedRule, CrossFileRequest, CrossFileRun, FinalizeState, Handovers, ProjectAuthority,
+    ProjectInputs, ProjectReach, ProjectRoot, RequestFile, ShardCount, ShardOrdinal,
 };
+use crate::answers::types::{AbsentWord, RowKeeping};
 use crate::rule_budget::interface::RuleBudgetServicePort;
 use crate::rule_budget::types::BudgetCheck;
-use crate::scan::types::{AbsentWord, RowKeeping};
 use crate::source_read::interface::SourceReadServicePort;
 use crate::source_read::types::ProjectSource;
 use crate::spread::interface::{DispatchServicePort, SpreadServicePort};
@@ -198,7 +197,10 @@ impl SpreadServicePort<TestStore> for TwoShardSpread {
     type Session<'a, R>
         = Pair<'a, R>
     where
-        R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<TestStore>, CrossFileError>
+        R: Fn(
+                ShardOrdinal,
+                ShardCount,
+            ) -> Result<JobAnswers<<TestStore as Tables>::Answers>, CrossFileError>
             + Sync
             + 'a;
     fn width(&self) -> ShardCount {
@@ -207,9 +209,16 @@ impl SpreadServicePort<TestStore> for TwoShardSpread {
 }
 impl<R> DispatchServicePort<TestStore> for Pair<'_, R>
 where
-    R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<TestStore>, CrossFileError> + Sync,
+    R: Fn(
+            ShardOrdinal,
+            ShardCount,
+        ) -> Result<JobAnswers<<TestStore as Tables>::Answers>, CrossFileError>
+        + Sync,
 {
-    fn spread(self, jobs: CrossFileJobs) -> Result<JobAnswers<TestStore>, CrossFileError> {
+    fn spread(
+        self,
+        jobs: CrossFileJobs,
+    ) -> Result<JobAnswers<<TestStore as Tables>::Answers>, CrossFileError> {
         assert_eq!(jobs.registered_work, Count::from(128_usize));
         let width = self.0.width();
         let mut all = (self.1)(ShardOrdinal::from(1_u32), width)?;
@@ -218,10 +227,12 @@ where
     }
 }
 
-struct RefusingBudget;
+struct RefusingBudget {
+    calls: AtomicUsize,
+}
 impl RuleBudgetServicePort for RefusingBudget {
-    fn check(&self, rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
-        if rule == RuleOrdinal::from(0_u32) {
+    fn check(&self) -> Result<BudgetCheck, ToolMessage> {
+        if self.calls.fetch_add(1_usize, Ordering::Relaxed) == 1_usize {
             Ok(BudgetCheck::Exceeds)
         } else {
             Ok(BudgetCheck::Fits)
@@ -455,7 +466,7 @@ fn run<C>(
     run: CrossFileRun<'_, TestHost, TestObs>,
     handed: Handovers<TestStore>,
     retained: &mut ClosedPopulations<<TestStore as PackTablesServicePort>::Packed>,
-) -> Result<CrossFileAnswers<TestStore>, CrossFileError>
+) -> Result<CrossFileAnswers<<TestStore as Tables>::Answers>, CrossFileError>
 where
     C: CrossFileServicePort<Store = TestStore>,
 {
@@ -618,7 +629,14 @@ where
     assert_eq!(answers.unread.len(), 1_usize);
 
     // Multi-shard spread restores original rule order; budget refuses only rule 0.
-    let sharded = make_service(TestLang, TwoShardSpread, RefusingBudget, Arc::default());
+    let sharded = make_service(
+        TestLang,
+        TwoShardSpread,
+        RefusingBudget {
+            calls: AtomicUsize::new(0_usize),
+        },
+        Arc::default(),
+    );
     let b_ans = run(
         &sharded,
         CrossFileRun {

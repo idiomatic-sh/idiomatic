@@ -7,7 +7,9 @@ use super::concepts::compile::types::{
     BindingWitnessPlan, RootIndex, ScreenDomain, WitnessProgram,
 };
 use super::concepts::witness_run::interface::WitnessRunServicePort;
-use super::interface::{ScreenFileServicePort, ScreenServicePort};
+use super::interface::{
+    ScreenFileServicePort, ScreenPreparationServicePort as _, ScreenServicePort,
+};
 use super::types::{
     Availability, Completeness, DomainDemand, Facts, Numbering, Offered, ParseRecovery,
     PositionWords, ProjectionCoverage, RelationOffer, RowsKnown, ScreenLanguage,
@@ -46,7 +48,6 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort as IdentifierTest;
-use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ExpressionColumn;
@@ -366,7 +367,7 @@ fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
         bindings: Vec::<BindEntry>::new(),
     });
     let reqs = ScreenRequirements::for_programs(&programs);
-    let screens = service.prepare_screens(
+    let screens = with_preparation(&service, &PARITY_IDENTIFIERS).prepare_screens(
         &programs,
         &reqs,
         &bound,
@@ -615,7 +616,7 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
     let mut dict_a = wiring::dictionaries(Off).layer(ProgramSymbolsView::from(&programs).0);
     let mut dict_b = wiring::dictionaries(Off).layer(ProgramSymbolsView::from(&programs).0);
     let reqs = ScreenRequirements::for_programs(&programs);
-    let s_a = service.prepare_screens(
+    let s_a = with_preparation(&service, &PARITY_IDENTIFIERS).prepare_screens(
         &programs,
         &reqs,
         &bound,
@@ -623,7 +624,7 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
         ScreenTarget::Unclaimed,
         &mut dict_a,
     );
-    let s_b = service.prepare_screens(
+    let s_b = with_preparation(&service, &PARITY_IDENTIFIERS).prepare_screens(
         &programs,
         &reqs,
         &bound,
@@ -639,7 +640,7 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
     assert_compilation_phases(&kit);
     let other_service = make_service(&kit);
     let mut dict_c = wiring::dictionaries(Off).layer(ProgramSymbolsView::from(&programs).0);
-    let s_c = other_service.prepare_screens(
+    let s_c = with_preparation(&other_service, &PARITY_IDENTIFIERS).prepare_screens(
         &programs,
         &reqs,
         &bound,
@@ -1053,14 +1054,11 @@ fn prepare_claimed_screens(
         language: LanguageNumber::from(0_u32),
         kinds: &kind_names,
         fields: &[],
-        words: SourceWords::Declared {
-            identifier: |texts, out| PARITY_IDENTIFIERS.classify(texts, out),
-            columns: &[],
-        },
+        word_columns: &[],
         relations: &offers,
     };
     let reqs = ScreenRequirements::for_programs(programs);
-    service.prepare_screens(
+    with_preparation(service, &PARITY_IDENTIFIERS).prepare_screens(
         programs,
         &reqs,
         bound,
@@ -1936,14 +1934,11 @@ fn prepare_c3a_screens(
         language: LanguageNumber::from(0_u32),
         kinds: &kind_names,
         fields: &field_names,
-        words: SourceWords::Declared {
-            identifier: |texts, out| PARITY_IDENTIFIERS.classify(texts, out),
-            columns: &[],
-        },
+        word_columns: &[],
         relations: &offers,
     };
     let reqs = ScreenRequirements::for_programs(programs);
-    service.prepare_screens(
+    with_preparation(service, &PARITY_IDENTIFIERS).prepare_screens(
         programs,
         &reqs,
         bound,
@@ -2851,7 +2846,15 @@ impl<A: ColumnAnalysisServicePort> ColumnAnalysisServicePort for EvaluateAll<A> 
             .domain_column_alignment(plan, node, input, test_column, domain_column, offers)
     }
 }
-impl<A: BindingRequirementsServicePort> BindingRequirementsServicePort for EvaluateAll<A> {
+struct EvaluateAllRequirements<'a, A, W>(&'a A, &'a W);
+impl<'a, A, W> From<(&'a EvaluateAll<A>, &'a W)> for EvaluateAllRequirements<'a, A, W> {
+    fn from((owner, classifier): (&'a EvaluateAll<A>, &'a W)) -> Self {
+        Self(&owner.0, classifier)
+    }
+}
+impl<A: ExactServicePort, W: IdentifierTest> BindingRequirementsServicePort
+    for EvaluateAllRequirements<'_, A, W>
+{
     fn derive_binding_requirements(
         &self,
         programs: &Programs,
@@ -2860,8 +2863,13 @@ impl<A: BindingRequirementsServicePort> BindingRequirementsServicePort for Evalu
         admitted: &[ClauseBinding],
         target: ScreenTarget<'_>,
     ) -> DerivedRequirements {
-        self.0
-            .derive_binding_requirements(programs, requirements, bound, admitted, target)
+        A::Requirements::from((self.0, self.1)).derive_binding_requirements(
+            programs,
+            requirements,
+            bound,
+            admitted,
+            target,
+        )
     }
 }
 impl<A: ExactRowsServicePort> ExactRowsServicePort for EvaluateAll<A> {
@@ -2906,6 +2914,11 @@ impl<A: ProjectExactServicePort> ProjectExactServicePort for EvaluateAll<A> {
     }
 }
 impl<A: ExactServicePort> ExactServicePort for EvaluateAll<A> {
+    type Requirements<'a, W>
+        = EvaluateAllRequirements<'a, A, W>
+    where
+        Self: 'a,
+        W: IdentifierTest + 'a;
     fn build_certificate(
         &self,
         program: &WitnessProgram,
@@ -3037,7 +3050,7 @@ fn check(service: &impl ScreenServicePort) {
     });
     let reqs = ScreenRequirements::for_programs(&programs);
     assert_eq!(
-        service
+        with_preparation(service, &PARITY_IDENTIFIERS)
             .prepare_screens(
                 &programs,
                 &reqs,
@@ -3168,4 +3181,12 @@ where
     S: ScreenServicePort,
 {
     S::Cleanup::from((owner, buffers))
+}
+
+fn with_preparation<'a, S, W>(owner: &'a S, classifier: &'a W) -> S::Preparation<'a, W>
+where
+    S: ScreenServicePort,
+    W: IdentifierTest,
+{
+    S::Preparation::from((owner, classifier))
 }

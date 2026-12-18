@@ -1,17 +1,17 @@
 //! Public request, input, project authority, shard addressing, and answer types for `cross_file`.
 
-use super::concepts::carry::types::{FileHandoverRecord, FinalizeState, PackedSuffix, WordSlot};
-use super::concepts::framing::types::RequestIndex;
-use super::concepts::joined::types::DispatchedRequest;
-use super::concepts::joined::types::JoinedHandovers;
-use super::concepts::population::types::CachedPopulation;
-use super::concepts::population::types::InventoryInputsDigest;
-use super::concepts::population::types::{CollectedPopulation, ProjectPopulationSlot};
+use crate::scan::errors::{FileRefusal, PartialCause};
+use crate::scan::types::{CarriedBlock, CarriedInput};
+use ryo_language::author::types::Bytes;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 use ryo_relations::catalog::types::Relation;
+use ryo_relations::row_writer::types::Missing;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::scan::types::AbsentWord;
-use crate::scan::types::RowKeeping;
+use crate::answers::types::AbsentWord;
+use crate::answers::types::RowKeeping;
 use rustc_hash::FxHashMap;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_relations::terms::types::UnknownName;
@@ -290,16 +290,13 @@ pub struct CrossFilePartial {
 }
 
 /// One cross-file rule's answer for one request.
-pub struct CrossFileAnswer<S>
-where
-    S: Tables,
-{
+pub struct CrossFileAnswer<A> {
     /// Request answered.
     pub request: RequestPlace,
     /// Rule answered.
     pub rule: RuleOrdinal,
-    /// Rule outcome in scan's shared `RuleAnswer<S>` vocabulary.
-    pub answer: RuleAnswer<S>,
+    /// Rule outcome in scan's shared `RuleAnswer<A>` vocabulary.
+    pub answer: RuleAnswer<A>,
     /// Sorted syntax-rejected files (empty on an empty listed request).
     pub skipped: Box<[FilePath]>,
     /// Inputs read only in part.
@@ -327,12 +324,9 @@ pub struct RequestUnread {
 }
 
 /// Complete output of `CrossFileServicePort::cross_file` for one call.
-pub struct CrossFileAnswers<S>
-where
-    S: Tables,
-{
+pub struct CrossFileAnswers<A> {
     /// One answer per `(request, rule)` in original request/rule order.
-    pub rules: Vec<CrossFileAnswer<S>>,
+    pub rules: Vec<CrossFileAnswer<A>>,
     /// Replay evidence from closed project collections keyed by original request.
     pub dependencies: Vec<RequestDependencies>,
     /// Each request's unread project files.
@@ -376,6 +370,110 @@ pub struct TransferVocabulary<'a> {
     pub reasons: &'a [UnknownName],
 }
 
+/// A word slot index in a worker's transfer-world dictionary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct WordSlot(pub u64);
+
+/// Whether a worker handover's suffix has been finalized by `CrossFileServicePort::receive`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FinalizeState {
+    /// Still accepting file intakes.
+    Open,
+    /// Suffix frozen by `receive` (or lazily at `cross_file`).
+    Finalized,
+}
+
+/// Exclusive ending byte offset into [`PackedSuffix::bytes`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct SuffixEnd(pub usize);
+
+/// Flat contiguous storage for finalized transfer-world word spellings using two allocations
+/// instead of one heap allocation per word.
+#[derive(Debug, Default)]
+pub(crate) struct PackedSuffix {
+    /// Concatenated raw byte spellings of all stored words.
+    pub bytes: Bytes,
+    /// Cumulative exclusive ending byte offsets into `bytes` (one entry per stored word).
+    pub ends: Vec<SuffixEnd>,
+}
+
+/// Per-file project notes paired with their claiming language.
+#[derive(Clone, Debug)]
+pub(crate) struct LanguageNotes {
+    /// Language that emitted the notes.
+    pub language: LanguageNumber,
+    /// Opaque language notes payload.
+    pub bytes: Bytes,
+}
+
+/// Owned copy of one per-file [`crate::scan::types::CutFrontier`].
+#[derive(Clone, Debug)]
+pub enum OwnedCutFrontier {
+    /// Cut inputs produced rows with optional per-file partial reads.
+    Rows {
+        /// One carried input per cut crossing in crossing order.
+        inputs: Box<[CarriedInput]>,
+        /// Per-file partial reads affecting this binding.
+        partial: Box<[PartialRead]>,
+    },
+    /// Every cut input was empty, with optional per-file partial reads.
+    Empty {
+        /// Per-file partial reads affecting this binding.
+        partial: Box<[PartialRead]>,
+    },
+    /// File failed syntax parsing; closed rules skip it.
+    SyntaxRejected,
+    /// File refused with a fatal error; closed rules propagate it.
+    Refused(FileRefusal),
+}
+
+/// Per-file witness recording that scan dispatch delivered frontiers for `(file, request)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct DispatchedRequest {
+    /// File identifier in scan/request numbering.
+    pub file: FileId,
+    /// Request ordinal that completed cut dispatch on `file`.
+    pub request: RequestPlace,
+}
+
+/// Packed carried block stored with its [`CarriedBlock`] identifier.
+pub(crate) struct CarriedEntry<K> {
+    /// Carried block identity within the file.
+    pub block: CarriedBlock,
+    /// Packed block in transfer-world numbering.
+    pub packed: K,
+}
+
+/// One frontier recorded for a `(file, binding, request)` triple during scanning.
+#[derive(Clone, Debug)]
+pub(crate) struct FrontierRecord {
+    /// File identifier.
+    pub file: FileId,
+    /// Canonical binding place.
+    pub binding: BindingPlace,
+    /// Request ordinal.
+    pub request: RequestPlace,
+    /// Owned cut frontier payload.
+    pub part: OwnedCutFrontier,
+}
+
+/// Committed data for one non-silent file inside a worker's [`Handover`].
+pub(crate) struct FileHandoverRecord<S>
+where
+    S: Tables,
+{
+    /// File identifier passed to `CrossFileSinkServicePort`.
+    pub file: FileId,
+    /// Packed carried blocks published for this file in publication order.
+    pub blocks: Box<[CarriedEntry<S::Packed>]>,
+    /// Cut frontiers emitted for this file.
+    pub frontiers: Box<[FrontierRecord]>,
+    /// Per-file project notes if `notes` was called.
+    pub notes: Option<LanguageNotes>,
+    /// Manifest text if `manifest` was called.
+    pub manifest: Option<ManifestText>,
+}
+
 /// One worker's held hand-overs, packed blocks only (`S::Packed`), with suffix texts past prefix.
 pub struct Handover<S>
 where
@@ -407,6 +505,96 @@ where
     pub(crate) finalized: FinalizeState,
 }
 
+/// Owned repository authority key used to match retained closed populations across calls.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum OwnedAuthority {
+    /// Host-supplied in-memory project.
+    Given,
+    /// Native disk base path.
+    Disk(PathBuf),
+}
+
+/// Deterministic 128-bit digest of inventory read states, per-file notes, and manifests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct InventoryInputsDigest(pub [u64; 2]);
+
+/// Full cache key matching a retained closed population across lint calls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClosedPopulationKey {
+    /// Repository root path.
+    pub root: RootPath,
+    /// Owned authority (`Given` or native base path).
+    pub authority: OwnedAuthority,
+    /// Caller's pre-checked root usability verdict.
+    pub root_check: ProjectRoot,
+    /// Declared or undeclared search scope and ordered roots.
+    pub scope: ProjectSearchScope,
+    /// Host overlay inventory and completeness.
+    pub given_inventory: GivenProjectInventory,
+    /// Ordered repository inventory paths.
+    pub inventory: Vec<FilePath>,
+    /// Sorted deduplicated union of wanted project relations.
+    pub wanted: Vec<Relation>,
+    /// Digest of inventory read states, per-file notes, and manifests.
+    pub inputs_digest: InventoryInputsDigest,
+}
+
+/// Per-request closed project population resolution carried within a single `cross_file` call.
+#[derive(Clone, Debug)]
+pub enum ProjectPopulationSlot {
+    /// Request or rule reads no project relations.
+    None,
+    /// Successfully collected population retained for this active run at this slot index.
+    Active(Count),
+    /// Closed collection refused during this call (never stored in [`ClosedPopulations`]).
+    Refused(FileRefusal),
+}
+
+/// One partial read recorded during closed project collection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CollectedPartial {
+    /// Relation reported partial.
+    pub(crate) relation: Relation,
+    /// Repository or file path scope of the partial read.
+    pub(crate) at: PartialPlace,
+    /// Explanatory diagnostic cause.
+    pub(crate) cause: PartialCause,
+    /// Scope of rows that may be missing.
+    pub(crate) lacking: Missing,
+}
+
+/// Packed closed project tables, word snapshot, path numbering, partials, refusals, and proof.
+pub struct CollectedPopulation<K>
+where
+    K: Send + Sync + 'static,
+{
+    /// Packed project tables keyed by catalog [`Relation`].
+    pub(crate) tables: BTreeMap<Relation, K>,
+    /// Frozen symbol dictionary decoding `Symbol` cells in `tables`.
+    pub(crate) words: FrozenDictionary,
+    /// Repository and unlisted file paths indexed by `File` cells in `tables`.
+    pub(crate) paths: Vec<FilePath>,
+    /// Partial reads recorded during collection.
+    pub(crate) partials: Vec<CollectedPartial>,
+    /// Refused manifests and unreadable inventory files.
+    pub(crate) refused: Vec<Refused>,
+    /// Consulted project dependencies including unlisted paths.
+    pub(crate) consulted: Vec<ProjectDependency>,
+    /// Observed entry states recorded during collection.
+    pub(crate) observed: Vec<EntryObservation>,
+}
+
+/// One cached closed project population entry keyed by [`ClosedPopulationKey`].
+pub(crate) struct CachedPopulation<K>
+where
+    K: Send + Sync + 'static,
+{
+    /// Cache key capturing root, authority, root check, scope, inventory, wanted relations, and input digest.
+    pub key: ClosedPopulationKey,
+    /// Successfully collected population (refusals are never cached).
+    pub population: Arc<CollectedPopulation<K>>,
+}
+
 /// Retained closed project populations kept by the caller across calls and matched by full
 /// authority, scope, inventory, and wanted relation set.
 pub struct ClosedPopulations<K>
@@ -415,45 +603,4 @@ where
 {
     /// Retained collection entries matched by [`ClosedPopulationKey`].
     pub(crate) entries: Vec<CachedPopulation<K>>,
-}
-/// Mutable accumulators populated while resolving coalesced closed-project populations.
-pub(super) struct CollectedRequestSlots<P>
-where
-    P: Send + Sync + 'static,
-{
-    /// Deduplicated active closed populations indexed by [`ProjectPopulationSlot::Active`].
-    pub(super) active_populations: Vec<Arc<CollectedPopulation<P>>>,
-    /// Per-request population slot assignments.
-    pub(super) pop_slots: Vec<ProjectPopulationSlot>,
-    /// Per-request consulted/observed dependency metadata in original request order.
-    pub(super) dependencies_by_req: Vec<Option<RequestDependencies>>,
-    /// Per-request unread file lists in original request order.
-    pub(super) unread_by_req: Vec<Option<RequestUnread>>,
-}
-/// Mutable coordinator context passed when resolving coalesced closed-project population groups.
-pub(super) struct PopulationCollectContext<'a, S>
-where
-    S: Tables,
-{
-    /// Per-request sorted wanted relation lists.
-    pub(super) per_req_wanted: &'a [Vec<Relation>],
-    /// Coordinator-joined handovers supplying per-file notes and manifests.
-    pub(super) joined: &'a JoinedHandovers<S>,
-    /// Cross-run cache of retained closed project populations.
-    pub(super) retained: &'a mut ClosedPopulations<S::Packed>,
-    /// Output accumulators for the active cross-file run.
-    pub(super) slots: CollectedRequestSlots<S::Packed>,
-}
-
-/// Group of requests sharing identical closed-project collection inputs whose wanted relations
-/// can be coalesced into one closed collection pass.
-pub(super) struct CoalescedCollectionGroup {
-    /// Representative request index supplying the shared [`ProjectInputs`] and `inventory_files`.
-    pub(super) representative: RequestIndex,
-    /// Content digest of the representative request's inventory inputs.
-    pub(super) inputs_digest: InventoryInputsDigest,
-    /// Indices into `run.requests` belonging to this group.
-    pub(super) members: Vec<RequestIndex>,
-    /// Sorted deduplicated union of wanted project relations across [`Self::members`].
-    pub(super) union_wanted: Vec<Relation>,
 }

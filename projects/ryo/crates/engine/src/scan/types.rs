@@ -1,10 +1,13 @@
 //! Pure in-memory request, input, target, rule selection, file-read, and closed-vocabulary
 //! instrumentation types for per-file scanning.
-use super::concepts::file_relations::types::LanguageWalkSnapshot;
 use super::errors::{FileRefusal, PartialCause, ScanError};
+use crate::answers::types::AbsentWord;
 use crate::answers::types::AnswerWords;
+use crate::answers::types::RowKeeping;
 use crate::screen::types::{ScreenLanguage, ScreenRequirements};
+use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::run::types::StepCount;
+use ryo_operators::steps::types::RelationInput;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::ColumnNumber;
 
@@ -27,7 +30,6 @@ use ryo_relations::row_writer::types::Missing;
 use ryo_relations::terms::types::UnknownName;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::Count;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Closed vocabulary of per-file scanning measuring points mapped to `instrumentation::PointName`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -284,6 +286,19 @@ pub struct ScanVocabulary {
     pub(crate) walk: LanguageWalkSnapshot,
 }
 
+/// Static per-language walk metadata captured once during `share` from `WalkEngine`.
+#[derive(Clone, Debug, Default)]
+pub struct LanguageWalkSnapshot {
+    /// Relations for which `WalkEngine::includes_expansions(rel)` returns `Included`.
+    pub expansions_included: FxHashSet<Relation>,
+    /// Relations for which `WalkEngine::coverage(rel)` returns `Coverage::Absent(_)`.
+    pub absent_coverage: FxHashSet<Relation>,
+    /// Catalog relations bound as `InputSource::Project` (supplied via `project_tables`, not walk).
+    pub project_supplied: FxHashSet<Relation>,
+    /// Catalog relation identity per `RelationInput` for tree-supplied `InputSource::Absent` reads.
+    pub input_relations: FxHashMap<RelationInput, Relation>,
+}
+
 /// Language metadata pair supplied at its linked ordinal in `ScanInputs.languages`.
 #[derive(Clone, Copy)]
 pub struct ScanLanguage<'p> {
@@ -419,24 +434,6 @@ impl From<RequestPlace> for u32 {
     }
 }
 
-/// Whether finding publication keeps every row or deduplicates per subject and key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum RowKeeping {
-    /// Retain every admitted candidate row including duplicates.
-    EveryRow,
-    /// Retain only the lexicographically first typed payload per `(subject, key...)`.
-    OnePerKey,
-}
-
-/// Identifies whether a source dictionary has a reserved absent word representing SQL-like NULL.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AbsentWord {
-    /// No absent word is reserved in the source dictionary.
-    Missing,
-    /// The reserved absent word identifier in the source dictionary.
-    Known(TextId),
-}
-
 /// Canonical binding ordinal in `ScanInputs.bindings`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BindingPlace(pub Count);
@@ -448,6 +445,15 @@ pub enum PartialRelation {
     Catalog(Relation),
     /// A language-declared named relation.
     Named(RelationName),
+}
+
+/// Borrowed classification of a [`PartialRelation`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PartialTarget<'a> {
+    /// A built-in catalog relation.
+    Catalog(Relation),
+    /// A language-declared named relation.
+    Named(&'a RelationName),
 }
 
 /// Evidence that a relation was only partially filled for the visited file.
@@ -462,10 +468,7 @@ pub struct PartialRead {
 }
 
 /// Outcome of one enabled binding on one file.
-pub enum RuleAnswer<S>
-where
-    S: Tables,
-{
+pub enum RuleAnswer<A> {
     /// No rows found, with partial reads that emptiness depends on.
     Empty {
         /// Partial reads affecting this empty answer.
@@ -476,7 +479,7 @@ where
     /// Published finding rows plus the worker's word table for decoding.
     Rows {
         /// Published store-backed answer rows.
-        rows: S::Answers,
+        rows: A,
         /// Shared word dictionary for decoding `Symbol` and `File` cells in `rows`.
         words: AnswerWords,
         /// Partial reads observed while producing these rows.
@@ -579,23 +582,17 @@ impl From<RuleCount> for u64 {
 }
 
 /// Reusable per-file container into which `ScanServicePort::scan` appends one [`RuleOutcome`] per enabled rule.
-pub struct FileAnswers<S>
-where
-    S: Tables,
-{
+pub struct FileAnswers<A> {
     /// One outcome per enabled rule in enabled-binding order.
-    pub rules: Vec<RuleOutcome<S>>,
+    pub rules: Vec<RuleOutcome<A>>,
 }
 
 /// One enabled binding's outcome for a visited file.
-pub struct RuleOutcome<S>
-where
-    S: Tables,
-{
+pub struct RuleOutcome<A> {
     /// Canonical binding answered.
     pub binding: BindingPlace,
     /// Answer produced for this binding.
-    pub answer: RuleAnswer<S>,
+    pub answer: RuleAnswer<A>,
 }
 
 /// Setup counters reported once per worker after `open`.
@@ -645,75 +642,4 @@ pub struct ScanResult {
     pub counters: ScanCounters,
     /// File-level status (`Err` only for reader non-delivery, walk failure, or project-table fault).
     pub status: Result<(), ScanError>,
-}
-
-impl PartialRelation {
-    /// Returns the underlying catalog relation when this is a catalog partial.
-    #[must_use = "Inspect the returned catalog relation if present."]
-    pub(crate) fn catalog_relation(&self) -> Option<Relation> {
-        match *self {
-            Self::Catalog(rel) => Some(rel),
-            Self::Named(_) => None,
-        }
-    }
-
-    /// Returns the underlying relation name when this is a named partial.
-    #[must_use = "Inspect the returned relation name if present."]
-    pub(crate) fn named_relation(&self) -> Option<&RelationName> {
-        match self {
-            Self::Catalog(_) => None,
-            Self::Named(name) => Some(name),
-        }
-    }
-}
-
-impl PartialRead {
-    /// Constructs a catalog [`PartialRead`].
-    #[must_use = "Record the PartialRead in the file cache or rule answer."]
-    pub(crate) fn catalog(relation: Relation, cause: PartialCause, lacking: Missing) -> Self {
-        Self {
-            relation: relation.into(),
-            cause,
-            lacking,
-        }
-    }
-
-    /// Constructs a named [`PartialRead`].
-    #[must_use = "Record the PartialRead in the named read result."]
-    pub(crate) fn named(name: RelationName, cause: PartialCause, lacking: Missing) -> Self {
-        Self {
-            relation: name.into(),
-            cause,
-            lacking,
-        }
-    }
-
-    /// Returns the catalog relation if this partial read refers to one.
-    #[must_use = "Check the returned catalog relation against plan inputs."]
-    pub(crate) fn catalog_relation(&self) -> Option<Relation> {
-        self.relation.catalog_relation()
-    }
-
-    /// Returns the named relation if this partial read refers to one.
-    #[must_use = "Check the returned named relation against plan inputs."]
-    pub(crate) fn named_relation(&self) -> Option<&RelationName> {
-        self.relation.named_relation()
-    }
-}
-
-impl<S> FileAnswers<S>
-where
-    S: Tables,
-{
-    /// Clears previously recorded rule outcomes while retaining vector capacity across files.
-    pub fn clear(&mut self) {
-        self.rules.clear();
-    }
-}
-
-impl RuleCount {
-    /// Keep telemetry monotone even when a counter has reached its maximum.
-    pub(crate) fn increment(&mut self) {
-        self.0 = self.0.saturating_add(1);
-    }
 }

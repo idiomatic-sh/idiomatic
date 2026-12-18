@@ -10,9 +10,11 @@ use crate::scan::types::RequestPlace;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_table::table::types::Count;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::sync::{Arc, Mutex, PoisonError};
 
 type TestStore = Store;
+type TestAnswers = <Store as WorkerTablesServicePort>::Answers;
 
 #[derive(Clone, Default)]
 struct PointTracker {
@@ -68,7 +70,7 @@ where
     let runner = |ordinal: ShardOrdinal, width: ShardCount| {
         assert_eq!(ordinal, ShardOrdinal::from(0_u32));
         assert_eq!(width, ShardCount::from(1_u32));
-        let mut out = JobAnswers::<TestStore>::default();
+        let mut out = JobAnswers::<TestAnswers>::default();
         out.entries.push(TaggedAnswer {
             order: Count::from(0_usize),
             answer: CrossFileAnswer {
@@ -103,7 +105,7 @@ where
 {
     let runner = |_ordinal: ShardOrdinal,
                   _width: ShardCount|
-     -> Result<JobAnswers<TestStore>, CrossFileError> {
+     -> Result<JobAnswers<TestAnswers>, CrossFileError> {
         Err(CrossFileError::WorkersFailed)
     };
     let jobs = CrossFileJobs {

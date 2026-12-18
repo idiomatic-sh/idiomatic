@@ -4,7 +4,8 @@ use super::types::JoinedHandovers;
 use super::types::PhaseInputs;
 use super::types::PhaseResources;
 use super::types::ShardPaths;
-use crate::cross_file::concepts::population::types::CollectedPopulation;
+use crate::cross_file::concepts::last_reader::interface::HandoverRetentionServicePort;
+use crate::cross_file::types::CollectedPopulation;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::RequestPlace;
@@ -29,24 +30,32 @@ pub trait JoinedServicePort: Send + Sync {
     type Kit: Instruments;
     /// Borrow the selected recorder.
     fn observer(&self) -> &Self::Kit;
-    /// Bind one worker for a joining pass.
-    type Session<'a, S, W>: From<(&'a Self, &'a mut W, ())> + JoinedSessionServicePort<S>
+    /// Bind one worker for table synthesis and closed project materialization.
+    type Session<'a, S, W>: From<(&'a Self, &'a mut W)> + JoinedSessionServicePort<S>
     where
         Self: 'a,
         S: Tables + 'a,
         W: RunServicePort<S> + 'a;
+    /// Bind one worker and live handover retention for joining cut frontiers.
+    type Frontiers<'a, S, W, R>: From<(&'a Self, &'a mut W, &'a R)> + JoinedFrontiersServicePort<S>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        W: RunServicePort<S> + 'a,
+        R: HandoverRetentionServicePort<S> + 'a;
     /// Resolve file and frontier inputs in a worker frame.
-    type Inputs<'a, S, T>: From<(PhaseInputs<'a, S, T>, (), ())> + PlanInputs<S>
+    type Inputs<'a, S, T>: From<PhaseInputs<'a, S, T>> + PlanInputs<S>
     where
         S: Tables + 'a,
         T: TreeLookupServicePort + 'a;
     /// Access a worker's file paths and words during a joined run.
-    type Resources<'a, D>: From<(PhaseResources<'a, D>, (), ())> + Resources
+    type Resources<'a, D>: From<PhaseResources<'a, D>> + Resources
     where
         D: InternServicePort + 'a;
 }
-/// Join one request's rows on the bound worker.
-pub trait JoinedSessionServicePort<S: Tables> {
+
+/// Join cut frontier blocks on a bound worker using live handover retention.
+pub trait JoinedFrontiersServicePort<S: Tables> {
     /// Joins each crossing's packed pieces in `files` order into store-backed populations using
     /// `FileBuffers::population` without copying carried cells.
     ///
@@ -62,6 +71,10 @@ pub trait JoinedSessionServicePort<S: Tables> {
         request: RequestPlace,
         joined: &JoinedHandovers<S>,
     ) -> Result<FxHashMap<InputNumber, S::Table>, FileRefusal>;
+}
+
+/// Join one request's rows on the bound worker.
+pub trait JoinedSessionServicePort<S: Tables> {
     /// Synthesizes the `filesystem.file` inventory table for a cross-file request, excluding absent
     /// files and refusing when all partitions were excluded over a nonempty inventory.
     ///

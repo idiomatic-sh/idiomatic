@@ -3,8 +3,8 @@ use super::interface::JoinedServicePort;
 use super::interface::JoinedSessionServicePort as _;
 use super::types::MappedCell;
 use super::types::{InventoryPresence, PhaseInputs, PhaseResources, ShardPaths};
-use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::constants::NULL_WORD;
+use crate::cross_file::types::CollectedPopulation;
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
@@ -71,7 +71,7 @@ where
         frontiers: &frontiers,
         empty_tree: &empty_tree,
     };
-    let inputs = J::Inputs::from((inputs, (), ()));
+    let inputs = J::Inputs::from(inputs);
     assert!(
         matches!(inputs.phase(), RunPhase::AfterLastFile(subjects) if subjects.0.len() == 1_usize)
     );
@@ -98,7 +98,7 @@ where
         absent: TextId::from(5_u32),
     };
     // Empty path at a valid slot is valid for capture_path.
-    let mut resources = J::Resources::from((resources, (), ()));
+    let mut resources = J::Resources::from(resources);
     let _ok = resources
         .capture_path(CellWord::from(0_u64))
         .expect("empty path at valid slot is ok");
@@ -152,7 +152,7 @@ where
         FileId::from(1_u32),
         FileId::from(2_u32),
     ];
-    let table = J::Session::<'_, TestStore, _>::from((service, &mut buffers, ()))
+    let table = J::Session::<'_, TestStore, _>::from((service, &mut buffers))
         .build_inventory_table(&admitted, &missing, InventoryPresence::NonEmpty)
         .expect("ok");
     {
@@ -169,7 +169,7 @@ where
     }
     buffers.writes().release(table);
 
-    let err = J::Session::<'_, TestStore, _>::from((service, &mut buffers, ()))
+    let err = J::Session::<'_, TestStore, _>::from((service, &mut buffers))
         .build_inventory_table(&[], &BTreeSet::new(), InventoryPresence::NonEmpty)
         .expect_err("must refuse");
     assert!(err.to_string().contains("all file partitions excluded"));
@@ -270,7 +270,7 @@ where
     let mut paths = ShardPaths::borrowing(&base, &inverse);
     let mut words =
         crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
-    let result = J::Session::<'_, TestStore, _>::from((service, &mut buffers, ()))
+    let result = J::Session::<'_, TestStore, _>::from((service, &mut buffers))
         .materialize_project_table(
             Relation::FilesystemFile,
             &collected,

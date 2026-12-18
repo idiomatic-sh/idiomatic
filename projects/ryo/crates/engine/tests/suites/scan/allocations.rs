@@ -2,14 +2,15 @@
 use crate::program_builder::{base, select_where};
 use crate::scan_builder::{DemoHost, DemoProjectTables, RecordingSink};
 use crate::scan_measure::{self, Paths};
+use crate::subject::answers::types::RowKeeping;
 use crate::subject::scan::interface::{
     ScanPreparationServicePort as _, ScanSessionServicePort as _, ScanWorkersServicePort as _,
     WorkerStateServicePort as _,
 };
 use crate::subject::scan::types::{
     BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
-    FileLanguage, FileRead, JobRules, ProjectNotes, RequestPlace, RowKeeping, ScanInputs, ScanLoad,
-    ScanTarget, SelectionNumber, SyntaxGate,
+    FileLanguage, FileRead, JobRules, ProjectNotes, RequestPlace, ScanInputs, ScanLoad, ScanTarget,
+    SelectionNumber, SyntaxGate,
 };
 use crate::subject::screen::types::ScreenRequirements;
 use crate::walk_fixture::DemoFileProject;

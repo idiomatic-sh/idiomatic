@@ -3,9 +3,9 @@
 use super::types::ExtentBounds;
 use super::types::FileDictionaryPoint;
 use super::types::{
-    CatalogFillMeta, CatalogSnapshot, EngineFillRequest, EngineFillResult, EngineRelationKind,
-    FillWordState, GroupTableCopy, NamedEntry, NamedReadBuffers, NamedReadContext, NamedReadResult,
-    PackedHostTable, WordTranslationCache,
+    CatalogFillMeta, CatalogSnapshot, EngineFillPartial, EngineFillRequest, EngineFillResult,
+    EngineRelationKind, FillWordState, GroupTableCopy, NamedEntry, NamedReadBuffers,
+    NamedReadContext, NamedReadResult, PackedHostTable, WordTranslationCache,
 };
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
@@ -543,14 +543,14 @@ impl<
         let file_word = CellWord::from(u64::from(u32::from(req.file_id)));
         let empty_with_partial = |worker: &mut W, reason: &InputReadFailure| {
             let writer = worker.write(&prepared, RowCount::from(0_usize));
-            let partial = PartialRead::catalog(
-                req.relation,
-                PartialCause::from(reason.as_ref().to_owned()),
-                Missing::Any,
-            );
+            let partial = PartialRead {
+                relation: req.relation.into(),
+                cause: PartialCause::from(reason.as_ref().to_owned()),
+                lacking: Missing::Any,
+            };
             EngineFillResult {
                 table: writer.finish(),
-                partial: Some(partial),
+                partial: EngineFillPartial::Partial(partial),
             }
         };
         let table = match req.kind {
@@ -630,7 +630,7 @@ impl<
         };
         EngineFillResult {
             table,
-            partial: None,
+            partial: EngineFillPartial::Whole,
         }
     }
 }

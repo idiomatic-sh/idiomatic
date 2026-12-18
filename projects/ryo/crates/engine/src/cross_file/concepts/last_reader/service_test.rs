@@ -1,9 +1,8 @@
 //! Unit tests proving carried tables live until their last reader and release immediately after.
-use super::interface::LastReaderServicePort;
-use super::types::{ReaderItem, RepeatEligibility};
-use crate::cross_file::concepts::joined::types::{
-    BlockKey, BlockPresence, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
-};
+use super::interface::{HandoverRetentionServicePort as _, LastReaderServicePort};
+use super::types::{ReaderItem, ReaderTracker, RepeatEligibility, RetainedSlot};
+use crate::cross_file::concepts::joined::types::{BlockKey, FrontierSlotKey, JoinedHandovers};
+use crate::cross_file::types::OwnedCutFrontier;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::{CarriedBlock, CarriedInput};
 use std::sync::Arc;
@@ -25,7 +24,6 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-use std::sync::RwLock;
 
 type TestStore = Store;
 
@@ -49,7 +47,10 @@ fn a_shared_frontier_lives_until_its_last_closed_reader() {
     let service = super::factory::new(Off);
     check(&service);
 }
-fn check(svc: &impl LastReaderServicePort) {
+fn check<R>(svc: &R)
+where
+    R: LastReaderServicePort,
+{
     let mut joined = empty_joined();
     let b0 = BindingPlace(Count::from(0_usize));
     let req0 = RequestPlace::from(0_u32);
@@ -130,29 +131,64 @@ fn check(svc: &impl LastReaderServicePort) {
         RepeatEligibility::from((&tracker, tracker.scopes[0])),
         RepeatEligibility::Repeated
     );
+    let retention = R::Retention::<'_, TestStore>::from((
+        svc,
+        tracker,
+        std::mem::take(&mut joined.blocks),
+        std::mem::take(&mut joined.frontiers),
+    ));
 
     // After first reader finishes: f1/blk1 released immediately, f0/blk0 stays alive for second reader!
-    svc.release_after_reader(&tracker, Count::from(0_usize), &joined);
+    retention.release_after_reader(Count::from(0_usize));
     // Repeated release for the same reader is idempotent and does not double-decrement key0.
-    svc.release_after_reader(&tracker, Count::from(0_usize), &joined);
-    assert_eq!(joined.contains_block(key0), BlockPresence::Present);
-    assert_eq!(joined.contains_block(key1), BlockPresence::Absent);
-    assert_eq!(tracker.live_block_count(), Count::from(1_usize));
+    retention.release_after_reader(Count::from(0_usize));
+    assert!(matches!(retention.block(key0), RetainedSlot::Live(_)));
+    assert!(matches!(retention.block(key1), RetainedSlot::Released));
 
     // After second reader finishes: f0/blk0 released immediately!
-    svc.release_after_reader(&tracker, Count::from(1_usize), &joined);
-    assert_eq!(joined.live_block_count(), Count::from(0_usize));
-    assert_eq!(joined.live_frontier_count(), Count::from(0_usize));
-    assert_eq!(tracker.live_block_count(), Count::from(0_usize));
+    retention.release_after_reader(Count::from(1_usize));
+    assert!(matches!(retention.block(key0), RetainedSlot::Released));
+    assert!(matches!(retention.block(key1), RetainedSlot::Released));
+    assert!(matches!(
+        retention.frontier(FrontierSlotKey {
+            file: f0,
+            binding: b0,
+            request: req0,
+        }),
+        RetainedSlot::Released
+    ));
 
+    verify_orphan_release(svc, key1);
+}
+
+fn verify_orphan_release<R>(svc: &R, key1: BlockKey)
+where
+    R: LastReaderServicePort,
+{
     // Final cleanup must free blocks with no scheduled reader, even after a partial run.
-    joined.extend([(key1, dummy_packed())]);
-    assert_eq!(joined.live_block_count(), Count::from(1_usize));
-    svc.release_all(&tracker, &joined);
-    assert_eq!(joined.live_block_count(), Count::from(0_usize));
+    let mut orphan_blocks = FxHashMap::default();
+    let _prev = orphan_blocks.insert(key1, Arc::new(dummy_packed()));
+    let orphan_retention = R::Retention::<'_, TestStore>::from((
+        svc,
+        ReaderTracker::default(),
+        orphan_blocks,
+        FxHashMap::default(),
+    ));
+    assert!(matches!(
+        orphan_retention.block(key1),
+        RetainedSlot::Live(_)
+    ));
+    orphan_retention.release_all();
+    assert!(matches!(
+        orphan_retention.block(key1),
+        RetainedSlot::Released
+    ));
     // Releasing all when empty is a clean no-op.
-    svc.release_all(&tracker, &joined);
-    assert_eq!(joined.live_block_count(), Count::from(0_usize));
+    orphan_retention.release_all();
+    assert!(matches!(
+        orphan_retention.block(key1),
+        RetainedSlot::Released
+    ));
 }
 fn empty_joined() -> JoinedHandovers<TestStore> {
     JoinedHandovers::<TestStore> {
@@ -160,8 +196,8 @@ fn empty_joined() -> JoinedHandovers<TestStore> {
             .layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
-        blocks: RwLock::new(FxHashMap::default()),
-        frontiers: RwLock::new(FxHashMap::default()),
+        blocks: FxHashMap::default(),
+        frontiers: FxHashMap::default(),
         dispatched_requests: Vec::new(),
         notes: FxHashMap::default(),
         manifests: FxHashMap::default(),

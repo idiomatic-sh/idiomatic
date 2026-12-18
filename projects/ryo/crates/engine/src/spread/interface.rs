@@ -14,7 +14,9 @@ where
     type Session<'a, R>: From<(&'a Self, R)> + DispatchServicePort<S>
     where
         Self: 'a,
-        R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<S>, CrossFileError> + Sync + 'a;
+        R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<S::Answers>, CrossFileError>
+            + Sync
+            + 'a;
     /// Select the number of shards for this call.
     fn width(&self) -> ShardCount;
 }
@@ -26,5 +28,5 @@ pub trait DispatchServicePort<S: Tables> {
     /// # Errors
     ///
     /// Returns the worker failure or the rule's budget measurement error.
-    fn spread(self, jobs: CrossFileJobs) -> Result<JobAnswers<S>, CrossFileError>;
+    fn spread(self, jobs: CrossFileJobs) -> Result<JobAnswers<S::Answers>, CrossFileError>;
 }

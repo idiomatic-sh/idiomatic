@@ -9,14 +9,14 @@ use ryo_table::table::types::CellWord;
 #[test]
 fn public_contract() {
     let publisher = crate::subject::answers::factory::new(Off);
-    let words = AnswerWords::default();
-    let invalid = publisher.intern_symbol(&words, TextBytes::from(&[0xff_u8][..]));
+    let mut words = AnswerWords::default();
+    let invalid = publisher.intern_symbol(&mut words, TextBytes::from(&[0xff_u8][..]));
     let _refusal = invalid.expect_err("invalid UTF-8 cannot be retained as a symbol");
     let symbol = publisher
-        .intern_symbol(&words, TextBytes::from(&b"name"[..]))
+        .intern_symbol(&mut words, TextBytes::from(&b"name"[..]))
         .expect("valid");
     let path = publisher
-        .intern_path(&words, SourcePath::from("file.py"))
+        .intern_path(&mut words, SourcePath::from("file.py"))
         .expect("path");
     assert_eq!(u32::from(symbol), 0);
     assert_eq!(u32::from(path), 0);

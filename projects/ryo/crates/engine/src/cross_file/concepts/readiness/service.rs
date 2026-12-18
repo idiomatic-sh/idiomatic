@@ -1,60 +1,64 @@
+// ignore: idiomatic.arch/file-length - Cohesive cross-file readiness, closed-plan scope verification, path resolution, and candidate location service combining ReadinessService, PerFileLocators, and LocateCache.
 //! Request readiness, withheld checks, path validation, closed plan verification, Decision 22
 //! candidate span placement, and per-file `LocateCache` operations.
-use super::interface::ReadinessServicePort;
+use super::interface::{CandidateServicePort, ReadinessCheckServicePort, ReadinessServicePort};
 use super::types::{
-    CachedDiskSource, CutPresence, LocateCache, PerFileLocators, ReadinessRequest, ReadinessVerdict,
+    CachedDiskSource, CutPresence, FrontierTarget, LocateCache, PerFileLocators, ReadinessPolicies,
+    ReadinessRequest, ReadinessVerdict,
 };
 use crate::answers::types::AnswerPlace;
 use crate::completeness::types::{IncompleteRead, IncompleteScope};
 use crate::cross_file::concepts::framing::types::FileSource;
-use crate::cross_file::concepts::joined::types::{FrontierSlotKey, OwnedCutFrontier};
+use crate::cross_file::concepts::joined::types::FrontierSlotKey;
+use crate::cross_file::concepts::last_reader::interface::HandoverRetentionServicePort;
+use crate::cross_file::concepts::last_reader::types::RetainedSlot;
 use crate::cross_file::constants::{
     LOCATE_DISK_BYTE_BUDGET, MSG_ABSENT_FILE, MSG_DUPLICATE_ADMITTED_PATH, MSG_REVERSED_SPAN,
     MSG_UNDECLARED_PATH_PREFIX, MSG_UNVERIFIED_SCOPE_PREFIX, MSG_WITHHELD_SKIPPED, NULL_WORD,
 };
 use crate::cross_file::schema::CrossFileCount;
-use crate::cross_file::types::{CrossFilePartial, CrossFilePoint, PartialPlace, RequestFile};
-use crate::scan::types::PartialRead;
+use crate::cross_file::types::{
+    CollectedPartial, CrossFilePartial, CrossFilePoint, OwnedCutFrontier, PartialPlace, RequestFile,
+};
+use crate::scan::types::{PartialRead, PartialTarget};
 use crate::source_read::interface::SourceReadServicePort;
 use crate::source_read::types::ProjectSource;
 use std::collections::hash_map::Entry;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 
-use super::interface::CandidateServicePort;
 use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
 use crate::scan::types::FileBytes;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::author::types::ByteSlice;
-use ryo_language::author::types::Bytes;
-use ryo_language::author::types::FilePath;
-use ryo_language::author::types::SourcePath;
-use ryo_language::author::types::ToolMessage;
-use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
-use ryo_operators::operator_catalog::types::OperatorCall;
-use ryo_operators::operator_catalog::types::OperatorName;
-use ryo_operators::operator_catalog::types::OperatorWord;
-use ryo_operators::prepare::types::PreparedNode;
-use ryo_operators::prepare::types::PreparedProgram;
+use ryo_language::author::types::{ByteSlice, Bytes, FilePath, SourcePath, ToolMessage};
+use ryo_operators::operator_catalog::{
+    interface::OperatorCatalogServicePort as OperatorCatalog,
+    types::{OperatorCall, OperatorName, OperatorWord},
+};
+use ryo_operators::prepare::types::{PreparedNode, PreparedProgram};
 use ryo_operators::steps::types::PlanNodeId;
-use ryo_programs::bind::types::BoundEmit;
-use ryo_programs::load::types::ProgramBasesView;
-use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
-use ryo_relations::catalog::schema::FilesystemFile;
-use ryo_relations::catalog::types::NameRef;
-use ryo_relations::cells::interface::RelationsItem as _;
-use ryo_relations::cells::types::FileId;
-use ryo_relations::description::types::RelationName;
-use ryo_relations::row_writer::types::Missing;
+use ryo_programs::{
+    bind::types::BoundEmit,
+    load::types::{ProgramBasesView, RuleCoverage},
+};
+use ryo_relations::catalog::{
+    interface::CatalogServicePort as Catalog, schema::FilesystemFile, types::NameRef,
+};
+use ryo_relations::cells::{interface::RelationsItem as _, types::FileId};
+use ryo_relations::{description::types::RelationName, row_writer::types::Missing};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{ByteSpan, CellKind, CellWord, Count, Offset, RowNumber};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::{
+    schema::Shape,
+    types::{ByteSpan, CellKind, CellWord, Count, Offset, RowNumber, ShapeColumn},
+};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use ryo_tree::locate::interface::LocateServicePort as Locate;
-use ryo_tree::locate::types::{Line, LineColumn, Place, PlaceBytes};
+use ryo_tree::locate::{
+    interface::LocateServicePort as Locate,
+    types::{Line, LineColumn, Place, PlaceBytes},
+};
 use std::collections::{BTreeSet, VecDeque};
 use std::ops::Deref;
-use std::sync::PoisonError;
 
 impl<L, I> PerFileLocators<L, I>
 where
@@ -141,18 +145,62 @@ where
         self.locators.locate(file, bytes, offset)
     }
 }
-impl<C, A, I> From<(C, A, I)> for ReadinessService<C, A, I> {
-    fn from((catalog, operators, instruments): (C, A, I)) -> Self {
+impl<'a, O, S, Src, L, K> From<(&'a O, (&'a S, &'a Src), &'a mut LocateCache<L, K>)>
+    for ReadinessService<&'a O, (&'a S, &'a Src, &'a mut LocateCache<L, K>)>
+{
+    fn from(
+        (owner, (store, observe), cache): (&'a O, (&'a S, &'a Src), &'a mut LocateCache<L, K>),
+    ) -> Self {
         Self {
-            catalog,
-            operators,
-            instruments,
+            policies: owner,
+            state: (store, observe, cache),
         }
     }
 }
-impl<C, A, I, Cat, Op, S: Tables, O: SourceReadServicePort, L: Locate + Clone, K: Instruments>
+
+/// Collects span columns used in `emit` in deterministic validation order.
+fn collect_span_columns(columns: &[ShapeColumn], emit: &BoundEmit) -> Vec<ColumnNumber> {
+    let mut span_cols = Vec::with_capacity(emit.key.len() + 1_usize);
+    for &key_col in &emit.key {
+        let idx = usize::try_from(u32::from(key_col)).unwrap_or(usize::MAX);
+        if columns
+            .get(idx)
+            .is_some_and(|col| col.kind == CellKind::Span)
+        {
+            span_cols.push(key_col);
+        }
+    }
+    let subj_idx = usize::try_from(u32::from(emit.subject)).unwrap_or(usize::MAX);
+    if columns.get(subj_idx).map(|col| col.kind) == Some(CellKind::Span)
+        && !span_cols.contains(&emit.subject)
+    {
+        span_cols.push(emit.subject);
+    }
+    span_cols
+}
+
+/// Validates that a span cell does not have `end < start`.
+fn validate_span_cell(cell: CellWord, absent_span: CellWord) -> Result<(), FileRefusal> {
+    let raw = u64::from(cell);
+    if raw == NULL_WORD || raw == u64::from(absent_span) {
+        return Ok(());
+    }
+    let start = raw >> 32_u32;
+    let end = raw & u64::from(u32::MAX);
+    if end < start {
+        return Err(FileRefusal::Answer(ToolMessage::from(
+            MSG_REVERSED_SPAN.to_owned(),
+        )));
+    }
+    Ok(())
+}
+
+impl<C, A, I, Cat, Op, S: Tables, Src: SourceReadServicePort, L: Locate + Clone, K: Instruments>
     CandidateServicePort<S>
-    for ReadinessService<&ReadinessService<C, A, I>, (&S, &O), &mut LocateCache<L, K>>
+    for ReadinessService<
+        &ReadinessService<ReadinessPolicies<C, A, I>>,
+        (&S, &Src, &mut LocateCache<L, K>),
+    >
 where
     C: Deref<Target = Cat> + Send + Sync,
     A: Deref<Target = Op> + Send + Sync,
@@ -167,50 +215,30 @@ where
         emit: &BoundEmit,
         file_sources: &FxHashMap<FileId, FileSource<'_>>,
     ) -> Result<Vec<AnswerPlace>, FileRefusal> {
-        let (store, observe) = self.operators;
-        let cache = self.instruments;
-        let kit = &self.catalog.instruments;
+        let Self {
+            policies: owner,
+            state: (store, observe, cache),
+        } = self;
+        let kit = &owner.policies.instruments;
         let loc_start = kit.enter(CrossFilePoint::Locate.into());
         let located = (|| {
             let columns = Shape::as_ref(shape);
-            let absent_span = (u64::from(u32::from(ByteSpan::NO_SPAN.start)) << 32_u32)
-                | u64::from(u32::from(ByteSpan::NO_SPAN.end));
+            let absent_span = CellWord::from(
+                (u64::from(u32::from(ByteSpan::NO_SPAN.start)) << 32_u32)
+                    | u64::from(u32::from(ByteSpan::NO_SPAN.end)),
+            );
             let reader = store.read(table);
             let row_count = usize::from(reader.rows());
             let subj_idx = usize::try_from(u32::from(emit.subject)).unwrap_or(usize::MAX);
             let subj_kind = columns.get(subj_idx).map(|col| col.kind);
-
-            let mut span_cols = Vec::with_capacity(emit.key.len() + 1_usize);
-            for &key_col in &emit.key {
-                let idx = usize::try_from(u32::from(key_col)).unwrap_or(usize::MAX);
-                if columns
-                    .get(idx)
-                    .is_some_and(|col| col.kind == CellKind::Span)
-                {
-                    span_cols.push(key_col);
-                }
-            }
-            if subj_kind == Some(CellKind::Span) && !span_cols.contains(&emit.subject) {
-                span_cols.push(emit.subject);
-            }
+            let span_cols = collect_span_columns(columns, emit);
 
             let mut places = Vec::with_capacity(row_count);
             for row_idx in 0_usize..row_count {
                 let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
                 for &col in &span_cols {
-                    let raw = u64::from(reader.cell(rn, col));
-                    if raw == NULL_WORD || raw == absent_span {
-                        continue;
-                    }
-                    let start = raw >> 32_u32;
-                    let end = raw & u64::from(u32::MAX);
-                    if end < start {
-                        return Err(FileRefusal::Answer(ToolMessage::from(
-                            MSG_REVERSED_SPAN.to_owned(),
-                        )));
-                    }
+                    validate_span_cell(reader.cell(rn, col), absent_span)?;
                 }
-
                 let subj_file = subject_file_of(subj_kind, reader.cell(rn, emit.subject));
 
                 let mut answer_loc = AnswerPlace {
@@ -243,7 +271,7 @@ where
                         let raw_bytes: &[u8] = bytes.into();
                         for &col in &span_cols {
                             let raw = u64::from(reader.cell(rn, col));
-                            if raw == NULL_WORD || raw == absent_span {
+                            if raw == NULL_WORD || raw == u64::from(absent_span) {
                                 continue;
                             }
                             let start = u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX);
@@ -262,7 +290,7 @@ where
             Ok(places)
         })();
         let rows_len = located.as_ref().map_or(0_usize, Vec::len);
-        self.catalog.instruments.leave(
+        kit.leave(
             loc_start,
             &[MeasurementCount {
                 name: CrossFileCount::RowsIn.into(),
@@ -337,16 +365,14 @@ struct FrontierReadiness {
 /// Sub-service owning the injected relation and operator catalogs for evaluating request readiness,
 /// closed plan scope verification, and withheld verdicts.
 #[derive(Debug)]
-pub(super) struct ReadinessService<C, A, I> {
-    /// Shared relation catalog metadata.
-    catalog: C,
-    /// Shared operator catalog metadata.
-    operators: A,
-    /// Recorder for candidate locations.
-    instruments: I,
+pub(super) struct ReadinessService<P, State = ()> {
+    /// Selected catalogs and recorder, or borrowed parent service on a session.
+    policies: P,
+    /// Idle `()` on root service, or active candidate/retention borrows.
+    state: State,
 }
 
-impl<C, A, I, Cat, Op> ReadinessService<C, A, I>
+impl<C, A, I, Cat, Op> ReadinessService<ReadinessPolicies<C, A, I>>
 where
     C: Deref<Target = Cat> + Send + Sync,
     A: Deref<Target = Op> + Send + Sync,
@@ -355,11 +381,14 @@ where
     I: Instruments,
 {
     /// Select operator semantics and locator instrumentation.
-    pub(super) const fn new(catalog: C, operators: A, instruments: I) -> Self {
+    pub(super) const fn new(relations: C, operators: A, instruments: I) -> Self {
         Self {
-            catalog,
-            operators,
-            instruments,
+            policies: ReadinessPolicies {
+                relations,
+                operators,
+                instruments,
+            },
+            state: (),
         }
     }
 
@@ -370,7 +399,7 @@ where
         call: &OperatorCall,
         certainty: InputCertainty,
     ) -> Option<OperatorWord<'static>> {
-        let name = self.operators.name(call);
+        let name = self.policies.operators.name(call);
         let unverified = match name {
             OperatorName::Order | OperatorName::SubtreeClass => {
                 certainty == InputCertainty::Uncertain
@@ -409,15 +438,112 @@ where
             | OperatorName::Union
             | OperatorName::Words => false,
         };
-        unverified.then(|| self.operators.word(name))
+        unverified.then(|| self.policies.operators.word(name))
     }
 
     /// Returns the catalog name of `filesystem.file` from the injected catalog.
     fn filesystem_file_name(&self) -> NameRef<'static> {
-        self.catalog.name(FilesystemFile::RELATION)
+        self.policies.relations.name(FilesystemFile::RELATION)
+    }
+
+    /// Appends project-scope partials read by `coverage` into `partial` and `incomplete_names`.
+    fn collect_project_partials(
+        &self,
+        coverage: &RuleCoverage,
+        pop_partials: &[CollectedPartial],
+        path_ids: &FxHashMap<FilePath, FileId>,
+        partial: &mut Vec<CrossFilePartial>,
+        incomplete_names: &mut Vec<IncompleteNamed>,
+    ) {
+        for item in pop_partials {
+            let rel_name: &str = self.policies.relations.name(item.relation).into();
+            if !coverage.reads.iter().any(|read| read.as_ref() == rel_name) {
+                continue;
+            }
+            partial.push(CrossFilePartial {
+                at: item.at.clone(),
+                read: PartialRead {
+                    relation: item.relation.into(),
+                    cause: item.cause.clone(),
+                    lacking: item.lacking,
+                },
+            });
+            let scope = match &item.at {
+                PartialPlace::Repository => IncompleteScope::Repository,
+                PartialPlace::File(path) => path_ids
+                    .get(path)
+                    .map_or(IncompleteScope::Repository, |&id| IncompleteScope::File(id)),
+            };
+            incomplete_names.push(IncompleteNamed {
+                name: RelationName::from(rel_name.to_owned()),
+                scope,
+            });
+        }
+    }
+
+    /// Records partial diagnostics or syntax skips for one live cut frontier entry.
+    fn record_frontier_readiness(
+        &self,
+        frontier: &OwnedCutFrontier,
+        target: &FrontierTarget<'_>,
+        partial: &mut Vec<CrossFilePartial>,
+        incomplete_names: &mut Vec<IncompleteNamed>,
+        skipped: &mut Vec<FilePath>,
+    ) -> Result<(), FileRefusal> {
+        match frontier {
+            OwnedCutFrontier::Rows {
+                partial: file_parts,
+                ..
+            }
+            | OwnedCutFrontier::Empty {
+                partial: file_parts,
+            } => {
+                if file_parts.is_empty() {
+                    return Ok(());
+                }
+                let path = FilePath::from(target.path.as_ref().to_owned());
+                let scope = target
+                    .path_ids
+                    .get(&path)
+                    .map_or(IncompleteScope::File(target.file_id), |&id| {
+                        IncompleteScope::File(id)
+                    });
+                for part in file_parts {
+                    partial.push(CrossFilePartial {
+                        at: PartialPlace::File(path.clone()),
+                        read: part.clone(),
+                    });
+                    let rel_name = match PartialTarget::from(&part.relation) {
+                        PartialTarget::Catalog(rel) => RelationName::from(
+                            <&str>::from(self.policies.relations.name(rel)).to_owned(),
+                        ),
+                        PartialTarget::Named(name) => name.clone(),
+                    };
+                    incomplete_names.push(IncompleteNamed {
+                        name: rel_name,
+                        scope,
+                    });
+                }
+            }
+            OwnedCutFrontier::SyntaxRejected => {
+                skipped.push(FilePath::from(target.path.as_ref().to_owned()));
+            }
+            OwnedCutFrontier::Refused(refusal) => return Err(refusal.clone()),
+        }
+        Ok(())
     }
 }
-impl<C, A, I, Cat, Op> ReadinessServicePort for ReadinessService<C, A, I>
+
+impl<'a, O, R> From<(&'a O, &'a R)> for ReadinessService<&'a O, &'a R> {
+    fn from((owner, retention): (&'a O, &'a R)) -> Self {
+        Self {
+            policies: owner,
+            state: retention,
+        }
+    }
+}
+
+impl<C, A, I, Cat, Op> ReadinessServicePort for ReadinessService<ReadinessPolicies<C, A, I>>
 where
     C: Deref<Target = Cat> + Send + Sync,
     A: Deref<Target = Op> + Send + Sync,
@@ -432,7 +558,11 @@ where
         L: Locate + Clone + 'a,
         K: Instruments + 'a,
     >
-        = ReadinessService<&'a Self, (&'a S, &'a O), &'a mut LocateCache<L, K>>
+        = ReadinessService<&'a Self, (&'a S, &'a O, &'a mut LocateCache<L, K>)>
+    where
+        Self: 'a;
+    type Check<'a, S: Tables + 'a, R: HandoverRetentionServicePort<S> + 'a>
+        = ReadinessService<&'a Self, &'a R>
     where
         Self: 'a;
     fn resolve_admitted_paths(
@@ -515,44 +645,72 @@ where
         }
         Ok(())
     }
-    fn prepare_request_readiness<S>(
+}
+
+impl<C, A, I, Cat, Op, S: Tables, R: HandoverRetentionServicePort<S>> ReadinessCheckServicePort<S>
+    for ReadinessService<&ReadinessService<ReadinessPolicies<C, A, I>>, &R>
+where
+    C: Deref<Target = Cat> + Send + Sync,
+    A: Deref<Target = Op> + Send + Sync,
+    Cat: Catalog,
+    Op: OperatorCatalog,
+    I: Instruments,
+{
+    fn prepare_request_readiness(
         &self,
         req: &ReadinessRequest<'_, S>,
-    ) -> Result<ReadinessVerdict, FileRefusal>
-    where
-        S: Tables,
-    {
+    ) -> Result<ReadinessVerdict, FileRefusal> {
         let mut partial = Vec::new();
         let mut incomplete_names: Vec<IncompleteNamed> = Vec::new();
-        let pass = ReadinessService::from((self, req, ()));
-        pass.collect_project_partials(&mut partial, &mut incomplete_names);
+        if let Some(pop) = req.population {
+            self.policies.collect_project_partials(
+                req.coverage,
+                &pop.partials,
+                &req.joined.path_ids,
+                &mut partial,
+                &mut incomplete_names,
+            );
+        }
 
-        let fs_name: &str = self.filesystem_file_name().into();
+        let fs_name: &str = self.policies.filesystem_file_name().into();
+        let fs_relation = RelationName::from(fs_name.to_owned());
         if req.files.is_empty()
             && !req.inventory.is_empty()
             && req.cut_presence == CutPresence::Split
         {
-            let mut withheld_partials = Vec::with_capacity(req.inventory.len() + partial.len());
-            for inv_path in req.inventory {
-                withheld_partials.push(CrossFilePartial {
-                    at: PartialPlace::File(inv_path.clone()),
-                    read: PartialRead::named(
-                        RelationName::from(fs_name.to_owned()),
-                        PartialCause::from(MSG_WITHHELD_SKIPPED.to_owned()),
-                        Missing::Any,
-                    ),
-                });
-            }
-            withheld_partials.extend(partial);
-            return Ok(ReadinessVerdict::Withheld {
-                partial: withheld_partials,
-                skipped: Vec::new(),
-            });
+            return Ok(build_withheld_inventory_verdict(
+                &fs_relation,
+                req.inventory,
+                partial,
+            ));
         }
 
         let skipped = if req.cut_presence == CutPresence::Split {
+            let mut skipped = Vec::new();
+            for req_file in req.files {
+                let file_id = *req_file.as_ref();
+                let key = FrontierSlotKey {
+                    file: file_id,
+                    binding: req.binding,
+                    request: req.request,
+                };
+                let RetainedSlot::Live(frontier) = self.state.frontier(key) else {
+                    continue;
+                };
+                self.policies.record_frontier_readiness(
+                    frontier.as_ref(),
+                    &FrontierTarget {
+                        file_id,
+                        path: SourcePath::from(req_file),
+                        path_ids: &req.joined.path_ids,
+                    },
+                    &mut partial,
+                    &mut incomplete_names,
+                    &mut skipped,
+                )?;
+            }
             let frontier_state =
-                pass.collect_frontier_readiness(&mut partial, &mut incomplete_names)?;
+                finalize_frontier_readiness(&fs_relation, req.files, skipped, &mut partial);
             if frontier_state.all_skipped == AllSkipped::Yes {
                 return Ok(ReadinessVerdict::Withheld {
                     partial,
@@ -564,30 +722,14 @@ where
             Vec::new()
         };
 
-        let reads_fs_file = req
-            .coverage
-            .reads
-            .iter()
-            .any(|read| read.as_ref() == fs_name);
-        if req.cut_presence == CutPresence::Uncut && reads_fs_file {
-            for req_file in req.files {
-                if let RequestFile::Absent { path, .. } = req_file {
-                    let already_reported = partial.iter().any(|entry| match &entry.at {
-                        PartialPlace::File(existing) => existing.as_ref() == path.as_ref(),
-                        PartialPlace::Repository => false,
-                    });
-                    if !already_reported {
-                        partial.push(CrossFilePartial {
-                            at: PartialPlace::File(FilePath::from(path.as_ref().to_owned())),
-                            read: PartialRead::named(
-                                RelationName::from(fs_name.to_owned()),
-                                PartialCause::from(MSG_ABSENT_FILE.to_owned()),
-                                Missing::Any,
-                            ),
-                        });
-                    }
-                }
-            }
+        if req.cut_presence == CutPresence::Uncut
+            && req
+                .coverage
+                .reads
+                .iter()
+                .any(|read| read.as_ref() == fs_name)
+        {
+            append_absent_uncut_partials(&fs_relation, req.files, &mut partial);
         }
 
         let bases = ProgramBasesView::from((req.programs, req.rule))
@@ -613,154 +755,92 @@ where
     }
 }
 
-impl<C, A, I, Cat, Op, S: Tables>
-    ReadinessService<&ReadinessService<C, A, I>, &ReadinessRequest<'_, S>, ()>
-where
-    C: Deref<Target = Cat> + Send + Sync,
-    A: Deref<Target = Op> + Send + Sync,
-    Cat: Catalog,
-    Op: OperatorCatalog,
-    I: Instruments,
-{
-    /// Appends project-scope partials read by `coverage` into `partial` and `incomplete_names`.
-    fn collect_project_partials(
-        &self,
-        partial: &mut Vec<CrossFilePartial>,
-        incomplete_names: &mut Vec<IncompleteNamed>,
-    ) {
-        let req = self.operators;
-        let coverage = req.coverage;
-        let population = req.population;
-        let joined = req.joined;
-        let Some(pop) = population else {
-            return;
-        };
-        for item in &pop.partials {
-            let rel_name: &str = self.catalog.catalog.name(item.relation).into();
-            if !coverage.reads.iter().any(|read| read.as_ref() == rel_name) {
-                continue;
+/// Builds one file-scoped partial entry for `fs_relation` with `cause`.
+fn named_file_partial(
+    path: FilePath,
+    fs_relation: &RelationName,
+    cause: &PartialCause,
+) -> CrossFilePartial {
+    CrossFilePartial {
+        at: PartialPlace::File(path),
+        read: PartialRead {
+            relation: fs_relation.clone().into(),
+            cause: cause.clone(),
+            lacking: Missing::Any,
+        },
+    }
+}
+
+/// Builds a withheld verdict reporting each missing inventory path for empty split requests.
+fn build_withheld_inventory_verdict(
+    fs_relation: &RelationName,
+    inventory: &[FilePath],
+    mut partial: Vec<CrossFilePartial>,
+) -> ReadinessVerdict {
+    let cause = PartialCause::from(MSG_WITHHELD_SKIPPED.to_owned());
+    let mut withheld_partials = Vec::with_capacity(inventory.len() + partial.len());
+    for inv_path in inventory {
+        withheld_partials.push(named_file_partial(inv_path.clone(), fs_relation, &cause));
+    }
+    withheld_partials.append(&mut partial);
+    ReadinessVerdict::Withheld {
+        partial: withheld_partials,
+        skipped: Vec::new(),
+    }
+}
+
+/// Appends absent-file partial diagnostics once per absent request file for uncut rules reading `filesystem.file`.
+fn append_absent_uncut_partials(
+    fs_relation: &RelationName,
+    files: &[RequestFile<'_>],
+    partial: &mut Vec<CrossFilePartial>,
+) {
+    let cause = PartialCause::from(MSG_ABSENT_FILE.to_owned());
+    for req_file in files {
+        if let RequestFile::Absent { path, .. } = req_file {
+            let already_reported = partial.iter().any(|entry| match &entry.at {
+                PartialPlace::File(existing) => existing.as_ref() == path.as_ref(),
+                PartialPlace::Repository => false,
+            });
+            if !already_reported {
+                partial.push(named_file_partial(
+                    FilePath::from(path.as_ref().to_owned()),
+                    fs_relation,
+                    &cause,
+                ));
             }
-            partial.push(CrossFilePartial {
-                at: item.at.clone(),
-                read: PartialRead::catalog(item.relation, item.cause.clone(), item.lacking),
-            });
-            let scope = match &item.at {
-                PartialPlace::Repository => IncompleteScope::Repository,
-                PartialPlace::File(path) => joined
-                    .path_ids
-                    .get(path)
-                    .map_or(IncompleteScope::Repository, |&id| IncompleteScope::File(id)),
-            };
-            incomplete_names.push(IncompleteNamed {
-                name: RelationName::from(rel_name.to_owned()),
-                scope,
-            });
         }
     }
+}
 
-    /// Records per-file cut frontier partials and syntax-rejected files for a cut rule.
-    fn collect_frontier_readiness(
-        &self,
-        partial: &mut Vec<CrossFilePartial>,
-        incomplete_names: &mut Vec<IncompleteNamed>,
-    ) -> Result<FrontierReadiness, FileRefusal> {
-        let req = self.operators;
-        let binding = req.binding;
-        let request = req.request;
-        let files = req.files;
-        let joined = req.joined;
-        let mut skipped: Vec<FilePath> = Vec::new();
-        {
-            let frontiers_guard = joined
-                .frontiers
-                .read()
-                .unwrap_or_else(PoisonError::into_inner);
-            for req_file in files {
-                let file_id = *req_file.as_ref();
-                let key = FrontierSlotKey {
-                    file: file_id,
-                    binding,
-                    request,
-                };
-                let Some(frontier) = frontiers_guard.get(&key) else {
-                    continue;
-                };
-                match frontier.as_ref() {
-                    OwnedCutFrontier::Rows {
-                        partial: file_parts,
-                        ..
-                    }
-                    | OwnedCutFrontier::Empty {
-                        partial: file_parts,
-                    } => {
-                        if file_parts.is_empty() {
-                            continue;
-                        }
-                        let path = FilePath::from(SourcePath::from(req_file).as_ref().to_owned());
-                        let scope = joined
-                            .path_ids
-                            .get(&path)
-                            .map_or(IncompleteScope::File(file_id), |&id| {
-                                IncompleteScope::File(id)
-                            });
-                        for part in file_parts {
-                            partial.push(CrossFilePartial {
-                                at: PartialPlace::File(path.clone()),
-                                read: part.clone(),
-                            });
-                            let rel_name = if let Some(rel) = part.catalog_relation() {
-                                RelationName::from(
-                                    <&str>::from(self.catalog.catalog.name(rel)).to_owned(),
-                                )
-                            } else if let Some(name) = part.named_relation() {
-                                name.clone()
-                            } else {
-                                continue;
-                            };
-                            incomplete_names.push(IncompleteNamed {
-                                name: rel_name,
-                                scope,
-                            });
-                        }
-                    }
-                    OwnedCutFrontier::SyntaxRejected => {
-                        skipped.push(FilePath::from(
-                            SourcePath::from(req_file).as_ref().to_owned(),
-                        ));
-                    }
-                    OwnedCutFrontier::Refused(refusal) => return Err(refusal.clone()),
-                }
-            }
+/// Deduplicates skipped files and records withheld diagnostics if every listed file skipped.
+fn finalize_frontier_readiness(
+    fs_relation: &RelationName,
+    files: &[RequestFile<'_>],
+    mut skipped: Vec<FilePath>,
+    partial: &mut Vec<CrossFilePartial>,
+) -> FrontierReadiness {
+    skipped.sort_unstable();
+    skipped.dedup();
+    let all_skipped = if !files.is_empty()
+        && files.iter().all(|req_file| {
+            skipped
+                .binary_search_by(|skip_path| {
+                    skip_path.as_ref().cmp(SourcePath::from(req_file).as_ref())
+                })
+                .is_ok()
+        }) {
+        let cause = PartialCause::from(MSG_WITHHELD_SKIPPED.to_owned());
+        for path in &skipped {
+            partial.push(named_file_partial(path.clone(), fs_relation, &cause));
         }
-        skipped.sort_unstable();
-        skipped.dedup();
-        let fs_name: &str = self.catalog.filesystem_file_name().into();
-        let all_skipped = if !files.is_empty()
-            && files.iter().all(|req_file| {
-                skipped
-                    .binary_search_by(|skip_path| {
-                        skip_path.as_ref().cmp(SourcePath::from(req_file).as_ref())
-                    })
-                    .is_ok()
-            }) {
-            for path in &skipped {
-                partial.push(CrossFilePartial {
-                    at: PartialPlace::File(path.clone()),
-                    read: PartialRead::named(
-                        RelationName::from(fs_name.to_owned()),
-                        PartialCause::from(MSG_WITHHELD_SKIPPED.to_owned()),
-                        Missing::Any,
-                    ),
-                });
-            }
-            AllSkipped::Yes
-        } else {
-            AllSkipped::No
-        };
-        Ok(FrontierReadiness {
-            skipped,
-            all_skipped,
-        })
+        AllSkipped::Yes
+    } else {
+        AllSkipped::No
+    };
+    FrontierReadiness {
+        skipped,
+        all_skipped,
     }
 }
 

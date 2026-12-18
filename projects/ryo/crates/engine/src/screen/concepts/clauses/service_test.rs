@@ -25,7 +25,6 @@ use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::Function;
 use ryo_operators::compare::types::FunctionCall;
@@ -355,7 +354,7 @@ fn clause_count(calls: &[(&OperatorCall, &[usize])]) -> usize {
                 plan: &plan,
                 symbols: &dict,
                 offers: &FxHashMap::default(),
-                source_words: SourceWords::Undeclared,
+                word_columns: &[],
             },
             root,
             &mut FxHashMap::default(),

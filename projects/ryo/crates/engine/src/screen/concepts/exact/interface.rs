@@ -9,6 +9,7 @@ use crate::screen::concepts::compile::types::{
 };
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use rustc_hash::FxHashMap;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::prepare::types::BoundSource;
@@ -91,7 +92,7 @@ pub trait ColumnAnalysisServicePort {
     ) -> DomainColumnAlignment;
 }
 
-/// Prerequisites for admitted bindings.
+/// Prerequisites for admitted bindings derived using a bound identifier classifier.
 pub trait BindingRequirementsServicePort {
     /// Derives and caches unbound prerequisite clauses for all admitted bindings.
     #[must_use = "Pass the derived requirements into bind_clause_atoms to intern clause atoms."]
@@ -158,9 +159,13 @@ pub trait ExactServicePort:
     SourceMetadataServicePort
     + ColumnAnalysisServicePort
     + ExactRowsServicePort
-    + BindingRequirementsServicePort
     + ProjectExactServicePort
 {
+    /// Bind the target language's identifier classifier before deriving binding requirements.
+    type Requirements<'a, W>: From<(&'a Self, &'a W)> + BindingRequirementsServicePort
+    where
+        Self: 'a,
+        W: SourceWordsServicePort + 'a;
     /// Finalizes a [`RootCertificate`] if `row` certifies pure depth-zero location columns.
     #[must_use = "Attach the RootCertificate to WitnessProgram::exact when proved."]
     fn build_certificate(

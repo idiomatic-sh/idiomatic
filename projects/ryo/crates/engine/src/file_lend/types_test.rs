@@ -12,13 +12,14 @@ use ryo_language::author::types::RootPath;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_relations::cells::types::FileId;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 type TestStore = Store;
 
 #[test]
 fn worker_file_parts_round_trip_and_debug() {
     let root = RootPath::from("/repo".to_owned());
-    let mut findings = FileAnswers::<TestStore>::default();
+    let mut findings = FileAnswers::<<TestStore as Tables>::Answers>::default();
 
     let file = ScanFile {
         file: FileId::from(1_u32),

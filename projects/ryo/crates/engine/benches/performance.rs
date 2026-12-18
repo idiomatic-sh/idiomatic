@@ -2,17 +2,22 @@
 use crate::suites::answers::AnswersReplay;
 use crate::suites::completeness::CompletenessReplay;
 use crate::suites::cross_file::{CrossFileReplay, cross_file_workers};
+use crate::suites::demand::DemandReplay;
+use crate::suites::file_lend::FileLendReplay;
+use crate::suites::file_visit::FileVisitReplay;
 use crate::suites::rule_budget::RuleBudgetReplay;
+use crate::suites::spread::SpreadReplay;
 use dispatch::{
     AdmitEvaluation, BindAtoms, BindClauses, CaptureCatalog, CompactWitness, CompilePattern,
-    CompileRoots, EvaluateFold, FactWords, FillCatalog, FinalizeProofs, FrameProgram, GroupEntries,
-    JoinHandovers, JoinRequests, LastReaders, LocateCandidates, LocateFold, NumberFiles,
-    OpenProjectTables, OpenWorker, PackCarried, ProjectFiles, ProjectTable, PublishFrontier,
-    RecoveredGuards, RegisterCrossings, ResetFacts, ResolveDemand, RuleCoverage, ScanCheck,
-    ScanEvaluation, ScanMatch, ScanMiss, ScanPublish, ScanRead, ScreenContents, ScreenMatch,
-    ScreenMiss, ScreenOrder, ScreenPlan, ScreenRecovery, SpreadJobs, UpfrontIndex,
+    CompileRoots, EvaluateFold, FactWords, FileRelationsSnapshot, FillCatalog, FinalizeProofs,
+    FrameProgram, GroupEntries, JoinHandovers, JoinRequests, LastReaders, LocateCandidates,
+    LocateFold, NumberFiles, OpenProjectTables, PackCarried, ProjectFiles, ProjectTable,
+    PublishFrontier, RecoveredGuards, RegisterCrossings, ResetFacts, RuleCoverage, ScanCheck,
+    ScanEvaluation, ScanMatch, ScanMiss, ScanPublish, ScreenContents, ScreenMatch, ScreenMiss,
+    ScreenOrder, ScreenPlan, ScreenRecovery, UpfrontIndex,
 };
 use divan::{Bencher, Divan};
+use population::FileTablesReplay;
 use ryo_replay::{ReplayError, Suite};
 use std::io;
 use std::io::{BufRead, Error, ErrorKind, Result as IoResult, Write as _};
@@ -92,21 +97,20 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<RegisterCrossings, _>(&dir, RegisterCrossings::bind)?;
     suite.run_corpus_matrix_with::<GroupEntries, _>(&dir, GroupEntries::bind)?;
     suite.run_corpus_matrix_with::<ResetFacts, _>(&dir, ResetFacts::bind)?;
-    suite.run_corpus_matrix_with::<ResolveDemand, _>(&dir, ResolveDemand::bind)?;
+    suite.run_corpus_matrix_with::<DemandReplay, _>(&dir, |kit| DemandReplay::bind(&kit))?;
     suite.run_corpus_matrix_with::<PublishFrontier, _>(&dir, PublishFrontier::bind)?;
     suite.run_corpus_matrix_with::<RuleCoverage, _>(&dir, RuleCoverage::bind)?;
     suite.run_corpus_matrix_with::<FillCatalog, _>(&dir, FillCatalog::bind)?;
-    suite.run_corpus_matrix_with::<OpenWorker, _>(&dir, OpenWorker::bind)?;
+    suite.run_corpus_matrix_with::<FileRelationsSnapshot, _>(&dir, FileRelationsSnapshot::bind)?;
+    suite.run_corpus_matrix_with::<FileLendReplay, _>(&dir, |kit| FileLendReplay::bind(&kit))?;
     suite.run_corpus_matrix_with::<JoinRequests, _>(&dir, JoinRequests::bind)?;
     suite.run_corpus_matrix_with::<JoinHandovers, _>(&dir, JoinHandovers::bind)?;
     suite.run_corpus_matrix_with::<ProjectFiles, _>(&dir, ProjectFiles::bind)?;
     suite.run_corpus_matrix_with::<LastReaders, _>(&dir, LastReaders::bind)?;
-    suite.run_corpus_matrix_with::<population::FileTablesReplay, _>(&dir, |kit| {
-        population::bind(&kit)
-    })?;
+    suite.run_corpus_matrix_with::<FileTablesReplay, _>(&dir, |kit| population::bind(&kit))?;
     suite.run_corpus_matrix_with::<PackCarried, _>(&dir, |kit| PackCarried::bind(&kit))?;
     suite.run_corpus_matrix_with::<OpenProjectTables, _>(&dir, OpenProjectTables::bind)?;
-    suite.run_corpus_matrix_with::<SpreadJobs, _>(&dir, SpreadJobs::bind)?;
+    suite.run_corpus_matrix_with::<SpreadReplay, _>(&dir, |kit| SpreadReplay::bind(&kit))?;
     suite
         .run_corpus_matrix_with::<RuleBudgetReplay, _>(&dir, |kit| RuleBudgetReplay::bind(&kit))?;
     suite.run_corpus_matrix_with::<NumberFiles, _>(&dir, NumberFiles::bind)?;
@@ -120,7 +124,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<ScreenRecovery, _>(&dir, ScreenRecovery::bind)?;
     suite.run_corpus_matrix_with::<ScanMatch, _>(&dir, ScanMatch::bind)?;
     suite.run_corpus_matrix_with::<ScanMiss, _>(&dir, ScanMiss::bind)?;
-    suite.run_corpus_matrix_with::<ScanRead, _>(&dir, ScanRead::bind)?;
+    suite.run_corpus_matrix_with::<FileVisitReplay, _>(&dir, |kit| FileVisitReplay::bind(&kit))?;
     suite.run_corpus_matrix_with::<ScanCheck, _>(&dir, ScanCheck::bind)?;
     suite.run_corpus_matrix_with::<ScanEvaluation, _>(&dir, ScanEvaluation::bind)?;
     suite.run_corpus_matrix_with::<ScanPublish, _>(&dir, ScanPublish::bind)?;

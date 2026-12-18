@@ -2,13 +2,13 @@
 use super::interface::FramingServicePort;
 use super::interface::{BoundFactsServicePort as _, BoundHostsServicePort as _};
 use super::types::{FactBindInput, HostBindRequest, RequestIndex, ShardTableCache, WorkEntry};
+use crate::answers::types::RowKeeping;
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::{joined, last_reader, readiness};
 use crate::cross_file::types::{
     ClosedRule, CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot,
 };
 use crate::host_tables::types::HostValue;
-use crate::scan::types::RowKeeping;
 use ryo_plan::expansion::types::{EmitSubject, PlanEmit, RuleEmit};
 use ryo_programs::load::types::ProgramParts;
 
@@ -58,7 +58,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::collections::{BTreeSet, HashMap};
 use std::iter::Empty;
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 type TestStore = Store;
 
@@ -305,8 +305,8 @@ fn empty_joined() -> JoinedHandovers<TestStore> {
             .layer(&FrozenDictionary::default()),
         paths: Vec::new(),
         path_ids: FxHashMap::default(),
-        blocks: RwLock::new(FxHashMap::default()),
-        frontiers: RwLock::new(FxHashMap::default()),
+        blocks: FxHashMap::default(),
+        frontiers: FxHashMap::default(),
         dispatched_requests: Vec::new(),
         notes: FxHashMap::default(),
         manifests: FxHashMap::default(),

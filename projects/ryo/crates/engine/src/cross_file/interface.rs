@@ -5,7 +5,7 @@ use crate::cross_file::types::{ClosedPopulations, Handover, TransferVocabulary};
 
 use super::errors::CrossFileError;
 use super::types::{CrossFileAnswers, CrossFileRun, Handovers, ProjectInputs};
-use crate::scan::types::AbsentWord;
+use crate::answers::types::AbsentWord;
 use crate::source_read::interface::SourceReadServicePort;
 
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
@@ -84,7 +84,7 @@ pub trait CrossFileSessionServicePort<S: Tables> {
         self,
         handed: Handovers<S>,
         retained: &mut ClosedPopulations<S::Packed>,
-    ) -> Result<CrossFileAnswers<S>, CrossFileError>;
+    ) -> Result<CrossFileAnswers<S::Answers>, CrossFileError>;
 }
 
 /// Routing decisions retained with each selected population.

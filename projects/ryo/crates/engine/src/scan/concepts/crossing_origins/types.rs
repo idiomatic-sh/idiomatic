@@ -7,15 +7,41 @@ use ryo_plan::partition::types::KeyBytes;
 use ryo_relations::catalog::types::NodeExtent;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellWord, Count, Position, RowCount};
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Deduplicated crossing projection number assigned within one worker and target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CrossingOutput(pub u32);
 
+/// Result of looking up a registered shared crossing output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CrossingLookup {
+    /// Registered under this shared crossing output number.
+    Registered(CrossingOutput),
+    /// Not eligible for shared crossing output deduplication.
+    Unregistered,
+}
+
+/// Result of looking up an already-staged unrestricted crossing input in a [`CarryBatch`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SharedCarry {
+    /// Already staged under this carried input.
+    Recorded(CarriedInput),
+    /// Not yet staged in this file's carry batch.
+    Unrecorded,
+}
+
+/// Result of looking up a node-valued column in a table schema.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeColumnLookup {
+    /// Found the requested node column at this ordinal.
+    Found(ColumnNumber),
+    /// The schema has no matching node column.
+    Missing,
+}
+
 /// Whether a carried crossing may reuse a registered unrestricted [`CrossingOutput`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CarryRestriction {
+pub enum CarryRestriction {
     /// Local coverage is complete: shared output deduplication is permitted.
     Unrestricted,
     /// Local coverage has partial reads: stage an independent block.
@@ -24,7 +50,7 @@ pub(crate) enum CarryRestriction {
 
 /// Whether a per-file [`CarryBatch`] has staged any non-empty blocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BatchPopulation {
+pub enum BatchPopulation {
     /// No non-empty carried blocks staged.
     Empty,
     /// At least one carried block awaits `CrossFileSinkServicePort::carry`.
@@ -33,7 +59,7 @@ pub(crate) enum BatchPopulation {
 
 /// Key addressing one crossing slot within a prepared target group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct CrossingSlot {
+pub struct CrossingSlot {
     /// Per-group binding ordinal.
     pub binding: BindingNumber,
     /// Crossing ordinal within `RuleCut::Split`.
@@ -42,7 +68,7 @@ pub(crate) struct CrossingSlot {
 
 /// Role of a node-valued column looked up in a crossing or domain table shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NodeColumnRole {
+pub enum NodeColumnRole {
     /// Primary node identity column (`id`).
     Id,
     /// Child endpoint column of an edge relation (`child`).
@@ -51,20 +77,49 @@ pub(crate) enum NodeColumnRole {
 
 /// One conjunctive literal equality test on a demand driver column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct KeyWordTest {
+pub struct KeyWordTest {
     /// Column ordinal tested.
     pub column: ColumnNumber,
     /// Expected dictionary word cell.
     pub word: CellWord,
 }
 
-/// Optional sorted node-position filter applied to one column of a crossing table.
+/// Sorted node-position filter applied to one column of a crossing table.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct NodeKeyFilter<'a> {
+pub struct NodeKeyFilter<'a> {
     /// Crossing column carrying node positions.
     pub column: ColumnNumber,
     /// Sorted distinct allowed node positions.
     pub allowed: &'a [Position],
+}
+
+/// Whether a crossing table filter restricts rows by a sorted node-position set.
+#[derive(Clone, Copy, Debug)]
+pub enum CrossingKeyFilter<'a> {
+    /// No node-position filter applies.
+    None,
+    /// Retain only rows whose column matches one of the sorted allowed node positions.
+    Nodes(NodeKeyFilter<'a>),
+}
+
+/// Outcome of filtering one materialized crossing table by node-demand and/or literal keys.
+#[derive(Debug)]
+pub struct FilteredCrossing<T> {
+    /// Materialized table ready to stage.
+    pub table: T,
+    /// Surviving row count (always > 0).
+    pub rows: RowCount,
+    /// Release ownership discipline for `table`.
+    pub ownership: CarryTableOwnership,
+}
+
+/// Whether filtering a crossing table left any matching rows.
+#[derive(Debug)]
+pub enum CrossingFilterOutcome<T> {
+    /// Zero rows matched the filter.
+    Empty,
+    /// At least one row matched the filter.
+    Matched(FilteredCrossing<T>),
 }
 
 /// Canonical literal equality filter key in a reusable crossing signature.
@@ -131,7 +186,7 @@ pub(super) struct CrossingKeySignature {
 
 /// Whether a staged carried table handle is borrowed from operator buffers or owned by `CarryBatch`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CarryTableOwnership {
+pub enum CarryTableOwnership {
     /// Borrowed from `FileBuffers` node cache; released by `run::service::ended`.
     Borrowed,
     /// Newly materialized filtered table; must be released back to `FileBuffers` after carry flush.
@@ -139,9 +194,10 @@ pub(crate) enum CarryTableOwnership {
 }
 
 /// Parameters for staging one carried table into [`CarryBatch`].
-pub(crate) struct StageCarry<'a, T> {
+#[derive(Debug)]
+pub struct StageCarry<'a, T> {
     /// Registered shared output key, if any.
-    pub output: Option<CrossingOutput>,
+    pub output: CrossingLookup,
     /// Whether local coverage allows sharing this carried block.
     pub restriction: CarryRestriction,
     /// Materialized table handle.
@@ -164,7 +220,8 @@ pub struct CrossingRegistry {
 }
 
 /// One queued crossing table awaiting single-call handover through `CrossFileSinkServicePort::carry`.
-pub(crate) struct StagedCarry<T> {
+#[derive(Debug)]
+pub struct StagedCarry<T> {
     /// Dense block number assigned for this file.
     pub block: CarriedBlock,
     /// Shared store table handle (cheap clone, zero cell copies).
@@ -176,24 +233,10 @@ pub(crate) struct StagedCarry<T> {
 }
 
 /// Accumulates distinct carried blocks for one visited file before calling `CrossFileSinkServicePort::carry`.
-pub(crate) struct CarryBatch<S>
-where
-    S: Tables,
-{
+#[derive(Debug)]
+pub struct CarryBatch<T> {
     /// Ordered blocks to stream to `CrossFileSinkServicePort::carry`.
-    pub(super) staged: Vec<StagedCarry<S::Table>>,
+    pub staged: Vec<StagedCarry<T>>,
     /// Already-assigned block numbers for shared unrestricted [`CrossingOutput`]s.
-    pub(super) shared: FxHashMap<CrossingOutput, CarriedInput>,
-}
-
-impl<S> Default for CarryBatch<S>
-where
-    S: Tables,
-{
-    fn default() -> Self {
-        Self {
-            staged: Vec::new(),
-            shared: FxHashMap::default(),
-        }
-    }
+    pub shared: FxHashMap<CrossingOutput, CarriedInput>,
 }

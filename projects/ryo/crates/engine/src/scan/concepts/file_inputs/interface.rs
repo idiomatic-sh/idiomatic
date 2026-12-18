@@ -1,5 +1,8 @@
 //! Worker file inputs, slot retention and scoped catalog operations.
-use super::types::{CatalogFillRequest, FileFactCache, FileInputs, FileResources, LentProvider};
+use super::types::{
+    CatalogFillRequest, FileEvalParts, FileFactCache, FileInputs, FileResources, LentProvider,
+    ProviderLoan, RunWordsView,
+};
 use crate::demand::interface::DemandServicePort;
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort;
 use crate::scan::errors::FileRefusal;
@@ -18,31 +21,33 @@ use ryo_tree::tree_read::types::Presence;
 
 /// The worker's syntax lookup and file fill operations.
 pub trait FileInputsServicePort: FileCacheServicePort {
-    /// Read a worker's retained plan inputs.
-    type Plan<'a, 'f, S, F>: From<(&'a Self, &'a S, FileInputs<'a, 'f, S, F>)>
-        + PlanInputsServicePort<S>
-        + FilePlanServicePort
+    /// Bind plan inputs, render resources, and an optional file loan into one evaluation session.
+    type Eval<'a, 'f, S, F>: From<(
+            &'a Self,
+            FileInputs<'a, S>,
+            FileResources<'a>,
+            ProviderLoan<'f, F>,
+        )> + FileEvalSessionServicePort<S>
     where
         Self: 'a,
         S: Tables + 'a,
         F: FactAccess + 'f,
         'f: 'a;
-    /// Screen the same view with a scoped writer available for first demand.
-    type Screen<'a, 'f, S, F, W>: From<(&'a Self, &'a S, FileInputs<'a, 'f, S, F, W>)>
-        + ScreenFileServicePort
-        + PlanInputsServicePort<S>
+    /// Screen the file with a scoped writer and run dictionary available for first demand.
+    type Screen<'a, 'f, S, F, W>: From<(
+            &'a Self,
+            &'a S,
+            W,
+            FileInputs<'a, S>,
+            RunWordsView<'a>,
+            ProviderLoan<'f, F>,
+        )> + ScreenFileServicePort
     where
         Self: 'a,
         S: Tables + 'a,
         F: FactAccess + 'f,
         'f: 'a,
         W: WorkerWriteServicePort<Store = S> + 'a;
-    /// Translate rendered file words into the same run dictionary.
-    type Resources<'a, 'f, F>: From<(&'a Self, FileResources<'a, 'f, F>)> + FileResourcesServicePort
-    where
-        Self: 'a,
-        F: FactAccess + 'f,
-        'f: 'a;
 
     /// Validate cell extents and translate worker words.
     type Relations: FileRelationsServicePort;
@@ -62,7 +67,7 @@ pub trait FileInputsServicePort: FileCacheServicePort {
         Self: 'a,
         W: WorkerWriteServicePort + 'a;
     /// Borrow a claimed file and its destination.
-    type Fill<'a, 'f, W, F>: From<(&'a Self, &'a mut W, &'a LentProvider<'a, 'f, F>)>
+    type Fill<'a, 'f, W, F>: From<(&'a Self, &'a mut W, &'a mut LentProvider<'f, F>)>
         + CatalogFillServicePort<W::Store>
     where
         Self: 'a,
@@ -70,6 +75,21 @@ pub trait FileInputsServicePort: FileCacheServicePort {
         F: FactAccess + 'f,
         'f: 'a;
 }
+
+/// Scoped plan inputs and render resources sharing one borrowed file loan.
+pub trait FileEvalSessionServicePort<S: Tables> {
+    /// Plan input reader for operator evaluation.
+    type Plan<'a>: PlanInputsServicePort<S> + FilePlanServicePort
+    where
+        Self: 'a;
+    /// Render and dictionary resources sharing the same file loan.
+    type Resources<'a>: FileResourcesServicePort
+    where
+        Self: 'a;
+    /// Split this session into paired plan inputs and render resources.
+    fn split(&mut self) -> FileEvalParts<Self::Plan<'_>, Self::Resources<'_>>;
+}
+
 /// Fill one claimed relation into a worker slot.
 pub trait CatalogFillServicePort<S: Tables> {
     /// Validate and cache a whole relation.

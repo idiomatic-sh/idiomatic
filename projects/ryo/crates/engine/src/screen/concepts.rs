@@ -16,4 +16,3 @@ pub mod word_patterns;
 pub mod clause_binding;
 mod clause_evaluation;
 mod witness_evaluation;
-mod witness_policies;

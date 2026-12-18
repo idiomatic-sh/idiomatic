@@ -1,10 +1,11 @@
 //! DHAT heap allocation suite proving a screened relation is read in place with zero per-cell allocation growth across N=64 and 4N=256 rows.
 use crate::program_builder::{base, col_glob_any, select_where};
 use crate::screen_fixture::FakeScreenFile;
-use crate::subject::screen::interface::{ScreenServicePort as _, ScreenSessionServicePort as _};
-use crate::subject::screen::types::LocatedNodesIter;
+use crate::subject::screen::interface::{
+    ScreenPreparationServicePort as _, ScreenSessionServicePort as _,
+};
 use crate::subject::screen::types::{
-    ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
+    LocatedNodesIter, NodeSet, ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use crate::walk_fixture::{FIELD_NAME, KIND_FUNC, KIND_ROOT};
 use crate::workers;
@@ -75,14 +76,15 @@ fn build_alloc_screens() -> (Programs, Screens) {
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let reqs = ScreenRequirements::for_programs(&programs);
-    let screens = service.prepare_screens(
-        &programs,
-        &reqs,
-        &bound,
-        &[RuleOrdinal::from(0_u32), RuleOrdinal::from(1_u32)],
-        ScreenTarget::Claimed(&screen_lang),
-        &mut owner_dict,
-    );
+    let screens = screen_fixture::preparation(&service, &screen_fixture::DEMO_IDENTIFIERS)
+        .prepare_screens(
+            &programs,
+            &reqs,
+            &bound,
+            &[RuleOrdinal::from(0_u32), RuleOrdinal::from(1_u32)],
+            ScreenTarget::Claimed(&screen_lang),
+            &mut owner_dict,
+        );
     (programs, screens)
 }
 
@@ -177,7 +179,7 @@ fn a_screened_relation_is_read_in_place() {
         assert_eq!(verdicts, [Verdict::ExactCandidate, Verdict::Run]);
         let located: Vec<_> = LocatedNodesIter::from((&scratch, &screens, bindings[0])).collect();
         assert_eq!(located.len(), 1_usize);
-        assert_eq!(located[0].nodes.into_iter().count(), expected_rows);
+        assert_eq!(NodeSet::from(located[0]).into_iter().count(), expected_rows);
         (used, after_live)
     };
 
