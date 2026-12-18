@@ -20,18 +20,26 @@ use crate::outbound::judge::fixtures::fake as judge_fake;
 use crate::outbound::judge::fixtures::fake::JudgeFake;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_language::{FileColumn, FileRelation, LanguagePortService, Languages};
-use ryo_operators::{OperatorName, StepCount, StepScope};
-use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::types::{JudgedQuery, UnknownKind};
+use ryo_language::connection::concepts::languages::types::Languages;
+use ryo_language::connection::types::{FileColumn, FileRelation};
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::run::types::StepCount;
+use ryo_plan::lower::errors::{PlanError, UnknownKind};
+use ryo_plan::lower::types::JudgedQuery;
 use ryo_relations::description::types::{
     KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
 };
-use ryo_ryoql::{
-    Attribution, BoundObservationInput, CheckError, CheckedQuery, NamedRelationSchema,
-    ObservationBindingName, ObservationColumn, QueryBundleError, QueryOrigin, QuerySourceId,
-    QuerySummary, QueryText, QueryView, RefusalMessage, RefusedQuery, RyoQlQuery,
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::types::{
+    BoundObservationInput, CheckedQuery, NamedRelationSchema, ObservationBindingName,
+    ObservationColumn, QuerySummary, RefusedQuery,
 };
+use ryo_ryoql::query_tokens::types::{
+    Attribution, QueryOrigin, QuerySourceId, QueryText, QueryView, RefusalMessage,
+};
+use ryo_ryoql::ryo_ql_syntax::errors::QueryBundleError;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
@@ -551,7 +559,9 @@ fn validator_accepts_interchangeable_declaration_sources() {
     ) -> (ValidateReport, ValidateError) {
         let validator = crate::inbound::use_cases::validate::factory::new(
             crate::outbound::check::adapters::ryoql::factory::new(
-                fake::real_check_service(),
+                fake::real_check_run(),
+                fake::real_check_summary(),
+                fake::real_check_locate(),
                 NoopInstruments,
             ),
             crate::outbound::judge::adapters::plan::factory::new(
@@ -632,7 +642,9 @@ fn duplicate_named_declarations_resolve_first_match() {
     );
     let validator = crate::inbound::use_cases::validate::factory::new(
         crate::outbound::check::adapters::ryoql::factory::new(
-            fake::real_check_service(),
+            fake::real_check_run(),
+            fake::real_check_summary(),
+            fake::real_check_locate(),
             NoopInstruments,
         ),
         crate::outbound::judge::adapters::plan::factory::new(
@@ -713,7 +725,9 @@ fn multi_language_unknown_kind_lists_all_languages() {
     assert_eq!(resolver.kind_vocabularies(), expected);
     let validator = crate::inbound::use_cases::validate::factory::new(
         crate::outbound::check::adapters::ryoql::factory::new(
-            fake::real_check_service(),
+            fake::real_check_run(),
+            fake::real_check_summary(),
+            fake::real_check_locate(),
             NoopInstruments,
         ),
         crate::outbound::judge::adapters::plan::factory::new(
@@ -920,7 +934,7 @@ impl Instruments for TestInstruments {
 /// Verify that all six inbound points survive uninstrumented outbound implementations.
 fn record_custom_port_traces() {
     let kit = TestInstruments::default();
-    let language = LanguagePortService::new(Languages::default(), kit.clone());
+    let language = service_test::language_port(Languages::default(), kit.clone());
     let validator = super::factory::new(
         CheckFake::in_memory(),
         JudgeFake::scripted(
@@ -1019,12 +1033,14 @@ fn declaration_span_follows_the_resolver_recorder() {
     let validate = |resolver_kit: Recorder| {
         let validator = super::factory::new(
             crate::outbound::check::adapters::ryoql::factory::new(
-                fake::real_check_service(),
+                fake::real_check_run(),
+                fake::real_check_summary(),
+                fake::real_check_locate(),
                 NoopInstruments,
             ),
             JudgeFake::in_memory(),
             crate::domain::validation_languages::factory::new(
-                LanguagePortService::new(Languages::default(), resolver_kit.clone()),
+                service_test::language_port(Languages::default(), resolver_kit.clone()),
                 resolver_kit,
             ),
             root.clone(),

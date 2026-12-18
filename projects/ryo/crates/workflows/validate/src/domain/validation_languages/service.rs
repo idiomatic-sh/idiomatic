@@ -3,9 +3,10 @@
 use super::types::ValidationLanguagesPoint;
 use crate::domain::validation_languages::interface::ValidationLanguagesServicePort;
 use instrumentation::Instruments;
-use ryo_language::LanguagePort;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
 use ryo_relations::description::types::{KindVocabularies, RelationName};
-use ryo_ryoql::NamedRelationSchema;
+use ryo_ryoql::check::types::NamedRelationSchema;
 use ryo_table::table::types::{ColumnName, ShapeColumn};
 
 /// Resolves language-dependent inputs with the port and instruments selected at the edge.
@@ -17,7 +18,7 @@ pub(super) struct ValidationLanguagesService<L, I> {
     instruments: I,
 }
 
-impl<L: LanguagePort<Instruments = I>, I: Instruments> ValidationLanguagesService<L, I> {
+impl<L: LanguagePortServicePort<Instruments = I>, I: Instruments> ValidationLanguagesService<L, I> {
     /// Bind the linked languages and measurement kit once for this validator.
     #[must_use = "supply the resolver to the validate use case"]
     pub(super) const fn new(language: L, instruments: I) -> Self {
@@ -39,7 +40,7 @@ impl<L: LanguagePort<Instruments = I>, I: Instruments> ValidationLanguagesServic
             }
         }
         for connection in self.language.connections() {
-            for declared in connection.walk().named_declarations() {
+            for declared in connection.as_ref().walk.named_declarations() {
                 let name = <&str>::from(declared.name);
                 if !named.iter().any(|existing| existing.name.as_ref() == name) {
                     named.push(NamedRelationSchema {
@@ -60,7 +61,7 @@ impl<L: LanguagePort<Instruments = I>, I: Instruments> ValidationLanguagesServic
     }
 }
 
-impl<L: LanguagePort<Instruments = I>, I: Instruments> ValidationLanguagesServicePort
+impl<L: LanguagePortServicePort<Instruments = I>, I: Instruments> ValidationLanguagesServicePort
     for ValidationLanguagesService<L, I>
 {
     type Instruments = I;

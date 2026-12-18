@@ -3,15 +3,18 @@ use super::{Adapter, AdapterInput};
 use crate::inbound::use_cases::validate;
 use crate::inbound::use_cases::validate::{CorpusLanguage, RuleAnswers};
 use instrumentation::Off;
-use ryo_operators::LogicalProgram;
+use ryo_operators::prepare::types::LogicalProgram;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::interface::LowerServicePort;
-use ryo_plan::lower::types::{JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule};
+use ryo_plan::lower::types::{
+    JudgedQuery, LogicalInputs, LowerRequest, Plan, PreparedLogical, WorkerRule,
+};
 use ryo_relations::description::types::KindVocabularies;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
-use ryo_ryoql::CheckedQuery;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
 use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
@@ -33,13 +36,11 @@ impl<L: LowerServicePort> LowerServicePort for JudgeProbe<'_, L> {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
         self.inner.lower(request)
     }
-    fn logical<T>(
-        &self,
-        plan: &Plan,
-        rules: &[WorkerRule],
-        then: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> T,
-    ) -> T {
-        self.inner.logical(plan, rules, then)
+    fn logical<'p>(&self, plan: &'p Plan, rules: &[WorkerRule]) -> PreparedLogical<'p> {
+        self.inner.logical(plan, rules)
+    }
+    fn program<'a>(&self, inputs: &'a LogicalInputs<'a>) -> LogicalProgram<'a> {
+        self.inner.program(inputs)
     }
     fn judge(
         &self,
@@ -60,23 +61,23 @@ impl<L: LowerServicePort> LowerServicePort for JudgeProbe<'_, L> {
 
 /// Replay one real adapter call or the complete recorded batch.
 pub(crate) struct JudgeReplay<const SINGLE: bool = false>;
-impl<const SINGLE: bool, L: LowerServicePort + 'static> ReplayCase<RecordingKit, (RecordingKit, L)>
-    for JudgeReplay<SINGLE>
+impl<const SINGLE: bool, C: CheckServicePort + 'static, L: LowerServicePort + 'static>
+    ReplayCase<RecordingKit, (RecordingKit, C, L)> for JudgeReplay<SINGLE>
 {
     const OPERATION: OperationId = OperationId::new(if SINGLE {
         "validate.judge.plan"
     } else {
         "validate.judge"
     });
-    type Prepared = AdapterInput<L>;
+    type Prepared = AdapterInput<C, L>;
     type Expected = RuleAnswers;
     type Output<'a> = (
         Vec<Result<ValidateReport, ValidateError>>,
-        &'a AdapterInput<L>,
+        &'a AdapterInput<C, L>,
     );
     fn prepare(
         capture: &Capture,
-        (kit, lower): (RecordingKit, L),
+        (kit, check, lower): (RecordingKit, C, L),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let clock = if SINGLE {
             kit.at_point("validate.judge.plan")
@@ -85,10 +86,11 @@ impl<const SINGLE: bool, L: LowerServicePort + 'static> ReplayCase<RecordingKit,
         };
         AdapterInput::prepare(
             capture,
-            <Self as ReplayCase<RecordingKit, (RecordingKit, L)>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, (RecordingKit, C, L)>>::OPERATION,
             SINGLE,
             Adapter::Judge,
             clock,
+            check,
             lower,
         )
     }

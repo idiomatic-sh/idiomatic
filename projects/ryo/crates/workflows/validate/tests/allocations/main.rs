@@ -6,33 +6,29 @@
 )]
 use dhat::{Alloc, HeapStats, Profiler};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use language_fake::{StubProject, StubWalk};
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{FilePath, ProjectEntries};
-use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
 use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_language::connection::concepts::language_port::types::{
     ManifestReading, ProjectAnswer, ProjectToRead,
 };
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
-use ryo_language::{LanguagePort, ProjectFileRows};
-use ryo_operators::{CompareService, FunctionItems, OperatorCatalogService, OperatorItems};
-use ryo_plan::KindCheckService;
-use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
-use ryo_plan::lower::types::LowerParts;
-use ryo_relations::CatalogService;
+use ryo_language::connection::types::LanguageConnection;
 use ryo_relations::description::types::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabularies,
     KindVocabulary, KindWord, LanguageName,
 };
-use ryo_ryoql::ryo_ql_syntax::types::RyoQlQuery;
-use ryo_ryoql::{
-    CheckEnv, CheckService, ConditionSitesService, ObservationInputsService,
-    ProgramIdentityService, ProgramLineService, ProgramTextService, QuerySyntaxService,
-    QueryTokensService, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxService, ValidationService,
-};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 use std::io::Result as IoResult;
+
+#[path = "../support/language/fake.rs"]
+mod language_fake;
+#[path = "../support/runtime/factory.rs"]
+mod runtime_factory;
 
 /// Count every allocation in the isolated process.
 #[global_allocator]
@@ -64,68 +60,18 @@ impl Instruments for AllocOff {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Syntax environment for allocation scaling checks.
-struct AllocSyntaxEnv;
-
-impl RyoQlSyntaxEnv for AllocSyntaxEnv {
-    type Documents = ProgramTextService<
-        ProgramLineService<
-            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
-            QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = AllocOff;
-}
-
-/// Check environment for allocation scaling checks.
-struct AllocCheckEnv;
-
-impl CheckEnv for AllocCheckEnv {
-    type Syntax = RyoQlSyntaxService<AllocSyntaxEnv>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<AllocOff>;
-    type Instruments = AllocOff;
-    type Conditions = ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ObservationInputsService<Self::Instruments>;
-    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-}
-
-/// Lowering environment for allocation scaling checks.
-struct AllocLowerEnv {
-    /// Source of relation descriptions.
-    catalog: CatalogService,
-    /// Operators available for logical merging.
-    operators: OperatorCatalogService<AllocOff>,
-    /// Recorder for merge and normalization.
-    instruments: AllocOff,
-}
-
-impl MergeSessionsServicePort for AllocLowerEnv {
-    fn merge(&self) -> impl MergeServicePort {
-        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
-        ryo_plan::factory::new((
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            normalization,
-        ))
-        .merge()
-    }
-}
-
 /// Language port carrying a multi-kind syntax vocabulary.
 struct AllocLanguage(KindVocabularies);
 
-impl LanguagePort for AllocLanguage {
+impl LanguagePortServicePort for AllocLanguage {
+    type Walk = StubWalk;
+    type Project = StubProject;
     type Instruments = AllocOff;
     fn kind_vocabularies(&self) -> KindVocabularies {
         self.0.clone()
     }
 
-    fn connections(&self) -> &[LanguageConnection] {
+    fn connections(&self) -> &[LanguageConnection<StubWalk, StubProject>] {
         &[]
     }
 
@@ -191,7 +137,7 @@ fn build_batch(count: usize) -> Vec<ValidateRequest> {
                  let joined_{index} = select l.id, l.file, l.span, r.score from nodes_{index} as l join extra_{index} as r on l.kind = r.tag;\n\
                  emit joined_{index} subject file key(span);",
             );
-            let query = RyoQlQuery::try_from(QueryView::from(source.as_str()))
+            let query = runtime_factory::parse_query(source.as_str())
                 .expect("allocation query parses");
             ValidateRequest {
                 observations: Vec::new(),
@@ -239,80 +185,11 @@ fn measure_batch(validator: &impl ValidateUseCase, batch: &[ValidateRequest]) ->
     }
 }
 
-/// Compose all lowering services used by the validation workload.
-fn build_alloc_lower() -> impl LowerServicePort {
-    ryo_plan::factory::new(LowerParts {
-        sessions: AllocLowerEnv {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(OperatorItems::all(), AllocOff),
-            instruments: AllocOff,
-        },
-        expand: {
-            let arguments = ryo_plan::factory::new(AllocOff).arguments();
-            let parsers = ryo_plan::factory::new((arguments.clone(), AllocOff)).parsers();
-            let text =
-                ryo_plan::factory::new((arguments.clone(), parsers.clone(), AllocOff)).text_ops();
-            let calls = ryo_plan::factory::new((arguments.clone(), parsers, text, AllocOff))
-                .operator_calls();
-            ryo_plan::factory::new((
-                CatalogService,
-                OperatorCatalogService::new(OperatorItems::all(), AllocOff),
-                arguments,
-                calls,
-                AllocOff,
-            ))
-            .expansion()
-        },
-        kind_check: KindCheckService::new(
-            CatalogService,
-            CompareService::new(FunctionItems::all(), AllocOff),
-            AllocOff,
-        ),
-        typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(AllocOff).catalog(),
-            ryo_plan::factory::new(AllocOff).sessions(),
-        ))
-        .typing(),
-        passes: ryo_plan::factory::new(AllocOff).passes(),
-        partition: ryo_plan::factory::new(AllocOff).partition(),
-        instruments: AllocOff,
-    })
-    .lower()
-}
-
-/// Assemble the syntax grammar for the allocation fixture.
-const fn build_alloc_syntax() -> RyoQlSyntaxService<AllocSyntaxEnv> {
-    RyoQlSyntaxService::new(
-        ProgramTextService::new(
-            ProgramLineService::new(
-                QuerySyntaxService::new(QueryTokensService::new(AllocOff), AllocOff),
-                QueryTokensService::new(AllocOff),
-                AllocOff,
-            ),
-            ProgramIdentityService::new(AllocOff),
-            AllocOff,
-        ),
-        AllocOff,
-    )
-}
-
 /// Validate distinct batches while measuring both retention and total heap traffic.
 fn assert_linear_validation(batch_size: usize) {
     let _profiler = Profiler::builder().testing().build();
-    let check_svc = CheckService::<AllocCheckEnv>::new(
-        build_alloc_syntax(),
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), AllocOff),
-        ConditionSitesService::new(AllocOff),
-        ObservationInputsService::new(AllocOff),
-        ValidationService::new(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), AllocOff),
-            AllocOff,
-        ),
-        AllocOff,
-    );
-    let lower_svc = build_alloc_lower();
+    let check_svc = runtime_factory::check_service(AllocOff);
+    let lower_svc = runtime_factory::lower_service(AllocOff);
     let vocab = KindVocabularies(vec![KindVocabulary {
         language: LanguageName::from(String::from("demo")),
         kinds: TEST_KINDS

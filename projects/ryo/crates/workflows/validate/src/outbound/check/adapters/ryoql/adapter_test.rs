@@ -1,74 +1,21 @@
 //! Contract and forwarding proofs for the bound adapter.
 use crate::outbound::check::fixtures::fake;
 use crate::outbound::check::fixtures::fake::NoopInstruments;
-use crate::outbound::check::interface::CheckOutboundPort as _;
-use ryo_operators::OperatorName;
+use crate::outbound::check::interface::CheckOutboundPort;
+use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_relations::description::types::RelationName;
 use ryo_replay::PointProbe;
-use ryo_ryoql::{
-    Attribution, ByteOffset, Check, CheckError, CheckedQuery, NamedRelationSchema, ParsedModules,
-    QueryOrigin, QueryRequest, QuerySourceId, QuerySpan, QuerySummary, QueryTrace, QueryView,
-    RefusalMessage, RyoQlQuery,
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort as _;
+use ryo_ryoql::check::types::{CheckedQuery, NamedRelationSchema, QueryRequest, QuerySummary};
+use ryo_ryoql::query_tokens::types::{
+    Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
+    RefusalMessage,
 };
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
-
-/// Local mock of `ryo_ryoql::Check` capturing forwarded requests and returning scripted results.
-struct MockCheck {
-    /// Scripted responses to `check`.
-    answers: Mutex<VecDeque<Result<CheckedQuery, CheckError>>>,
-    /// Captured `QueryRequest` values passed to `check`.
-    asked: Arc<Mutex<Vec<QueryRequest>>>,
-    /// Scripted summary returned by `summary`.
-    summary: Mutex<VecDeque<QuerySummary>>,
-    /// Captured words passed to `locate`.
-    located_words: Arc<Mutex<Vec<String>>>,
-    /// Scripted attribution responses returned by `locate`.
-    attributions: Mutex<VecDeque<Attribution>>,
-}
-
-impl Check for MockCheck {
-    fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError> {
-        self.asked
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(request);
-        self.answers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop_front()
-            .expect("scripted check response available")
-    }
-
-    fn check_parsed(
-        &self,
-        _request: QueryRequest,
-        _modules: &ParsedModules,
-    ) -> Result<CheckedQuery, CheckError> {
-        panic!("validate check adapter must call check, not check_parsed")
-    }
-
-    fn locate(&self, _checked: &CheckedQuery, word: QueryView<'_>) -> Attribution {
-        self.located_words
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(<&str>::from(word).to_owned());
-        self.attributions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop_front()
-            .expect("scripted attribution available")
-    }
-
-    fn summary(&self, _checked: &CheckedQuery) -> QuerySummary {
-        self.summary
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop_front()
-            .expect("scripted summary available")
-    }
-}
 
 /// Builds two unequal named declarations sharing the same relation name.
 fn duplicate_named_declarations() -> Vec<NamedRelationSchema> {
@@ -95,12 +42,67 @@ fn duplicate_named_declarations() -> Vec<NamedRelationSchema> {
     vec![first, second]
 }
 
+/// Builds a scripted check adapter capturing requests and located words.
+fn scripted_adapter(
+    point: &PointProbe,
+    answers: VecDeque<Result<CheckedQuery, CheckError>>,
+    summaries: VecDeque<QuerySummary>,
+    attributions: VecDeque<Attribution>,
+    asked: &Arc<Mutex<Vec<QueryRequest>>>,
+    located_words: &Arc<Mutex<Vec<String>>>,
+) -> impl CheckOutboundPort {
+    let answers = Mutex::new(answers);
+    let summaries = Mutex::new(summaries);
+    let attributions = Mutex::new(attributions);
+    let check_asked = Arc::clone(asked);
+    let recorded_words = Arc::clone(located_words);
+    super::factory::new(
+        move |request| {
+            check_asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(request);
+            answers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_front()
+                .expect("scripted check response available")
+        },
+        move |_| {
+            summaries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_front()
+                .expect("scripted summary available")
+        },
+        move |_, word| {
+            recorded_words
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(<&str>::from(word).to_owned());
+            attributions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_front()
+                .expect("scripted attribution available")
+        },
+        point.worker(),
+    )
+}
+
 #[test]
 fn passes_contract() {
-    let adapter = super::factory::new(fake::real_check_service(), NoopInstruments);
+    let adapter = super::factory::new(
+        fake::real_check_run(),
+        fake::real_check_summary(),
+        fake::real_check_locate(),
+        NoopInstruments,
+    );
     crate::outbound::check::fixtures::contract::check(&adapter);
     let built = crate::outbound::check::adapters::ryoql::factory::new(
-        fake::real_check_service(),
+        fake::real_check_run(),
+        fake::real_check_summary(),
+        fake::real_check_locate(),
         NoopInstruments,
     );
     crate::outbound::check::fixtures::contract::check(&built);
@@ -135,26 +137,19 @@ fn check_adapter_forwards_request_and_attribution() {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let located_words = Arc::new(Mutex::new(Vec::new()));
     let point = PointProbe::new("validate.check.ryoql");
-    let adapter = super::factory::new(
-        MockCheck {
-            answers: Mutex::new(
-                vec![Ok(checked_fixture.clone()), Err(expected_refusal.clone())].into(),
-            ),
-            asked: Arc::clone(&asked),
-            summary: Mutex::new(
-                vec![QuerySummary {
-                    relations: vec![
-                        RelationName::from(String::from("declared")),
-                        RelationName::from(String::from("syntax-tree")),
-                    ],
-                    operators: vec![OperatorName::Select, OperatorName::Project],
-                }]
-                .into(),
-            ),
-            located_words: Arc::clone(&located_words),
-            attributions: Mutex::new(vec![expected_origin.clone(), Attribution::Unlocated].into()),
-        },
-        point.worker(),
+    let adapter = scripted_adapter(
+        &point,
+        VecDeque::from([Ok(checked_fixture.clone()), Err(expected_refusal.clone())]),
+        VecDeque::from([QuerySummary {
+            relations: vec![
+                RelationName::from(String::from("declared")),
+                RelationName::from(String::from("syntax-tree")),
+            ],
+            operators: vec![OperatorName::Select, OperatorName::Project],
+        }]),
+        VecDeque::from([expected_origin.clone(), Attribution::Unlocated]),
+        &asked,
+        &located_words,
     );
 
     let named = duplicate_named_declarations();

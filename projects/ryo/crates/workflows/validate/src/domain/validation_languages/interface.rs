@@ -2,7 +2,7 @@
 
 use instrumentation::Instruments;
 use ryo_relations::description::types::KindVocabularies;
-use ryo_ryoql::NamedRelationSchema;
+use ryo_ryoql::check::types::NamedRelationSchema;
 
 /// Resolve query inputs against the selected languages.
 pub(crate) trait ValidationLanguagesServicePort: Send + Sync {

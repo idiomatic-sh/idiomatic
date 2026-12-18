@@ -6,38 +6,37 @@
     reason = "integration test doubles panic fast if unexpected trait methods or missing scripts occur"
 )]
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use language_fake::{StubProject, StubWalk};
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{FilePath, ProjectEntries};
-use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
 use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_language::connection::concepts::language_port::types::{
     ManifestReading, ProjectAnswer, ProjectToRead,
 };
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
-use ryo_language::{LanguagePort, ProjectFileRows};
+use ryo_language::connection::types::LanguageConnection;
+use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::run::types::StepCount;
-use ryo_operators::{
-    CompareService, FunctionItems, LogicalProgram, OperatorCatalogService, OperatorItems,
-};
-use ryo_plan::KindCheckService;
-use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::errors::{PlanError, UnknownKind};
+use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::{
-    JudgedQuery, LowerParts, LowerRequest, Plan, StepNodes, UnknownKind, WorkerRule,
+    JudgedQuery, LogicalInputs, LowerRequest, Plan, PreparedLogical, WorkerRule,
 };
-use ryo_relations::CatalogService;
 use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
-use ryo_ryoql::ryo_ql_syntax::types::RyoQlQuery;
-use ryo_ryoql::{
-    CheckEnv, CheckService, CheckedQuery, ConditionSitesService, ObservationInputsService,
-    ProgramIdentityService, ProgramLineService, ProgramTextService, QuerySyntaxService,
-    QueryTokensService, QueryView, RyoQlSyntaxEnv, RyoQlSyntaxService, ValidationService,
-};
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
+
+#[path = "../support/language/fake.rs"]
+mod language_fake;
+#[path = "../support/runtime/factory.rs"]
+mod runtime_factory;
 
 /// Events recorded by [`TestInstruments`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,68 +101,18 @@ impl Instruments for InnerOff {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Syntax environment wired with [`InnerOff`].
-struct PointSyntaxEnv;
-
-impl RyoQlSyntaxEnv for PointSyntaxEnv {
-    type Documents = ProgramTextService<
-        ProgramLineService<
-            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
-            QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = InnerOff;
-}
-
-/// Check environment wired with [`InnerOff`].
-struct PointCheckEnv;
-
-impl CheckEnv for PointCheckEnv {
-    type Syntax = RyoQlSyntaxService<PointSyntaxEnv>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<InnerOff>;
-    type Instruments = InnerOff;
-    type Conditions = ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ObservationInputsService<Self::Instruments>;
-    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-}
-
-/// Lowering environment wired with [`InnerOff`].
-struct PointLowerEnv {
-    /// Source of relation descriptions.
-    catalog: CatalogService,
-    /// Operators available for logical merging.
-    operators: OperatorCatalogService<InnerOff>,
-    /// Recorder for merge and normalization.
-    instruments: InnerOff,
-}
-
-impl MergeSessionsServicePort for PointLowerEnv {
-    fn merge(&self) -> impl MergeServicePort {
-        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
-        ryo_plan::factory::new((
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            normalization,
-        ))
-        .merge()
-    }
-}
-
 /// Scripted language port for point tests.
 struct PointLanguage(KindVocabularies);
 
-impl LanguagePort for PointLanguage {
+impl LanguagePortServicePort for PointLanguage {
+    type Walk = StubWalk;
+    type Project = StubProject;
     type Instruments = TestInstruments;
     fn kind_vocabularies(&self) -> KindVocabularies {
         self.0.clone()
     }
 
-    fn connections(&self) -> &[LanguageConnection] {
+    fn connections(&self) -> &[LanguageConnection<StubWalk, StubProject>] {
         &[]
     }
 
@@ -214,13 +163,12 @@ impl LowerServicePort for ScriptedLower {
             .expect("scripted lower response available")
     }
 
-    fn logical<T>(
-        &self,
-        _plan: &Plan,
-        _worker_rules: &[WorkerRule],
-        _visit: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> T,
-    ) -> T {
+    fn logical<'p>(&self, _plan: &'p Plan, _worker_rules: &[WorkerRule]) -> PreparedLogical<'p> {
         panic!("validate must not call logical")
+    }
+
+    fn program<'a>(&self, _inputs: &'a LogicalInputs<'a>) -> LogicalProgram<'a> {
+        panic!("validate must not call program")
     }
 
     fn lower(&self, _request: LowerRequest<'_>) -> Plan {
@@ -232,7 +180,7 @@ impl LowerServicePort for ScriptedLower {
 fn request_for(source: &str) -> ValidateRequest {
     ValidateRequest {
         observations: Vec::new(),
-        text: RyoQlQuery::try_from(QueryView::from(source)).expect("query parses"),
+        text: runtime_factory::parse_query(source).expect("query parses"),
         named: Vec::new(),
         hosted: Vec::new(),
     }
@@ -289,72 +237,13 @@ fn assert_balanced(events: &[RecordedEvent]) {
 }
 
 /// Build the production checker with internal clocks disabled for point isolation.
-fn point_checker() -> CheckService<PointCheckEnv> {
-    CheckService::<PointCheckEnv>::new(
-        RyoQlSyntaxService::new(
-            ProgramTextService::new(
-                ProgramLineService::new(
-                    QuerySyntaxService::new(QueryTokensService::new(InnerOff), InnerOff),
-                    QueryTokensService::new(InnerOff),
-                    InnerOff,
-                ),
-                ProgramIdentityService::new(InnerOff),
-                InnerOff,
-            ),
-            InnerOff,
-        ),
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), InnerOff),
-        ConditionSitesService::new(InnerOff),
-        ObservationInputsService::new(InnerOff),
-        ValidationService::new(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), InnerOff),
-            InnerOff,
-        ),
-        InnerOff,
-    )
+fn point_checker() -> impl CheckServicePort {
+    runtime_factory::check_service(InnerOff)
 }
 
 /// Bind the real planner with its internal clocks disabled for point isolation.
 fn point_lower() -> impl LowerServicePort {
-    ryo_plan::factory::new(LowerParts {
-        sessions: PointLowerEnv {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(OperatorItems::all(), InnerOff),
-            instruments: InnerOff,
-        },
-        expand: {
-            let arguments = ryo_plan::factory::new(InnerOff).arguments();
-            let parsers = ryo_plan::factory::new((arguments.clone(), InnerOff)).parsers();
-            let text =
-                ryo_plan::factory::new((arguments.clone(), parsers.clone(), InnerOff)).text_ops();
-            let calls = ryo_plan::factory::new((arguments.clone(), parsers, text, InnerOff))
-                .operator_calls();
-            ryo_plan::factory::new((
-                CatalogService,
-                OperatorCatalogService::new(OperatorItems::all(), InnerOff),
-                arguments,
-                calls,
-                InnerOff,
-            ))
-            .expansion()
-        },
-        kind_check: KindCheckService::new(
-            CatalogService,
-            CompareService::new(FunctionItems::all(), InnerOff),
-            InnerOff,
-        ),
-        typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(InnerOff).catalog(),
-            ryo_plan::factory::new(InnerOff).sessions(),
-        ))
-        .typing(),
-        passes: ryo_plan::factory::new(InnerOff).passes(),
-        partition: ryo_plan::factory::new(InnerOff).partition(),
-        instruments: InnerOff,
-    })
-    .lower()
+    runtime_factory::lower_service(InnerOff)
 }
 
 /// Drives real check + real lower traces (success and front check refusal).

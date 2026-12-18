@@ -9,9 +9,12 @@ use super::{
     input_valid_report,
 };
 use crate::cases::{Case, CaseName, Expect, Word};
-use ryo_operators::{OperatorName, StepCount};
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::run::types::StepCount;
 use ryo_relations::description::types::RelationName;
-use ryo_ryoql::{Attribution, CheckError, RefusalMessage, RefusedQuery};
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::types::RefusedQuery;
+use ryo_ryoql::query_tokens::types::{Attribution, RefusalMessage};
 
 fn unknown_reason() -> RefusalMessage {
     RefusalMessage::from(String::from("kind `bogus_kind` names no kind of demo"))

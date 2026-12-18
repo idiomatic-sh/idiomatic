@@ -2,8 +2,8 @@
 use super::constants::ANONYMOUS_SOURCE;
 use super::types::{AttributedOrigin, RefusedDisplay};
 use core::fmt::{Display, Formatter, Result as FmtResult};
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{Attribution, QuerySpan, RefusalMessage, RefusedKind, RefusedQuery};
+use ryo_ryoql::check::types::{RefusedKind, RefusedQuery};
+use ryo_ryoql::query_tokens::types::{Attribution, QuerySpan, RefusalMessage};
 
 /// Why a query is not valid; each refusal has its own variant.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -52,7 +52,7 @@ impl Display for AttributedOrigin<'_> {
             Some(origin) => write!(
                 f,
                 " in query source `{}` at byte {}",
-                <&str>::from(ryo_ql_syntax::query_source_id_text(&origin.source_id)),
+                origin.source_id.as_ref(),
                 usize::from(origin.span.start),
             ),
             None => Ok(()),
@@ -64,10 +64,8 @@ impl<'a> From<&'a Attribution> for AttributedOrigin<'a> {
     fn from(attribution: &'a Attribution) -> Self {
         Self(match attribution {
             Attribution::Located(origin)
-                if <&str>::from(ryo_ql_syntax::query_source_id_text(&origin.source_id))
-                    .as_bytes()
-                    != ANONYMOUS_SOURCE
-                    || !ryo_ql_syntax::sites(&origin.trace).is_empty() =>
+                if origin.source_id.as_ref().as_bytes() != ANONYMOUS_SOURCE
+                    || !origin.trace.as_ref().is_empty() =>
             {
                 Some(origin)
             }

@@ -1,10 +1,12 @@
 //! The `check` port's fake runs the port's contract.
 use super::super::super::interface::CheckOutboundPort as _;
 use super::{CheckFake, LocatePolicy};
-use ryo_ryoql::{
-    Attribution, ByteOffset, Check as _, QueryOrigin, QueryRequest, QuerySourceId, QuerySpan,
-    QueryTrace, QueryView, RyoQlQuery,
+use ryo_ryoql::check::interface::CheckServicePort as _;
+use ryo_ryoql::check::types::QueryRequest;
+use ryo_ryoql::query_tokens::types::{
+    Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
 };
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use std::panic::AssertUnwindSafe;
 
 #[test]

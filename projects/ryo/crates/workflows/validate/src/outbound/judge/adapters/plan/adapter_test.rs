@@ -2,14 +2,17 @@
 use crate::outbound::check::fixtures::fake::NoopInstruments;
 use crate::outbound::judge::fixtures::fake;
 use crate::outbound::judge::interface::JudgeOutboundPort as _;
-use ryo_operators::{OperatorFault, StepCount, StepNumber};
-use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::types::{JudgedQuery, PlanLoweringError, UnknownKind};
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::run::types::StepCount;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::lower::errors::{PlanError, PlanLoweringError, UnknownKind};
+use ryo_plan::lower::types::JudgedQuery;
 use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_replay::PointProbe;
-use ryo_ryoql::{
-    Attribution, ByteOffset, CheckError, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace,
-    QueryView, RefusalMessage,
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::query_tokens::types::{
+    Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
+    RefusalMessage,
 };
 use ryo_table::table::types::ColumnName;
 use std::collections::VecDeque;

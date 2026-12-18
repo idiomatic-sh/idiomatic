@@ -3,24 +3,40 @@ use super::constants::ANONYMOUS_SOURCE;
 use super::errors::ValidateError;
 use super::interface::ValidateUseCase as _;
 use super::types::{ValidateReport, ValidateRequest};
+use crate::domain::validation_languages::service_test::{DeclaringWalk, StubProject};
 use crate::outbound::check::fixtures::fake;
 use crate::outbound::check::fixtures::fake::{CallLog, CallStep, CheckFake, NoopInstruments};
 use crate::outbound::judge::fixtures::fake::JudgeFake;
-use ryo_language::{
-    FilePath, LanguageConnection, LanguageError, LanguagePort, LinkedNames, ManifestReading,
-    ProjectAnswer, ProjectEntries, ProjectFileRows, ProjectToRead, Symbols, UnknownReasons,
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::{FilePath, ProjectEntries};
+use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
+use ryo_language::connection::concepts::language_port::types::{
+    ManifestReading, ProjectAnswer, ProjectToRead,
 };
-use ryo_operators::{OperatorFault, OperatorName, StepCount, StepNumber};
-use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::types::{
-    JudgedQuery, PackAlias, PlanLoweringError, UnknownKind, UnplannedLine, UnplannedPack,
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
+use ryo_language::connection::types::LanguageConnection;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::run::types::StepCount;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::lower::errors::{
+    PackAlias, PlanError, PlanLoweringError, UnknownKind, UnplannedLine, UnplannedPack,
 };
+use ryo_plan::lower::types::JudgedQuery;
 use ryo_relations::description::types::{KindVocabularies, KindWord, LanguageName, RelationName};
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{
-    Attribution, ByteOffset, Check as _, CheckError, CheckedQuery, QueryOrigin, QueryRequest,
-    QuerySourceId, QuerySpan, QuerySummary, QueryTrace, QueryView, RefusalMessage, RyoQlQuery,
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort as _;
+use ryo_ryoql::check::types::{CheckedQuery, QueryRequest, QuerySummary};
+use ryo_ryoql::query_tokens::types::{
+    Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
+    RefusalMessage,
 };
+use ryo_ryoql::ryo_ql_syntax::schema::{
+    QueryBundle, QueryModuleCatalog, QueryModuleSource, RyoQlQuery,
+};
+use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
 
 pub(crate) mod contract;
 
@@ -41,14 +57,14 @@ pub(super) fn located_origin(source: &str, start: usize, end: usize) -> QueryOri
 
 pub(crate) struct ScriptedLanguage {
     kinds: KindVocabularies,
-    connections: Vec<LanguageConnection>,
+    connections: Vec<LanguageConnection<DeclaringWalk, StubProject>>,
     log: Option<CallLog>,
 }
 
 impl ScriptedLanguage {
     pub(super) const fn new(
         kinds: KindVocabularies,
-        connections: Vec<LanguageConnection>,
+        connections: Vec<LanguageConnection<DeclaringWalk, StubProject>>,
         log: Option<CallLog>,
     ) -> Self {
         Self {
@@ -59,7 +75,9 @@ impl ScriptedLanguage {
     }
 }
 
-impl LanguagePort for ScriptedLanguage {
+impl LanguagePortServicePort for ScriptedLanguage {
+    type Walk = DeclaringWalk;
+    type Project = StubProject;
     type Instruments = NoopInstruments;
     fn kind_vocabularies(&self) -> KindVocabularies {
         if let Some(entries) = &self.log {
@@ -67,7 +85,7 @@ impl LanguagePort for ScriptedLanguage {
         }
         self.kinds.clone()
     }
-    fn connections(&self) -> &[LanguageConnection] {
+    fn connections(&self) -> &[LanguageConnection<DeclaringWalk, StubProject>] {
         if let Some(entries) = &self.log {
             entries.push(CallStep::Connections);
         }
@@ -148,22 +166,21 @@ pub(super) fn whole_sample_span() -> QuerySpan {
 
 /// Builds a non-empty `QueryTrace` by locating a kind comparison inside an imported module.
 pub(super) fn traced_origin() -> QueryOrigin {
-    let module = ryo_ql_syntax::query_module_source_try_new(
-        QueryView::from("helpers/kind"),
-        QueryView::from(
+    let module = QueryModuleSource::try_from(QueryModuleText {
+        id: QueryView::from("helpers/kind"),
+        text: QueryView::from(
             "output relation<id: node, kind: symbol>;\nlet n = select id, kind from \"syntax-tree\" where kind = \"bogus_kind\";\nreturn n;",
         ),
-    )
+    })
     .expect("fragment module builds");
-    let catalog =
-        ryo_ql_syntax::query_module_catalog_try_new([module]).expect("module catalog builds");
+    let catalog = QueryModuleCatalog::try_from(vec![module]).expect("module catalog builds");
     let root_text =
         "import find from \"helpers/kind\";\nlet out = find();\nemit out subject id key(id);";
-    let bundle = ryo_ql_syntax::with_modules(
-        QueryView::from(anonymous_source_str()),
-        QueryView::from(root_text),
-        &catalog,
-    )
+    let bundle = RyoQlQuery::try_from(QueryBundle {
+        id: QueryView::from(anonymous_source_str()),
+        text: QueryView::from(root_text),
+        catalog: &catalog,
+    })
     .expect("bundled query builds");
     let service = fake::real_check_service();
     let checked = service

@@ -2,7 +2,7 @@
 
 use ryo_plan::{lower::errors::PlanError, lower::types::JudgedQuery};
 use ryo_relations::description::types::KindVocabularies;
-use ryo_ryoql::CheckedQuery;
+use ryo_ryoql::check::types::CheckedQuery;
 
 /// What validate needs from the plan: lowering, the kind check, and the step count.
 pub(crate) trait JudgeOutboundPort: Send + Sync {

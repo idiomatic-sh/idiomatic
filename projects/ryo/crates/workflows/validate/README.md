@@ -6,18 +6,18 @@ This workflow checks a RyoQL query against built-in relations, host schemas and 
 
 ```rust
 use instrumentation::Instruments;
-use ryo_ryoql::RyoQlQuery;
-use ryo_language::LanguagePort;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_plan::lower::interface::LowerServicePort;
-use ryo_ryoql::Check;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::{errors::ValidateError, types::ValidateRequest};
 use ryo_validate::factory;
 
 fn reads_files<I: Instruments>(
-    check: impl Check,
+    check: impl CheckServicePort,
     lower: impl LowerServicePort,
-    languages: impl LanguagePort<Instruments = I>,
+    languages: impl LanguagePortServicePort<Instruments = I>,
     kit: I,
     queries: impl IntoIterator<Item = RyoQlQuery>,
 ) -> Result<bool, ValidateError> {

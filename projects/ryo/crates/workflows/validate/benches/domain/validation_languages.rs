@@ -5,10 +5,11 @@ use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
-use ryo_ryoql::{
-    Attribution, Check, CheckError, CheckedQuery, NamedRelationSchema, ParsedModules, QueryRequest,
-    QuerySummary, QueryView,
-};
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::{CheckedQuery, NamedRelationSchema, QueryRequest, QuerySummary};
+use ryo_ryoql::parse::types::ParsedModules;
+use ryo_ryoql::query_tokens::types::{Attribution, QueryView};
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
@@ -22,7 +23,7 @@ struct ObservedCheck<'a, C> {
     received: &'a OnceLock<Vec<NamedRelationSchema>>,
 }
 
-impl<C: Check> Check for ObservedCheck<'_, C> {
+impl<C: CheckServicePort> CheckServicePort for ObservedCheck<'_, C> {
     fn check_parsed(
         &self,
         request: QueryRequest,

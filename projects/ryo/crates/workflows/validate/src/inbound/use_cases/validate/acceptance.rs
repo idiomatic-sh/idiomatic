@@ -6,48 +6,41 @@
     clippy::needless_pass_by_value,
     reason = "cucumber step functions receive owned expression captures and assert acceptance expectations"
 )]
-use super::Behavior;
+use super::language_fake::{StubProject, StubWalk};
+use super::{Behavior, runtime_factory};
 use cucumber::{given, then, when};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{FilePath, ProjectEntries};
-use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
 use ryo_language::connection::concepts::language_port::errors::LanguageError;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_language::connection::concepts::language_port::types::{
     ManifestReading, ProjectAnswer, ProjectToRead,
 };
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::vocabulary::types::{LinkedNames, UnknownReasons};
-use ryo_language::{LanguagePort, ProjectFileRows};
+use ryo_language::connection::types::LanguageConnection;
 use ryo_operators::operator_catalog::types::OperatorName;
-use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::{LogicalProgram, StepScope};
 use ryo_operators::run::types::StepCount;
-use ryo_operators::{
-    CompareService, FunctionItems, LogicalProgram, OperatorCatalogService, OperatorItems,
-};
-use ryo_plan::KindCheckService;
-use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_plan::lower::errors::{PlanError, PlanLoweringError, UnknownKind};
+use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::{
-    JudgedQuery, LowerParts, LowerRequest, Plan, PlanLoweringError, StepNodes, UnknownKind,
-    WorkerRule,
+    JudgedQuery, LogicalInputs, LowerRequest, Plan, PreparedLogical, WorkerRule,
 };
-use ryo_relations::CatalogService;
 use ryo_relations::description::types::{
     KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
 };
 use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::{
-    BoundObservationInput, ObservationBindingName, ObservationColumn, QuerySummary, RefusalMessage,
-    RefusedQuery,
+    BoundObservationInput, CheckedQuery, ObservationBindingName, ObservationColumn, QueryRequest,
+    QuerySummary, RefusedQuery,
 };
-use ryo_ryoql::ryo_ql_syntax::types::{
-    Attribution, ByteOffset, QueryOrigin, QuerySpan, QueryTrace, RyoQlQuery,
-};
-use ryo_ryoql::{
-    Check, CheckEnv, CheckService, CheckedQuery, ConditionSitesService, ObservationInputsService,
-    ParsedModules, ProgramIdentityService, ProgramLineService, ProgramTextService, QueryRequest,
-    QuerySourceId, QuerySyntaxService, QueryTokensService, QueryView, RyoQlSyntaxEnv,
-    RyoQlSyntaxService, ValidationService,
+use ryo_ryoql::parse::types::ParsedModules;
+use ryo_ryoql::query_tokens::types::{
+    Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
+    RefusalMessage,
 };
 use ryo_table::table::types::{CellKind, ColumnName};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
@@ -70,130 +63,19 @@ impl Instruments for BddInstruments {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-/// Syntax environment for building real `CheckedQuery` values in BDD steps.
-struct BddSyntaxEnv;
-impl RyoQlSyntaxEnv for BddSyntaxEnv {
-    type Documents = ProgramTextService<
-        ProgramLineService<
-            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
-            QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = BddInstruments;
+/// Builds a real `CheckServicePort` for BDD fixture preparation and `locate` verification.
+fn bdd_check_service() -> impl CheckServicePort {
+    runtime_factory::check_service(BddInstruments)
 }
 
-/// Check environment for building real `CheckedQuery` values in BDD steps.
-struct BddCheckEnv;
-impl CheckEnv for BddCheckEnv {
-    type Syntax = RyoQlSyntaxService<BddSyntaxEnv>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<BddInstruments>;
-    type Instruments = BddInstruments;
-    type Conditions = ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ObservationInputsService<Self::Instruments>;
-    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-}
-
-/// Lowering environment for exercising real multi-fault judge priority in BDD steps.
-struct BddLowerEnv {
-    /// Source of relation descriptions.
-    catalog: CatalogService,
-    /// Operators available for logical merging.
-    operators: OperatorCatalogService<BddInstruments>,
-    /// Recorder for merge and normalization.
-    instruments: BddInstruments,
-}
-
-impl MergeSessionsServicePort for BddLowerEnv {
-    fn merge(&self) -> impl MergeServicePort {
-        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
-        ryo_plan::factory::new((
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            normalization,
-        ))
-        .merge()
-    }
-}
-
-/// Builds a real `CheckService` for BDD fixture preparation and `locate` verification.
-fn bdd_check_service() -> CheckService<BddCheckEnv> {
-    CheckService::new(
-        RyoQlSyntaxService::new(
-            ProgramTextService::new(
-                ProgramLineService::new(
-                    QuerySyntaxService::new(
-                        QueryTokensService::new(BddInstruments),
-                        BddInstruments,
-                    ),
-                    QueryTokensService::new(BddInstruments),
-                    BddInstruments,
-                ),
-                ProgramIdentityService::new(BddInstruments),
-                BddInstruments,
-            ),
-            BddInstruments,
-        ),
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), BddInstruments),
-        ConditionSitesService::new(BddInstruments),
-        ObservationInputsService::new(BddInstruments),
-        ValidationService::new(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), BddInstruments),
-            BddInstruments,
-        ),
-        BddInstruments,
-    )
-}
-
-/// Builds a real `LowerService` for multi-fault acceptance scenarios.
+/// Builds a real `LowerServicePort` for multi-fault acceptance scenarios.
 fn bdd_lower_service() -> impl LowerServicePort {
-    ryo_plan::factory::new(LowerParts {
-        sessions: BddLowerEnv {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(OperatorItems::all(), BddInstruments),
-            instruments: BddInstruments,
-        },
-        expand: {
-            let arguments = ryo_plan::factory::new(BddInstruments).arguments();
-            let parsers = ryo_plan::factory::new((arguments.clone(), BddInstruments)).parsers();
-            let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), BddInstruments))
-                .text_ops();
-            let calls = ryo_plan::factory::new((arguments.clone(), parsers, text, BddInstruments))
-                .operator_calls();
-            ryo_plan::factory::new((
-                CatalogService,
-                OperatorCatalogService::new(OperatorItems::all(), BddInstruments),
-                arguments,
-                calls,
-                BddInstruments,
-            ))
-            .expansion()
-        },
-        kind_check: KindCheckService::new(
-            CatalogService,
-            CompareService::new(FunctionItems::all(), BddInstruments),
-            BddInstruments,
-        ),
-        typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(BddInstruments).catalog(),
-            ryo_plan::factory::new(BddInstruments).sessions(),
-        ))
-        .typing(),
-        passes: ryo_plan::factory::new(BddInstruments).passes(),
-        partition: ryo_plan::factory::new(BddInstruments).partition(),
-        instruments: BddInstruments,
-    })
-    .lower()
+    runtime_factory::lower_service(BddInstruments)
 }
 
-/// Builds a checked query for `query`.
-fn check_bundle(query: RyoQlQuery) -> CheckedQuery {
+/// Builds a checked query for `source`.
+fn check_source(source: &str) -> CheckedQuery {
+    let query = runtime_factory::parse_query(source).expect("BDD query parses");
     bdd_check_service()
         .check(QueryRequest {
             text: query,
@@ -202,11 +84,6 @@ fn check_bundle(query: RyoQlQuery) -> CheckedQuery {
             named: Vec::new(),
         })
         .expect("BDD query checks")
-}
-
-/// Parses standalone query text into `RyoQlQuery`.
-fn standalone_query(source: &str) -> RyoQlQuery {
-    RyoQlQuery::try_from(QueryView::from(source)).expect("BDD query parses")
 }
 
 /// Scripted `CheckOutboundPort` fake for BDD scenarios.
@@ -221,7 +98,7 @@ struct BddCheck {
     place: Option<Attribution>,
 }
 
-impl Check for BddCheck {
+impl CheckServicePort for BddCheck {
     fn check_parsed(&self, _: QueryRequest, _: &ParsedModules) -> Result<CheckedQuery, CheckError> {
         panic!("validation must check the entire query")
     }
@@ -275,12 +152,11 @@ struct BddJudge {
 }
 
 impl LowerServicePort for BddJudge {
-    fn logical<T>(
-        &self,
-        _: &Plan,
-        _: &[WorkerRule],
-        _: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> T,
-    ) -> T {
+    fn logical<'p>(&self, _: &'p Plan, _: &[WorkerRule]) -> PreparedLogical<'p> {
+        panic!("validation must not assemble a logical program")
+    }
+
+    fn program<'a>(&self, _: &'a LogicalInputs<'a>) -> LogicalProgram<'a> {
         panic!("validation must not assemble a logical program")
     }
 
@@ -321,7 +197,9 @@ struct BddLanguage {
     kinds: KindVocabularies,
 }
 
-impl LanguagePort for BddLanguage {
+impl LanguagePortServicePort for BddLanguage {
+    type Walk = StubWalk;
+    type Project = StubProject;
     type Instruments = BddInstruments;
     fn kind_vocabularies(&self) -> KindVocabularies {
         self.log
@@ -331,7 +209,7 @@ impl LanguagePort for BddLanguage {
         self.kinds.clone()
     }
 
-    fn connections(&self) -> &[LanguageConnection] {
+    fn connections(&self) -> &[LanguageConnection<StubWalk, StubProject>] {
         self.log
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -372,11 +250,9 @@ impl LanguagePort for BddLanguage {
 
 /// Runs the configured scenario in `world` and captures verdict, log, and observed judge inputs.
 fn run_scenario(world: &mut Behavior) {
-    let query = world
-        .query
-        .clone()
-        .unwrap_or_else(|| standalone_query(QUERY_TEXT));
-    let checked = check_bundle(query.clone());
+    let source = world.query.unwrap_or(QUERY_TEXT);
+    let query = runtime_factory::parse_query(source).expect("BDD query parses");
+    let checked = check_source(source);
     let check_result = match world.check_error.clone() {
         Some(err) => Err(err),
         None => Ok(checked.clone()),
@@ -503,7 +379,7 @@ fn given_locate_module(world: &mut Behavior, origin: String) {
 fn given_locate_root(world: &mut Behavior, origin: String) {
     assert_eq!(origin, "Located", "root example expects Located");
     let root_text = "let nodes = select id, kind from \"syntax-tree\" where kind = \"unknown_kind_word\";\nemit nodes subject id key(id);";
-    world.query = Some(standalone_query(root_text));
+    world.query = Some(root_text);
     world.root_len = Some(root_text.len());
     world.use_real_locate = true;
     world.expected_unknown_span = Some(QuerySpan {
@@ -518,7 +394,7 @@ fn given_locate_nowhere(world: &mut Behavior, origin: String) {
     assert_eq!(origin, "Unlocated", "absent example expects Unlocated");
     let root_text =
         "let nodes = select id, kind from \"syntax-tree\";\nemit nodes subject id key(id);";
-    world.query = Some(standalone_query(root_text));
+    world.query = Some(root_text);
     world.root_len = Some(root_text.len());
     world.use_real_locate = true;
     world.expected_unknown_span = Some(QuerySpan {
@@ -532,7 +408,7 @@ fn given_locate_nowhere(world: &mut Behavior, origin: String) {
 fn given_locate_multiple(world: &mut Behavior, origin: String) {
     assert_eq!(origin, "Unlocated", "ambiguous example expects Unlocated");
     let root_text = "let first = select id, kind from \"syntax-tree\" where kind = \"unknown_kind_word\";\nlet second = select id, kind from \"syntax-tree\" where kind = \"unknown_kind_word\";\nemit first subject id key(id);";
-    world.query = Some(standalone_query(root_text));
+    world.query = Some(root_text);
     world.root_len = Some(root_text.len());
     world.use_real_locate = true;
     world.expected_unknown_span = Some(QuerySpan {
@@ -552,7 +428,7 @@ fn given_empty_vocabularies(world: &mut Behavior) {
 #[given("a query with both a typed fault and an unknown kind")]
 fn given_multi_fault_query(world: &mut Behavior) {
     let source = "let nodes = select missing_col, kind from \"syntax-tree\" where kind = \"bogus_kind\";\nemit nodes subject id key(id);";
-    world.query = Some(standalone_query(source));
+    world.query = Some(source);
     world.root_len = Some(source.len());
     world.kinds = vec![KindVocabulary {
         language: LanguageName::from(String::from("demo")),

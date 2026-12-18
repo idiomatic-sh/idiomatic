@@ -3,9 +3,10 @@ use crate::inbound::use_cases::validate;
 use crate::inbound::use_cases::validate::interface::ValidateUseCase;
 use core::fmt::Debug;
 use instrumentation::Instruments;
-use ryo_language::LanguagePort;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_plan::lower::interface::LowerServicePort;
-use ryo_ryoql::Check;
+use ryo_ryoql::check::interface::CheckServicePort;
+use std::sync::Arc;
 
 /// Validate with the selected checker, planner and language provider.
 ///
@@ -16,15 +17,23 @@ use ryo_ryoql::Check;
 /// ```
 #[must_use = "run the constructed validator"]
 pub fn new<I>(
-    check: impl Check,
+    check: impl CheckServicePort,
     lower: impl LowerServicePort,
-    language: impl LanguagePort<Instruments = I>,
+    language: impl LanguagePortServicePort<Instruments = I>,
     kit: I,
 ) -> impl ValidateUseCase + Debug
 where
     I: Instruments,
 {
-    let checker = crate::outbound::check::adapters::ryoql::factory::new(check, kit.clone());
+    let check = Arc::new(check);
+    let check_run = Arc::clone(&check);
+    let check_summary = Arc::clone(&check);
+    let checker = crate::outbound::check::adapters::ryoql::factory::new(
+        move |request| check_run.check(request),
+        move |checked| check_summary.summary(checked),
+        move |checked, word| check.locate(checked, word),
+        kit.clone(),
+    );
     let judge = crate::outbound::judge::adapters::plan::factory::new(
         move |checked, kinds| lower.judge(checked, kinds),
         kit.clone(),

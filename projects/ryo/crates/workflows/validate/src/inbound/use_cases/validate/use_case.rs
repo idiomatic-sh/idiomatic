@@ -10,8 +10,9 @@ use crate::outbound::judge::interface::JudgeOutboundPort;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{Instruments, OutcomeName, PointName};
 use ryo_plan::lower::errors::PlanError;
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{ByteOffset, CheckError, QueryRequest, QuerySpan, QueryView, RefusedQuery};
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::types::{QueryRequest, RefusedQuery};
+use ryo_ryoql::query_tokens::types::{ByteOffset, QuerySpan, QueryView};
 
 /// Implements the one public query verdict using the injected ports.
 pub(super) struct ValidateUseCaseImpl<
@@ -58,7 +59,7 @@ impl<
 
         let whole = QuerySpan {
             start: ByteOffset::from(0_usize),
-            end: ByteOffset::from(<&str>::from(ryo_ql_syntax::root(&request.text)).len()),
+            end: ByteOffset::from(<&str>::from(QueryView::from(&request.text)).len()),
         };
 
         let named = self.language.declarations(request.named);

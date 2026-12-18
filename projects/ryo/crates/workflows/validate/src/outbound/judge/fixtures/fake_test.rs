@@ -3,7 +3,7 @@ use super::super::super::interface::JudgeOutboundPort as _;
 use super::JudgeFake;
 use ryo_plan::lower::errors::PlanError;
 use ryo_relations::description::types::KindVocabularies;
-use ryo_ryoql::{StepIdentified, StepName, StepSpelling};
+use ryo_ryoql::query_tokens::types::{StepIdentified, StepName, StepSpelling};
 use std::panic::AssertUnwindSafe;
 
 #[test]

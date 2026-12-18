@@ -3,7 +3,7 @@ use super::super::interface::JudgeOutboundPort;
 use super::fake;
 use ryo_plan::lower::errors::PlanError;
 use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
-use ryo_ryoql::{StepIdentified, StepName, StepSpelling};
+use ryo_ryoql::query_tokens::types::{StepIdentified, StepName, StepSpelling};
 
 /// Runs the shared behavioral contract against any `JudgeOutboundPort` implementation.
 pub(crate) fn check(adapter: &impl JudgeOutboundPort) {

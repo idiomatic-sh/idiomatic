@@ -4,11 +4,12 @@ use super::constants::{
     POINT_JUDGE, POINT_KINDS, POINT_LOCATE, POINT_SUMMARY, POINT_VALIDATE,
 };
 use instrumentation::{OutcomeName, PointName};
-use ryo_operators::{OperatorName, StepCount};
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::run::types::StepCount;
 use ryo_relations::description::types::{HostedRelation, RelationName};
-use ryo_ryoql::{
-    BoundObservationInput, NamedRelationSchema, QueryOrigin, RefusedQuery, RyoQlQuery,
-};
+use ryo_ryoql::check::types::{BoundObservationInput, NamedRelationSchema, RefusedQuery};
+use ryo_ryoql::query_tokens::types::QueryOrigin;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 
 /// One query to validate, as the caller writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]

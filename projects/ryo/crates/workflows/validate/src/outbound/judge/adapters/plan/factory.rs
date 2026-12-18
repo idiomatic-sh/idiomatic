@@ -5,7 +5,7 @@ use crate::outbound::judge::interface::JudgeOutboundPort;
 use instrumentation::Instruments;
 use ryo_plan::lower::{errors::PlanError, types::JudgedQuery};
 use ryo_relations::description::types::KindVocabularies;
-use ryo_ryoql::CheckedQuery;
+use ryo_ryoql::check::types::CheckedQuery;
 
 /// Bind the caller's judgment operation and recorder to the judge port.
 #[must_use = "Pass the judge port into the validation factory."]

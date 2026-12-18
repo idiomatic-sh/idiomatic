@@ -13,7 +13,6 @@ use outbound::check::CheckReplay;
 use outbound::judge::JudgeReplay;
 use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_replay::{RecordingKit, ReplayError, Suite};
-use ryo_ryoql::{QueryView, RyoQlQuery};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
 use ryo_validate::inbound::use_cases::validate::types::ValidateRequest;
 use std::io::{Error, Result as IoResult, Write as _};
@@ -31,6 +30,8 @@ mod inbound {
 }
 
 mod outbound;
+#[path = "../tests/support/runtime/factory.rs"]
+mod runtime_factory;
 
 /// Distinct syntax kinds populated for paired N/4N growth benchmarks.
 const GROWTH_KINDS: &[&str] = &[
@@ -55,7 +56,7 @@ fn validate_growth(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayErro
         let source = format!(
             "let nodes_{index} = select id, kind from \"syntax-tree\" where kind = \"{kind}\";\nemit nodes_{index} subject id key(id);",
         );
-        let query = RyoQlQuery::try_from(QueryView::from(source.as_str()))
+        let query = runtime_factory::parse_query(source.as_str())
             .map_err(|error| ReplayError::new(error.to_string()))?;
         template_requests.push(ValidateRequest {
             observations: Vec::new(),
@@ -117,22 +118,46 @@ fn replay() -> Result<(), ReplayError> {
     let mut suite = Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix::<ValidationLanguagesReplay>(&dir)?;
     suite.run_corpus_matrix_with::<SingleValidationReplay, _>(&dir, |kit| {
-        (kit, UseCasesvalidate::lower_service())
+        (
+            kit,
+            UseCasesvalidate::check_service(),
+            UseCasesvalidate::lower_service(),
+        )
     })?;
     suite.run_corpus_matrix_with::<ValidateReplay<RecordingKit>, _>(&dir, |kit| {
-        (kit, UseCasesvalidate::lower_service())
+        (
+            kit,
+            UseCasesvalidate::check_service(),
+            UseCasesvalidate::lower_service(),
+        )
     })?;
     suite.run_corpus_matrix_with::<CheckReplay, _>(&dir, |kit| {
-        (kit, UseCasesvalidate::lower_service())
+        (
+            kit,
+            UseCasesvalidate::check_service(),
+            UseCasesvalidate::lower_service(),
+        )
     })?;
     suite.run_corpus_matrix_with::<CheckReplay<true>, _>(&dir, |kit| {
-        (kit, UseCasesvalidate::lower_service())
+        (
+            kit,
+            UseCasesvalidate::check_service(),
+            UseCasesvalidate::lower_service(),
+        )
     })?;
     suite.run_corpus_matrix_with::<JudgeReplay, _>(&dir, |kit| {
-        (kit, UseCasesvalidate::lower_service())
+        (
+            kit,
+            UseCasesvalidate::check_service(),
+            UseCasesvalidate::lower_service(),
+        )
     })?;
     suite.run_corpus_matrix_with::<JudgeReplay<true>, _>(&dir, |kit| {
-        (kit, UseCasesvalidate::lower_service())
+        (
+            kit,
+            UseCasesvalidate::check_service(),
+            UseCasesvalidate::lower_service(),
+        )
     })?;
     suite.finish()
 }

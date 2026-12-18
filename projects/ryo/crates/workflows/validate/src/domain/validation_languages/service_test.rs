@@ -1,38 +1,70 @@
 //! Declaration resolution with explicit and linked schemas.
 use super::interface::ValidationLanguagesServicePort;
-use instrumentation::Off;
-use ryo_language::{
-    AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FileRelation, KindBits,
-    LanguageBuild, LanguageConnection, LanguagePortService, Languages, ManifestName, NameRef,
-    NumberedFile, NumberedReader, ObservedEntries, OptionalCapability, ParseConfigurationIdentity,
-    PerFileSupport, PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectUse, Recognition, Relation, RenderSupport, Resolved, SkippedDirectory,
-    SourcePath, SourceWords, Symbols, TextCarriage, UnknownName, VisitRequest, WalkEngine,
-    WalkError, WalkVocabulary,
+use instrumentation::{Instruments, Off};
+use ryo_language::KindBits;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::{
+    Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
+use ryo_language::connection as language_connection;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
+use ryo_language::connection::concepts::languages::types::Languages;
+use ryo_language::connection::concepts::manifest::types::{
+    PerFileSupport, ProjectRequest, Resolved,
+};
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort, VisitServicePort,
+};
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+};
+use ryo_language::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort, WalkEngineServicePort,
+};
+use ryo_language::connection::concepts::{language_port, languages, project_rows, vocabulary};
+use ryo_language::connection::errors::{ProjectError, WalkError};
+use ryo_language::connection::interface::ConnectionServicePort as _;
+use ryo_language::connection::types::{
+    Coverage, FileColumn, FileRelation, LanguageBuild, LanguageConnection, ProjectUse, Recognition,
+    RenderSupport, VisitRequest,
+};
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::types::{Expansions, NameRef, OptionalCapability, Relation};
+use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{
     KindVocabularies, KindVocabulary, LanguageName, RelationName,
 };
-use ryo_ryoql::NamedRelationSchema;
+use ryo_relations::terms::types::{AbsenceCause, UnknownName};
+use ryo_ryoql::check::types::NamedRelationSchema;
 use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use std::sync::LazyLock;
 
-struct StubReader;
-impl NumberedReader for StubReader {
+pub(crate) struct StubReader;
+pub(crate) struct StubSession;
+impl NumberedReaderServicePort for StubReader {
+    type Session<'a, C>
+        = StubSession
+    where
+        C: NumberedConsumerServicePort + 'a;
     fn release_tree(&mut self) {}
-
-    fn visit(
-        &mut self,
-        _: VisitRequest<'_>,
-        _: &mut Symbols,
-        _: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols),
-    ) -> Result<(), WalkError> {
+}
+impl<C: NumberedConsumerServicePort> From<(&mut StubReader, &mut C)> for StubSession {
+    fn from(_: (&mut StubReader, &mut C)) -> Self {
+        Self
+    }
+}
+impl VisitServicePort for StubSession {
+    fn visit(&mut self, _: VisitRequest<'_>, _: &mut Symbols) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
     }
 }
 
-struct DeclaringWalk(&'static [FileRelation]);
-impl WalkEngine for DeclaringWalk {
+pub(crate) struct DeclaringWalk(&'static [FileRelation]);
+impl WalkEngineServicePort for DeclaringWalk {
+    type Reader<'a> = StubReader;
     fn capabilities(&self) -> Vec<OptionalCapability> {
         Vec::new()
     }
@@ -51,8 +83,8 @@ impl WalkEngine for DeclaringWalk {
     fn named_declarations(&self) -> &'static [FileRelation] {
         self.0
     }
-    fn open(&self) -> Box<dyn NumberedReader + '_> {
-        Box::new(StubReader)
+    fn open(&self) -> Self::Reader<'_> {
+        StubReader
     }
     fn projections(&self) -> &'static [Relation] {
         &[]
@@ -83,8 +115,8 @@ impl WalkEngine for DeclaringWalk {
     }
 }
 
-struct StubProject;
-impl ProjectEngine for StubProject {
+pub(crate) struct StubProject;
+impl LinkedServicePort for StubProject {
     fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoManifests)
     }
@@ -127,12 +159,28 @@ impl ProjectEngine for StubProject {
 pub(crate) fn connection_declaring(
     name: &str,
     declarations: &'static [FileRelation],
-) -> LanguageConnection {
-    LanguageConnection::new(
+) -> LanguageConnection<DeclaringWalk, StubProject> {
+    language_connection::factory::new(DeclaringWalk(declarations), StubProject, Off).connect(
         LanguageName::from(name.to_owned()),
         LanguageBuild::from(String::from("0.1.0")),
-        DeclaringWalk(declarations),
-        StubProject,
+    )
+}
+
+pub(crate) fn language_port<I>(
+    languages: Languages<DeclaringWalk, StubProject>,
+    kit: I,
+) -> impl LanguagePortServicePort<Walk = DeclaringWalk, Project = StubProject, Instruments = I>
+where
+    I: Instruments,
+{
+    language_port::factory::new(
+        languages::factory::new(
+            languages,
+            vocabulary::factory::new(kit.clone()),
+            kit.clone(),
+        ),
+        project_rows::factory::new(kit.clone()),
+        kit,
     )
 }
 
@@ -201,10 +249,7 @@ fn merge_named_declarations_preserves_order_kinds_and_first_match() {
         connection_declaring("alpha", &*ALPHA_DECLS),
         connection_declaring("beta", &*BETA_DECLS),
     ]);
-    check(&super::factory::new(
-        LanguagePortService::new(languages, Off),
-        Off,
-    ));
+    check(&super::factory::new(language_port(languages, Off), Off));
 }
 
 fn check(service: &impl ValidationLanguagesServicePort) {

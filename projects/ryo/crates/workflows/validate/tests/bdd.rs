@@ -8,20 +8,23 @@ use ::cucumber::writer::Stats;
 use ::std::path::PathBuf;
 use ryo_plan::lower::errors::PlanError;
 use ryo_relations::description::types::{KindVocabularies, KindVocabulary};
-use ryo_ryoql::CheckedQuery;
 use ryo_ryoql::check::errors::CheckError;
-use ryo_ryoql::check::types::BoundObservationInput;
-use ryo_ryoql::ryo_ql_syntax::types::{Attribution, QuerySpan, RyoQlQuery};
+use ryo_ryoql::check::types::{BoundObservationInput, CheckedQuery};
+use ryo_ryoql::query_tokens::types::{Attribution, QuerySpan};
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::types::ValidateReport;
+#[path = "support/language/fake.rs"]
+mod language_fake;
+#[path = "support/runtime/factory.rs"]
+mod runtime_factory;
 #[path = "../src/inbound/use_cases/validate/acceptance.rs"]
 mod validate;
 
 /// Cucumber world holding scenario inputs, call log, and observed verdicts.
 #[derive(Debug, Default, World)]
 struct Behavior {
-    /// Custom bundled query for scenarios that vary root/module structure.
-    query: Option<RyoQlQuery>,
+    /// Custom root query text for scenarios that vary query structure.
+    query: Option<&'static str>,
     /// Root text byte length for the active query.
     root_len: Option<usize>,
     /// Whether this scenario should judge with the real `LowerService` (e.g. multi-fault ordering).

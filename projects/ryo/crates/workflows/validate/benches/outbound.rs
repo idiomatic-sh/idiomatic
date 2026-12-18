@@ -6,6 +6,7 @@ use crate::inbound::use_cases::validate::{
 use ryo_plan::lower::interface::LowerServicePort;
 use ryo_relations::description::types::KindVocabularies;
 use ryo_replay::{Capture, ComponentKit, OperationId, Preparation, ReplayCase as _, ReplayError};
+use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_validate::inbound::use_cases::validate::errors::ValidateError;
 use ryo_validate::inbound::use_cases::validate::types::{ValidateReport, ValidateRequest};
 
@@ -23,16 +24,16 @@ pub(crate) enum Adapter {
 
 /// A validation sample with a clock selecting the outbound operation under test.
 /// The second set of requests is used only by the independent untimed oracle.
-pub(crate) struct AdapterInput<L> {
+pub(crate) struct AdapterInput<C, L> {
     /// Selected production dispatch and query batch.
-    sample: ValidateInput<ComponentKit, L>,
+    sample: ValidateInput<ComponentKit, C, L>,
     /// Original requests retained for the untimed oracle.
     pub(crate) requests: Vec<ValidateRequest>,
     /// Unmodified corpus vocabulary.
     pub(crate) kinds: KindVocabularies,
 }
 
-impl<L: LowerServicePort + 'static> AdapterInput<L> {
+impl<C: CheckServicePort + 'static, L: LowerServicePort + 'static> AdapterInput<C, L> {
     /// Load the requested stage and select the recorded rules.
     pub(crate) fn prepare(
         capture: &Capture,
@@ -40,6 +41,7 @@ impl<L: LowerServicePort + 'static> AdapterInput<L> {
         single: bool,
         stage: Adapter,
         kit: ComponentKit,
+        check: C,
         lower: L,
     ) -> Result<Preparation<Self, RuleAnswers>, ReplayError> {
         let mut inputs = validate::load_inputs(capture)?;
@@ -81,6 +83,7 @@ impl<L: LowerServicePort + 'static> AdapterInput<L> {
                     CorpusLanguage::new(kinds, &[]),
                     kit,
                     requests.clone(),
+                    check,
                     lower,
                 ),
                 requests,
