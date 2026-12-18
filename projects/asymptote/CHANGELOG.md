@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.6](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.5...idiomatic-sh-asymptote-v0.2.6) - 2026-12-18
+
+### Refactoring
+
+- *(asymptote)* unify check_store into single canonical postcard schema ([#1192](https://github.com/idiomatic-sh/idiomatic/pull/1192))
+
 ## [0.2.5](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.4...idiomatic-sh-asymptote-v0.2.5) - 2026-12-17
 
 ### Features
