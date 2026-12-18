@@ -1,5 +1,5 @@
 //! `PlanInputs`, `Resources`, `RenderRows` implementations and joined population construction.
-use super::schema::CheckedFileId;
+use super::schema::{CheckedFileId, CrossFileExtent};
 use super::types::MappedCell;
 use super::types::{
     BlockKey, DispatchPresence, FrontierSlotKey, InventoryPresence, JoinedHandovers, PhaseInputs,
@@ -371,8 +371,7 @@ where
     }
 
     fn native_extent(&self, relation: RelationInput) -> NativeExtent {
-        let _known = self.inputs.facts.contains_key(&relation);
-        NativeExtent::Filled
+        CrossFileExtent::from(relation).0
     }
 
     fn text_kinds(&self) -> &[TextCarriage] {

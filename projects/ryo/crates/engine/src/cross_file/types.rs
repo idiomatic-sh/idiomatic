@@ -387,7 +387,7 @@ pub(crate) struct PackedSuffix {
 
 /// Per-file project notes paired with their claiming language.
 #[derive(Clone, Debug)]
-pub(crate) struct LanguageNotes {
+pub struct LanguageNotes {
     /// Language that emitted the notes.
     pub language: LanguageNumber,
     /// Opaque language notes payload.
@@ -417,7 +417,7 @@ pub enum OwnedCutFrontier {
 
 /// Per-file witness recording that scan dispatch delivered frontiers for `(file, request)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct DispatchedRequest {
+pub struct DispatchedRequest {
     /// File identifier in scan/request numbering.
     pub file: FileId,
     /// Request ordinal that completed cut dispatch on `file`.

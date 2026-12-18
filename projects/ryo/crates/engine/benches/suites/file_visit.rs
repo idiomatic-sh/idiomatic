@@ -236,7 +236,7 @@ where
     verify_catalog_fill_binding(&relations, &mut runner, &snapshot, dict_svc, &reserved)?;
 
     let mut fact_cache = FileFactCache::<Store>::from(Count::from(snapshot.all.len()));
-    verify_catalog_fill_and_lazy_failure(
+    let mut lazy_cache = verify_catalog_fill_and_lazy_failure(
         &inputs_svc,
         &mut runner,
         &snapshot,
@@ -272,6 +272,7 @@ where
         &mut runner,
         &snapshot,
         &mut fact_cache,
+        &mut lazy_cache,
         tree_cols,
         dict_svc,
     )?;
@@ -395,7 +396,7 @@ fn verify_catalog_fill_and_lazy_failure<I, S, D>(
     fact_cache: &mut FileFactCache<Store>,
     dict_svc: &D,
     reserved: &ReservedWords,
-) -> Result<(), ReplayError>
+) -> Result<FileFactCache<Store>, ReplayError>
 where
     I: FileInputsServicePort<Instruments = Recorder>,
     S: RunServicePort<Store>,
@@ -440,7 +441,8 @@ where
     file_lend::expect_replay(
         LazyFillState::from(&*fact_cache) == LazyFillState::Failed,
         "record_lazy_failure did not record failed state",
-    )
+    )?;
+    Ok(lazy_cache)
 }
 
 /// Exercises `FileEvalSessionServicePort::{lookup, LazyFill}` on an absent provider loan.
@@ -499,6 +501,7 @@ fn verify_plan_contracts<I, S, D>(
     runner: &mut S,
     snapshot: &CatalogSnapshot,
     fact_cache: &mut FileFactCache<Store>,
+    filled_cache: &mut FileFactCache<Store>,
     tree_cols: &FileColumns,
     dict_svc: &D,
 ) -> Result<(), ReplayError>
@@ -554,6 +557,16 @@ where
         &mut words,
         tree_cols,
     )?;
+    let mut filled_plan = FileEvalSessionServicePort::plan(&session, &inputs, filled_cache);
+    file_lend::expect_replay(
+        matches!(
+            PlanInputsServicePort::facts(&filled_plan, RelationInput::from(0_u32)),
+            FactRows::Lent(_)
+        ) && FilePlanServicePort::take_demanded_catalog(&mut filled_plan)
+            == vec![Relation::Function],
+        "fill_catalog_relation did not populate Relation::Function slot",
+    )?;
+    drop(filled_plan);
     let mut plan = FileEvalSessionServicePort::plan(&session, &inputs, fact_cache);
     let resources = FileEvalSessionServicePort::resources(
         &session,
@@ -612,10 +625,7 @@ where
             && matches!(hosted, HeldRows::Withheld(_))
             && matches!(supplied, HeldRows::Withheld(_))
             && matches!(obs, HeldRows::Withheld(_))
-            && matches!(
-                extent,
-                NativeExtent::Own | NativeExtent::Whole | NativeExtent::Filled
-            )
+            && matches!(extent, NativeExtent::Filled)
             && Count::from(FilePlanServicePort::fact_cache(plan)) == before_partials
             && FilePlanServicePort::take_demanded_catalog(plan) == vec![Relation::Function]
             && FilePlanServicePort::take_demanded_catalog(plan).is_empty(),

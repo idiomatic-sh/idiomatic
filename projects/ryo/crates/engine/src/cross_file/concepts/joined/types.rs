@@ -65,21 +65,21 @@ where
     S: Tables,
 {
     /// Unified coordinator dictionary after deterministic file-order renumbering.
-    pub(crate) words: Dictionary,
+    pub words: Dictionary,
     /// Unified repository paths indexed by coordinator file ordinal.
-    pub(crate) paths: Vec<FilePath>,
+    pub paths: Vec<FilePath>,
     /// Reverse lookup from path to coordinator file ordinal.
-    pub(crate) path_ids: FxHashMap<FilePath, FileId>,
+    pub path_ids: FxHashMap<FilePath, FileId>,
     /// Renumbered packed blocks keyed by [`BlockKey`], transferred into last-reader retention before shard evaluation.
-    pub(crate) blocks: FxHashMap<BlockKey, Arc<S::Packed>>,
+    pub blocks: FxHashMap<BlockKey, Arc<S::Packed>>,
     /// Cut frontiers keyed by `(FileId, BindingPlace, RequestPlace)`, transferred into last-reader retention before shard evaluation.
-    pub(crate) frontiers: FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>,
+    pub frontiers: FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>,
     /// Sorted, deduplicated `(FileId, RequestPlace)` pairs that completed cut dispatch during scan.
-    pub(crate) dispatched_requests: Vec<DispatchedRequest>,
+    pub dispatched_requests: Vec<DispatchedRequest>,
     /// Per-file project notes keyed by `FileId`.
-    pub(crate) notes: FxHashMap<FileId, LanguageNotes>,
+    pub notes: FxHashMap<FileId, LanguageNotes>,
     /// Per-file manifest text keyed by `FileId`.
-    pub(crate) manifests: FxHashMap<FileId, ManifestText>,
+    pub manifests: FxHashMap<FileId, ManifestText>,
 }
 
 /// Shard path table borrowing the coordinator's read-only joined paths and interning only

@@ -32,11 +32,11 @@ use std::sync::Arc;
 
 /// One 64-bit word inside an [`UpfrontRelationIndex`] bitmask.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct UpfrontMaskWord(pub u64);
+pub struct UpfrontMaskWord(pub u64);
 
 /// Whether an [`UpfrontRelationIndex`] was precomputed during `share`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum UpfrontIndexState {
+pub enum UpfrontIndexState {
     /// Not precomputed (for manually constructed test groups); fall back to scanning `reads.filled`.
     #[default]
     Unindexed,
@@ -49,13 +49,13 @@ pub(crate) enum UpfrontIndexState {
 #[derive(Clone, Debug, Default)]
 pub struct UpfrontRelationIndex {
     /// Whether this index was precomputed during `share`.
-    pub(crate) state: UpfrontIndexState,
+    pub state: UpfrontIndexState,
     /// Sorted unique list of upfront-eligible relations referenced by this group.
-    pub(crate) relations: Box<[Relation]>,
+    pub relations: Box<[Relation]>,
     /// Number of [`UpfrontMaskWord`] entries per dense binding ordinal (`0` when `relations` is empty).
-    pub(crate) words_per_binding: Count,
+    pub words_per_binding: Count,
     /// Flat row-major bitmask table indexed by `binding * words_per_binding + word_idx`.
-    pub(crate) bits: Box<[UpfrontMaskWord]>,
+    pub bits: Box<[UpfrontMaskWord]>,
 }
 
 /// Key identifying one compatible `(load, target)` group prepared during `share`.

@@ -27,9 +27,9 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Default)]
 pub struct PopulationCatalog {
     /// Column kinds per catalog relation.
-    pub(crate) kinds: FxHashMap<Relation, &'static [CellKind]>,
+    pub kinds: FxHashMap<Relation, &'static [CellKind]>,
     /// Relation names per catalog relation.
-    pub(crate) names: FxHashMap<Relation, NameRef<'static>>,
+    pub names: FxHashMap<Relation, NameRef<'static>>,
 }
 
 /// Whether a [`PopulationPart`] serves precollected slices or reads live notes during file visits.

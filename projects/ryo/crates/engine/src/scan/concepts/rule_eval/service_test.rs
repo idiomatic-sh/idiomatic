@@ -3,7 +3,10 @@
 use super::interface::{NodeEvalServicePort, RuleEvalServicePort};
 use super::service::RuleEvalService;
 use super::types::{CutStep, LentFileLoan, LocalEmitTarget, NodeEvalContext};
-use crate::answers::types::{AbsentWord, AnswerPlace, AnswerWordsIndex, RowKeeping};
+use crate::answers::interface::AnswersServicePort;
+use crate::answers::types::{
+    AbsentWord, AnswerPlace, AnswerWord, AnswerWords, AnswerWordsIndex, RowKeeping,
+};
 use crate::completeness::service_test as completeness_test;
 use crate::completeness::types::IncompleteScope;
 use crate::file_visit::types::{
@@ -91,8 +94,16 @@ where
         ),
         ryo_symbols::lookup::types::TextLookup::Missing
     ));
-    let _publisher = service.publisher();
-    let _classifier = service.classifier();
+    let empty_answers = AnswerWords::default();
+    let answer_read = AnswersServicePort::read(service.publisher(), &empty_answers);
+    assert_eq!(
+        AnswersServicePort::text(service.publisher(), &answer_read, CellWord::from(0_u64)),
+        AnswerWord::Unknown
+    );
+    assert_eq!(
+        OperatorCompleteness::sensitivity_of(service.classifier(), OperatorName::Select),
+        AbsenceSensitivity::Monotonic
+    );
 }
 
 fn test_file_inputs(kit: impl Instruments) -> impl FileInputsServicePort + Clone + Send + Sync {

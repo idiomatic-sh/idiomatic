@@ -3,6 +3,8 @@ use super::types::InventoryPresence;
 use super::types::ShardPaths;
 use crate::scan::errors::FileRefusal;
 use ryo_language::author::types::FilePath;
+use ryo_operators::run::types::NativeExtent;
+use ryo_operators::steps::types::RelationInput;
 use ryo_relations::cells::types::FileId;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::types::Count;
@@ -43,5 +45,15 @@ impl From<&[FilePath]> for InventoryPresence {
         } else {
             Self::NonEmpty
         }
+    }
+}
+
+/// Native extent for any cross-file relation input (always filled — no open syntax tree).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CrossFileExtent(pub NativeExtent);
+
+impl From<RelationInput> for CrossFileExtent {
+    fn from(_relation: RelationInput) -> Self {
+        Self(NativeExtent::Filled)
     }
 }

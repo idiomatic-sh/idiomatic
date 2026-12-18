@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 /// Whether more than one work item shares a [`WorkScope`] and may reuse evaluations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RepeatEligibility {
+pub enum RepeatEligibility {
     /// Only one work item uses this scope.
     Single,
     /// Two or more work items share this scope.
@@ -24,31 +24,31 @@ pub(crate) enum RepeatEligibility {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WorkScope {
     /// Canonical binding ordinal.
-    pub(crate) binding: BindingPlace,
+    pub binding: BindingPlace,
     /// Interned inventory path list ordinal.
-    pub(crate) inventory: Count,
+    pub inventory: Count,
     /// Interned admitted path list ordinal.
-    pub(crate) files: Count,
+    pub files: Count,
 }
 
-/// Input work descriptor consumed by [`super::service::LastReaderService::count_readers`].
+/// Input work descriptor consumed by [`super::interface::LastReaderServicePort::count_readers`].
 #[derive(Debug)]
 pub struct ReaderItem<'a> {
     /// Canonical binding place for this rule.
-    pub(crate) binding: BindingPlace,
+    pub binding: BindingPlace,
     /// Request ordinal.
-    pub(crate) request: RequestPlace,
+    pub request: RequestPlace,
     /// Ordered project inventory paths.
-    pub(crate) inventory: &'a [FilePath],
+    pub inventory: &'a [FilePath],
     /// Ordered admitted file paths.
-    pub(crate) files: &'a [FilePath],
+    pub files: &'a [FilePath],
     /// File IDs whose frontiers this work item reads (empty when uncut).
-    pub(crate) frontier_files: &'a [FileId],
+    pub frontier_files: &'a [FileId],
 }
 
 /// Frontier slots and carried blocks read by one cross-file work item.
 #[derive(Debug, Default)]
-pub(crate) struct ReaderUsage {
+pub struct ReaderUsage {
     /// Whether this work item's reader counts have already been released.
     pub released: AtomicBool,
     /// Frontier slots consulted by this work item.
@@ -57,7 +57,7 @@ pub(crate) struct ReaderUsage {
     pub blocks: Vec<BlockKey>,
 }
 
-/// Retained cut frontier or carried block slot borrowed from [`HandoverRetentionServicePort`].
+/// Retained cut frontier or carried block slot borrowed from [`super::interface::HandoverRetentionServicePort`].
 #[derive(Debug)]
 pub enum RetainedSlot<T> {
     /// Handle is still live and retained until its final reader releases it.
@@ -68,22 +68,22 @@ pub enum RetainedSlot<T> {
 
 /// Shared reference handle keeping a retained frontier or carried block alive during use.
 #[derive(Debug)]
-pub struct RetainedHandle<T>(pub(super) Arc<T>);
+pub struct RetainedHandle<T>(pub Arc<T>);
 
 /// Thread-safe reference counts across all requests in a call so carried tables release
 /// immediately inside shard execution after their final reader finishes.
 #[derive(Debug, Default)]
 pub struct ReaderTracker {
     /// Scope assigned to each work item index.
-    pub(crate) scopes: Vec<WorkScope>,
+    pub scopes: Vec<WorkScope>,
     /// Distinct work items sharing each [`WorkScope`].
-    pub(crate) scope_repeats: FxHashMap<WorkScope, Count>,
+    pub scope_repeats: FxHashMap<WorkScope, Count>,
     /// Remaining atomic reader count for each frontier slot.
-    pub(crate) frontier_refs: FxHashMap<FrontierSlotKey, AtomicUsize>,
+    pub frontier_refs: FxHashMap<FrontierSlotKey, AtomicUsize>,
     /// Remaining atomic reader count for each packed carried block.
-    pub(crate) block_refs: FxHashMap<BlockKey, AtomicUsize>,
+    pub block_refs: FxHashMap<BlockKey, AtomicUsize>,
     /// Count of carried blocks whose remaining reader count is still above zero.
-    pub(crate) live_blocks: AtomicUsize,
+    pub live_blocks: AtomicUsize,
     /// Per-work-item list of frontier slots and blocks to decrement on completion.
-    pub(crate) usage: Vec<ReaderUsage>,
+    pub usage: Vec<ReaderUsage>,
 }

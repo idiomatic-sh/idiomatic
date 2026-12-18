@@ -19,7 +19,7 @@ use ryo_engine::cross_file::concepts::framing::interface::FramingServicePort;
 use ryo_engine::cross_file::concepts::{joined, last_reader, readiness, repeats};
 use ryo_engine::demand;
 use ryo_engine::demand::interface::DemandServicePort;
-use ryo_engine::file_visit::types::GroupKey;
+use ryo_engine::file_visit::types::{GroupKey, UpfrontIndexState, UpfrontMaskWord};
 use ryo_engine::missing::interface::MissingServicePort as MissingContribution;
 use ryo_engine::scan::concepts::catalog_snapshot::{self, interface::CatalogSnapshotServicePort};
 use ryo_engine::scan::concepts::crossing_origins;
@@ -541,23 +541,21 @@ where
         graph::relations(Off),
         Off,
     ));
-    let upfront_index = UpfrontFillServicePort::build(
-        &upfront,
-        &snapshot,
-        &LanguageWalkSnapshot::default(),
-        bound,
-        Count::from(3_usize),
-    );
-    if !format!("{upfront_index:?}").contains("Built") {
-        return Err(ReplayError::new("upfront fill index was not Built"));
+    let mut walk = LanguageWalkSnapshot::default();
+    let _inserted = walk.absent_coverage.insert(Relation::Function);
+    let idx = UpfrontFillServicePort::build(&upfront, &snapshot, &walk, bound, Count::from(3));
+    if idx.state != UpfrontIndexState::Built
+        || idx.relations.as_ref() != [Relation::Function]
+        || idx.words_per_binding != Count::from(1)
+        || idx.bits.as_ref() != [UpfrontMaskWord(1), UpfrontMaskWord(1), UpfrontMaskWord(0)]
+    {
+        return Err(ReplayError::new(format!("upfront index mismatch: {idx:?}")));
     }
     let upfront_words = UpfrontFillServicePort::words(ScreeningPassServicePort::upfront(&pass));
     if DemandServicePort::demand_covers(upfront_words.demands(), &Demand::Exists, &Demand::Exists)
         != Presence::Present
     {
-        return Err(ReplayError::new(
-            "upfront words demands failed coverage check",
-        ));
+        return Err(ReplayError::new("upfront words demands coverage failed"));
     }
     let rule_dispatch = rule_dispatch::factory::new(rule_eval, outcomes, origins, Off);
     if RuleDispatchServicePort::origins(&rule_dispatch)
@@ -568,9 +566,7 @@ where
             .count()
             != 1
     {
-        return Err(ReplayError::new(
-            "RuleDispatchServicePort origins/eval check mismatched",
-        ));
+        return Err(ReplayError::new("RuleDispatchServicePort check failed"));
     }
     let inputs_rec_svc = file_inputs::factory::new(
         file_relations::factory::new(worker::dictionaries(Off), fake_store::table(Off), Off),
@@ -640,11 +636,8 @@ pub(crate) fn verify_recorded_span(
     let before = calls_of(kit);
     let tok = kit.enter(point);
     kit.leave(tok, &[]);
-    let after = calls_of(kit);
-    if after != before.saturating_add(1) {
-        return Err(ReplayError::new(format!(
-            "{label} instruments failed to record span {point_name}"
-        )));
+    if calls_of(kit) != before.saturating_add(1) {
+        return Err(ReplayError::new(format!("{label} missed {point_name}")));
     }
     Ok(())
 }

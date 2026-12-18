@@ -282,7 +282,7 @@ pub(crate) struct RawRuleRequirements {
     pub candidate_words: Box<[ClauseSpelling]>,
 }
 
-/// Wait-free radix-16 overflow trie mapping high `LanguageNumber` values to target cells.
+/// Lock-free-read, derive-once radix-16 overflow trie mapping high `LanguageNumber` values to target cells.
 #[derive(Debug, Default)]
 pub(crate) struct OverflowTargetMap {
     /// Terminal write-once raw requirement cells at this radix depth.
@@ -299,14 +299,14 @@ pub(crate) struct RuleCacheSlot {
     /// Lazily allocated dense per-language `OnceLock` slots covering the first
     /// [`REQUIREMENT_LANGUAGE_SLOTS`] claimed languages.
     pub languages: OnceLock<Box<[OnceLock<Arc<RawRuleRequirements>>; REQUIREMENT_LANGUAGE_SLOTS]>>,
-    /// Sparse wait-free overflow trie for `LanguageNumber` values beyond [`REQUIREMENT_LANGUAGE_SLOTS`].
+    /// Sparse lock-free-read overflow trie for `LanguageNumber` values beyond [`REQUIREMENT_LANGUAGE_SLOTS`].
     pub extra_languages: OnceLock<Box<OverflowTargetMap>>,
 }
 
 /// One page of [`REQUIREMENT_PAGE_RULES`] dense [`RuleCacheSlot`] entries inside [`ScreenRequirements`].
 pub(crate) type RuleCachePage = [RuleCacheSlot; REQUIREMENT_PAGE_RULES];
 
-/// Wait-free radix-16 overflow trie mapping high `RuleOrdinal` values to [`RuleCacheSlot`]s.
+/// Lock-free-read, derive-once radix-16 overflow trie mapping high `RuleOrdinal` values to [`RuleCacheSlot`]s.
 #[derive(Debug, Default)]
 pub(crate) struct OverflowRuleMap {
     /// Terminal write-once rule cache slots at this radix depth.
@@ -317,14 +317,14 @@ pub(crate) struct OverflowRuleMap {
 
 /// Per-program requirement cache belonging to one loaded `Programs`, shared by every worker.
 ///
-/// Uses lazily allocated dense [`RuleCachePage`]s and wait-free per-target [`OnceLock`] cells so cold misses
-/// derive each `(rule, target)` graph once across concurrent callers with constant drop depth and
-/// zero linear bucket scans.
+/// Uses lazily allocated dense [`RuleCachePage`]s and per-target [`OnceLock`] cells providing
+/// lock-free reads and bounded-depth lookup with synchronized derive-once initialization across
+/// concurrent callers, constant drop depth, and zero linear bucket scans.
 #[derive(Debug)]
 pub struct ScreenRequirements {
     /// Paged dense `OnceLock`-initialized rule slot blocks for O(1) lookup by `RuleOrdinal`.
     pub(crate) pages: Box<[OnceLock<Box<RuleCachePage>>; REQUIREMENT_RULE_PAGES]>,
-    /// Wait-free overflow trie for rule ordinals at or above [`REQUIREMENT_RULE_PAGES`] * [`REQUIREMENT_PAGE_RULES`].
+    /// Bounded-depth overflow trie with synchronized initialization for rule ordinals at or above [`REQUIREMENT_RULE_PAGES`] * [`REQUIREMENT_PAGE_RULES`].
     pub(crate) overflow: OnceLock<Box<OverflowRuleMap>>,
 }
 

@@ -24,7 +24,7 @@ use ryo_engine::cross_file::concepts::{
     population::{
         self,
         interface::{PopulationReadServicePort as _, PopulationServicePort},
-        types::{PopulationCatalog, PopulationParts, ProjectSourceParts},
+        types::{PopulationParts, ProjectSourceParts},
     },
     project_collect::{self, interface::ProjectCollectServicePort},
     project_writing::{
@@ -527,9 +527,7 @@ where
     let reader =
         PackTablesServicePort::packed(&stores.worker(WorkerShare(Count::from(1))), &packed_block);
     if StoredReadServicePort::rows(&reader) != RowCount::from(1_usize) {
-        return Err(ReplayError::new(
-            "CarryServicePort::packing row count mismatch",
-        ));
+        return Err(ReplayError::new("CarryServicePort::packing row count"));
     }
     Ok(())
 }
@@ -547,9 +545,7 @@ where
         .map_err(|err| ReplayError::new(format!("pack_relations failed: {err:?}")))?
         .contains_key(&Relation::WorkspaceMember)
     {
-        return Err(ReplayError::new(
-            "ProjectTablesWriterServicePort::pack_relations missing WorkspaceMember",
-        ));
+        return Err(ReplayError::new("pack_relations missing WorkspaceMember"));
     }
     Ok(())
 }
@@ -572,22 +568,29 @@ where
         "population.instruments_check",
         "PopulationServicePort",
     )?;
-    if format!("{:?}", PopulationServicePort::snapshot_catalog(pop_svc))
-        == format!("{:?}", PopulationCatalog::default())
-        || PopulationServicePort::sources(pop_svc)
-            .catalog
-            .all()
-            .is_empty()
-        || PopulationServicePort::selected_project_relations(
-            pop_svc,
-            programs,
-            &[RuleOrdinal::from(2)],
-        )
-        .len()
-            != 1
-    {
+    let snap = PopulationServicePort::snapshot_catalog(pop_svc);
+    let selected = PopulationServicePort::selected_project_relations(
+        pop_svc,
+        programs,
+        &[RuleOrdinal::from(2)],
+    );
+    let [first] = selected.as_slice() else {
         return Err(ReplayError::new(
-            "PopulationServicePort snapshot/sources/selected_project_relations check failed",
+            "selected_project_relations expected 1 rule",
+        ));
+    };
+    let sources_ok = !PopulationServicePort::sources(pop_svc)
+        .catalog
+        .all()
+        .is_empty();
+    let expected = snap.kinds.contains_key(&Relation::WorkspaceMember)
+        && snap.names.contains_key(&Relation::WorkspaceMember)
+        && sources_ok
+        && first.rule == RuleOrdinal::from(2)
+        && first.relations == [Relation::WorkspaceMember];
+    if !expected {
+        return Err(ReplayError::new(
+            "PopulationServicePort contract check failed",
         ));
     }
     Ok(())
@@ -759,22 +762,16 @@ where
     if <&[u8]>::from(TextBytes::from(&captured)) != sample_path.as_ref().as_bytes()
         || resources.absent_word() != absent
     {
-        return Err(ReplayError::new(
-            "joined phase resources returned wrong capture path or absent word",
-        ));
+        return Err(ReplayError::new("joined resources capture/absent mismatch"));
     }
     let probe = TextBytes::from(b"joined-probe".as_slice());
     let interned = resources.intern_word(probe);
     if resources.find_word(probe) != TextLookup::Found(interned) {
-        return Err(ReplayError::new(
-            "joined phase resources failed to round-trip interned word",
-        ));
+        return Err(ReplayError::new("joined resources word lookup failed"));
     }
     let symbols = resources.symbols();
     if dictionaries.text(symbols, interned) != probe {
-        return Err(ReplayError::new(
-            "joined phase resources symbols() did not expose interned word",
-        ));
+        return Err(ReplayError::new("joined resources symbols() mismatch"));
     }
     let mut renderer = resources.renderer();
     let ctx = RenderContext::from("expr".to_owned());
@@ -787,9 +784,7 @@ where
         .collect::<Result<Vec<_>, _>>()
         .map_err(|err| ReplayError::new(format!("{err:?}")))?;
     if !matches!(outcomes.as_slice(), [RenderOutcome::Unsupported(_)]) {
-        return Err(ReplayError::new(
-            "joined phase renderer must report unsupported without open syntax tree",
-        ));
+        return Err(ReplayError::new("joined renderer expected unsupported"));
     }
     Ok(())
 }

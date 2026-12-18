@@ -56,6 +56,7 @@ use crate::screen::interface::{
     ScreenServicePort as Screen, ScreenSessionServicePort,
 };
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
+use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::concepts::symbol_table::types::Symbols;
@@ -503,7 +504,6 @@ where
     E: EvaluationServicePort<Store, Off>,
     F: FactSource + 'f,
 {
-    let _instruments = service.instruments();
     E::Session::from((service, worker, sink, projects, observe, lent))
 }
 
@@ -1639,4 +1639,55 @@ impl<D: InternServicePort, W: TableFill> NamedFillServicePort
         }
         vec![Ok(FileRows::Complete); request.relations.len()]
     }
+}
+
+#[test]
+fn evaluation_instruments_accessor_records_configured_spans() {
+    let recorder = Recorder::default();
+    let inputs_svc = file_inputs::factory::new(
+        file_relations::factory::new(
+            service_test::dictionaries(Off),
+            service_test::fake_store::table(Off),
+            Off,
+        ),
+        service_test::trees(Off).lookup().clone(),
+        crate::demand::factory::new(Off),
+        recorder.clone(),
+    );
+    let upfront = upfront_fill::factory::new(inputs_svc.clone(), recorder.clone());
+    let pass = screening_pass::factory::new(
+        EmptyScreen,
+        service_test::symbols(Off),
+        word_projection::factory::new(service_test::dictionaries(Off), Off),
+        upfront.clone(),
+        recorder.clone(),
+    );
+    let eval_nodes = rule_eval::factory::new(
+        crate::answers::factory::new(Off),
+        crate::completeness::factory::new(Off),
+        service_test::graph::operators(Off),
+        inputs_svc,
+        Off,
+    );
+    let dispatch = crate::scan::concepts::rule_dispatch::factory::new(
+        eval_nodes,
+        crate::scan::concepts::outcomes::factory::new(Off),
+        crossing_origins::factory::new(Off),
+        Off,
+    );
+    let eval_svc = super::factory::new::<Store, _>(pass, dispatch, upfront, recorder.clone());
+    let point = instrumentation::point_literal(b"evaluation.instruments_test");
+    let token = eval_svc.instruments().enter(point);
+    eval_svc.instruments().leave(token, &[]);
+    let snap = recorder.snapshot().expect("recorder snapshot succeeds");
+    let recorded_calls = snap
+        .threads
+        .values()
+        .next()
+        .and_then(|thread| thread.points.get("evaluation.instruments_test"))
+        .map_or(0, |stats| stats.calls);
+    assert_eq!(
+        recorded_calls, 1,
+        "EvaluationServicePort::instruments must record spans on the configured recorder"
+    );
 }

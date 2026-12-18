@@ -5,7 +5,9 @@ use super::concepts::joined::types::{BlockKey, FrontierSlotKey, JoinedHandovers}
 use super::concepts::last_reader::interface::{
     HandoverRetentionServicePort, LastReaderServicePort,
 };
-use super::concepts::last_reader::types::{ReaderItem, ReaderTracker, RetainedSlot};
+use super::concepts::last_reader::types::{
+    ReaderItem, ReaderTracker, ReaderUsage, RetainedHandle, RetainedSlot, WorkScope,
+};
 use super::concepts::population::interface::PopulationLayoutServicePort;
 use super::concepts::population::types::{
     PopulationBuild, PopulationCatalog, PopulationParts, PopulationStaging, ProjectSourceParts,
@@ -23,7 +25,6 @@ use super::types::{CrossFileAnswers, CrossFileWorkers, OwnedCutFrontier};
 use crate::cross_file::types::ClosedPopulations;
 use crate::missing::interface::MissingServicePort;
 use crate::scan::service_test::{DummyWalkEngine, PanicOnPerFileProjectEngine};
-use core::marker::PhantomData;
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::{
     DependencyFingerprint, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries,
@@ -32,6 +33,7 @@ use ryo_language::author::types::{
 };
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_plan::expansion::types::{EmitSubject, PlanEmit, RuleEmit};
 use ryo_programs::load::types::ProgramParts;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
@@ -60,9 +62,12 @@ use super::concepts::population::interface::{PopulationReadServicePort, Populati
 use crate::completeness::types::CompletenessParts;
 use crate::host_tables::types::HostValue;
 use crate::scan::errors::FileRefusal;
-use crate::scan::interface::CrossFileSinkServicePort as _;
+use crate::scan::interface::{CarryWriterServicePort as _, CrossFileSinkServicePort};
 use crate::scan::service_test::fake_store::Store;
-use crate::scan::types::{BindingLayout, FileBytes, RequestPlace, ScanBinding};
+use crate::scan::types::{
+    BindingLayout, CarriedBlock, CarrySource, CarryTable, FileBytes, FileLanguage, RequestPlace,
+    ScanBinding,
+};
 use instrumentation::Instruments;
 use instrumentation::Off;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
@@ -83,18 +88,16 @@ use ryo_operators::operands::types::SortDirection;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OrderArguments;
 use ryo_operators::prepare::interface::PrepareServicePort as _;
-use ryo_operators::prepare::types::HostedNumber;
-use ryo_operators::prepare::types::LogicalNode;
-use ryo_operators::prepare::types::PlanInput;
-use ryo_operators::prepare::types::PlanInputList;
-use ryo_operators::prepare::types::PreparedProgram;
-use ryo_operators::prepare::types::RuleOrdinal;
-use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::{
+    ColumnSet, FrontierPlace, HostedNumber, InputNumber, LogicalNode, PlanInput, PlanInputList,
+    PreparedProgram, RuleOrdinal, StepScope, SubjectScope,
+};
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
 use ryo_operators::steps::types::StepNumber;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_plan::lower::types::{BindingSlice, Plan, PlannedRule};
-use ryo_plan::partition::types::{Cut, RuleCut, RuleSlice};
+use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, RuleCut, RuleSlice};
 use ryo_programs::load::types::Admission;
 use ryo_programs::load::types::AdmittedRule;
 use ryo_programs::load::types::HostFiles;
@@ -110,15 +113,19 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{KindVocabularies, LanguageName, RelationName};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
+use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::tables::interface::TablesServicePort as _;
+use ryo_table::tables::types::WorkerShare;
 use ryo_tree::tree_read::types::Presence;
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::collections::HashMap;
 use std::iter::Empty;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
 
 type TestStore = Store;
 type TestStores = Store;
@@ -1062,72 +1069,162 @@ fn refusal_for_an_unknown_entry_does_not_poison_another_observers_request() {
     );
 }
 
-struct ExternalLastReader<R> {
-    inner: R,
-    count_calls: Arc<AtomicUsize>,
-    release_item_calls: Arc<AtomicUsize>,
-    release_all_calls: Arc<AtomicUsize>,
+/// Shared counters observed across an independent external [`LastReaderServicePort`] test double.
+#[derive(Default)]
+struct ExternalReaderCounters {
+    count_calls: AtomicUsize,
+    frontier_lookups: AtomicUsize,
+    block_lookups: AtomicUsize,
+    release_item_calls: AtomicUsize,
+    released_frontiers: AtomicUsize,
+    released_blocks: AtomicUsize,
+    release_all_calls: AtomicUsize,
 }
 
-struct ExternalRetention<HRet, S> {
-    inner: HRet,
-    release_item_calls: Arc<AtomicUsize>,
-    release_all_calls: Arc<AtomicUsize>,
-    marker: PhantomData<fn() -> S>,
+/// Independent external `LastReaderServicePort` implementation with zero delegation to `LastReaderService`.
+struct ExternalLastReader {
+    counters: Arc<ExternalReaderCounters>,
 }
 
-impl<'a, R, S>
+/// Independent concurrent retention store driven entirely by [`ExternalLastReader`].
+struct ExternalRetention<S: Tables> {
+    tracker: ReaderTracker,
+    blocks: RwLock<FxHashMap<BlockKey, Arc<S::Packed>>>,
+    frontiers: RwLock<FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>>,
+    counters: Arc<ExternalReaderCounters>,
+}
+
+impl<'a, S>
     From<(
-        &'a ExternalLastReader<R>,
+        &'a ExternalLastReader,
         ReaderTracker,
         FxHashMap<BlockKey, Arc<S::Packed>>,
         FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>,
-    )> for ExternalRetention<R::Retention<'a, S>, S>
+    )> for ExternalRetention<S>
 where
-    R: LastReaderServicePort,
     S: Tables,
 {
     fn from(
         (owner, tracker, blocks, frontiers): (
-            &'a ExternalLastReader<R>,
+            &'a ExternalLastReader,
             ReaderTracker,
             FxHashMap<BlockKey, Arc<S::Packed>>,
             FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>,
         ),
     ) -> Self {
         Self {
-            inner: R::Retention::<'a, S>::from((&owner.inner, tracker, blocks, frontiers)),
-            release_item_calls: Arc::clone(&owner.release_item_calls),
-            release_all_calls: Arc::clone(&owner.release_all_calls),
-            marker: PhantomData,
+            tracker,
+            blocks: RwLock::new(blocks),
+            frontiers: RwLock::new(frontiers),
+            counters: Arc::clone(&owner.counters),
         }
     }
 }
 
-impl<S: Tables, HRet: HandoverRetentionServicePort<S>> HandoverRetentionServicePort<S>
-    for ExternalRetention<HRet, S>
-{
+impl<S: Tables> HandoverRetentionServicePort<S> for ExternalRetention<S> {
     fn frontier(&self, key: FrontierSlotKey) -> RetainedSlot<OwnedCutFrontier> {
-        self.inner.frontier(key)
+        let _prev = self
+            .counters
+            .frontier_lookups
+            .fetch_add(1_usize, Ordering::Relaxed);
+        let guard = self
+            .frontiers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.get(&key).map_or(RetainedSlot::Released, |entry| {
+            RetainedSlot::Live(RetainedHandle(Arc::clone(entry)))
+        })
     }
+
     fn block(&self, key: BlockKey) -> RetainedSlot<S::Packed> {
-        self.inner.block(key)
+        let _prev = self
+            .counters
+            .block_lookups
+            .fetch_add(1_usize, Ordering::Relaxed);
+        let guard = self.blocks.read().unwrap_or_else(PoisonError::into_inner);
+        guard.get(&key).map_or(RetainedSlot::Released, |entry| {
+            RetainedSlot::Live(RetainedHandle(Arc::clone(entry)))
+        })
     }
+
     fn release_after_reader(&self, work_index: Count) {
         let _prev = self
+            .counters
             .release_item_calls
             .fetch_add(1_usize, Ordering::Relaxed);
-        self.inner.release_after_reader(work_index);
+        let Some(usage) = self.tracker.usage.get(usize::from(work_index)) else {
+            return;
+        };
+        if usage.released.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let mut dead_frontiers = Vec::new();
+        for &slot in &usage.frontiers {
+            if let Some(counter) = self.tracker.frontier_refs.get(&slot)
+                && counter.fetch_sub(1_usize, Ordering::AcqRel) == 1_usize
+            {
+                dead_frontiers.push(slot);
+            }
+        }
+        if !dead_frontiers.is_empty() {
+            let mut guard = self
+                .frontiers
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            for slot in dead_frontiers {
+                if guard.remove(&slot).is_some() {
+                    let _prev_frontiers = self
+                        .counters
+                        .released_frontiers
+                        .fetch_add(1_usize, Ordering::Relaxed);
+                }
+            }
+        }
+        let mut dead_blocks = Vec::new();
+        for &block in &usage.blocks {
+            if let Some(counter) = self.tracker.block_refs.get(&block)
+                && counter.fetch_sub(1_usize, Ordering::AcqRel) == 1_usize
+            {
+                dead_blocks.push(block);
+            }
+        }
+        if !dead_blocks.is_empty() {
+            let mut guard = self.blocks.write().unwrap_or_else(PoisonError::into_inner);
+            for block in dead_blocks {
+                if guard.remove(&block).is_some() {
+                    let _prev_live = self
+                        .tracker
+                        .live_blocks
+                        .fetch_sub(1_usize, Ordering::AcqRel);
+                    let _prev_blocks = self
+                        .counters
+                        .released_blocks
+                        .fetch_add(1_usize, Ordering::Relaxed);
+                }
+            }
+        }
     }
+
     fn release_all(&self) {
-        let _prev = self.release_all_calls.fetch_add(1_usize, Ordering::Relaxed);
-        self.inner.release_all();
+        let _prev = self
+            .counters
+            .release_all_calls
+            .fetch_add(1_usize, Ordering::Relaxed);
+        self.frontiers
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        self.blocks
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        self.tracker.live_blocks.store(0_usize, Ordering::Release);
     }
 }
 
-impl<R: LastReaderServicePort> LastReaderServicePort for ExternalLastReader<R> {
+impl LastReaderServicePort for ExternalLastReader {
     type Retention<'a, S>
-        = ExternalRetention<R::Retention<'a, S>, S>
+        = ExternalRetention<S>
     where
         Self: 'a,
         S: Tables + 'a;
@@ -1140,8 +1237,50 @@ impl<R: LastReaderServicePort> LastReaderServicePort for ExternalLastReader<R> {
     where
         S: Tables,
     {
-        let _prev = self.count_calls.fetch_add(1_usize, Ordering::Relaxed);
-        self.inner.count_readers(items, joined)
+        let _prev = self
+            .counters
+            .count_calls
+            .fetch_add(1_usize, Ordering::Relaxed);
+        let mut lists: FxHashMap<&[FilePath], Count> = FxHashMap::default();
+        let mut next_list = 0_usize;
+        let mut tracker = ReaderTracker::default();
+        for item in items {
+            let inv_id = intern_external_slice(&mut lists, &mut next_list, item.inventory);
+            let files_id = intern_external_slice(&mut lists, &mut next_list, item.files);
+            let scope = WorkScope {
+                binding: item.binding,
+                inventory: inv_id,
+                files: files_id,
+            };
+            tracker.scopes.push(scope);
+            let repeats = tracker
+                .scope_repeats
+                .entry(scope)
+                .or_insert(Count::from(0_usize));
+            *repeats = Count::from(usize::from(*repeats).saturating_add(1_usize));
+            let mut usage = ReaderUsage::default();
+            for &file in item.frontier_files {
+                let slot = FrontierSlotKey {
+                    file,
+                    binding: item.binding,
+                    request: item.request,
+                };
+                let Some(frontier) = joined.frontiers.get(&slot) else {
+                    continue;
+                };
+                usage.frontiers.push(slot);
+                let fcount = tracker
+                    .frontier_refs
+                    .entry(slot)
+                    .or_insert_with(|| AtomicUsize::new(0_usize));
+                *fcount.get_mut() = (*fcount.get_mut()).saturating_add(1_usize);
+                if let OwnedCutFrontier::Rows { inputs, .. } = frontier.as_ref() {
+                    record_external_block_usage(file, inputs, joined, &mut usage, &mut tracker);
+                }
+            }
+            tracker.usage.push(usage);
+        }
+        tracker
     }
 }
 
@@ -1160,19 +1299,200 @@ where
     )
 }
 
+fn record_external_block_usage<S>(
+    file: FileId,
+    inputs: &[CarriedInput],
+    joined: &JoinedHandovers<S>,
+    usage: &mut ReaderUsage,
+    tracker: &mut ReaderTracker,
+) where
+    S: Tables,
+{
+    for &carried in inputs {
+        let CarriedInput::Block(block_id) = carried else {
+            continue;
+        };
+        let bkey = BlockKey {
+            file,
+            block: block_id,
+        };
+        if !joined.blocks.contains_key(&bkey) {
+            continue;
+        }
+        usage.blocks.push(bkey);
+        let bcount = tracker
+            .block_refs
+            .entry(bkey)
+            .or_insert_with(|| AtomicUsize::new(0_usize));
+        if *bcount.get_mut() == 0_usize {
+            *tracker.live_blocks.get_mut() =
+                (*tracker.live_blocks.get_mut()).saturating_add(1_usize);
+        }
+        *bcount.get_mut() = (*bcount.get_mut()).saturating_add(1_usize);
+    }
+}
+
+fn intern_external_slice<'a>(
+    lists: &mut FxHashMap<&'a [FilePath], Count>,
+    next_list: &mut usize,
+    slice: &'a [FilePath],
+) -> Count {
+    if let Some(&id) = lists.get(slice) {
+        return id;
+    }
+    let id = Count::from(*next_list);
+    *next_list = next_list.saturating_add(1_usize);
+    let _prev = lists.insert(slice, id);
+    id
+}
+
+fn make_split_crossing_catalog(ord: RuleOrdinal, step: StepNumber, shape: &Shape) -> Plan {
+    let mut indices = HashMap::new();
+    let _prev = indices.insert(ord, Count::from(0_usize));
+    Plan {
+        relations: Vec::new(),
+        rules: vec![PlannedRule {
+            rule: ord,
+            steps: Vec::new(),
+            emit: RuleEmit::Written(PlanEmit {
+                step,
+                subject: EmitSubject::from("file".to_owned()),
+                key: Vec::new(),
+                subject_column: ColumnNumber::from(0_u32),
+            }),
+            cut: RuleCut::Split(Cut {
+                steps: vec![StepScope::PerFile, StepScope::CrossFile],
+                crossing: vec![Crossing {
+                    step: StepNumber::from(0_usize),
+                    columns: ColumnSet(Box::new([
+                        ColumnNumber::from(0_u32),
+                        ColumnNumber::from(1_u32),
+                    ])),
+                    keys: Vec::new(),
+                    bound: CrossingBound::All,
+                    subject: SubjectScope::AllRows,
+                    shape: shape.clone(),
+                }],
+                emit: StepScope::CrossFile,
+            }),
+            slice: RuleSlice::Unsliced,
+            scopes: Vec::new(),
+        }],
+        unplanned: Vec::new(),
+        indices,
+    }
+}
+
+fn make_split_crossing_programs() -> (Programs, Shape) {
+    let col = |name: &str| ColumnName::from(name.to_owned());
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: col("file"),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: col("val"),
+            kind: CellKind::Number,
+        },
+    ]);
+    let mut logical = LogicalProgram::default();
+    let operations = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let ord = RuleOrdinal::from(0_u32);
+    let frontier_in = PlanInput::Frontier(FrontierPlace {
+        rule: ord,
+        input: InputNumber::from(0_usize),
+    });
+    operations.input(&mut logical, frontier_in, shape.clone());
+    let order = OperatorCall::Order(OrderArguments {
+        from: StepNumber::from(0_usize),
+        keys: vec![col("file")],
+        by: vec![OrderComparison {
+            column: col("val"),
+            kind: OrderKind::Number,
+            direction: SortDirection::Ascending,
+        }],
+        position: col("pos"),
+        rank: col("rank"),
+        step: col("step"),
+    });
+    let inputs = [frontier_in];
+    let node = operations.node(
+        &mut logical,
+        LogicalNode {
+            call: &order,
+            inputs: PlanInputList(&inputs),
+            scope: StepScope::CrossFile,
+        },
+    );
+    let mut words = dictionaries(Off).layer(&FrozenDictionary::default());
+    let plan = crate::scan::service_test::test_prepare()
+        .prepare(&logical, &[], &mut words)
+        .expect("order over frontier prepares");
+    let step = StepNumber::from(usize::try_from(u32::from(node)).unwrap_or(0));
+    let catalog = make_split_crossing_catalog(ord, step, &shape);
+    let programs = Programs::from(ProgramParts {
+        symbols: FrozenDictionary::default(),
+        absent: TextId::from(0_u32),
+        catalogs: vec![catalog],
+        rules: vec![LoadEntry {
+            rule: ord,
+            result: Ok(AdmittedRule {
+                plan,
+                bases: Box::new([]),
+                hosted: Box::new([]),
+                admission: Admission {
+                    file_cells: HostFiles::Unkeyed,
+                    sliced_host: HostSlicing::Unsliced,
+                    file_inventory: InventoryNeed::Unneeded,
+                    layout: LayoutUse::Unproved,
+                },
+                coverage: vec![(
+                    BindingSlice::Ordinary,
+                    RuleCoverage {
+                        emit: StepScope::CrossFile,
+                        frontiers: Box::new([]),
+                        reads: Box::new([]),
+                        negative_file: Box::new([]),
+                        negative_project: Box::new([]),
+                    },
+                )],
+            }),
+        }],
+    });
+    (programs, shape)
+}
+
+fn carry_one_row_into_sink<X>(
+    sink: &mut X,
+    writes: impl WorkerWriteServicePort<Store = TestStore>,
+    source: CarrySource<'_>,
+    block_id: CarriedBlock,
+    carried_table: &<TestStore as PackTablesServicePort>::Table,
+    retained: &[ColumnNumber],
+) where
+    X: CrossFileSinkServicePort<TestStore, Off>,
+{
+    X::Writer::from((sink, writes))
+        .carry(
+            source,
+            FileId::from(0_u32),
+            [CarryTable {
+                block: block_id,
+                table: carried_table,
+                retained,
+            }],
+        )
+        .expect("carry 1-row block");
+}
+
 #[test]
 fn external_last_reader_substitution_drives_cross_file_retention() {
-    let count_calls = Arc::new(AtomicUsize::new(0_usize));
-    let release_item_calls = Arc::new(AtomicUsize::new(0_usize));
-    let release_all_calls = Arc::new(AtomicUsize::new(0_usize));
+    let counters = Arc::new(ExternalReaderCounters::default());
     let svc = make_service_with_external_reader(|| ExternalLastReader {
-        inner: last_reader::factory::new(Off),
-        count_calls: Arc::clone(&count_calls),
-        release_item_calls: Arc::clone(&release_item_calls),
-        release_all_calls: Arc::clone(&release_all_calls),
+        counters: Arc::clone(&counters),
     });
 
-    let programs = make_programs(1);
+    let (programs, shape) = make_split_crossing_programs();
     let root = RootPath::from("/repo".to_owned());
     let inventory = [FilePath::from("a.txt".to_owned())];
     let scope = ProjectSearchScope::Undeclared;
@@ -1185,6 +1505,52 @@ fn external_last_reader_substitution_drives_cross_file_retention() {
         path: SourcePath::from("a.txt"),
         bytes: FileBytes::from(&b"hi"[..]),
     }];
+
+    // Carry a real 1-row block and cut frontier into a non-empty handover.
+    let mut runner = crate::scan::service_test::workers::runner(
+        TestStores::default().worker(WorkerShare(Count::from(1_usize))),
+        Off,
+    );
+    let carried_table = {
+        let mut table_writes = runner.writes();
+        let prepared = table_writes.prepare(&shape);
+        let mut row_sink = table_writes.write(&prepared, RowCount::from(1_usize));
+        row_sink.row(&[CellWord::from(0_u64), CellWord::from(7_u64)]);
+        row_sink.finish()
+    };
+    let mut handover = svc.handover(&FrozenDictionary::default(), AbsentWord::Missing, &[]);
+    {
+        let mut sink = svc.file(&mut handover);
+        let carry_dict = dictionaries(Off).layer(&FrozenDictionary::default());
+        let source = CarrySource {
+            paths: &[SourcePath::from("a.txt")],
+            symbols: &carry_dict,
+            reserved: &[],
+            absent: AbsentWord::Missing,
+            language: FileLanguage::Unclaimed,
+        };
+        let block_id = CarriedBlock::from(0_u32);
+        let retained = [ColumnNumber::from(0_u32), ColumnNumber::from(1_u32)];
+        carry_one_row_into_sink(
+            &mut sink,
+            runner.writes(),
+            source,
+            block_id,
+            &carried_table,
+            &retained,
+        );
+        sink.frontier(
+            FileId::from(0_u32),
+            BindingPlace(Count::from(0_usize)),
+            RequestPlace::from(0_u32),
+            CutFrontier::Rows {
+                inputs: &[CarriedInput::Block(block_id)],
+                partial: &[],
+            },
+        );
+    }
+    svc.receive(&mut handover);
+
     let reqs = [CrossFileRequest::<TestHost, TestObs> {
         programs: &programs,
         request: RequestPlace::from(0_u32),
@@ -1192,22 +1558,36 @@ fn external_last_reader_substitution_drives_cross_file_retention() {
         observe: &regular,
         rules: &keys,
         inventory_files: &files,
-        files: &[],
+        files: &files,
         hosted: &[],
     }];
-    let _answers = run(
+    let answers = run(
         &svc,
         CrossFileRun {
             requests: &reqs,
             bindings: &bindings,
             registered_work: Count::from(1_usize),
         },
-        Handovers(Vec::new()),
+        Handovers(vec![handover]),
         &mut ClosedPopulations::default(),
     )
-    .expect("cross_file succeeds with substituted LastReaderServicePort");
+    .expect("cross_file succeeds with independent external LastReaderServicePort");
 
-    assert_eq!(count_calls.load(Ordering::Relaxed), 1_usize);
-    assert_eq!(release_item_calls.load(Ordering::Relaxed), 1_usize);
-    assert_eq!(release_all_calls.load(Ordering::Relaxed), 1_usize);
+    assert_eq!(answers.rules.len(), 1_usize);
+    assert!(answers.unread.is_empty());
+    let RuleAnswer::Rows { rows, .. } = &answers.rules[0].answer else {
+        panic!(
+            "expected 1-row answer from carried split frontier, got {:?}",
+            answers.rules[0].answer
+        );
+    };
+    assert_eq!(rows.rows(), RowCount::from(1_usize));
+    assert_eq!(counters.count_calls.load(Ordering::Relaxed), 1_usize);
+    // Readiness inspection + joined frontier materialization each read the live slot once.
+    assert_eq!(counters.frontier_lookups.load(Ordering::Relaxed), 2_usize);
+    assert_eq!(counters.block_lookups.load(Ordering::Relaxed), 1_usize);
+    assert_eq!(counters.release_item_calls.load(Ordering::Relaxed), 1_usize);
+    assert_eq!(counters.released_frontiers.load(Ordering::Relaxed), 1_usize);
+    assert_eq!(counters.released_blocks.load(Ordering::Relaxed), 1_usize);
+    assert_eq!(counters.release_all_calls.load(Ordering::Relaxed), 1_usize);
 }

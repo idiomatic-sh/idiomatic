@@ -1,4 +1,4 @@
-//! Unit tests for `SerialSpread` instrumentation and error propagation.
+//! Unit tests for `ShardSpreadService` instrumentation and error propagation.
 use super::interface::{DispatchServicePort as _, ShardSpreadServicePort};
 use super::types::{CrossFileJobs, JobAnswers, TaggedAnswer};
 use crate::cross_file::errors::CrossFileError;

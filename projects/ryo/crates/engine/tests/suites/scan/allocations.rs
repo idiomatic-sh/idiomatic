@@ -348,7 +348,7 @@ fn measure_demands_and_eval_turns<S>(
     bound: &BoundPrograms,
     relation_count: usize,
     eval_turns: usize,
-) -> (u64, u64)
+) -> (u64, u64, u64)
 where
     S: FileInputsServicePort,
 {
@@ -399,7 +399,7 @@ where
     // Measure demand vector growth without per-entry linked-box allocations.
     let demand_blocks = record_demands(&mut cache);
 
-    // Measure repeated rule-evaluation drain/reset cycles after warmup.
+    // Measure repeated evaluate/drain/partial/reset reuse cycles across `eval_turns` turns.
     let mut buffers = workers::runner(Store::default().worker(WorkerShare(Count::from(1))), Off);
     let mut reset_writes = buffers.writes();
     let mut reset = S::Reset::from((inputs_svc, &mut reset_writes));
@@ -418,8 +418,39 @@ where
         );
     }
     let eval_blocks = crate::blocks() - before_evals;
+    assert_eq!(
+        Count::from(&cache),
+        Count::from(eval_turns),
+        "all partial entries must be recorded in contiguous log before clearing"
+    );
+    reset.reset(&mut cache, Count::from(snapshot.all.len()));
+    assert_eq!(
+        Count::from(&cache),
+        Count::from(0_usize),
+        "reset must clear accumulated partials while keeping slot capacity"
+    );
+    // Run repeated evaluate -> drain -> record_partial -> reset reuse cycles on the warmed cache.
+    let before_reuse = crate::blocks();
+    for cycle in 0_usize..4_usize {
+        let _cycle_blocks = record_demands(&mut cache);
+        let rel = snapshot.all[cycle % snapshot.all.len()];
+        inputs_svc.record_partial(
+            &mut cache,
+            rel,
+            PartialRead {
+                relation: rel.into(),
+                cause: PartialCause::from(String::new()),
+                lacking: Missing::Any,
+            },
+        );
+        assert_eq!(Count::from(&cache), Count::from(1_usize));
+        reset.reset(&mut cache, Count::from(snapshot.all.len()));
+        assert_eq!(Count::from(&cache), Count::from(0_usize));
+    }
+    let reuse_blocks = crate::blocks() - before_reuse;
     reset.release_all(&mut cache);
-    (demand_blocks, eval_blocks)
+    assert_eq!(Count::from(&cache), Count::from(0_usize));
+    (demand_blocks, eval_blocks, reuse_blocks)
 }
 
 #[test]
@@ -465,25 +496,27 @@ fn file_inputs_demand_and_partial_logs_scale_without_per_entry_box_allocations()
         8_usize,
         16_usize,
     );
-    let (base_demand_blocks, base_partial_blocks) = measure_demands_and_eval_turns(
-        &inputs_svc,
-        &snapshot,
-        tree.as_ref(),
-        &bound,
-        8_usize,
-        16_usize,
-    );
-    let (quad_demand_blocks, quad_partial_blocks) = measure_demands_and_eval_turns(
-        &inputs_svc,
-        &snapshot,
-        tree.as_ref(),
-        &bound,
-        32_usize,
-        64_usize,
-    );
+    let (base_demand_blocks, base_partial_blocks, base_reuse_blocks) =
+        measure_demands_and_eval_turns(
+            &inputs_svc,
+            &snapshot,
+            tree.as_ref(),
+            &bound,
+            8_usize,
+            16_usize,
+        );
+    let (quad_demand_blocks, quad_partial_blocks, quad_reuse_blocks) =
+        measure_demands_and_eval_turns(
+            &inputs_svc,
+            &snapshot,
+            tree.as_ref(),
+            &bound,
+            32_usize,
+            64_usize,
+        );
 
     // Contiguous Vec doubling adds <= 4 blocks between 8 and 32 distinct demanded relations (vs 24 boxed nodes)
-    // and <= 6 blocks between 16 and 64 partial entries (vs 48 boxed nodes).
+    // and <= 6 blocks between 16 and 64 partial entries (vs 48 boxed nodes), and reuse cycles stay bounded.
     let demand_delta = quad_demand_blocks.saturating_sub(base_demand_blocks);
     assert!(
         demand_delta <= 8_u64,
@@ -493,5 +526,10 @@ fn file_inputs_demand_and_partial_logs_scale_without_per_entry_box_allocations()
     assert!(
         partial_delta <= 8_u64,
         "partial read log must scale with Vec doubling, not per-entry boxes: P=16 blocks={base_partial_blocks}, 4P=64 blocks={quad_partial_blocks}, delta={partial_delta}"
+    );
+    let reuse_delta = quad_reuse_blocks.saturating_sub(base_reuse_blocks);
+    assert!(
+        reuse_delta <= 32_u64,
+        "repeated evaluate/reset reuse cycles must scale with contiguous Vec doubling, not per-entry boxes: base={base_reuse_blocks}, quad={quad_reuse_blocks}, delta={reuse_delta}"
     );
 }
