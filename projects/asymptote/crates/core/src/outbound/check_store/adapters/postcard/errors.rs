@@ -10,8 +10,8 @@ pub(crate) enum CheckStorePostcardError {
     /// Another build wrote the store.
     #[error("another build wrote the store")]
     OtherBuild,
-    /// A row names a text the store's strings table does not hold.
-    #[error("a row names a text the store does not hold")]
+    /// A row names a text or scan index the store does not hold.
+    #[error("a row names a text or scan index the store does not hold")]
     Unnamed,
     /// Trailing bytes follow the store.
     #[error("trailing bytes follow the store")]

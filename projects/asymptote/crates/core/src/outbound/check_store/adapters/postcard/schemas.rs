@@ -1,10 +1,11 @@
 // ignore: idiomatic.arch/file-length - the adapter spec places one schemas.rs for an adapter's wire forms: the store's tables are one postcard format, each table's writing beside its reading and every row naming the one strings table, so a column changes in both directions at once, and no other role could take half of it.
-//! The tables of `check`'s store, written with postcard: flat rows of integers, each text stored once in `strings`
-//! and named by its number. `tools` holds each tool's run (including exact failure details and captured output on
-//! failed runs), `test_failures` the failing test cases of `JUnit` runs, `rules` the rules a run said it evaluated,
-//! `inputs` what each pathspec of a tool's inputs came to, `violations` what it reported, `measurements` what a perf
-//! tool measured, and `files` the stamp of each file the judgement rests on. The build is kept once. A store that
-//! does not decode, has trailing bytes, or whose rows name a text or scan it does not hold, is a cold miss.
+//! The tables of `check`'s store, written with postcard: flat rows whose shared texts live once in `strings` and are
+//! named by index, while failure details, captured streams, and `JUnit` test failures live inline on their rows.
+//! `tools` holds each tool's run, `test_failures` the failing test cases of `JUnit` runs bound by scan index, `rules`
+//! the rules a run said it evaluated, `inputs` what each pathspec of a tool's inputs came to, `violations` what it
+//! reported, `measurements` what a perf tool measured, and `files` the stamp of each file the judgement rests on. The
+//! build is kept once. A store that does not decode, has trailing bytes, or whose rows name a text or scan it does not
+//! hold, is a cold miss.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
