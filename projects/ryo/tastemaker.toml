@@ -51,7 +51,8 @@ spec = "idiomatic.ryo.language/language-contract"
 include = ["crates/languages/interface"]
 
 [[specs]]
-spec = "idiomatic.arch/workflow-crate"
+spec = "idiomatic.arch/nu-hex"
+params = { adapter-packages = [], domain-libraries = [] }
 include = ["crates/workflows/{workflow}"]
 
 [[specs]]

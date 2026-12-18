@@ -12,7 +12,7 @@ Start in the workspace that owns the change. Read its `tastemaker.toml` and run 
 | Repository, CI, shared tooling or skills | Root `tastemaker.toml`. Shared definitions live in `tastemaker/` under `idiomatic.arch`. |
 | Rust product | Use `idiomatic-project` and `idiomatic-rust` through the product’s workspace spec or direct entries. Follow the product’s crate and distribution specs. |
 | Tastemaker or Asymptote | In `projects/<product>`, use `crate` for packaging, `nu-hex` for core and values, `pipeline` for staged use cases and `cli` for the edge. |
-| Ryo | In `projects/ryo`, use `idiomatic.ryo/workspace`, `idiomatic.ryo.kernel/kernel`, `idiomatic.ryo.language/language-crate`, `idiomatic.ryo.language/language-contract`, `idiomatic.ryo.language/linked-providers`, and the shared `idiomatic.arch` crate specs (`domain-crate`, `domain-adapter-crate`, `workflow-crate`, `cli-crate`, `sdk-crate`). Follow the composed specs for nested roles, collections, tests and replays. |
+| Ryo | In `projects/ryo`, use `idiomatic.ryo/workspace`, `idiomatic.ryo.kernel/kernel`, `idiomatic.ryo.language/language-crate`, `idiomatic.ryo.language/language-contract`, `idiomatic.ryo.language/linked-providers`, and the shared `idiomatic.arch` crate specs (`domain-crate`, `domain-adapter-crate`, `nu-hex`, `cli-crate`, `sdk-crate`). Follow the composed specs for nested roles, collections, tests and replays. |
 
 **A spec defines production readiness.** Design the implementation, its tests, tooling, replays and profiling together. Discover them from the same role. A new implementation inherits every obligation without a second registration step. A missing check is a gap in the spec.
 

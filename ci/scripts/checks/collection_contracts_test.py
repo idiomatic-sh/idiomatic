@@ -728,10 +728,14 @@ def test_multi_package_crate_roles_resolve_from_lock_paths(tmp_path):
     )
     (tmp_path / "tastemaker.toml").write_text(
         '[[specs]]\nspec = "idiomatic.ryo.kernel/kernel"\ninclude = ["crates/kernel"]\n'
+        '[[specs]]\nspec = "idiomatic.arch/nu-hex"\ninclude = ["crates/workflows/{workflow}"]\n'
     )
+    nuhex_spec = tmp_path / "shared/specs/nu-hex/0.7.25/spec.toml"
+    nuhex_spec.parent.mkdir(parents=True)
+    nuhex_spec.write_text('specs = []\n')
     (tmp_path / "tastemaker.lock").write_text(
         '[packages."idiomatic.arch"]\npath = "shared"\n'
-        '[packages."idiomatic.arch".specs]\ndomain-crate = "1.0.0"\n'
+        '[packages."idiomatic.arch".specs]\ndomain-crate = "1.0.0"\nnu-hex = "0.7.25"\n'
         '[packages."idiomatic.ryo.kernel"]\npath = "crates/kernel/tastemaker"\n'
         '[packages."idiomatic.ryo.kernel".specs]\nkernel = "0.2.0"\n'
     )

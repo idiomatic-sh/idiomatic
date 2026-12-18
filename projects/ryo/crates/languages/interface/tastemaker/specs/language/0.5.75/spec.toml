@@ -11468,10 +11468,9 @@ closed = false
 specs = [
   { spec = "idiomatic.ryo.language/language", include = ["{lang}"], count = 1 },
   { spec = "idiomatic.arch/crate", include = ["{lang}"], count = 1, params = { package = "idiomatic-sh-ryo-demo", library = "ryo_demo", binary = "absent", distribution = "absent", product = "ryo", folder = "ryo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["{lang}"], count = 1, params = { exposed = [], plugins = [], implements = [], item-trait = ["relations=ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort"] } },
 ]
 '''
-then.only = ['idiomatic.arch/crate/cargo-package#template', 'idiomatic.arch/crate/crate-root#template', 'idiomatic.arch/crate/crate-bench#template', 'idiomatic.arch/nu-hex/domain-concepts#template', 'idiomatic.arch/concept-module#template', 'idiomatic.arch/nu-hex/inbound#template', 'idiomatic.ryo.language/language/language-rows(relation-rows)#template']
+then.only = ['idiomatic.arch/crate/cargo-package#template', 'idiomatic.arch/crate/crate-root#template', 'idiomatic.arch/crate/crate-bench#template', 'idiomatic.ryo.language/language/language-rows(relation-rows)#template']
 then.findings = [
   { rule = 'idiomatic.ryo.language/language/language-rows(relation-rows)#template', path = 'demo/tests/fixtures/relations/function/expected.rs' },
 ]

@@ -106,7 +106,7 @@ def crate_roles(specs, read):
                 exclusions.append((parent / pattern).as_posix())
             for pattern in entry["include"]:
                 path = parent / pattern
-                if spec_name.endswith("-crate"):
+                if spec_name.endswith("-crate") or spec_name == "nu-hex":
                     yield dict(entry, include=[path.as_posix()], exclude=exclusions)
                 else:
                     yield from walk(

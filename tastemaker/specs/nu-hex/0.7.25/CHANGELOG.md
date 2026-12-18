@@ -1,3 +1,9 @@
+# Changelog
+
+## 0.7.25
+
+- Folded `workflow-crate` (`injected-components`, `rust-crate`, `hex-replays`, proof-support templates, `suite-tests`, `crate-public-surface`, `port-layout`, `port-contract-test`, `service-takes-instruments`) and `pipeline`'s two use-case test rules (`test-shape`, `case-expectation`) directly into `idiomatic.arch/nu-hex` and removed `workflow-crate`.
+
 ## 0.7.24
 
 Require removal of temporary guidance about factory visibility from service owner modules.

@@ -1,10 +1,10 @@
 description = "No two data records of one crate have the same named fields, when they have three or more."
-why = "A struct whose fields mirror another's one for one is a copy of one concept: two names for the same data, a conversion that copies field by field between them, and two places to change when the concept does. A crate keeps one type per concept and passes it on. Read as written: the names of a struct's named fields, compared as a set, between the structs of one package; a struct of three or more named fields is compared. Not compared: a wire shape in `schemas.rs` or an inbound use-case boundary DTO in `inbound/use_cases/*/types.rs` (required by `contract-type-ownership` so public contracts do not leak internal domain or outbound types), the items of a collection (`collections/`, one shape per item by design), test code (`tests/`, `*_test.rs`, `fixtures.rs`, `cases.rs`, `acceptance.rs`), an adapter bound to its own port in its implementation directory (require a matching concrete declaration and a production method), a service or use case's wiring (`*UseCaseImpl`, `*Ports`, `*Parts`, composed of the same collaborator parts by design), a struct that declares a lifetime parameter (the borrowed view of data another struct owns, such as a record read in place from encoded bytes beside the owned value it is converted to once), and structs of different crates (an SDK's edge type mirrors its core's on purpose)."
+why = "A struct whose fields mirror another's one for one is a copy of one concept: two names for the same data, a conversion that copies field by field between them, and two places to change when the concept does. A crate keeps one type per concept and passes it on. Read as written: the names of a struct's named fields, compared as a set, between the structs of one package; a struct of three or more named fields is compared. Not compared: a wire shape in `schemas.rs` (the shape the data has outside, which mirrors the core type by design), the items of a collection (`collections/`, one shape per item by design), test code (`tests/`, `*_test.rs`, `fixtures.rs`, `cases.rs`, `acceptance.rs`), an adapter bound to its own port in its implementation directory (require a matching concrete declaration and a production method), a service or use case's wiring (`*UseCaseImpl`, `*Ports`, `*Parts`, composed of the same collaborator parts by design), a struct that declares a lifetime parameter (the borrowed view of data another struct owns, such as a record read in place from encoded bytes beside the owned value it is converted to once), and structs of different crates (an SDK's edge type mirrors its core's on purpose)."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
 let tree-tokens = select l."id" as "id", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."kind" = "ident";
-let structs = select * from tree-nodes where kind = "struct" and not glob_any(file, "{**/schemas.rs,**/inbound/use_cases/*/types.rs,**/*_test.rs,**/tests/**,**/fixtures.rs,**/cases.rs,**/acceptance.rs,**/collections/**}");
+let structs = select * from tree-nodes where kind = "struct" and not glob_any(file, "{**/schemas.rs,**/*_test.rs,**/tests/**,**/fixtures.rs,**/cases.rs,**/acceptance.rs,**/collections/**}");
 let struct-children = select l."id" as "struct", l."file" as "file", r."child" as "child" from structs as l join "syntax-child" as r on l."id" = r."parent";
 let struct-name-nodes = select l."struct" as "struct", l."child" as "node" from struct-children as l join tree-nodes as r on l."child" = r."id" where r."kind" = "name";
 let struct-name-tokens = select l."struct" as "struct", r."child" as "token" from struct-name-nodes as l join "syntax-child" as r on l."node" = r."parent";
@@ -362,27 +362,3 @@ then.findings = [
   { path = "src/outbound/ledger/adapters/binary/adapter.rs", line = 2 },
   { path = "src/outbound/ledger/adapters/compact/adapter.rs", line = 2 },
 ]
-
-[[scenarios]]
-id = "inbound-boundary-dto-allowed"
-scenario = "An inbound use-case boundary DTO in `inbound/use_cases/*/types.rs` may mirror an internal domain record."
-given.files.'Cargo.toml' = '''
-[package]
-name = "demo"
-version = "0.1.0"
-edition = "2024"
-'''
-given.files.'src/domain/records/types.rs' = '''
-pub(crate) struct DomainRecord {
-    pub(crate) alpha: u32,
-    pub(crate) beta: u32,
-    pub(crate) gamma: u32,
-}
-'''
-given.files.'src/inbound/use_cases/query/types.rs' = '''
-pub struct QueryRecord {
-    pub alpha: u32,
-    pub beta: u32,
-    pub gamma: u32,
-}
-'''

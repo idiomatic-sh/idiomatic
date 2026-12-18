@@ -1,17 +1,17 @@
 description = "No two visible structs or enums of one project share a name: the one copy of a concept lives in the project's values crate. Exempt: a name whose declarations each sit in a different language provider."
-why = "One name means one concept. Two types of one project called the same (`RelationName` in the language crate and in the values crate, `RowColumn` in two domains, `Standing` for a violation and for a measure) are either one concept declared twice, with a conversion between the copies, or two concepts behind one word, where importing the wrong one compiles and a reader has to check the path to know which is meant. A concept declared twice moves into the project's values crate (ryo: crates/ryo/crates/values) and every crate imports that one; two concepts get a name each. Cargo establishes the project through workspace-member. file-package identifies the package owning a file, and analyzed-source requires that a Cargo target reaches it. Independent workspaces can have different concepts with the same name. The rule compares, within each workspace: the name of every struct and enum declared with a visibility (`pub`, `pub(crate)`, `pub(super)`, `pub(in …)`), and the name after `struct` or `enum` in the body of a `macro_rules!` that is written `pub` (the engine reads a macro body as tokens, so the pairs `pub struct Name` and `pub enum Name` are seen there, a `pub(crate)` one or one named by a metavariable is not). Not compared: a private type (no other module can import it), a wire shape in `schemas.rs`, an inbound use-case boundary DTO or error in `inbound/use_cases/*/{types,errors}.rs` (required by `contract-type-ownership` so public use-case contracts stay independent of internal layers), the items of a collection (`collections/`), the edges (`resources/`, whose commands and SDK entries name their types after their verb, `DescribeArguments` under each resource, and an SDK's types mirror its core's on purpose, which the SDK API gate holds), an SDK's `src/domain/` (the one edge copy of each concept the SDK shares between its resources: the SDK cannot re-export a core type), and test code. A name is also not reported when every declaration of it sits in a different language provider (a different `languages/<provider>/` crate: `Assignment` in the Go and the Python provider): providers never depend on each other and no abstraction spans languages, so each owns its words. Two declarations in one provider, or one in a provider and one anywhere else (`RelationName` in the Rust provider and in the values crate), are still reported."
+why = "One name means one concept. Two types of one project called the same (`RelationName` in the language crate and in the values crate, `RowColumn` in two domains, `Standing` for a violation and for a measure) are either one concept declared twice, with a conversion between the copies, or two concepts behind one word, where importing the wrong one compiles and a reader has to check the path to know which is meant. A concept declared twice moves into the project's values crate (ryo: crates/ryo/crates/values) and every crate imports that one; two concepts get a name each. Cargo establishes the project through workspace-member. file-package identifies the package owning a file, and analyzed-source requires that a Cargo target reaches it. Independent workspaces can have different concepts with the same name. The rule compares, within each workspace: the name of every struct and enum declared with a visibility (`pub`, `pub(crate)`, `pub(super)`, `pub(in …)`), and the name after `struct` or `enum` in the body of a `macro_rules!` that is written `pub` (the engine reads a macro body as tokens, so the pairs `pub struct Name` and `pub enum Name` are seen there, a `pub(crate)` one or one named by a metavariable is not). Not compared: a private type (no other module can import it), a wire shape in `schemas.rs`, the items of a collection (`collections/`), the edges (`resources/`, whose commands and SDK entries name their types after their verb, `DescribeArguments` under each resource, and an SDK's types mirror its core's on purpose, which the SDK API gate holds), an SDK's `src/domain/` (the one edge copy of each concept the SDK shares between its resources: the SDK cannot re-export a core type), and test code. A name is also not reported when every declaration of it sits in a different language provider (a different `languages/<provider>/` crate: `Assignment` in the Go and the Python provider): providers never depend on each other and no abstraction spans languages, so each owns its words. Two declarations in one provider, or one in a provider and one anywhere else (`RelationName` in the Rust provider and in the values crate), are still reported."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
 let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
-let types = select * from tree-nodes where glob_any(kind, "{struct,enum}") and not glob_any(file, "{**/schemas.rs,**/inbound/use_cases/*/types.rs,**/inbound/use_cases/*/errors.rs,**/*_test.rs,**/tests/**,**/benches/**,**/fixtures.rs,**/fixtures/**,**/cases.rs,**/acceptance.rs,**/collections/**,**/resources/**,**/sdk/src/domain/**}");
+let types = select * from tree-nodes where glob_any(kind, "{struct,enum}") and not glob_any(file, "{**/schemas.rs,**/*_test.rs,**/tests/**,**/benches/**,**/fixtures.rs,**/fixtures/**,**/cases.rs,**/acceptance.rs,**/collections/**,**/resources/**,**/sdk/src/domain/**}");
 let type-children = select l."id" as "type", r."child" as "child" from types as l join "syntax-child" as r on l."id" = r."parent";
 let visible = select l."type" as "type" from type-children as l join tree-nodes as r on l."child" = r."id" where r."kind" = "visibility";
 let name-nodes = select l."type" as "type", l."child" as "node" from type-children as l join tree-nodes as r on l."child" = r."id" where r."kind" = "name";
 let name-tokens = select l."type" as "type", r."child" as "token" from name-nodes as l join "syntax-child" as r on l."node" = r."parent";
 let names = select l."type" as "type", r."text" as "name", r."file" as "file", r."span" as "span" from name-tokens as l join tree-tokens as r on l."token" = r."id";
 let written = select l."type" as "type", l."name" as "name", l."file" as "file", l."span" as "span" from names as l join visible as r on l."type" = r."type";
-let macro-rules = select * from tree-nodes where kind = "macro-rules" and not glob_any(file, "{**/schemas.rs,**/inbound/use_cases/*/types.rs,**/inbound/use_cases/*/errors.rs,**/*_test.rs,**/tests/**,**/benches/**,**/fixtures.rs,**/fixtures/**,**/cases.rs,**/acceptance.rs,**/collections/**,**/resources/**,**/sdk/src/domain/**}");
+let macro-rules = select * from tree-nodes where kind = "macro-rules" and not glob_any(file, "{**/schemas.rs,**/*_test.rs,**/tests/**,**/benches/**,**/fixtures.rs,**/fixtures/**,**/cases.rs,**/acceptance.rs,**/collections/**,**/resources/**,**/sdk/src/domain/**}");
 let keywords = select * from tree-tokens where glob_any(text, "{struct,enum}");
 let blanks = select * from tree-tokens where kind = "whitespace";
 let macro-keywords = axis(from=macro-rules, relation="syntax-child", direction=descendant, domain=keywords);
@@ -675,29 +675,3 @@ given.files.'crates/languages/adapters/python/src/lib.rs' = '''
 pub(crate) struct SyntaxSource;
 '''
 then.findings = []
-
-[[scenarios]]
-id = "inbound-boundary-dto-same-name-allowed"
-scenario = "An inbound use-case boundary DTO or error may share a name with its internal domain or outbound counterpart."
-given.files.'Cargo.toml' = '''
-[workspace]
-members = ["flow"]
-resolver = "3"
-'''
-given.files.'flow/Cargo.toml' = '''
-[package]
-name = "flow"
-version = "0.1.0"
-edition = "2024"
-'''
-given.files.'flow/src/lib.rs' = '''
-mod domain;
-pub mod inbound;
-'''
-given.files.'flow/src/domain.rs' = 'pub(crate) mod record;'
-given.files.'flow/src/domain/record.rs' = 'pub(crate) mod types;'
-given.files.'flow/src/domain/record/types.rs' = 'pub(crate) struct Record { pub(crate) count: u32 }'
-given.files.'flow/src/inbound.rs' = 'pub mod use_cases;'
-given.files.'flow/src/inbound/use_cases.rs' = 'pub mod query;'
-given.files.'flow/src/inbound/use_cases/query.rs' = 'pub mod types;'
-given.files.'flow/src/inbound/use_cases/query/types.rs' = 'pub struct Record { pub count: u32 }'
