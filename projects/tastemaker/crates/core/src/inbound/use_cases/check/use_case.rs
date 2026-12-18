@@ -12,7 +12,7 @@ use super::errors::CheckError;
 use super::interface::CheckUseCase;
 use super::service::{
     checked_of, filtered_rules, filters_known_in_report, inventory_match, lint_answers, listing,
-    manifest_error, package_of, prune_plan, reusable, rule_selected, scoped, validate_rules,
+    manifest_error, package_of, prune_plan, reusable, scoped, validate_rules,
 };
 use super::types::{
     CheckReport, CheckRequest, Fixing, InventoryMatch, LintInputs, LockOutcome, PreparedPlan,
@@ -1230,10 +1230,7 @@ impl CheckUseCase for CheckUseCaseImpl {
         self.consulted(&self.packages(&inputs)?, &prepared.lock)?;
         if !request.rules.is_empty() {
             validate_rules(&prepared.plan, &prepared.findings, &request.rules)?;
-            prune_plan(&mut prepared.plan, &request.rules);
-            prepared.findings.retain(|finding| {
-                rule_selected(&finding.rule, &request.rules) == RuleMatch::Selected
-            });
+            prune_plan(&mut prepared.plan, &mut prepared.findings, &request.rules);
         }
         let plan = &prepared.plan;
         drop(preparing);

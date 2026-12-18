@@ -18,7 +18,7 @@ use crate::output::Format;
 pub struct CheckArguments {
     /// Report only the findings at or beneath these paths, relative to the current directory.
     pub(super) paths: Vec<std::path::PathBuf>,
-    /// Evaluate and report only rules or checks matching this id or trailing segment; repeat for more.
+    /// Check only rules or checks matching this id or trailing segment (filters a warm check.store on clean trees; narrows execution on edits without persisting partial results); repeat for more.
     #[arg(long = "rule", value_name = "RULE", action = clap::ArgAction::Append)]
     pub(super) rules: Vec<String>,
     /// Rewrite a stale or missing `tastemaker.lock`, then check.

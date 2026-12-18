@@ -16,8 +16,9 @@ use tastemaker_values::domain::applications::service::{
     known, loaded, parameters, placed_rows, rule_params,
 };
 use tastemaker_values::domain::applications::types::{
-    Carried, Compilers, GlobText, LintRuleId, Plan, PlannedRule, Purpose, Rendering,
+    Carried, Compilers, LintRuleId, Plan, PlannedRule, Purpose, Rendering,
 };
+use tastemaker_values::domain::closing::types::Closings;
 use tastemaker_values::domain::definitions::types::LoadedWorkspace;
 use tastemaker_values::domain::entries::service::{identity, rule_release};
 use tastemaker_values::domain::entries::types::{Count, RuleEntry};
@@ -26,7 +27,7 @@ use tastemaker_values::domain::findings::constants::{
 };
 use tastemaker_values::domain::findings::service::{check_id, of_rule, printed};
 use tastemaker_values::domain::findings::types::{Finding, FindingRule, RuleId, RuleText};
-use tastemaker_values::domain::imports::constants::IMPORTS;
+use tastemaker_values::domain::imports::constants::{IMPORTS, WORKSPACE_FILE};
 use tastemaker_values::domain::packages::service::release_id;
 use tastemaker_values::domain::packages::types::DefinitionKind;
 use tastemaker_values::domain::paths::types::RepoPath;
@@ -242,6 +243,15 @@ pub(crate) fn configured(plan: &Plan, findings: &[Finding]) -> BTreeSet<FindingR
     for check in plan.imports.iter().flat_map(|scope| &scope.checks) {
         let _: bool = all.insert(check_id(&check.identity.0, IMPORTS));
     }
+    if !plan.imports.is_empty() {
+        let _: bool = all.insert(check_id(WORKSPACE_FILE, UNKNOWN));
+    }
+    for purpose in plan.purposes.values() {
+        if let Purpose::Condition { identity, .. } = purpose {
+            let _: bool = all.insert(check_id(&identity.0, UNKNOWN));
+            let _: bool = all.insert(check_id(&identity.0, QUERY));
+        }
+    }
     all.extend(plan.counts.iter().map(|check| check.rule.clone()));
     all.extend(
         plan.pairs
@@ -258,13 +268,8 @@ pub(crate) fn configured(plan: &Plan, findings: &[Finding]) -> BTreeSet<FindingR
 }
 
 /// Whether a placed rule in `rendering` must run under `patterns`.
-fn user_rule_selected(
-    rendering: &Rendering,
-    needs_ignores: RuleMatch,
-    patterns: &[RulePattern<'_>],
-) -> RuleMatch {
-    if needs_ignores == RuleMatch::Selected
-        || rule_selected(&of_rule(rendering.rule.clone()), patterns) == RuleMatch::Selected
+fn user_rule_selected(rendering: &Rendering, patterns: &[RulePattern<'_>]) -> RuleMatch {
+    if rule_selected(&of_rule(rendering.rule.clone()), patterns) == RuleMatch::Selected
         || rule_selected(&check_id(&rendering.rule.0, UNKNOWN), patterns) == RuleMatch::Selected
         || rule_selected(&check_id(&rendering.rule.0, QUERY), patterns) == RuleMatch::Selected
     {
@@ -293,14 +298,17 @@ fn needed_conditions(plan: &Plan) -> BTreeSet<ConditionAt> {
     from_counts.chain(from_pairs).collect()
 }
 
-/// Narrows `plan` before running ryo so only matched rules, contracts, imports, counts, pairs,
-/// closings, and needed conditions execute. Leaves `plan.known` and `plan.evaluated` intact.
-pub(crate) fn narrow(plan: &mut Plan, patterns: &[RulePattern<'_>]) {
-    if patterns.is_empty() {
+/// Narrows `plan` and `findings` before running ryo so only matched rules, contracts, imports,
+/// counts, pairs, closings, and needed conditions execute. Skips narrowing when `tastemaker#ignore`
+/// is selected (unused-ignore detection depends on the full plan) and always retains the built-in
+/// comments rule so in-source ignores and doc-comment line positioning remain exact. Leaves
+/// `plan.known` and `plan.evaluated` intact.
+pub(crate) fn narrow(plan: &mut Plan, findings: &mut Vec<Finding>, patterns: &[RulePattern<'_>]) {
+    if patterns.is_empty()
+        || rule_selected(&check_id(TASTEMAKER, IGNORE), patterns) == RuleMatch::Selected
+    {
         return;
     }
-    let needs_ignores = rule_selected(&check_id(TASTEMAKER, IGNORE), patterns);
-    let needs_deletes = rule_selected(&check_id(TASTEMAKER, DELETE), patterns);
     plan.counts
         .retain(|check| rule_selected(&check.rule, patterns) == RuleMatch::Selected);
     for pair in &mut plan.pairs {
@@ -314,16 +322,18 @@ pub(crate) fn narrow(plan: &mut Plan, patterns: &[RulePattern<'_>]) {
         .iter()
         .any(|rule| rule_selected(rule, patterns) == RuleMatch::Selected);
     if !needs_closings {
-        plan.closings = tastemaker_values::domain::closing::types::Closings::default();
+        plan.closings = Closings::default();
     }
     let conditions = needed_conditions(plan);
+    let needs_import_unknown = !plan.imports.is_empty()
+        && rule_selected(&check_id(WORKSPACE_FILE, UNKNOWN), patterns) == RuleMatch::Selected;
     for scope in &mut plan.imports {
         scope.checks.retain(|check| {
             rule_selected(&check_id(&check.identity.0, IMPORTS), patterns) == RuleMatch::Selected
         });
     }
     plan.imports.retain(|scope| !scope.checks.is_empty());
-    let needs_imports = !plan.imports.is_empty();
+    let needs_imports = !plan.imports.is_empty() || needs_import_unknown;
     let kept_contracts = std::mem::take(&mut plan.contracts)
         .into_iter()
         .filter(|contract| {
@@ -333,26 +343,9 @@ pub(crate) fn narrow(plan: &mut Plan, patterns: &[RulePattern<'_>]) {
                     == RuleMatch::Selected
         })
         .collect::<Vec<_>>();
-    let has_user_rules = plan.rules.iter().any(|rule| {
-        matches!(
-            plan.purposes.get(&rule.id),
-            Some(Purpose::Rule(rendering))
-                if user_rule_selected(rendering, needs_ignores, patterns) == RuleMatch::Selected
-        )
-    });
-    let needs_comments = has_user_rules
-        || needs_ignores == RuleMatch::Selected
-        || needs_deletes == RuleMatch::Selected;
-    let rendered = GlobText(
-        format!(
-            "{}/**",
-            tastemaker_values::domain::contracts::constants::RENDERED
-        )
-        .into(),
-    );
     plan.rules.retain(|rule| match plan.purposes.get(&rule.id) {
         Some(Purpose::Rule(rendering)) => {
-            user_rule_selected(rendering, needs_ignores, patterns) == RuleMatch::Selected
+            user_rule_selected(rendering, patterns) == RuleMatch::Selected
         }
         Some(Purpose::Condition {
             scope,
@@ -366,17 +359,13 @@ pub(crate) fn narrow(plan: &mut Plan, patterns: &[RulePattern<'_>]) {
                 || rule_selected(&check_id(&identity.0, QUERY), patterns) == RuleMatch::Selected
         }
         Some(Purpose::Imports(_)) => needs_imports,
-        Some(Purpose::Comments) => needs_comments,
+        Some(Purpose::Comments) => true,
         Some(Purpose::Declarations(_)) | None => false,
     });
-    for rule in &mut plan.rules {
-        rule.exclude.retain(|glob| glob != &rendered);
-    }
     let active: BTreeSet<LintRuleId> = plan.rules.iter().map(|rule| rule.id.clone()).collect();
     plan.purposes.retain(|id, _| active.contains(id));
-    if !kept_contracts.is_empty() {
-        compared(plan, kept_contracts);
-    }
+    compared(plan, kept_contracts);
     plan.findings
         .retain(|finding| rule_selected(&finding.rule, patterns) == RuleMatch::Selected);
+    findings.retain(|finding| rule_selected(&finding.rule, patterns) == RuleMatch::Selected);
 }

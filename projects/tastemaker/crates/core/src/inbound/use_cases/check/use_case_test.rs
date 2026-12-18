@@ -107,6 +107,8 @@ enum Scenario {
     RuleFilterDoesNotPolluteCache,
     /// A `--rule` run on a warm `check.store` hits cache without running analysis.
     RuleFilterWarmCache,
+    /// Filtered runs match full and warm-cached runs identically with suppressions, `#ignore`, and `#delete`.
+    RuleFilterSuppressions,
 }
 
 /// What a row changes about the fixture.
@@ -341,6 +343,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Scenario::RuleFilterWarmCache,
         expect: Expect::Value(String::new()),
     },
+    Case {
+        name: CaseName(
+            "rule_filter_matches_full_and_warm_reports_with_suppressions_and_directives",
+        ),
+        word: Word::Succeeds,
+        input: || Scenario::RuleFilterSuppressions,
+        expect: Expect::Value(String::new()),
+    },
 ];
 
 /// The lifecycle rows: what a row answers, or nothing for a row of the others.
@@ -354,6 +364,7 @@ fn lifecycle(scenario: Scenario) -> Option<Result<Value, Failure>> {
         Scenario::UnknownRule => return Some(unknown_rule()),
         Scenario::RuleFilterDoesNotPolluteCache => return Some(rule_filter_does_not_pollute()),
         Scenario::RuleFilterWarmCache => return Some(rule_filter_warm_cache()),
+        Scenario::RuleFilterSuppressions => return Some(rule_filter_suppressions()),
         Scenario::ReadsNothing | Scenario::OneEdit | Scenario::FailedKeeps => {}
         Scenario::Placed
         | Scenario::Twice
@@ -848,7 +859,8 @@ fn edited_workspace(scenario: Scenario, files: &RepositoryFake) -> Option<String
         | Scenario::RuleFilterCold
         | Scenario::UnknownRule
         | Scenario::RuleFilterDoesNotPolluteCache
-        | Scenario::RuleFilterWarmCache => None,
+        | Scenario::RuleFilterWarmCache
+        | Scenario::RuleFilterSuppressions => None,
     }
 }
 
@@ -905,7 +917,8 @@ fn expected_rules(scenario: Scenario) -> String {
         | Scenario::RuleFilterCold
         | Scenario::UnknownRule
         | Scenario::RuleFilterDoesNotPolluteCache
-        | Scenario::RuleFilterWarmCache => FOUND.to_owned(),
+        | Scenario::RuleFilterWarmCache
+        | Scenario::RuleFilterSuppressions => FOUND.to_owned(),
     }
 }
 
@@ -1402,7 +1415,7 @@ fn rule_filter_cold() -> Result<Value, Failure> {
         vec!["p/marker", "p/part/errors#count"]
     );
 
-    // Non-Ryo `#closed` check skips primary `lint()` altogether.
+    // Non-Ryo `#closed` check prunes user rules while keeping `tastemaker-comments` for suppressions.
     seen.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clear();
@@ -1411,11 +1424,14 @@ fn rule_filter_cold() -> Result<Value, Failure> {
         finding_rules(&closed.report),
         vec!["p/part#closed", "p/part#closed"]
     );
-    assert!(
-        seen.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_empty(),
-        "filtering to `#closed` must skip primary Ryo lint"
+    let passed = seen
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(
+        passed,
+        vec![vec!["tastemaker-comments".to_owned()]],
+        "filtering to `#closed` must prune query rules while retaining built-in comments"
     );
 
     // Partial non-segment suffix must not match (`arker` != `p/marker`).
@@ -1524,5 +1540,193 @@ fn rule_filter_warm_cache() -> Result<Value, Failure> {
         matches!(unknown, Err(CheckError::UnknownRule { ref rule }) if rule == "no-such-rule"),
         "unknown rule on warm cache must return UnknownRule, got {unknown:?}"
     );
+    Ok(String::new())
+}
+
+/// Byte span of `needle` inside `haystack`, formatted as `start..end`.
+fn span_of(haystack: &str, needle: &str) -> String {
+    let start = haystack
+        .find(needle)
+        .unwrap_or_else(|| panic!("fixture text must contain `{needle}`"));
+    format!("{start}..{}", start + needle.len())
+}
+
+/// Proves cold `--rule` checks match both full-run-filtered-afterwards and warm-cache hits
+/// identically across query-rule suppressions, structural checks, `tastemaker#ignore`, and `tastemaker#delete`.
+fn rule_filter_suppressions() -> Result<Value, Failure> {
+    let errors_text = concat!(
+        "MARKER\n",
+        "MARKER_SUP # tastemaker-ignore[p/marker]: accepted marker\n",
+        "SECOND_SUP # tastemaker-ignore[p/second]: accepted second\n",
+        "stale # tastemaker-ignore[p/marker]: nothing here\n",
+        "# tastemaker-delete: remove placeholder\n",
+        "errors\n",
+    );
+    let stray_text = "# tastemaker-ignore[p/part#closed]: structural note\nstray\n";
+    let make_repo = || {
+        RepositoryFake::of(&[
+            ("tastemaker.toml", TWO_RULES_WORKSPACE),
+            ("src/a/errors.txt", errors_text),
+            ("src/a/stray.txt", stray_text),
+            ("src/b/notes.txt", "b\n"),
+        ])
+    };
+    let make_analysis = || {
+        let mut fake = AnalysisFake::default();
+        fake.invalid.push("MARKER".into());
+        drop(fake.rows.insert(
+            "\" MARKER\"".into(),
+            vec![
+                (
+                    "src/a/errors.txt".into(),
+                    span_of(errors_text, "MARKER").into(),
+                ),
+                (
+                    "src/a/errors.txt".into(),
+                    span_of(errors_text, "MARKER_SUP").into(),
+                ),
+            ],
+        ));
+        drop(fake.rows.insert(
+            "\" MARKER_TWO\"".into(),
+            vec![(
+                "src/a/errors.txt".into(),
+                span_of(errors_text, "SECOND_SUP").into(),
+            )],
+        ));
+        let comment_row = |haystack: &str, comment: &str| {
+            let body = comment.strip_prefix('#').unwrap_or(comment);
+            format!("{},false,{body}", span_of(haystack, comment))
+        };
+        drop(fake.rows.insert(
+            "key(\"span\", \"doc\", \"text\")".into(),
+            vec![
+                    (
+                        "src/a/errors.txt".into(),
+                        comment_row(
+                            errors_text,
+                            "# tastemaker-ignore[p/marker]: accepted marker",
+                        )
+                        .into(),
+                    ),
+                    (
+                        "src/a/errors.txt".into(),
+                        comment_row(
+                            errors_text,
+                            "# tastemaker-ignore[p/second]: accepted second",
+                        )
+                        .into(),
+                    ),
+                    (
+                        "src/a/errors.txt".into(),
+                        comment_row(errors_text, "# tastemaker-ignore[p/marker]: nothing here")
+                            .into(),
+                    ),
+                    (
+                        "src/a/errors.txt".into(),
+                        comment_row(errors_text, "# tastemaker-delete: remove placeholder").into(),
+                    ),
+                    (
+                        "src/a/stray.txt".into(),
+                        comment_row(
+                            stray_text,
+                            "# tastemaker-ignore[p/part#closed]: structural note",
+                        )
+                        .into(),
+                    ),
+                ],
+        ));
+        fake
+    };
+
+    // 1. Seed a full run (also warming `warm_store` and writing `tastemaker.lock`).
+    let warm_store = StoreFake::default();
+    let warm_repo = make_repo();
+    let full = use_case_of(
+        two_rules_package,
+        two_rules_repository,
+        warm_repo.clone(),
+        make_analysis(),
+        &warm_store,
+    )?
+    .check(request(Fixing::Fix))?
+    .report;
+    let failing = AnalysisFake {
+        fails: true,
+        ..AnalysisFake::default()
+    };
+    let warm_cached = use_case_of(
+        two_rules_package,
+        two_rules_repository,
+        warm_repo.clone(),
+        failing,
+        &warm_store,
+    )?;
+
+    // 2. Compare cold filtered run, warm-cache filtered run, and full-run-filtered-afterwards.
+    for (filters, expected_findings, expected_suppressed) in [
+        (&["p/marker"][..], 1_usize, 1_usize),
+        (&["p/second"], 0, 1),
+        (&["part#closed"], 2, 0),
+        (&["errors#count"], 1, 0),
+        (&["tastemaker#ignore"], 2, 0),
+        (&["tastemaker#delete"], 1, 0),
+    ] {
+        let cold_store = StoreFake::default();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recording = RecordingAnalysis {
+            engine: make_analysis(),
+            seen: Arc::clone(&seen),
+        };
+        let cold = use_case_of(
+            two_rules_package,
+            two_rules_repository,
+            warm_repo.clone(),
+            recording,
+            &cold_store,
+        )?
+        .check(request_for_rules(Fixing::Report, filters))?
+        .report;
+        let warm_hit = warm_cached
+            .check(request_for_rules(Fixing::Report, filters))?
+            .report;
+        let rule_filters = filters
+            .iter()
+            .map(|rule| RuleFilter((*rule).into()))
+            .collect::<Vec<_>>();
+        let expected = super::service::filtered_rules(full.clone(), &rule_filters);
+        assert_eq!(
+            cold, expected,
+            "cold --rule {filters:?} must match filtered full run"
+        );
+        assert_eq!(
+            warm_hit, expected,
+            "warm --rule {filters:?} must match filtered full run"
+        );
+        assert_eq!(
+            cold.findings.len(),
+            expected_findings,
+            "standing count for {filters:?}"
+        );
+        assert_eq!(
+            cold.suppressed.len(),
+            expected_suppressed,
+            "suppressed count for {filters:?}"
+        );
+        // Verify `tastemaker#ignore` kept the full plan, while `tastemaker#delete` pruned query rules.
+        let passed = seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert_eq!(passed.len(), 1);
+        assert!(passed[0].iter().any(|id| id == "tastemaker-comments"));
+        if filters == ["tastemaker#ignore"] {
+            assert!(passed[0].iter().any(|id| id == "p/marker"));
+            assert!(passed[0].iter().any(|id| id == "p/second"));
+        } else if filters == ["tastemaker#delete"] {
+            assert!(!passed[0].iter().any(|id| id == "p/marker"));
+            assert!(!passed[0].iter().any(|id| id == "p/second"));
+        }
+    }
     Ok(String::new())
 }

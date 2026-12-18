@@ -4,9 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::errors::CheckError;
 use super::types::{InventoryMatch, Listing, RuleFilter};
-use crate::domain::planning::service::{
-    configured, matches_pattern, narrow, rule_selected as pattern_selected,
-};
+use crate::domain::planning::service::{configured, matches_pattern, narrow, rule_selected};
 use crate::domain::planning::types::{RuleMatch, RulePattern};
 use crate::domain::reporting::types::Reuse;
 use crate::outbound::analysis::types::AnalysisReport;
@@ -18,7 +16,7 @@ use tastemaker_values::domain::applications::types::{
     AnswerCell, CellValue, LintAnswer, LintUnknown, Plan,
 };
 use tastemaker_values::domain::findings::service::printed;
-use tastemaker_values::domain::findings::types::{Finding, FindingRule, Fingerprint, Report};
+use tastemaker_values::domain::findings::types::{Finding, Fingerprint, Report};
 use tastemaker_values::domain::governance::types::Answers;
 use tastemaker_values::domain::linting::service::repository_path;
 use tastemaker_values::domain::paths::service::containment;
@@ -229,11 +227,6 @@ fn patterns(filters: &[RuleFilter]) -> Vec<RulePattern<'_>> {
         .collect()
 }
 
-/// Whether `rule`'s printed id matches any filter in `filters` (or all when `filters` is empty).
-pub(super) fn rule_selected(rule: &FindingRule, filters: &[RuleFilter]) -> RuleMatch {
-    pattern_selected(rule, &patterns(filters))
-}
-
 /// Ensures every `--rule` pattern matches at least one configured rule or check in `plan`.
 pub(super) fn validate_rules(
     plan: &Plan,
@@ -278,9 +271,9 @@ pub(super) fn filters_known_in_report(report: &Report, filters: &[RuleFilter]) -
     }
 }
 
-/// Narrows `plan` before running ryo so only matched rules and built-in checks execute.
-pub(super) fn prune_plan(plan: &mut Plan, filters: &[RuleFilter]) {
-    narrow(plan, &patterns(filters));
+/// Narrows `plan` and `findings` before running ryo so only matched rules and checks execute.
+pub(super) fn prune_plan(plan: &mut Plan, findings: &mut Vec<Finding>, filters: &[RuleFilter]) {
+    narrow(plan, findings, &patterns(filters));
 }
 
 /// Restricts a report to the findings, suppressions, and evaluated rules matching `filters`.
@@ -289,13 +282,13 @@ pub(super) fn filtered_rules(mut report: Report, filters: &[RuleFilter]) -> Repo
         let selected = patterns(filters);
         report
             .findings
-            .retain(|finding| pattern_selected(&finding.rule, &selected) == RuleMatch::Selected);
+            .retain(|finding| rule_selected(&finding.rule, &selected) == RuleMatch::Selected);
         report.suppressed.retain(|accepted| {
-            pattern_selected(&accepted.finding.rule, &selected) == RuleMatch::Selected
+            rule_selected(&accepted.finding.rule, &selected) == RuleMatch::Selected
         });
         report
             .evaluated
-            .retain(|rule| pattern_selected(rule, &selected) == RuleMatch::Selected);
+            .retain(|rule| rule_selected(rule, &selected) == RuleMatch::Selected);
         report.sourced.clear();
     }
     report
