@@ -16,7 +16,11 @@ def test_a_pull_request_s_products_and_skips_are_printed(capsys, monkeypatch) ->
     assert command.run(["--event=pull_request", "--product="], job("README.md")) == 0
     printed, said = capsys.readouterr()
     assert said == ""
-    assert printed.splitlines() == ['products=[]', 'skips=["check-linux"]']
+    assert printed.splitlines() == [
+        "products=[]",
+        "perf_products=[]",
+        'skips=["check-lint","check-clippy","check-test","check-perf"]',
+    ]
 
 
 def test_a_ryo_only_pull_request_selects_only_ryo(capsys, monkeypatch) -> None:
@@ -24,7 +28,7 @@ def test_a_ryo_only_pull_request_selects_only_ryo(capsys, monkeypatch) -> None:
     assert command.run(["--event=pull_request", "--product="], job("projects/ryo/crates/engine/src/lib.rs")) == 0
     printed, said = capsys.readouterr()
     assert said == ""
-    assert printed.splitlines() == ['products=["ryo"]', "skips=[]"]
+    assert printed.splitlines() == ['products=["ryo"]', 'perf_products=["ryo"]', "skips=[]"]
 
 
 def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) -> None:
@@ -32,7 +36,12 @@ def test_on_github_actions_they_are_the_step_s_outputs(tmp_path, monkeypatch) ->
     output.write_text("before=1\n")
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     assert command.run(["--event=workflow_dispatch", "--product=tastemaker"], job()) == 0
-    assert output.read_text().splitlines() == ["before=1", 'products=["tastemaker"]', "skips=[]"]
+    assert output.read_text().splitlines() == [
+        "before=1",
+        'products=["tastemaker"]',
+        "perf_products=[]",
+        'skips=["check-perf"]',
+    ]
 
 
 def test_a_refused_request_exits_2_and_writes_no_output(tmp_path, capsys, monkeypatch) -> None:

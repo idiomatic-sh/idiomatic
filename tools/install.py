@@ -8,6 +8,7 @@
     uv run --script tools/install.py                             install everything (`--profile full`)
     uv run --script tools/install.py --profile pull-request --no-build
     uv run --script tools/install.py --profile root --no-build
+    uv run --script tools/install.py --profile pr-lint --no-build
     uv run --script tools/install.py --profile pr-rust --no-build
     uv run --script tools/install.py --profile full --no-build
 
@@ -191,6 +192,20 @@ PROFILES: dict[str, Profile] = {
         crates=frozenset({"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker"}),
         archives=frozenset({"taplo", "gitleaks"}),
         python_tools=frozenset({"yamllint", "ec", "typos", "actionlint", "zizmor", "shellcheck", "pytest", "cz"}),
+        node_tools=False,
+        gh_extensions=False,
+        nightly=False,
+    ),
+    "pr-lint": Profile(
+        crates=frozenset(
+            {
+                "idiomatic-sh-asymptote",
+                "idiomatic-sh-tastemaker",
+                "cargo-deny",
+            }
+        ),
+        archives=frozenset(),
+        python_tools=frozenset(),
         node_tools=False,
         gh_extensions=False,
         nightly=False,

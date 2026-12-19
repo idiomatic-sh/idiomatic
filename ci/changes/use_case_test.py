@@ -7,7 +7,7 @@ import pytest
 from ci.changes.builds.interface import Builds
 from ci.changes.diff.interface import Diff
 from ci.changes.manifest.interface import Manifest
-from ci.changes.use_case import Refused, Request, UseCase
+from ci.changes.use_case import DECIDED, Refused, Request, UseCase
 
 
 class FakeDiff(Diff):
@@ -61,7 +61,8 @@ def pull_request(
 def test_a_change_to_root_only_documents_runs_no_products() -> None:
     plan = pull_request("README.md", "LICENSE", "_typos.toml")
     assert plan.products == ()
-    assert plan.skips == ("check-linux",)
+    assert plan.perf_products == ()
+    assert plan.skips == DECIDED
 
 
 def test_agent_instructions_are_root_documents_and_preserve_product_changes() -> None:
@@ -74,20 +75,26 @@ def test_agent_instructions_are_root_documents_and_preserve_product_changes() ->
 def test_a_change_inside_ryo_runs_only_ryo() -> None:
     plan = pull_request("projects/ryo/crates/edges/cli/src/main.rs", "projects/ryo/README.md")
     assert plan.products == ("ryo",)
+    assert plan.perf_products == ("ryo",)
     assert plan.skips == ()
 
 
 def test_a_change_under_ryo_e2e_gate_runs_only_ryo_and_closes_over_readers() -> None:
     plan = pull_request("tools/perf/e2e-gate/e2e-gate.py", "tools/perf/e2e-gate/runner/src/main.rs")
     assert plan.products == ("ryo",)
+    assert plan.perf_products == ("ryo",)
     assert plan.skips == ()
-    assert pull_request("tools/perf/e2e-gate/e2e-gate.py", built={"tastemaker": {"ryo"}}).products == ("ryo", "tastemaker")
+    closed = pull_request("tools/perf/e2e-gate/e2e-gate.py", built={"tastemaker": {"ryo"}})
+    assert closed.products == ("ryo", "tastemaker")
+    assert closed.perf_products == ("ryo",)
+    assert closed.skips == ()
 
 
 def test_a_change_inside_asymptote_runs_only_asymptote() -> None:
     plan = pull_request("projects/asymptote/tastemaker.lock")
     assert plan.products == ("asymptote",)
-    assert plan.skips == ()
+    assert plan.perf_products == ()
+    assert plan.skips == ("check-perf",)
 
 
 def test_contributor_skills_run_only_repository_checks_and_leave_other_paths_alone() -> None:
@@ -95,7 +102,8 @@ def test_contributor_skills_run_only_repository_checks_and_leave_other_paths_alo
     extra = ".agents/skills/asymptote/reference.md"
     plan = pull_request(skill)
     assert plan.products == ()
-    assert plan.skips == ("check-linux",)
+    assert plan.perf_products == ()
+    assert plan.skips == DECIDED
     assert pull_request(extra) == plan
     assert pull_request(skill, extra, "README.md") == pull_request("README.md")
     assert pull_request(skill, "ci/changes/use_case.py") == pull_request("ci/changes/use_case.py")
@@ -128,6 +136,7 @@ def test_the_readers_are_closed_over_local_builds_and_manifest_targets() -> None
 def test_a_shared_path_checks_every_product(path: str) -> None:
     plan = pull_request(path)
     assert plan.products == ("ryo", "tastemaker", "asymptote")
+    assert plan.perf_products == ("ryo",)
     assert plan.skips == ()
 
 
@@ -148,10 +157,17 @@ def test_a_path_no_list_names_is_refused_not_guessed(path: str, refusal: str) ->
 
 def test_a_push_checks_every_product_and_a_hand_run_the_one_it_names() -> None:
     pushed = job().run(Request("push", ""))
-    assert pushed.products == ("ryo", "tastemaker", "asymptote") and pushed.skips == ()
+    assert pushed.products == ("ryo", "tastemaker", "asymptote")
+    assert pushed.perf_products == ("ryo",)
+    assert pushed.skips == ()
     handed = job().run(Request("workflow_dispatch", "asymptote"))
     assert handed.products == ("asymptote",)
-    assert handed.skips == ()
+    assert handed.perf_products == ()
+    assert handed.skips == ("check-perf",)
+    handed_ryo = job().run(Request("workflow_dispatch", "ryo"))
+    assert handed_ryo.products == ("ryo",)
+    assert handed_ryo.perf_products == ("ryo",)
+    assert handed_ryo.skips == ()
     with pytest.raises(Refused) as refused:
         job().run(Request("workflow_dispatch", ""))
     assert str(refused.value) == "'' is not a product: ryo, tastemaker, asymptote"
@@ -164,5 +180,6 @@ def test_a_stacked_pull_request_forwards_its_base_ref_to_diff() -> None:
     diff = FakeDiff(("projects/ryo/crates/engine/src/lib.rs",))
     plan = UseCase(diff, FakeBuilds(), FakeManifest()).run(Request("pull_request", "", "perf/wave-a-engine-cpu-rss"))
     assert plan.products == ("ryo",)
+    assert plan.perf_products == ("ryo",)
     assert plan.skips == ()
     assert diff.seen_bases == ["perf/wave-a-engine-cpu-rss"]

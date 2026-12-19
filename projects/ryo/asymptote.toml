@@ -265,20 +265,20 @@ timeout-seconds = 1800
 
 [[tools]]
 id = "operator-baseline"
-groups = ["pr", "pr-test", "pr-main", "check"]
+groups = ["pr", "pr-perf", "pr-perf-main", "check"]
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "baseline"]
 timeout-seconds = 300
 
 [[tools]]
 id = "component-replays"
-groups = ["pr", "pr-test", "pr-main", "check"]
+groups = ["pr", "pr-perf", "pr-perf-main", "check"]
 # Every declared replay must reproduce its pinned answer. Components must also prove production entry.
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "check"]
 timeout-seconds = 3600
 
 [[tools]]
 id = "replay-audit"
-groups = ["pr", "pr-test", "pr-main", "check"]
+groups = ["pr", "pr-perf", "pr-perf-main", "check"]
 # Each verified capture must reject a changed answer through the same named checks.
 run = ["cargo", "run", "--locked", "-p", "idiomatic-sh-ryo-replay", "--bin", "ryo-replay", "--", "audit"]
 timeout-seconds = 3600
@@ -286,13 +286,13 @@ timeout-seconds = 3600
 [[tools]]
 id = "component-timings"
 # Linux same-runner clocks; runs on main/bench while PRs stay fast with replays, audits, and DHAT allocations.
-groups = ["pr-main", "bench"]
+groups = ["pr-perf-main", "bench"]
 run = ["python3", "../../ci/scripts/checks/component_timings.py"]
 timeout-seconds = 7200
 
 [[tools]]
 id = "memory-allocation"
-groups = ["memory", "pr", "pr-test"]
+groups = ["memory", "pr", "pr-perf"]
 # Deterministic DHAT heap allocation counters (`total-blocks` and `max-bytes`, zero wall-clock timing noise)
 # across all fifteen isolated `idiomatic-sh-ryo-engine` allocation suites, emitted as Asymptote BMF JSON.
 run = ["bash", "-c", "set -o pipefail; cargo test --locked --package idiomatic-sh-ryo-engine --all-features --test allocations -- --test-threads=1 --nocapture | python3 ../../ci/scripts/checks/dhat_bmf.py --marker RYO_DHAT_BMF --count 15"]

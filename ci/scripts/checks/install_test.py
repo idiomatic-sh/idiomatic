@@ -348,6 +348,10 @@ def test_profiles_install_only_their_declared_subsets() -> None:
     assert root_prof.python_tools == frozenset({"yamllint", "ec", "typos", "actionlint", "zizmor", "shellcheck", "pytest", "cz"})
     assert not root_prof.node_tools and not root_prof.gh_extensions and not root_prof.nightly
 
+    pr_lint = install.PROFILES["pr-lint"]
+    assert pr_lint.crates == frozenset({"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker", "cargo-deny"})
+    assert not pr_lint.archives and not pr_lint.python_tools and not pr_lint.node_tools and not pr_lint.gh_extensions and not pr_lint.nightly
+
     pr_rust = install.PROFILES["pr-rust"]
     assert pr_rust.crates == frozenset(
         {"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker", "cargo-nextest", "cargo-deny", "clippy-sarif"}
