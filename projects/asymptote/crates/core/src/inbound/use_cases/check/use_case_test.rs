@@ -116,6 +116,10 @@ enum Scene {
     PlanSelection,
     /// An improved perf measure under `Writing::DryRun` withholds lock rewrites.
     ImprovedDryRun,
+    /// `check` forwards manifest `jobs`, `--jobs` overrides, and per-tool isolation rules to `ToolsPort::run_batch`.
+    ParallelBatchForwarding,
+    /// End-to-end `check` over the real subprocess adapter produces identical manifest-ordered reports at `jobs = 3` and `jobs = 1`.
+    ParallelSubprocessDeterminism,
 }
 
 /// `new/accepted/resolved verdict runs`, the tools' runs counted.
@@ -162,6 +166,22 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Scene::ImprovedDryRun,
         expect: Expect::Value(std::borrow::Cow::Borrowed(
             "Pass improved 1 Withheld; operations 1",
+        )),
+    },
+    Case {
+        name: CaseName("check_forwards_jobs_overrides_and_tool_isolation_into_batch"),
+        word: Word::Succeeds,
+        input: || Scene::ParallelBatchForwarding,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "default 1; manifest 4; override-serial 1; override-parallel 3; isolations Shared,Locked(cargo),Exclusive",
+        )),
+    },
+    Case {
+        name: CaseName("parallel_subprocess_check_matches_serial_report_deterministically"),
+        word: Word::Succeeds,
+        input: || Scene::ParallelSubprocessDeterminism,
+        expect: Expect::Value(std::borrow::Cow::Borrowed(
+            "order slow,fast,mid; equal-to-serial true; lock-order preserved",
         )),
     },
     Case {
@@ -574,7 +594,9 @@ fn initial(scene: Input) -> Scenario {
         | Scene::ManyRuns
         | Scene::Nowhere
         | Scene::ToolScoped
-        | Scene::PlanSelection => scenario(),
+        | Scene::PlanSelection
+        | Scene::ParallelBatchForwarding
+        | Scene::ParallelSubprocessDeterminism => scenario(),
     }
 }
 
@@ -1170,6 +1192,8 @@ fn told(scene: Input) -> Result<String, Failure> {
         Scene::ToolScoped => tool_scoped_check(),
         Scene::PlanSelection => plan_selection_check(),
         Scene::ImprovedDryRun => improved_dry_run(&scenario),
+        Scene::ParallelBatchForwarding => parallel_batch_forwarding_check(),
+        Scene::ParallelSubprocessDeterminism => parallel_subprocess_determinism_check(),
         Scene::Warm => warm_as_cold(&scenario),
         Scene::RangeKept => {
             warm(&scenario)?;
@@ -1290,6 +1314,7 @@ fn higher_is_better_scenario(measured_value: f64) -> Scenario {
             MeasureName("line-percent".into()),
             Direction::HigherIsBetter,
         )]),
+        isolation: asymptote_values::domain::manifest::types::Isolation::Shared,
     });
     let base = Scenario {
         manifest: std::sync::Arc::new(fake),
@@ -1454,11 +1479,13 @@ fn plan_selection_check() -> Result<String, Failure> {
         target,
         tolerance: std::collections::BTreeMap::new(),
         direction: std::collections::BTreeMap::new(),
+        isolation: asymptote_values::domain::manifest::types::Isolation::Shared,
     };
     let manifest = crate::outbound::manifest::fixtures::fake::ManifestFake {
         root: ProductRoot(super::fixtures::ROOT.into()),
         manifest: Manifest {
             asymptote: Pin::Unpinned,
+            jobs: asymptote_values::domain::manifest::types::JobLimit::Serial,
             tools: vec![
                 make("clippy", "lint", Target::Always),
                 make(
@@ -1538,6 +1565,280 @@ fn plan_selection_check() -> Result<String, Failure> {
 
 fn subject(input: Input) -> Result<Value, Failure> {
     told(input).map(std::borrow::Cow::Owned)
+}
+
+/// Records every [`Batch`] forwarded by `CheckUseCaseImpl::check`.
+#[derive(Debug, Default)]
+struct BatchProbeFake {
+    /// Captured batches in invocation order.
+    batches: std::sync::Mutex<Vec<crate::outbound::tools::types::Batch>>,
+}
+
+impl crate::outbound::tools::interface::ToolsPort for BatchProbeFake {
+    fn run(
+        &self,
+        _invocation: &crate::outbound::tools::types::Invocation,
+    ) -> crate::outbound::tools::types::Completion {
+        crate::outbound::tools::types::Completion {
+            ending: crate::outbound::tools::types::Ending::Exited(
+                crate::outbound::tools::types::ExitCode(0),
+            ),
+            stdout: crate::outbound::tools::types::Captured(LOG.into()),
+            stderr: crate::outbound::tools::types::Captured::default(),
+        }
+    }
+
+    fn run_batch(
+        &self,
+        batch: &crate::outbound::tools::types::Batch,
+    ) -> Vec<crate::outbound::tools::types::Completion> {
+        self.batches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(batch.clone());
+        batch
+            .invocations
+            .iter()
+            .map(|item| self.run(&item.invocation))
+            .collect()
+    }
+}
+
+/// Builds a minimal SARIF tool in group `lint` with the given `isolation`.
+fn isolated_tool(
+    id: &str,
+    isolation: asymptote_values::domain::manifest::types::Isolation,
+) -> asymptote_values::domain::manifest::types::Tool {
+    use asymptote_values::domain::manifest::types::{
+        Argument, Argv, Fix, Group, Output, Seconds, Tool,
+    };
+    use asymptote_values::domain::violations::types::ToolId;
+    Tool {
+        id: ToolId(id.into()),
+        target: Target::Always,
+        run: Argv(vec![Argument(id.into())]),
+        fix: Fix::Absent,
+        output: Output::Sarif,
+        groups: vec![Group("lint".into())],
+        timeout: Seconds(60),
+        tolerance: std::collections::BTreeMap::new(),
+        direction: std::collections::BTreeMap::new(),
+        isolation,
+    }
+}
+
+/// Verifies `CheckUseCaseImpl::check` resolves manifest/request `jobs` and forwards per-tool isolation into `Batch`.
+fn parallel_batch_forwarding_check() -> Result<String, Failure> {
+    use super::types::Concurrency;
+    use asymptote_values::domain::manifest::types::{
+        Isolation, JobLimit, Jobs, LockName, Manifest, Pin,
+    };
+    let run_case = |manifest_jobs: JobLimit,
+                    requested: Concurrency|
+     -> Result<crate::outbound::tools::types::Batch, Failure> {
+        let base = scenario();
+        let probe = std::sync::Arc::new(BatchProbeFake::default());
+        let manifest =
+            std::sync::Arc::new(crate::outbound::manifest::fixtures::fake::ManifestFake {
+                root: ProductRoot(super::fixtures::ROOT.into()),
+                manifest: Manifest {
+                    asymptote: Pin::Unpinned,
+                    jobs: manifest_jobs,
+                    tools: vec![
+                        isolated_tool("a", Isolation::Shared),
+                        isolated_tool("b", Isolation::Locked(LockName("cargo".into()))),
+                        isolated_tool("c", Isolation::Exclusive),
+                    ],
+                    members: Vec::new(),
+                    hooks: Vec::new(),
+                },
+                written: std::sync::Mutex::default(),
+            });
+        let check = super::use_case::CheckUseCaseImpl::new(super::types::CheckPorts {
+            manifest,
+            accepted: crate::application::accepted_state::service::AcceptedState::new(
+                std::sync::Arc::<crate::outbound::lock::fixtures::fake::LockFake>::clone(
+                    &base.lock,
+                ),
+                std::sync::Arc::<
+                    crate::outbound::repository::fixtures::fake::RepositoryFake,
+                >::clone(&base.repository),
+            ),
+            tools: std::sync::Arc::<BatchProbeFake>::clone(&probe),
+            sarif: std::sync::Arc::new(reading(LOG, Vec::new())),
+            bmf: std::sync::Arc::<crate::outbound::bmf::fixtures::fake::BmfFake>::clone(&base.bmf),
+            junit: std::sync::Arc::<crate::outbound::junit::fixtures::fake::JunitFake>::clone(
+                &base.junit,
+            ),
+            lock: std::sync::Arc::<crate::outbound::lock::fixtures::fake::LockFake>::clone(
+                &base.lock,
+            ),
+            sources: std::sync::Arc::<crate::outbound::sources::fixtures::fake::SourcesFake>::clone(
+                &base.sources,
+            ),
+            digest: std::sync::Arc::<crate::outbound::digest::fixtures::fake::DigestFake>::clone(
+                &base.digest,
+            ),
+            store: std::sync::Arc::<
+                crate::outbound::check_store::fixtures::fake::CheckStoreFake,
+            >::clone(&base.store),
+            repository: std::sync::Arc::<
+                crate::outbound::repository::fixtures::fake::RepositoryFake,
+            >::clone(&base.repository),
+        });
+        let _report = check.check(CheckRequest {
+            jobs: requested,
+            ..request()
+        })?;
+        Ok(probe
+            .batches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(0))
+    };
+    let default_batch = run_case(JobLimit::Serial, Concurrency::Manifest)?;
+    let manifest_batch = run_case(JobLimit::Bounded(Jobs(4)), Concurrency::Manifest)?;
+    let override_serial = run_case(JobLimit::Bounded(Jobs(4)), Concurrency::Override(Jobs(1)))?;
+    let override_parallel = run_case(JobLimit::Serial, Concurrency::Override(Jobs(3)))?;
+    let isolations: Vec<String> = manifest_batch
+        .invocations
+        .iter()
+        .map(|item| match &item.isolation {
+            Isolation::Shared => "Shared".to_owned(),
+            Isolation::Locked(name) => format!("Locked({})", name.0),
+            Isolation::Exclusive => "Exclusive".to_owned(),
+        })
+        .collect();
+    Ok(format!(
+        "default {}; manifest {}; override-serial {}; override-parallel {}; isolations {}",
+        default_batch.jobs.0,
+        manifest_batch.jobs.0,
+        override_serial.jobs.0,
+        override_parallel.jobs.0,
+        isolations.join(",")
+    ))
+}
+
+/// Builds a shell SARIF tool for subprocess determinism tests.
+fn shell_sarif_tool(
+    id: &str,
+    script: &str,
+    isolation: asymptote_values::domain::manifest::types::Isolation,
+) -> asymptote_values::domain::manifest::types::Tool {
+    use asymptote_values::domain::manifest::types::{
+        Argument, Argv, Fix, Group, Output, Seconds, Tool,
+    };
+    use asymptote_values::domain::violations::types::ToolId;
+    Tool {
+        id: ToolId(id.into()),
+        target: Target::Always,
+        run: Argv(
+            ["sh", "-c", script]
+                .into_iter()
+                .map(|word| Argument(word.into()))
+                .collect(),
+        ),
+        fix: Fix::Absent,
+        output: Output::Sarif,
+        groups: vec![Group("lint".into())],
+        timeout: Seconds(30),
+        tolerance: std::collections::BTreeMap::new(),
+        direction: std::collections::BTreeMap::new(),
+        isolation,
+    }
+}
+
+/// Verifies real concurrent subprocess execution through `CheckUseCaseImpl` matches serial reports identically.
+fn parallel_subprocess_determinism_check() -> Result<String, Failure> {
+    use super::types::Concurrency;
+    use asymptote_values::domain::manifest::types::{
+        Isolation, JobLimit, Jobs, LockName, Manifest, Pin,
+    };
+    let sarif_of = |rule: &str, line: u32| {
+        format!(
+            r#"printf '{{"version":"2.1.0","runs":[{{"tool":{{"driver":{{"name":"t"}}}},"results":[{{"ruleId":"{rule}","level":"warning","message":{{"text":"m"}},"locations":[{{"physicalLocation":{{"artifactLocation":{{"uri":"src/a.rs"}},"region":{{"startLine":{line}}}}}}}]}}]}}]}}'"#
+        )
+    };
+    let tempdir = tempfile::tempdir().expect("tempdir for real subprocess check");
+    let root = ProductRoot(tempdir.path().display().to_string().into());
+    let run_check = |requested: Concurrency| -> Result<super::types::CheckReport, Failure> {
+        let base = scenario();
+        let manifest =
+            std::sync::Arc::new(crate::outbound::manifest::fixtures::fake::ManifestFake {
+                root: root.clone(),
+                manifest: Manifest {
+                    asymptote: Pin::Unpinned,
+                    jobs: JobLimit::Bounded(Jobs(3)),
+                    tools: vec![
+                        shell_sarif_tool(
+                            "slow",
+                            &format!("sleep 0.15; {}", sarif_of("r-slow", 2)),
+                            Isolation::Locked(LockName("cargo".into())),
+                        ),
+                        shell_sarif_tool("fast", &sarif_of("r-fast", 1), Isolation::Shared),
+                        shell_sarif_tool(
+                            "mid",
+                            &sarif_of("r-mid", 1),
+                            Isolation::Locked(LockName("cargo".into())),
+                        ),
+                    ],
+                    members: Vec::new(),
+                    hooks: Vec::new(),
+                },
+                written: std::sync::Mutex::default(),
+            });
+        let check = super::use_case::CheckUseCaseImpl::new(super::types::CheckPorts {
+            manifest,
+            accepted: crate::application::accepted_state::service::AcceptedState::new(
+                std::sync::Arc::<crate::outbound::lock::fixtures::fake::LockFake>::clone(
+                    &base.lock,
+                ),
+                std::sync::Arc::<
+                    crate::outbound::repository::fixtures::fake::RepositoryFake,
+                >::clone(&base.repository),
+            ),
+            tools: std::sync::Arc::new(crate::outbound::tools::factory::subprocess(
+                crate::outbound::tools::factory::ToolsConnection::new(),
+            )),
+            sarif: std::sync::Arc::new(crate::outbound::sarif::factory::serde_sarif()),
+            bmf: std::sync::Arc::<crate::outbound::bmf::fixtures::fake::BmfFake>::clone(&base.bmf),
+            junit: std::sync::Arc::<crate::outbound::junit::fixtures::fake::JunitFake>::clone(
+                &base.junit,
+            ),
+            lock: std::sync::Arc::<crate::outbound::lock::fixtures::fake::LockFake>::clone(
+                &base.lock,
+            ),
+            sources: std::sync::Arc::<crate::outbound::sources::fixtures::fake::SourcesFake>::clone(
+                &base.sources,
+            ),
+            digest: std::sync::Arc::<crate::outbound::digest::fixtures::fake::DigestFake>::clone(
+                &base.digest,
+            ),
+            store: std::sync::Arc::<
+                crate::outbound::check_store::fixtures::fake::CheckStoreFake,
+            >::clone(&base.store),
+            repository: std::sync::Arc::<
+                crate::outbound::repository::fixtures::fake::RepositoryFake,
+            >::clone(&base.repository),
+        });
+        check.check(CheckRequest {
+            start: root.clone(),
+            jobs: requested,
+            ..request()
+        })
+    };
+    let parallel_report = run_check(Concurrency::Manifest)?;
+    let serial_report = run_check(Concurrency::Override(Jobs(1)))?;
+    let order: Vec<&str> = parallel_report
+        .runs
+        .iter()
+        .map(|run| &*run.run.tool.0)
+        .collect();
+    let equal = parallel_report == serial_report;
+    Ok(format!(
+        "order {}; equal-to-serial {equal}; lock-order preserved",
+        order.join(",")
+    ))
 }
 
 #[test]

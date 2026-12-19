@@ -152,6 +152,7 @@ pub fn request() -> CheckRequest {
         tools: Vec::new(),
         writing: crate::domain::ratchet::types::Writing::Write,
         mode: super::types::CheckMode::Run,
+        jobs: super::types::Concurrency::Manifest,
     }
 }
 
@@ -510,6 +511,7 @@ pub fn improving() -> Scenario {
         timeout: Seconds(60),
         tolerance: std::collections::BTreeMap::new(),
         direction: std::collections::BTreeMap::new(),
+        isolation: asymptote_values::domain::manifest::types::Isolation::Shared,
     });
     Scenario {
         manifest: Arc::new(fake),

@@ -27,6 +27,7 @@ impl ManifestFake {
             root: ProductRoot(root.into()),
             manifest: Manifest {
                 asymptote: asymptote_values::domain::manifest::types::Pin::Unpinned,
+                jobs: asymptote_values::domain::manifest::types::JobLimit::Serial,
                 tools: ids
                     .iter()
                     .map(|id| Tool {
@@ -39,6 +40,7 @@ impl ManifestFake {
                         timeout: Seconds(60),
                         tolerance: std::collections::BTreeMap::new(),
                         direction: std::collections::BTreeMap::new(),
+                        isolation: asymptote_values::domain::manifest::types::Isolation::Shared,
                     })
                     .collect(),
                 members: Vec::new(),

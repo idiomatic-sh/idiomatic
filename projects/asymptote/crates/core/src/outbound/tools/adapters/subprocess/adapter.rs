@@ -3,9 +3,10 @@
 //! neither fills and blocks it. Its group is out of reach of the terminal's Ctrl-C, so it is noted in the connection
 //! the edge opened while it runs, for the edge to stop when a signal ends the command.
 
+use std::collections::BTreeSet;
 use std::io::Read as _;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use process_wrap::std::CommandWrap;
@@ -20,9 +21,11 @@ use super::constants::{EMPTY, MAX_OUTPUT, POLL, REMOVED, SET};
 use super::constants::{EXTENSIONS, PATH};
 use crate::outbound::tools::interface::ToolsPort;
 use crate::outbound::tools::types::{
-    Captured, Completion, Ending, ExitCode, GroupId, Invocation, StartProblem,
+    ActiveRuns, Batch, BatchSchedule, Captured, Completion, Ending, ExclusiveRun, ExitCode,
+    GroupId, Invocation, ScheduledInvocation, SlotAvailability, SlotIndex, SlotOutcome,
+    StartProblem,
 };
-use asymptote_values::domain::manifest::types::Argument;
+use asymptote_values::domain::manifest::types::{Argument, Isolation};
 use asymptote_values::domain::reports::types::Size;
 
 /// The subprocess tools adapter.
@@ -145,6 +148,154 @@ impl ToolsPort for ToolsSubprocessAdapter {
             ending,
             stdout: take(&stdout),
             stderr: take(&stderr),
+        }
+    }
+
+    fn run_batch(&self, batch: &Batch) -> Vec<Completion> {
+        execute_batch(batch, |invocation| self.run(invocation))
+    }
+}
+
+/// Whether `isolation` can start given the currently active invocations in `schedule`.
+fn slot_availability(schedule: &BatchSchedule, isolation: &Isolation) -> SlotAvailability {
+    if schedule.exclusive == ExclusiveRun::Active {
+        return SlotAvailability::Blocked;
+    }
+    match isolation {
+        Isolation::Shared => SlotAvailability::Ready,
+        Isolation::Locked(name) if !schedule.locks.contains(name) => SlotAvailability::Ready,
+        Isolation::Exclusive if schedule.active == ActiveRuns(0_usize) => SlotAvailability::Ready,
+        Isolation::Locked(_) | Isolation::Exclusive => SlotAvailability::Blocked,
+    }
+}
+
+/// Claims the earliest pending invocation compatible with currently running work.
+fn claim_slot(
+    schedule: &mut BatchSchedule,
+    invocations: &[ScheduledInvocation],
+) -> Option<SlotIndex> {
+    let position = schedule.pending.iter().position(|slot| {
+        invocations.get(slot.0).is_some_and(|item| {
+            slot_availability(schedule, &item.isolation) == SlotAvailability::Ready
+        })
+    })?;
+    let slot = schedule.pending.remove(position)?;
+    let item = invocations.get(slot.0)?;
+    schedule.active = ActiveRuns(schedule.active.0 + 1_usize);
+    match &item.isolation {
+        Isolation::Shared => {}
+        Isolation::Locked(name) => {
+            let _: bool = schedule.locks.insert(name.clone());
+        }
+        Isolation::Exclusive => schedule.exclusive = ExclusiveRun::Active,
+    }
+    Some(slot)
+}
+
+/// Releases the concurrency slot held by `isolation`.
+fn release_slot(schedule: &mut BatchSchedule, isolation: &Isolation) {
+    schedule.active = ActiveRuns(schedule.active.0.saturating_sub(1_usize));
+    match isolation {
+        Isolation::Shared => {}
+        Isolation::Locked(name) => {
+            let _: bool = schedule.locks.remove(name);
+        }
+        Isolation::Exclusive => schedule.exclusive = ExclusiveRun::Idle,
+    }
+}
+
+/// Executes `batch` honoring `batch.jobs`, `lock`, and `exclusive`, returning completions in exact
+/// `batch.invocations` order.
+pub(super) fn execute_batch<F>(batch: &Batch, run_one: F) -> Vec<Completion>
+where
+    F: Fn(&Invocation) -> Completion + Sync,
+{
+    let max_jobs = usize::try_from(batch.jobs.0)
+        .unwrap_or(usize::MAX)
+        .max(1_usize);
+    if max_jobs <= 1_usize || batch.invocations.len() <= 1_usize {
+        return batch
+            .invocations
+            .iter()
+            .map(|item| run_one(&item.invocation))
+            .collect();
+    }
+    let state = Mutex::new(BatchSchedule {
+        pending: (0_usize..batch.invocations.len()).map(SlotIndex).collect(),
+        active: ActiveRuns::default(),
+        exclusive: ExclusiveRun::default(),
+        locks: BTreeSet::new(),
+        results: vec![SlotOutcome::Pending; batch.invocations.len()],
+    });
+    let ready = Condvar::new();
+    let workers = max_jobs.min(batch.invocations.len());
+    std::thread::scope(|scope| {
+        for _ in 0_usize..workers {
+            drop(scope.spawn(|| {
+                run_batch_worker(&batch.invocations, &state, &ready, &run_one);
+            }));
+        }
+    });
+    state
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .results
+        .into_iter()
+        .filter_map(|outcome| match outcome {
+            SlotOutcome::Completed(completion) => Some(completion),
+            SlotOutcome::Pending => None,
+        })
+        .collect()
+}
+
+/// Worker loop that claims compatible invocations from `state` until all work finishes.
+fn run_batch_worker<F>(
+    invocations: &[ScheduledInvocation],
+    state: &Mutex<BatchSchedule>,
+    ready: &Condvar,
+    run_one: &F,
+) where
+    F: Fn(&Invocation) -> Completion + Sync,
+{
+    loop {
+        let next = {
+            let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
+            loop {
+                if let Some(slot) = claim_slot(&mut guard, invocations) {
+                    break Some(slot);
+                }
+                if guard.pending.is_empty() {
+                    break None;
+                }
+                guard = ready.wait(guard).unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+        let Some(slot) = next else {
+            return;
+        };
+        let Some(item) = invocations.get(slot.0) else {
+            return;
+        };
+        let outcome =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_one(&item.invocation)));
+        match outcome {
+            Ok(completion) => {
+                let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
+                release_slot(&mut guard, &item.isolation);
+                if let Some(target) = guard.results.get_mut(slot.0) {
+                    *target = SlotOutcome::Completed(completion);
+                }
+                drop(guard);
+                ready.notify_all();
+            }
+            Err(payload) => {
+                let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
+                release_slot(&mut guard, &item.isolation);
+                guard.pending.clear();
+                drop(guard);
+                ready.notify_all();
+                std::panic::resume_unwind(payload);
+            }
         }
     }
 }

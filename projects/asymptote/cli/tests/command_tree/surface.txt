@@ -13,6 +13,7 @@ asymptote check
   --format <FORMAT>
   --groups <GROUP>
   --hook <HOOK>
+  --jobs <N>
   --json
   --no-color
   --plan

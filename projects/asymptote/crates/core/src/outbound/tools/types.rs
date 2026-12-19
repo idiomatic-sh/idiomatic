@@ -1,6 +1,6 @@
 //! The types of the `tools` port: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use asymptote_values::domain::manifest::types::{Argv, ProductRoot, Seconds};
+use asymptote_values::domain::manifest::types::{Argv, Isolation, Jobs, ProductRoot, Seconds};
 
 /// Which repository the command may discover through Git's environment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,3 +63,73 @@ pub struct Completion {
 /// The process group a running tool leads: its leader's process id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct GroupId(pub u32);
+
+/// One scheduled tool invocation paired with its concurrency isolation rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScheduledInvocation {
+    /// The invocation to run.
+    pub invocation: Invocation,
+    /// How this run may overlap with sibling runs in the same batch.
+    pub isolation: Isolation,
+}
+
+/// A batch of invocations executed with bounded concurrency.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Batch {
+    /// Invocations to execute, in manifest order.
+    pub invocations: Vec<ScheduledInvocation>,
+    /// Maximum number of invocations that may execute simultaneously.
+    pub jobs: Jobs,
+}
+
+/// Zero-based position of an invocation within its [`Batch`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlotIndex(pub usize);
+
+/// Count of invocations currently executing in a batch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ActiveRuns(pub usize);
+
+/// Whether an exclusive invocation currently owns the batch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExclusiveRun {
+    /// No exclusive invocation is executing.
+    #[default]
+    Idle,
+    /// One exclusive invocation is executing alone.
+    Active,
+}
+
+/// Whether a pending invocation may start now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotAvailability {
+    /// Compatible with all currently running invocations.
+    Ready,
+    /// Must wait until conflicting work completes.
+    Blocked,
+}
+
+/// Completion state of one slot in a [`Batch`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SlotOutcome {
+    /// Not yet completed.
+    #[default]
+    Pending,
+    /// Completed with this result.
+    Completed(Completion),
+}
+
+/// Shared scheduler state for bounded concurrent batch execution.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BatchSchedule {
+    /// Pending invocation indices in manifest order.
+    pub pending: std::collections::VecDeque<SlotIndex>,
+    /// Number of invocations currently executing.
+    pub active: ActiveRuns,
+    /// Whether an exclusive invocation currently holds the worker pool.
+    pub exclusive: ExclusiveRun,
+    /// Resource lock names held by currently executing invocations.
+    pub locks: std::collections::BTreeSet<asymptote_values::domain::manifest::types::LockName>,
+    /// Completed results indexed by manifest position.
+    pub results: Vec<SlotOutcome>,
+}

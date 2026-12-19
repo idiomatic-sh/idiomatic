@@ -3,11 +3,20 @@
 
 use super::constants::{GLOBSTAR, HOOKS, LISTED_WITH, ROOT_PATH};
 use super::types::{
-    Group, Groups, Hook, HookList, HookName, HookValidity, HookWord, Layout, Member,
-    MemberValidity, PreRelease, PreReleaseTag, ProductPath, ProductRoot, Reach, Reached, Release,
-    Running, Satisfaction, Tool, Version, VersionPart,
+    Group, Groups, Hook, HookList, HookName, HookValidity, HookWord, JobLimit, Jobs, Layout,
+    Member, MemberValidity, PreRelease, PreReleaseTag, ProductPath, ProductRoot, Reach, Reached,
+    Release, Running, Satisfaction, Tool, Version, VersionPart,
 };
 use crate::domain::violations::constants::{PARENT, SEPARATOR};
+
+/// The concurrent tool count `limit` declares (`1` when serial).
+#[must_use]
+pub fn job_limit(limit: JobLimit) -> Jobs {
+    match limit {
+        JobLimit::Serial => Jobs(1_u32),
+        JobLimit::Bounded(count) => Jobs(count.0.max(1_u32)),
+    }
+}
 
 /// The groups `words` name: every tool's when none is named, otherwise those, each once.
 #[must_use]

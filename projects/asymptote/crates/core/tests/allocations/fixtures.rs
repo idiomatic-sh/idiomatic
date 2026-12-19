@@ -102,6 +102,7 @@ pub(crate) fn check_request(writing: Writing) -> CheckRequest {
         tools: Vec::new(),
         writing,
         mode: CheckMode::Run,
+        jobs: asymptote_core::inbound::use_cases::check::types::Concurrency::Manifest,
     }
 }
 
@@ -160,6 +161,7 @@ pub(crate) fn single_tool_manifest(
 ) -> Manifest {
     Manifest {
         asymptote: Pin::Unpinned,
+        jobs: asymptote_values::domain::manifest::types::JobLimit::Serial,
         tools: vec![Tool {
             target: Target::Always,
             id: ToolId(id.into()),
@@ -170,6 +172,7 @@ pub(crate) fn single_tool_manifest(
             timeout: Seconds(60_u64),
             tolerance,
             direction,
+            isolation: asymptote_values::domain::manifest::types::Isolation::Shared,
         }],
         members: Vec::new(),
         hooks: Vec::new(),

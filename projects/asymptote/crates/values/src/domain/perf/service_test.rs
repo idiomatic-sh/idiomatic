@@ -286,6 +286,7 @@ fn higher_edge_cases() -> String {
         timeout: Seconds(60),
         tolerance: BTreeMap::new(),
         direction: BTreeMap::from([(key.measure.clone(), high)]),
+        isolation: crate::domain::manifest::types::Isolation::Shared,
     }];
     let dir = directions(&tools).get(&key).copied().unwrap_or_default();
     format!(

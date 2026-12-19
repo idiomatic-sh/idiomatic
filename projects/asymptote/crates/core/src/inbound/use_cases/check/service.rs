@@ -9,7 +9,9 @@ use crate::outbound::check_store::types::KeptReport;
 use crate::outbound::junit::errors::JunitError;
 use crate::outbound::junit::types::TestFailures;
 use crate::outbound::repository::types::{ChangedPaths, MatchedTargets, Targets};
-use crate::outbound::tools::types::{Captured, Completion, Ending};
+use crate::outbound::tools::types::{
+    Captured, Completion, Ending, ExecutionTree, Invocation, ScheduledInvocation,
+};
 use asymptote_values::domain::judgement::service::{exit_status_tail, tail, tail_or_stdout};
 use asymptote_values::domain::judgement::types::{
     Code, Failure, Judgement, Problem, Tail, TestFailure, TestLocation, Verdict,
@@ -376,5 +378,22 @@ pub(super) fn plan_report(
         perf: PerfOutcome::default(),
         failed_fixes: Vec::new(),
         planned,
+    }
+}
+
+/// Builds one [`ScheduledInvocation`] for `tool`.
+pub(super) fn scheduled(
+    root: &ProductRoot,
+    tree: ExecutionTree,
+    tool: &Tool,
+) -> ScheduledInvocation {
+    ScheduledInvocation {
+        invocation: Invocation {
+            tree,
+            argv: tool.run.clone(),
+            directory: root.clone(),
+            timeout: tool.timeout,
+        },
+        isolation: tool.isolation.clone(),
     }
 }

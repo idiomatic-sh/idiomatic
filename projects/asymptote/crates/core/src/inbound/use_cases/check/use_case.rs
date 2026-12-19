@@ -7,8 +7,8 @@ use super::errors::CheckError;
 use super::interface::CheckUseCase;
 use super::service;
 use super::types::{
-    Against, CheckMode, CheckPorts, CheckReport, CheckRequest, FailedFix, Fixing, ReadFile,
-    SelectedTools, TargetSelection,
+    Against, CheckMode, CheckPorts, CheckReport, CheckRequest, Concurrency, FailedFix, Fixing,
+    ReadFile, SelectedTools, TargetSelection,
 };
 use crate::application::accepted_state::types::LockChanges;
 use crate::domain::ratchet::types::Writing;
@@ -18,12 +18,13 @@ use crate::outbound::junit::types::JunitText;
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::types::{ChangedPaths, MatchedTargets, Targets};
 use crate::outbound::sarif::types::{Reported, SarifText};
-use crate::outbound::tools::types::{Completion, ExecutionTree, Invocation};
+use crate::outbound::tools::types::{Batch, Completion, ExecutionTree, Invocation};
 use asymptote_values::domain::inputs::constants::ROOT;
 use asymptote_values::domain::judgement::service::{compare, verdict, with_perf};
 use asymptote_values::domain::judgement::types::{Failure, Inventory, Run, Status};
+use asymptote_values::domain::manifest::service::job_limit;
 use asymptote_values::domain::manifest::types::{
-    Fix, Output, Pathspec, ProductRoot, Running, Tool,
+    Fix, Jobs, Output, Pathspec, ProductRoot, Running, Tool,
 };
 use asymptote_values::domain::perf::service::{
     allowances, directions, higher_is_better, judge, rewritten,
@@ -90,24 +91,19 @@ impl CheckUseCaseImpl {
         }
     }
 
-    /// Runs `tool` and reads what it says.
-    fn scan(
+    /// Reads a tool's `completion` into a [`Scanned`] result.
+    fn interpret(
         &self,
         root: &ProductRoot,
-        tree: ExecutionTree,
         tool: &Tool,
+        completion: Completion,
         read: &mut BTreeMap<RepoPath, Option<ReadFile>>,
     ) -> Scanned {
         let Completion {
             ending,
             stdout,
             stderr,
-        } = self.ports.tools.run(&Invocation {
-            tree,
-            argv: tool.run.clone(),
-            directory: root.clone(),
-            timeout: tool.timeout,
-        });
+        } = completion;
         let failed = |cause| service::failed_scan(&tool.id, &stdout, &stderr, cause);
         let code = match service::ending_code(tool, ending, &stdout, &stderr) {
             Ok(code) => code,
@@ -334,30 +330,42 @@ impl CheckUseCase for CheckUseCaseImpl {
         let SelectedTools { tools, excluded } =
             service::select(&manifest.tools, &request, changes.as_ref(), &selection);
         let failed_fixes = self.fix(&root, &tools, request.fixing);
-        let mut read = BTreeMap::<RepoPath, Option<ReadFile>>::new();
         let tree = if matches!(request.against, Against::Staged) {
             ExecutionTree::Staged
         } else {
             ExecutionTree::Working
         };
+        let jobs = match request.jobs {
+            Concurrency::Manifest => job_limit(manifest.jobs),
+            Concurrency::Override(count) => Jobs(count.0.max(1_u32)),
+        };
+        let batch = Batch {
+            invocations: tools
+                .iter()
+                .map(|tool| service::scheduled(&root, tree, tool))
+                .collect(),
+            jobs,
+        };
+        let mut read = BTreeMap::new();
         let scanned: Vec<Scanned> = tools
             .iter()
-            .map(|tool| self.scan(&root, tree, tool, &mut read))
+            .zip(self.ports.tools.run_batch(&batch))
+            .map(|(tool, completion)| self.interpret(&root, tool, completion, &mut read))
             .collect();
         let violations: Vec<Violation> = scanned
             .iter()
-            .flat_map(|item| item.violations.iter().cloned())
+            .flat_map(|scan| scan.violations.iter().cloned())
             .collect();
-        let runs: Vec<Run> = scanned.iter().map(|item| item.run.clone()).collect();
+        let runs: Vec<Run> = scanned.iter().map(|scan| scan.run.clone()).collect();
         let answered = service::answered(&scanned);
         let mut accepted = self.ports.accepted.current(&head)?;
-        accepted.retain(|record| {
-            service::allows_tool(&request.tools, &excluded, &record.key.tool) == Running::Runs
+        accepted.retain(|rec| {
+            service::allows_tool(&request.tools, &excluded, &rec.key.tool) == Running::Runs
         });
         let outcome = compare(&violations, &accepted, &runs);
         let perf = self.perf(&scanned, &runs, &excluded, &manifest.tools, &request)?;
         let verdict = with_perf(verdict(&runs, &outcome), &perf);
-        if !matches!(request.against, Against::Staged) {
+        if tree == ExecutionTree::Working {
             let mut stored = self.ports.store.load();
             let repo_files = match self.ports.repository.files(&[Pathspec(ROOT.into())]) {
                 Ok(files) => files.0,
@@ -365,9 +373,11 @@ impl CheckUseCase for CheckUseCaseImpl {
                 Err(error) => return Err(error.into()),
             };
             let touched = service::touched_paths(repo_files, &violations, &accepted);
-            let sources = &self.ports.sources;
-            let stats = sources.stats(&touched);
-            let digested = sources.digests(&unread(&stored.recorded, &stats));
+            let stats = self.ports.sources.stats(&touched);
+            let digested = self
+                .ports
+                .sources
+                .digests(&unread(&stored.recorded, &stats));
             stored.recorded = recorded(&stored.recorded, &stats, &digested.0);
             let kept = service::keeping(&stored.report, &manifest.tools, &tools, scanned);
             stored.report = KeptReport::Kept(std::sync::Arc::new(Report {

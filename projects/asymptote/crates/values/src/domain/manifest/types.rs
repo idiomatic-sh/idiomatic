@@ -85,6 +85,36 @@ pub enum Direction {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Pathspec(pub Box<str>);
 
+/// How many tools a check may run at the same time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Jobs(pub u32);
+
+/// How a manifest configures concurrent tool execution.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum JobLimit {
+    /// One tool at a time: the default when `jobs` is omitted.
+    #[default]
+    Serial,
+    /// Up to this many tools concurrently.
+    Bounded(Jobs),
+}
+
+/// A named resource shared by tools that must not overlap.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LockName(pub Box<str>);
+
+/// How a tool may overlap with other tools when checks run concurrently.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Isolation {
+    /// May run alongside any non-exclusive tool.
+    #[default]
+    Shared,
+    /// Never runs alongside another tool naming the same resource.
+    Locked(LockName),
+    /// Runs alone, with no other tool running at the same time.
+    Exclusive,
+}
+
 /// When a changed-path check selects a tool from its requested groups.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -118,6 +148,8 @@ pub struct Tool {
     /// Whether lower or higher values are better for each named measure of its Bencher Metric Format: a measure the file does
     /// not name defaults to [`Direction::LowerIsBetter`].
     pub direction: BTreeMap<MeasureName, Direction>,
+    /// How this tool may overlap with other tools when checks run concurrently.
+    pub isolation: Isolation,
 }
 
 /// The name of a git hook as the command line gives it, before it is known to be one.
@@ -217,6 +249,8 @@ pub enum Satisfaction {
 pub struct Manifest {
     /// The asymptote version the repository needs, which the workspace root declares.
     pub asymptote: Pin,
+    /// Maximum number of tools to run concurrently; [`JobLimit::Serial`] when omitted.
+    pub jobs: JobLimit,
     /// Its tools, in the order they run.
     pub tools: Vec<Tool>,
     /// The members of the workspace it is the root of; none for a product that is not.

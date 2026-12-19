@@ -83,6 +83,8 @@ enum Question {
     ShiftedGithubRooted,
     /// Shifted pair count caps at `min(new, resolved)` and `--format github` omits `--root` on default root.
     ShiftedMinCapAndDefaultGithub,
+    /// `--jobs` parses into `Concurrency` or refuses 0.
+    JobsFlag(Vec<&'static str>),
 }
 
 /// The perf outcomes a run comes to.
@@ -607,6 +609,20 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "::error file=src/a.rs,line=12,col=1,title=lint/r::msg (baselined line fingerprint likely shifted; fix it, keep the baselined line unchanged, or re-baseline with `asymptote up --reason <why>` and `asymptote down`)\n",
         ))),
     },
+    Case {
+        name: CaseName("jobs_flag_sets_override_concurrency"),
+        word: Word::Succeeds,
+        input: || Question::JobsFlag(vec!["--jobs", "4"]),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("Override(Jobs(4))")),
+    },
+    Case {
+        name: CaseName("jobs_flag_zero_is_refused"),
+        word: Word::Refuses,
+        input: || Question::JobsFlag(vec!["--jobs", "0"]),
+        expect: Expect::Refusal(|actual| {
+            actual == "`--jobs` is a positive number of concurrent tools, not 0"
+        }),
+    },
 ];
 
 /// Reads a command line into this command's arguments.
@@ -848,7 +864,7 @@ fn requested(
         format: crate::output::Format::Terminal,
         writing,
     };
-    super::request(
+    let request = super::request(
         parsed.arguments.diff,
         parsed.arguments.files,
         parsed.arguments.hook.as_deref(),
@@ -858,7 +874,8 @@ fn requested(
         &edge,
     )
     .map(|request| super::planned(request, parsed.arguments.plan))
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    super::with_jobs(request, parsed.arguments.jobs).map_err(|error| error.to_string())
 }
 
 /// Answers the row's question, or says why the schemas refused it.
@@ -977,6 +994,10 @@ fn subject(question: Input) -> Result<Value, Failure> {
         Question::ShiftedNonMatching => shifted_non_matching()?,
         Question::ShiftedGithubRooted => shifted_github_rooted()?,
         Question::ShiftedMinCapAndDefaultGithub => shifted_min_cap_and_default_github()?,
+        Question::JobsFlag(line) => {
+            let request = requested(line, asymptote_core::domain::ratchet::types::Writing::Write)?;
+            format!("{:?}", request.jobs)
+        }
         Question::Said(layout) => said(layout),
         Question::SaidTail(tail) => said_tail(tail),
         Question::Unanswered => {
